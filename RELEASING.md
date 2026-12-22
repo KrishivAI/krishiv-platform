@@ -135,7 +135,7 @@ Not yet isolated (finding 3 and the owner note):
 ## The release's images
 
 The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
-also builds two it does not name, compute and the egress proxy:
+also builds three it does not name, compute, the egress proxy and the sandbox probe:
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
@@ -165,10 +165,16 @@ also builds two it does not name, compute and the egress proxy:
   (a new, private GHCR package, made public by the owner with platformd's). The draft's notes name it and the engine
   image it was made from. Engine users get the same fixes in the engine's own image with its next release.
 - **egress proxy** `ghcr.io/krishivai/egress-proxy`, not named by compose.yml: the two release archives'
-  `krishiv-egress-proxy` on platformd's base with the same fixes (`deploy/images/egress-proxy-image.sh`). It is the image
+  `krishiv-egress-proxy` on platformd's base with the same fixes (`deploy/images/program-image.sh egress-proxy`). It is the image
   of a Docker sandbox's proxy container (`KRISHIV_SANDBOXES_DOCKER_PROXY_IMAGE`, the program at
   `/usr/local/bin/krishiv-egress-proxy`), scanned, signed and attested as platformd's is (a new, private GHCR package,
   made public by the owner with platformd's).
+- **sandbox probe** `ghcr.io/krishivai/sandbox-probe`, not named by compose.yml: the two release archives'
+  `krishiv-sandboxd` and `krishiv-sandbox-files` in `/opt/krishiv` on the same base
+  (`deploy/images/program-image.sh sandbox-probe`). The Docker backend runs the agent in it to check gVisor, the
+  disk limit and the machine's firewall (`KRISHIV_SANDBOXES_DOCKER_PROBE_IMAGE`; the two paths are
+  `KRISHIV_SANDBOXES_DOCKER_AGENT` and `_HELPER`, which a sandbox's own image holds too). Scanned, signed and
+  attested as platformd's is (a new, private GHCR package, made public by the owner with platformd's).
 - **postgres**: our own image, `ghcr.io/krishivai/postgres:<postgres version>-<version>`, amd64 and arm64
   (`deploy/images/postgres-image.sh`): the official image cut down to the packages of
   `deploy/images/postgres-packages.txt`, with the updates of `postgres-fixes.txt` when its base lacks any. The server's
@@ -184,7 +190,7 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
 
-**Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, postgres) strictly, for amd64 and arm64: any
+**Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, sandbox probe, postgres) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
 references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has
