@@ -553,12 +553,12 @@ async fn finish_error(tx: TenantTx, error: PasskeyError) -> HttpError {
     refusal(error)
 }
 
-/// The answer of a [`PasskeyError`].
 /// The answer to a request whose session ended while it ran: as to one with no session.
 fn session_ended() -> HttpError {
     HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
 }
 
+/// The answer of a [`PasskeyError`].
 fn refusal(error: PasskeyError) -> HttpError {
     match error {
         PasskeyError::PasskeySignInOff => HttpError(
