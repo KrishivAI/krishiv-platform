@@ -33,6 +33,7 @@
     "/(app)/org/flags": "home-or-list",
     "/(app)/org/flags/[flag]": "home-or-list",
     "/(app)/org/audit": "home-or-list",
+    "/(app)/org/system": "home-or-list",
     "/(app)/me": "home-or-list",
     "/(app)/me/tokens": "home-or-list",
     "/(app)/w/[ws]/access": "home-or-list",
@@ -65,6 +66,7 @@
     "/(app)/w/[ws]/dashboards/[dashboard]": "query-and-profile",
     "/(app)/w/[ws]/dashboards/[dashboard]/edit": "editor",
     "/(app)/w/[ws]/queries": "home-or-list",
+    "/(app)/w/[ws]/monitoring": "home-or-list",
     "/(app)/w/[ws]/queries/[id]": "query-and-profile",
     "/(app)/w/[ws]/catalog": "home-or-list",
     "/(app)/w/[ws]/catalog/[...path]": "home-or-list",
@@ -73,6 +75,7 @@
     "/(app)/w/[ws]/catalog/__connect": "home-or-list",
     "/(app)/w/[ws]/catalog/__connections/[connection]": "home-or-list",
     "/(app)/w/[ws]/catalog/__database/[...path]": "home-or-list",
+    "/(app)/w/[ws]/files/[...volume]": "home-or-list",
     "/(app)/w/[ws]/usage": "home-or-list",
     "/(app)/w/[ws]/usage/budgets": "home-or-list",
     "/(app)/w/[ws]/onboarding": "home-or-list"

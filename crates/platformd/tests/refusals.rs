@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use krishiv_platform_api::{Credential, RouteEntry};
@@ -29,8 +30,8 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     ComputePolicyId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
-    PersonId, PlatformId as _, ProposalId, SavedQueryId, SessionId, TeamId, TokenId, VolumeId,
-    WebhookId, WorkspaceId,
+    PersonId, PlatformId as _, ProjectDeploymentId, ProposalId, SavedQueryId, SessionId, TagId,
+    TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -43,6 +44,15 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
+
+/// A trust rule any manager of a service principal may make.
+fn trust_rule() -> Value {
+    json!({
+        "provider": "github",
+        "claims": {"repository_id": "1", "repository_owner_id": "2", "ref": "refs/heads/main"},
+        "scope": "run",
+    })
+}
 
 /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
@@ -63,28 +73,40 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_team_member", [403, 403, 403, 201]),
     ("admit_agent", [403, 403, 404, 201]),
     ("approve_device_request", [404, 404, 404, 404]),
+    ("assign_tag", [404, 404, 404, 200]),
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
+    ("cancel_run", [404, 404, 404, 200]),
     ("cancel_statement", [404, 404, 404, 200]),
     ("complete_file_upload", [404, 404, 404, 404]),
+    ("create_agent", [403, 403, 403, 201]),
+    ("create_agent_credential", [404, 404, 404, 201]),
     ("create_alert_rule", [403, 403, 404, 201]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
     ("create_compute_policy", [403, 403, 404, 201]),
     ("delete_compute_policy", [403, 403, 404, 404]),
     ("get_compute_policy", [403, 403, 404, 404]),
+    ("get_project_deployment", [404, 404, 404, 200]),
+    ("get_project_deployment_bundle", [404, 404, 404, 200]),
+    ("get_project_target", [404, 404, 404, 200]),
     ("list_compute_policies", [403, 403, 404, 200]),
     ("list_compute_policy_compliance", [403, 403, 404, 200]),
+    ("list_project_deployments", [404, 404, 404, 200]),
+    ("list_project_targets", [200, 200, 404, 200]),
+    ("make_project_suffix", [200, 200, 404, 200]),
+    ("plan_project_deployment", [410, 410, 404, 200]),
+    ("put_project_bundle", [404, 404, 404, 400]),
     ("update_compute_policy", [403, 403, 404, 404]),
     ("create_catalog", [403, 403, 404, 201]),
     ("change_my_password", [400, 400, 400, 400]),
-    ("create_agent", [403, 403, 403, 201]),
-    ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_compute_token", [404, 503, 404, 503]),
+    ("create_context_item", [403, 403, 404, 201]),
     // No member of the compute runs, so the admin's answer is `409 STATEMENTS_UNAVAILABLE` (reason `no_member`).
     ("create_statement_token", [404, 409, 404, 409]),
     ("create_dashboard", [403, 403, 404, 201]),
+    ("create_job", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_notebook_session", [400, 400, 404, 400]),
     ("create_notebook_ticket", [400, 400, 404, 400]),
@@ -93,23 +115,26 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_schema", [404, 403, 404, 201]),
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
+    ("create_tag", [403, 403, 404, 201]),
     ("create_team", [403, 403, 403, 201]),
-    ("create_context_item", [403, 403, 404, 201]),
+    ("create_trust_rule", [403, 403, 403, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
     ("decide_client_consent", [400, 400, 400, 400]),
     ("declare_cost_tags", [403, 403, 403, 412]),
+    ("delete_agent", [403, 403, 403, 412]),
+    ("delete_agent_credential", [404, 404, 404, 204]),
     ("delete_alert_rule", [403, 403, 404, 404]),
     ("delete_budget", [403, 403, 404, 412]),
     ("delete_compute", [403, 403, 404, 412]),
-    ("delete_agent", [403, 403, 403, 412]),
-    ("delete_agent_credential", [404, 404, 404, 204]),
+    ("delete_context_item", [403, 403, 404, 404]),
     ("delete_dashboard", [404, 404, 404, 404]),
     ("delete_file", [404, 404, 404, 404]),
     ("delete_flag", [403, 403, 403, 404]),
     ("delete_flag_rule", [403, 403, 403, 404]),
+    ("delete_job", [404, 404, 404, 412]),
     ("delete_my_credential", [404, 404, 404, 404]),
     ("delete_my_current_token", [400, 400, 400, 400]),
     ("delete_my_session", [404, 404, 404, 204]),
@@ -119,8 +144,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_saved_query", [404, 404, 404, 404]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
+    ("delete_tag", [404, 404, 404, 204]),
     ("delete_team", [403, 403, 403, 412]),
-    ("delete_context_item", [403, 403, 404, 404]),
+    ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -131,13 +157,13 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
+    ("get_agent", [404, 404, 404, 200]),
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_branch", [200, 200, 404, 200]),
     ("get_budget", [404, 404, 404, 200]),
     ("get_budget_status", [404, 404, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
-    ("get_agent", [404, 404, 404, 200]),
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_cost_tags", [200, 200, 200, 200]),
@@ -147,6 +173,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
+    ("get_job", [404, 404, 404, 200]),
     ("get_me", [200, 200, 200, 200]),
     ("get_my_capabilities", [200, 200, 404, 200]),
     ("get_notebook_presence", [404, 404, 404, 404]),
@@ -162,6 +189,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_person", [403, 403, 403, 200]),
     ("get_proposal", [404, 404, 404, 200]),
     ("get_query", [404, 404, 404, 200]),
+    ("get_run", [404, 404, 404, 200]),
     ("get_saved_query", [404, 404, 404, 404]),
     ("get_saved_query_version", [404, 404, 404, 404]),
     ("get_schema", [404, 404, 404, 200]),
@@ -170,23 +198,25 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_statement_result", [404, 404, 404, 409]),
     ("get_system_health", [403, 403, 403, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_tag", [404, 404, 404, 200]),
     ("get_team", [403, 403, 403, 200]),
     ("get_usage", [200, 200, 404, 200]),
     ("get_webhook", [403, 403, 404, 404]),
     ("get_workspace", [200, 200, 404, 200]),
+    ("get_workspace_flags", [200, 200, 404, 200]),
     ("get_workspace_health", [200, 200, 404, 200]),
     ("get_workspace_setting", [200, 200, 404, 200]),
-    ("get_workspace_flags", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
+    ("list_agent_credentials", [404, 404, 404, 200]),
+    ("list_agents", [200, 200, 200, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
-    ("list_agent_credentials", [404, 404, 404, 200]),
-    ("list_agents", [200, 200, 200, 200]),
     ("list_compute_auto_decisions", [200, 200, 404, 200]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
+    ("list_context_items", [200, 200, 404, 200]),
     ("list_dashboard_versions", [404, 404, 404, 404]),
     ("list_dashboards", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
@@ -194,6 +224,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_files", [404, 404, 404, 404]),
     ("list_flags", [403, 403, 403, 200]),
     ("list_grants", [200, 200, 404, 200]),
+    ("list_job_fires", [200, 200, 404, 200]),
+    ("list_job_versions", [404, 404, 404, 200]),
+    ("list_jobs", [200, 200, 404, 200]),
     ("list_kernels", [200, 200, 404, 200]),
     ("list_members", [403, 403, 404, 200]),
     ("list_my_credentials", [200, 200, 200, 200]),
@@ -208,6 +241,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_proposals", [200, 200, 404, 200]),
     ("list_queries", [200, 200, 404, 200]),
     ("list_role_bindings", [403, 403, 404, 200]),
+    ("list_run_events", [404, 404, 404, 200]),
+    ("list_run_tasks", [404, 404, 404, 200]),
+    ("list_runs", [200, 200, 404, 200]),
     ("list_saved_queries", [200, 200, 404, 200]),
     ("list_saved_query_versions", [404, 404, 404, 404]),
     ("list_schemas", [404, 200, 404, 200]),
@@ -215,9 +251,11 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_service_tokens", [403, 403, 403, 200]),
     ("list_shared", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
+    ("list_tag_assignments", [404, 404, 404, 200]),
+    ("list_tags", [200, 200, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
-    ("list_context_items", [200, 200, 404, 200]),
+    ("list_trust_rules", [403, 403, 403, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -228,6 +266,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("patch_catalog", [404, 403, 404, 412]),
     ("patch_object", [404, 404, 404, 412]),
     ("patch_schema", [404, 404, 404, 412]),
+    ("pause_job", [404, 404, 404, 200]),
+    ("preview_job_fires", [200, 200, 404, 200]),
     ("purge_catalog", [404, 404, 404, 202]),
     ("purge_object", [404, 404, 404, 202]),
     ("purge_schema", [404, 404, 404, 202]),
@@ -237,26 +277,30 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("regenerate_my_recovery_codes", [409, 409, 409, 409]),
     ("reinvite_person", [403, 403, 403, 200]),
     ("release_notebook_presence", [404, 404, 404, 404]),
-    ("remove_grants", [403, 403, 404, 204]),
     ("remove_agent", [403, 403, 404, 204]),
+    ("remove_grants", [403, 403, 404, 204]),
     ("remove_member", [403, 403, 404, 204]),
     ("remove_org_grants", [403, 403, 403, 204]),
     ("remove_team_member", [403, 403, 403, 204]),
     ("rename_my_credential", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
+    ("resize_compute", [403, 403, 404, 202]),
+    ("repair_run", [404, 404, 404, 202]),
     ("restart_compute", [403, 403, 404, 409]),
     ("restore_file", [404, 404, 404, 404]),
-    ("resume_agent", [404, 404, 404, 200]),
     ("restore_dashboard", [404, 404, 404, 404]),
     ("restore_saved_query", [404, 404, 404, 404]),
     ("restore_workspace", [403, 403, 403, 200]),
+    ("resume_agent", [404, 404, 404, 200]),
+    ("resume_job", [404, 404, 404, 200]),
     ("retry_workspace", [403, 403, 403, 409]),
-    ("set_flag_rule", [403, 403, 403, 404]),
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
+    ("run_job", [404, 404, 404, 202]),
     ("run_statement", [404, 200, 404, 200]),
     ("search_audit", [200, 200, 404, 200]),
     ("search_org_audit", [403, 403, 403, 200]),
+    ("set_flag_rule", [403, 403, 403, 404]),
     ("set_org_role_binding", [403, 403, 403, 200]),
     ("set_org_setting", [403, 403, 403, 412]),
     ("set_organization_quotas", [403, 403, 403, 412]),
@@ -269,25 +313,28 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("suspend_agent", [404, 404, 404, 200]),
     ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
+    ("transfer_agent", [403, 403, 403, 200]),
+    ("unassign_tag", [404, 404, 404, 204]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
     ("unmute_table_stats", [404, 404, 404, 200]),
+    ("update_agent", [404, 404, 404, 412]),
     ("update_alert_rule", [403, 403, 404, 404]),
     ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
-    ("transfer_agent", [403, 403, 403, 200]),
-    ("update_agent", [404, 404, 404, 412]),
+    ("update_context_item", [403, 403, 404, 404]),
     ("update_dashboard", [404, 404, 404, 404]),
     ("update_flag", [403, 403, 403, 404]),
+    ("update_job", [404, 404, 404, 412]),
     ("update_me", [412, 412, 412, 412]),
     ("update_oidc_provider", [403, 403, 403, 412]),
     ("update_organization", [403, 403, 403, 412]),
     ("update_person", [403, 403, 403, 412]),
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
+    ("update_tag", [404, 404, 404, 200]),
     ("update_team", [403, 403, 403, 412]),
-    ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
     ("accept_proposal", [403, 403, 404, 200]),
     ("reject_proposal", [403, 403, 404, 200]),
@@ -331,7 +378,7 @@ struct World {
     public: SocketAddr,
     stop: oneshot::Sender<()>,
     task: JoinHandle<Result<(), ServeError>>,
-    calls: u32,
+    calls: AtomicU32,
     /// The value of a path parameter, by `<operation id>.<parameter>` or, for every other operation, by `<parameter>`.
     named: BTreeMap<String, String>,
 }
@@ -395,7 +442,7 @@ impl World {
             public,
             stop,
             task,
-            calls: 0,
+            calls: AtomicU32::new(0),
             named: BTreeMap::new(),
         })
     }
@@ -488,16 +535,16 @@ impl World {
 
     /// One request in the session `who`: the status and the body.
     async fn send(
-        &mut self,
+        &self,
         method: &str,
         path: &str,
         who: &str,
         extra: &str,
         body: &Value,
     ) -> Result<(u16, Value), Box<dyn Error>> {
-        self.calls += 1;
+        let call = self.calls.fetch_add(1, Ordering::Relaxed);
         let key = if method == "POST" {
-            format!("Idempotency-Key: call-{}\r\n", self.calls)
+            format!("Idempotency-Key: call-{call}\r\n")
         } else {
             String::new()
         };
@@ -526,7 +573,7 @@ impl World {
     }
 
     /// What the admin makes with a call that must succeed.
-    async fn make(&mut self, who: &str, path: &str, body: Value) -> Result<Value, Box<dyn Error>> {
+    async fn make(&self, who: &str, path: &str, body: Value) -> Result<Value, Box<dyn Error>> {
         let path = path.replace("{ws}", &WorkspaceId::from_uuid(self.ws).to_string());
         let (status, made) = self
             .send("POST", &format!("/api/v1{path}"), who, "", &body)
@@ -535,6 +582,24 @@ impl World {
             return Err(format!("POST {path}: {status} {made}").into());
         }
         Ok(made)
+    }
+
+    /// What each of `operations` answers the session `who`, called one after another.
+    async fn walk(
+        &self,
+        who: &str,
+        operations: &[(&'static str, &'static RouteEntry)],
+    ) -> Result<Vec<(u16, Value)>, Box<dyn Error>> {
+        let mut answers = Vec::with_capacity(operations.len());
+        for (id, entry) in operations {
+            let path = self.path(id, entry)? + &self.query(id);
+            let method = entry.method.as_str();
+            let answer = self
+                .send(method, &path, who, "If-Match: \"99\"\r\n", &self.body(id))
+                .await?;
+            answers.push(answer);
+        }
+        Ok(answers)
     }
 
     /// The path of `entry` with everything it names.
@@ -655,7 +720,7 @@ impl World {
             .make(
                 boss,
                 "/w/{ws}/statements",
-                json!({"compute": "etl", "text": "SELECT 1"}),
+                json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
             )
             .await?;
         self.name(
@@ -691,6 +756,16 @@ impl World {
             "budget",
             made["id"].as_str().ok_or_else(|| made.to_string())?,
         );
+        // A governed tag of the admin's: the member and the viewer have no `USE` on it.
+        let tag = self
+            .plant(
+                "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'planted', 'planted', $3, $3) RETURNING id",
+            )
+            .await?;
+        self.name("tag", TagId::from_uuid(tag));
+        // The kind word of a tag assignment's path; `{id}` is the table above.
+        self.name("type", "table");
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
         self.name("policy", ComputePolicyId::from_uuid(Uuid::new_v4()));
@@ -700,6 +775,23 @@ impl World {
         self.name("dashboard", DashboardId::from_uuid(Uuid::new_v4()));
         self.name("saved_query", SavedQueryId::from_uuid(Uuid::new_v4()));
         self.name("number", 1);
+        // A job and a run of it, so that a refusal is not a missing job.
+        self.make(
+            boss,
+            "/w/{ws}/jobs",
+            json!({
+                "name": "daily",
+                "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]}
+            }),
+        )
+        .await?;
+        self.name("job", "daily");
+        let queued = self.make(boss, "/w/{ws}/jobs/daily:run", json!({})).await?;
+        self.name(
+            "run",
+            queued["id"].as_str().ok_or_else(|| queued.to_string())?,
+        );
+        self.project().await?;
         // As a webhook: a rule that is not there.
         self.name("rule", krishiv_platform_records::alerts::new_rule_id());
         let operation = self
@@ -764,6 +856,22 @@ impl World {
                 json!({"name": "ci"}),
             )
             .await?;
+        // The second one keeps its rules: the first is deactivated during the walk.
+        self.name("create_trust_rule.service_principal", &service);
+        self.name("delete_trust_rule.service_principal", &service);
+        let rule = self
+            .make(
+                boss,
+                &format!("/org/service-principals/{service}/trust-rules"),
+                trust_rule(),
+            )
+            .await?;
+        self.name(
+            "rule",
+            rule["rule"]["id"]
+                .as_str()
+                .ok_or_else(|| rule.to_string())?,
+        );
         self.name(
             "delete_service_token.token",
             made["id"]
@@ -818,6 +926,56 @@ impl World {
         Ok(())
     }
 
+    /// The admin's project `sales`, with a deployment of its target `prod` and an upload of the admin's to plan.
+    async fn project(&mut self) -> TestResult {
+        // The bytes of no tar: its hash only has to name the upload.
+        let hash = "decode(repeat('11', 32), 'hex')";
+        self.plant(&format!(
+            "INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) \
+             VALUES ($1, $2, {hash}, 'tar'::bytea, 3) RETURNING $3::uuid"
+        ))
+        .await?;
+        self.plant(&format!(
+            "INSERT INTO project_bundles (org_id, workspace_id, id, project_name, uploaded_by, hash) \
+             VALUES ($1, $2, gen_random_uuid(), 'sales', $3, {hash}) RETURNING id"
+        ))
+        .await?;
+        let project = self
+            .plant(
+                "INSERT INTO projects (org_id, workspace_id, id, name, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'sales', $3) RETURNING id",
+            )
+            .await?;
+        let name = self
+            .plant(&format!(
+                "INSERT INTO project_target_names (org_id, workspace_id, id, project_id, name, per_person, \
+                                                   created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), '{project}', 'prod', false, $3) RETURNING id"
+            ))
+            .await?;
+        let target = self
+            .plant(&format!(
+                "INSERT INTO project_targets (org_id, workspace_id, id, target_name_id, per_person, owner_id) \
+                 VALUES ($1, $2, gen_random_uuid(), '{name}', false, $3) RETURNING id"
+            ))
+            .await?;
+        let deployment = self
+            .plant(&format!(
+                "INSERT INTO project_deployments (org_id, workspace_id, id, target_id, deployed_by, bundle_hash, \
+                                                  resolved_hash, outcome, ended_at) \
+                 VALUES ($1, $2, gen_random_uuid(), '{target}', $3, {hash}, {hash}, 'done', now()) RETURNING id"
+            ))
+            .await?;
+        self.name("project", "sales");
+        self.name("target", "prod");
+        self.name("deployment", ProjectDeploymentId::from_uuid(deployment));
+        self.name(
+            "put_project_bundle.version",
+            format!("sha256%3A{}", "11".repeat(32)),
+        );
+        Ok(())
+    }
+
     /// The query a call needs.
     fn query(&self, operation: &str) -> String {
         match operation {
@@ -826,6 +984,8 @@ impl World {
             "list_shared" => "?direction=with_me".to_owned(),
             "diff_dashboard_versions" | "diff_saved_query_versions" => "?from=1&to=2".to_owned(),
             "lookup_name" => "?name=main.sales.orders".to_owned(),
+            "list_job_fires" => "?from=2030-01-01T00:00:00Z&to=2030-01-02T00:00:00Z".to_owned(),
+            "preview_job_fires" => "?expression=0%202%20%2A%20%2A%20%2A&time_zone=UTC".to_owned(),
             _ => String::new(),
         }
     }
@@ -854,7 +1014,10 @@ impl World {
             "rename_my_credential" => json!({"name": "walked"}),
             "create_compute" => json!({"name": "mine", "size": "XS"}),
             "update_compute" => json!({"idle_timeout": 120}),
-            "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
+            "resize_compute" => json!({"size": "S"}),
+            // The compute has no member here: waiting for the statement would spend the default 10 seconds on each
+            // caller it takes, of the 60 the test has.
+            "run_statement" => json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
             "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
             "create_catalog" | "create_schema" => json!({"name": "walked"}),
             "rename_object" => json!({"name": "walked"}),
@@ -863,6 +1026,9 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_tag" => json!({"key": "walked", "allowed_values": ["a"]}),
+            "assign_tag" => json!({}),
+            "update_tag" => json!({"description": "changed"}),
             "create_context_item" | "update_context_item" => json!({
                 "name": "Churn", "source": "the data team", "published": true,
                 "document": {"kind": "term", "definition": "Customers who left."},
@@ -876,6 +1042,13 @@ impl World {
             }
             "create_agent_credential" | "suspend_agent" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
+            "create_job" => json!({
+                "name": "walked",
+                "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]},
+            }),
+            "update_job" => json!({
+                "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 2"]}]},
+            }),
             "create_compute_policy" => json!({"subject": self.named["person"], "max_size": "S"}),
             "update_compute_policy" => json!({"max_size": "XS"}),
             "create_budget" => json!({
@@ -909,6 +1082,10 @@ impl World {
             "set_organization_quotas" => json!({"compute_vcpus": 64}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
+            "create_trust_rule" => trust_rule(),
+            "plan_project_deployment" => json!({
+                "bundle": format!("sha256:{}", "11".repeat(32)), "params": {}, "resources": [],
+            }),
             "undrop_catalog" | "undrop_schema" | "undrop_object" | "deactivate_person" => json!({}),
             "create_service_principal"
             | "create_team"
@@ -930,35 +1107,32 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let boss = w.session(w.admin).await?;
     let token = w.token(w.admin).await?;
     w.fill(&boss, token).await?;
-    let mut callers = Vec::new();
-    for id in [
-        w.member("member", None).await?,
-        w.member("viewer", Some("viewer")).await?,
-        w.person("outsider").await?,
-    ] {
-        callers.push(w.session(id).await?);
-    }
-    callers.push(boss);
+    let member = w.member("member", None).await?;
+    let member = w.session(member).await?;
+    let viewer = w.member("viewer", Some("viewer")).await?;
+    let viewer = w.session(viewer).await?;
+    let outsider = w.person("outsider").await?;
+    let outsider = w.session(outsider).await?;
     let operations = operations()?;
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.
     all.sort_by_key(|(id, e)| {
-        let removes = e.method.as_str() == "DELETE" || id.starts_with("purge");
+        // A tag is taken off its object while both are there.
+        let removes =
+            (e.method.as_str() == "DELETE" && *id != "unassign_tag") || id.starts_with("purge");
         (*id == "revoke_my_sessions", removes, *id)
     });
+    // These three change nothing but what is their own, so they walk at the same time. The admin, who changes and
+    // removes what the calls name, comes after them.
+    let (member, viewer, outsider) = tokio::try_join!(
+        w.walk(&member, &all),
+        w.walk(&viewer, &all),
+        w.walk(&outsider, &all),
+    )?;
+    let boss = w.walk(&boss, &all).await?;
     let mut answers: BTreeMap<&str, Vec<(u16, Value)>> = BTreeMap::new();
-    for who in &callers {
-        for (id, entry) in &all {
-            let path = w.path(id, entry)? + &w.query(id);
-            let answer = w
-                .send(
-                    entry.method.as_str(),
-                    &path,
-                    who,
-                    "If-Match: \"99\"\r\n",
-                    &w.body(id),
-                )
-                .await?;
+    for walked in [member, viewer, outsider, boss] {
+        for ((id, _), answer) in all.iter().zip(walked) {
             answers.entry(id).or_default().push(answer);
         }
     }

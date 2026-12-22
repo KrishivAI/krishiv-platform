@@ -124,8 +124,9 @@ const span = (seconds: number) =>
   seconds % 60 === 0 ? minutesText(seconds / 60, true) : m.seconds({ count: seconds });
 
 function sizesRule(p: Allows, order: readonly string[], locale?: string): string {
-  // Without the install's sizes the order is not known: say what the policy holds.
-  if (p.max_size != null && !order.includes(p.max_size))
+  // Without the install's sizes the order is not known: say what the policy holds. A `max_size` that a known
+  // order lacks allows no size, as on the server.
+  if (p.max_size != null && order.length === 0)
     return p.sizes_allowed == null
       ? m.ruleSizesUpTo({ size: p.max_size })
       : m.ruleSizes({ sizes: words(p.sizes_allowed, locale) });
