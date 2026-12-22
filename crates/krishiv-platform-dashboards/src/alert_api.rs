@@ -57,7 +57,7 @@ pub struct AlertObject {
     /// The name.
     pub name: String,
     /// The current document, in the form a create takes.
-    #[schema(value_type = Object)]
+    #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
     pub document: Alert,
     /// Whether it is evaluated.
     pub enabled: bool,

@@ -125,18 +125,33 @@ fn reduced(reduce: Reduce, values: &[f64]) -> Option<f64> {
     if values.iter().any(|v| v.is_nan()) {
         return Some(f64::NAN);
     }
-    let sum = || values.iter().sum::<f64>();
     Some(match reduce {
         Reduce::First => first,
         Reduce::Min => values.iter().copied().fold(first, f64::min),
         Reduce::Max => values.iter().copied().fold(first, f64::max),
-        Reduce::Sum => sum(),
+        Reduce::Sum => sum_over(values, 1.0),
         #[expect(
             clippy::cast_precision_loss,
             reason = "one page has at most 10,000 rows"
         )]
-        Reduce::Avg => sum() / values.len() as f64,
+        Reduce::Avg => sum_over(values, values.len() as f64),
     })
+}
+
+/// The sum of the values divided by `by`; infinite only when that number is, not when the sum passes the largest
+/// `f64` on the way.
+fn sum_over(values: &[f64], by: f64) -> f64 {
+    let sum = values.iter().sum::<f64>();
+    if sum.is_finite() || values.iter().any(|v| !v.is_finite()) {
+        return sum / by;
+    }
+    // A power of two, so the scaling itself rounds nothing.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "one page has at most 10,000 rows"
+    )]
+    let scale = 2.0 * values.len().next_power_of_two() as f64;
+    values.iter().map(|v| v / scale).sum::<f64>() / by * scale
 }
 
 #[expect(clippy::float_cmp, reason = "the person asked for an exact comparison")]
@@ -317,6 +332,19 @@ mod tests {
                 assert_eq!(holds, held, "{value} {operator:?} 2");
             }
         }
+    }
+
+    #[test]
+    fn a_sum_that_overflows_on_the_way_is_still_the_number() {
+        let big = [json!(1e308), json!(1e308)];
+        let over =
+            |reduce, cells: &[Value]| judge(&threshold(reduce, Operator::Gt, 1.5e308), cells, true);
+        assert_eq!(over(Reduce::Avg, &big), not(1e308));
+        let back = [json!(1e308), json!(1e308), json!(-1e308)];
+        assert_eq!(over(Reduce::Sum, &back), not(1e308));
+        // This one is out of range itself.
+        let below = threshold(Reduce::Sum, Operator::Lt, 1.5e308);
+        assert_eq!(judge(&below, &big, true), not(f64::INFINITY));
     }
 
     #[test]

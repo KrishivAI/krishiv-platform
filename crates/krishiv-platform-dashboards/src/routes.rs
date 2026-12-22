@@ -929,7 +929,7 @@ impl Dashboards {
     }
 
     /// The caller as the author of a document, and whether they may read every saved query of the workspace; asked
-    /// before the transaction.
+    /// before the transaction. It says nothing of dashboards: only an alert's document names one.
     pub(crate) async fn author(&self, caller: &Caller, ws: Uuid) -> Result<Author, ApiError> {
         let reads_all_queries = self
             .holds(caller, "read", store::Kind::SavedQuery, ws)
@@ -937,6 +937,7 @@ impl Dashboards {
         Ok(Author {
             id: caller.principal_id,
             reads_all_queries,
+            reads_all_dashboards: false,
         })
     }
 
@@ -1302,13 +1303,8 @@ where
               IdempotentRequest(reservation): IdempotentRequest,
               body: Bytes| async move {
             let caller = signed_in(caller).map_err(HttpError)?;
-            let act = Act {
-                caller: &caller,
-                ws: workspace_of(&ws).map_err(HttpError)?,
-                recorder: &recorder,
-                entry: &RUN_DASHBOARD,
-            };
-            api.run(&act, &id, &body, reservation.as_ref())
+            let ws = workspace_of(&ws).map_err(HttpError)?;
+            api.run(caller, recorder, ws, id, &body, reservation)
                 .await
                 .map_err(HttpError)
         },

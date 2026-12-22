@@ -398,7 +398,8 @@ async fn alerts_and_evaluations_come_in_pages() -> TestResult {
         "INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, observed, \
                                         started_at, ended_at) \
          SELECT $1, $2, id, gen_random_uuid(), 1, 'ok', n, now() - n * interval '1 minute', now() \
-         FROM alerts, generate_series(1, 3) n WHERE name = 'few'",
+         FROM alerts, generate_series(1, 3) n \
+         WHERE org_id = $1 AND workspace_id = $2 AND name = 'few'",
     )
     .bind(f.org)
     .bind(f.ws)
@@ -473,6 +474,47 @@ async fn a_record_names_the_alert_and_a_failed_change_keeps_only_its_record() ->
 }
 
 #[tokio::test]
+async fn an_alert_names_a_panel_its_saver_may_read() -> TestResult {
+    let f = Fixture::with_principals().await?;
+    let mine = app(&f, f.me, &[])?;
+    let uri = few(&f, &mine).await?;
+    let sql = json!({"type": "sql", "sql": "SELECT 1"});
+    let board = panels(None, &[("p", sql)]);
+    let made = make(&mine, &f.path("dashboards"), "sales", board).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let of = |dashboard: &str, panel: &str| {
+        let mut document = alert("orders");
+        document["panel"] = json!({"dashboard": dashboard, "panel": panel});
+        document
+    };
+    let alerts = f.path("alerts");
+    let create = async |app: &Router, name: &str, document: &Value| {
+        send(app, "POST", &alerts, Some(body(name, document)), None).await
+    };
+
+    let kept = create(&mine, "own", &of("sales", "p")).await?;
+    assert_eq!(kept.status, StatusCode::CREATED, "{}", kept.body);
+    let absent = create(&mine, "absent", &of("nowhere", "p")).await?;
+    assert_eq!(absent.status, StatusCode::BAD_REQUEST, "{}", absent.body);
+    let save = json!({"document": of("sales", "q"), "saved_query_version": 1});
+    let saved = patch(&mine, &uri, save, "\"1\"").await?;
+    assert_eq!(saved.status, StatusCode::BAD_REQUEST, "{}", saved.body);
+
+    // Someone who may not read the dashboard hears what they would of one that is not there.
+    let blind = app_with(&f, f.other, Verbs::Pairs(&[("saved_query", "read")]))?;
+    let hidden = create(&blind, "hidden", &of("sales", "p")).await?;
+    assert_eq!(hidden.status, StatusCode::BAD_REQUEST, "{}", hidden.body);
+    assert_eq!(
+        hidden.body["error"]["message"],
+        absent.body["error"]["message"]
+    );
+    let sees = Verbs::Pairs(&[("saved_query", "read"), ("dashboard", "read")]);
+    let made = create(&app_with(&f, f.other, sees)?, "seen", &of("sales", "p")).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_alert_with_u0000_is_refused() -> TestResult {
     let f = Fixture::with_principals().await?;
     let app = app(&f, f.me, &[])?;
@@ -485,6 +527,8 @@ async fn an_alert_with_u0000_is_refused() -> TestResult {
     let change = json!({"document": document, "saved_query_version": 1});
     let saved = patch(&app, &uri, change, "\"1\"").await?;
     assert_eq!(saved.status, StatusCode::BAD_REQUEST, "{}", saved.body);
+    let listed = get(&app, &format!("{alerts}?name=%00")).await?;
+    assert_eq!(listed.status, StatusCode::BAD_REQUEST, "{}", listed.body);
     Ok(())
 }
 

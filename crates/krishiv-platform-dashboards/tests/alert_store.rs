@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use http::HeaderValue;
-use krishiv_platform_dashboards::alert::{Alert, Condition, OnNoData, Operator, Reduce};
+use krishiv_platform_dashboards::alert::{Alert, Condition, OnNoData, Operator, PanelRef, Reduce};
 use krishiv_platform_dashboards::alert_store::{
     self, AlertChange, AlertError, AlertRow, MAX_ENABLED, Saved,
 };
-use krishiv_platform_dashboards::document::DOCUMENT_VERSION;
+use krishiv_platform_dashboards::document::{DOCUMENT_VERSION, Dashboard};
 use krishiv_platform_dashboards::saved_query::{Parameter, ParameterType, SavedQuery};
 use krishiv_platform_dashboards::store::{self, Author, Kind, ListFilter, StoreError};
 use krishiv_platform_dashboards::values::ParameterProblem;
@@ -36,11 +36,12 @@ struct Ws {
     query: Uuid,
 }
 
-/// A principal who may read every saved query of the workspace.
+/// A principal who may read every saved query and dashboard of the workspace.
 fn reader(id: Uuid) -> Author {
     Author {
         id,
         reads_all_queries: true,
+        reads_all_dashboards: true,
     }
 }
 
@@ -139,8 +140,11 @@ impl Ws {
     async fn due_in(&self, id: Uuid) -> Result<Option<f64>, Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.at.0, self.at.1).await?;
         Ok(sqlx::query_scalar(
-            "SELECT extract(epoch FROM next_due_at - now())::float8 FROM alert_states WHERE alert_id = $1",
+            "SELECT extract(epoch FROM next_due_at - now())::float8 FROM alert_states \
+             WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
         )
+        .bind(self.at.0)
+        .bind(self.at.1)
         .bind(id)
         .fetch_one(&mut *tx)
         .await?)
@@ -151,7 +155,8 @@ impl Ws {
         self.run(
             "UPDATE alert_states SET state = 'triggered', state_since = now() - interval '1 hour', \
                     holds_since = now() - interval '1 hour', last_evaluated_at = now(), next_due_at = now() + interval '1 day', \
-                    statement_id = gen_random_uuid(), started_at = now(), alert_version = 1 WHERE alert_id = $1",
+                    statement_id = gen_random_uuid(), started_at = now(), alert_version = 1 \
+             WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
             id,
         )
         .await
@@ -159,7 +164,12 @@ impl Ws {
 
     async fn run(&self, sql: &'static str, id: Uuid) -> TestResult {
         let mut tx = self.db.store.workspace(self.at.0, self.at.1).await?;
-        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+        sqlx::query(sql)
+            .bind(self.at.0)
+            .bind(self.at.1)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -168,8 +178,11 @@ impl Ws {
     async fn marks(&self, id: Uuid) -> Result<(bool, bool), Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.at.0, self.at.1).await?;
         Ok(sqlx::query_as(
-            "SELECT holds_since IS NOT NULL, statement_id IS NOT NULL FROM alert_states WHERE alert_id = $1",
+            "SELECT holds_since IS NOT NULL, statement_id IS NOT NULL FROM alert_states \
+             WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
         )
+        .bind(self.at.0)
+        .bind(self.at.1)
         .bind(id)
         .fetch_one(&mut *tx)
         .await?)
@@ -270,11 +283,59 @@ async fn a_new_alert_runs_as_its_maker_and_is_due_within_its_period() -> TestRes
     assert!((-60.0..=3600.0).contains(&due), "{due}");
     let mut tx = ws.db.store.workspace(ws.at.0, ws.at.1).await?;
     let kept: Vec<(i64, String)> =
-        sqlx::query_as("SELECT n, kind FROM object_versions WHERE object_id = $1")
+        sqlx::query_as("SELECT n, kind FROM object_versions WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3")
+            .bind(ws.at.0)
+            .bind(ws.at.1)
             .bind(id)
             .fetch_all(&mut *tx)
             .await?;
     assert_eq!(kept, [(1, "alert".to_owned())]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_panel_is_checked_when_it_changes() -> TestResult {
+    let ws = Ws::new().await?;
+    let board = serde_json::from_value(serde_json::json!({
+        "version": 1, "title": "Sales",
+        "panels": [{
+            "id": "p", "title": "p", "grid": {"x": 0, "y": 0, "w": 1, "h": 1},
+            "source": {"type": "sql", "sql": "SELECT 1"}, "viz": {"type": "table"}
+        }]
+    }))?;
+    let board: Dashboard = board;
+    let mut tx = ws.db.store.workspace(ws.at.0, ws.at.1).await?;
+    let sales = store::create(&mut tx, ws.at, "sales", &board, ws.ana, None)
+        .await?
+        .id;
+    tx.commit().await?;
+    let of = |dashboard: &str, panel: &str| Alert {
+        panel: Some(PanelRef {
+            dashboard: dashboard.to_owned(),
+            panel: panel.to_owned(),
+        }),
+        ..alert()
+    };
+
+    for missing in [of("nowhere", "p"), of("sales", "q")] {
+        let refused = ws.create("few_orders", &missing, ws.ana).await;
+        assert!(matches!(refused, Err(AlertError::NoPanel)), "{refused:?}");
+    }
+    let id = ws.create("few_orders", &of("sales", "p"), ws.ana).await?;
+    let plain = ws.create("plain", &alert(), ws.ana).await?;
+
+    let mut tx = ws.db.store.workspace(ws.at.0, ws.at.1).await?;
+    assert!(store::delete(&mut tx, Kind::Dashboard, ws.at, sales, &IfMatch::default()).await?);
+    tx.commit().await?;
+    // The alert that had the panel is still saved; no other gets it.
+    let slower = Alert {
+        every_minutes: 120,
+        ..of("sales", "p")
+    };
+    let row = ws.update(id, save(&slower, 1), ws.ana).await?;
+    assert_eq!(row.document, slower);
+    let refused = ws.update(plain, save(&slower, 1), ws.ana).await;
+    assert!(matches!(refused, Err(AlertError::NoPanel)), "{refused:?}");
     Ok(())
 }
 

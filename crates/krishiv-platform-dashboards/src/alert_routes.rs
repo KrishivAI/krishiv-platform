@@ -31,6 +31,7 @@ use krishiv_platform_types::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::alert::Alert;
 use crate::alert_api::{
     AlertEvaluation, AlertObject, CREATE_ALERT, CreateAlert, DELETE_ALERT, EVALUATE_ALERT,
     GET_ALERT, LIST_ALERTS, LIST_EVALUATIONS, UPDATE_ALERT, UpdateAlert,
@@ -44,7 +45,7 @@ use crate::routes::{
     Act, Dashboards, ListQuery, PageQuery, Readable, author, bad_field, creator, cut, internal,
     object_body, on_row, page, recorded_as, refused, signed_in, workspace_of,
 };
-use crate::store::ListFilter;
+use crate::store::{Author, Kind, ListFilter};
 
 /// No alert of that id that the caller may read.
 pub const KRISHIV_ALERT_NOT_FOUND: &str = "KRISHIV_ALERT_NOT_FOUND";
@@ -93,6 +94,10 @@ pub(crate) fn alert_refused(error: AlertError) -> ApiError {
             };
             ApiError::invalid_fields(problem, vec![field])
         }
+        AlertError::NoPanel => bad_field(
+            "document",
+            "names a dashboard panel that this workspace does not have",
+        ),
         AlertError::Destinations => bad_field("document", "names destinations, which do not exist yet"),
         AlertError::RunAs => ApiError::new(
             ErrorCode::PermissionDenied,
@@ -242,6 +247,21 @@ impl Dashboards {
             .ok_or_else(|| no_alert(text))
     }
 
+    /// The caller as the author of the alert `document`; asks about dashboards only when it names a panel of one.
+    async fn alert_author(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        document: &Alert,
+    ) -> Result<Author, ApiError> {
+        let reads_all_dashboards =
+            document.panel.is_some() && self.holds(caller, "read", Kind::Dashboard, ws).await?;
+        Ok(Author {
+            reads_all_dashboards,
+            ..self.author(caller, ws).await?
+        })
+    }
+
     async fn list_alerts(
         &self,
         caller: &Caller,
@@ -251,6 +271,9 @@ impl Dashboards {
     ) -> Result<Page<AlertObject>, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
         let mine = query.mine()?;
+        if query.name.as_deref().is_some_and(|n| n.contains('\0')) {
+            return Err(bad_field("name", "cannot hold the character U+0000"));
+        }
         let filters = filters_of(raw);
         let now = jiff::Timestamp::now();
         let after = match &query.page_token {
@@ -296,7 +319,7 @@ impl Dashboards {
     ) -> Result<Response, ApiError> {
         let (caller, ws) = (act.caller, act.ws);
         let body: CreateAlert = object_body(body)?;
-        let author = self.author(caller, ws).await?;
+        let author = self.alert_author(caller, ws, &body.document).await?;
         let at = (caller.org_id, ws);
         let saved = Saved {
             document: &body.document,
@@ -351,10 +374,9 @@ impl Dashboards {
         let change = change_of(&body)?;
         let alert = self.changeable_alert(caller, "write", ws, text).await?;
         let privileges = self.privileges(caller, ALERT, ws, alert.own).await?;
-        let author = if change.saved.is_some() {
-            self.author(caller, ws).await?
-        } else {
-            caller.principal_id.into()
+        let author = match change.saved {
+            Some(saved) => self.alert_author(caller, ws, saved.document).await?,
+            None => caller.principal_id.into(),
         };
         let at = (caller.org_id, ws);
         let alert_id = AlertId::from_uuid(alert.id).to_string();

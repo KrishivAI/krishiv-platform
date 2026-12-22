@@ -256,21 +256,24 @@ pub enum StoreError {
     Db(#[from] sqlx::Error),
 }
 
-/// Who writes a document, and which saved queries they may read.
+/// Who writes a document, and which objects they may read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Author {
     /// The principal.
     pub id: Uuid,
     /// Whether they may read every saved query of the workspace, not only those they made.
     pub reads_all_queries: bool,
+    /// Whether they may read every dashboard of the workspace, not only those they made.
+    pub reads_all_dashboards: bool,
 }
 
-/// A principal alone reads only the saved queries they made.
+/// A principal alone reads only the objects they made.
 impl From<Uuid> for Author {
     fn from(id: Uuid) -> Self {
         Self {
             id,
             reads_all_queries: false,
+            reads_all_dashboards: false,
         }
     }
 }

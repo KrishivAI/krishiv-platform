@@ -31,6 +31,7 @@ use krishiv_platform_types::{
 };
 use serde_json::{Value, json};
 use sqlx::Connection as _;
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -214,16 +215,33 @@ fn app_with(f: &Fixture, caller: Caller, verbs: Verbs) -> Result<Router, Box<dyn
     )
 }
 
-/// Starts nothing: keeps what it was asked, and refuses a text that says so.
-#[derive(Default)]
-struct Starts(Mutex<Vec<Asked>>);
+/// Starts nothing: keeps what it was asked, and refuses or holds a text that says so.
+struct Starts {
+    asked: Mutex<Vec<Asked>>,
+    /// Where `HOLD` waits: closed until a test adds permits.
+    gate: Semaphore,
+}
+
+impl Default for Starts {
+    fn default() -> Self {
+        Self {
+            asked: Mutex::default(),
+            gate: Semaphore::new(0),
+        }
+    }
+}
 
 /// One call: who, the compute, the statements.
 type Asked = (Uuid, Option<String>, Vec<StartStatement>);
 
 impl Starts {
     fn asked(&self) -> Vec<Asked> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut *self.asked.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn was_asked(&self) -> bool {
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        !asked.is_empty()
     }
 }
 
@@ -239,12 +257,19 @@ impl StatementStarts for Starts {
             })
             .collect();
         let denied = request.compute == Some("locked");
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).push((
-            caller.principal_id,
-            request.compute.map(str::to_owned),
-            request.statements,
-        ));
+        let held = request.statements.iter().any(|s| s.text == "HOLD");
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                caller.principal_id,
+                request.compute.map(str::to_owned),
+                request.statements,
+            ));
         Box::pin(async move {
+            if held {
+                let _permit = self.gate.acquire().await;
+            }
             if denied {
                 return Err(ApiError::permission_denied("No RUN.", json!([])));
             }
@@ -1073,6 +1098,64 @@ async fn a_run_leaves_one_record_on_its_dashboard() -> TestResult {
         runs,
         [of("allowed", &ids[0], "a"), of("failed", &ids[1], "b")]
     );
+    Ok(())
+}
+
+/// Polls `done` until it holds, for five seconds.
+async fn until(
+    what: &str,
+    mut done: impl AsyncFnMut() -> Result<bool, Box<dyn Error>>,
+) -> TestResult {
+    for _ in 0..500 {
+        if done().await? {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(format!("not within five seconds: {what}").into())
+}
+
+#[tokio::test]
+async fn a_caller_who_leaves_a_run_does_not_take_its_record_away() -> TestResult {
+    for key in [None, Some("left")] {
+        let f = Fixture::new().await?;
+        let app = app(&f, f.me, &[])?;
+        let boards = f.path("dashboards");
+        let source = json!({"type": "sql", "sql": "HOLD"});
+        let made = make(&app, &boards, "a", panels(None, &[("p", source)])).await?;
+        let mut post = Request::post(format!("{boards}/{}:run", made.id()))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(key) = key {
+            post = post.header(IDEMPOTENCY_KEY, key);
+        }
+        let call = tokio::spawn(app.clone().oneshot(post.body(Body::from("{}"))?));
+        until("the start", async || Ok(f.starts.was_asked())).await?;
+        call.abort();
+        assert!(call.await.is_err_and(|e| e.is_cancelled()));
+        // The key goes back first: the run then has nowhere to keep its answer.
+        let mut admin = sqlx::PgConnection::connect_with(&f.db.admin_options()).await?;
+        until("the key's release", async || {
+            let kept: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM idempotency_keys WHERE org_id = $1 AND key = 'left'",
+            )
+            .bind(f.org)
+            .fetch_one(&mut admin)
+            .await?;
+            Ok(kept == 0)
+        })
+        .await?;
+        let runs = async || -> Result<Vec<String>, Box<dyn Error>> {
+            let all = records(&f).await?.into_iter();
+            Ok(all
+                .filter(|r| r[0] == "dashboard.run")
+                .map(|[_, outcome, ..]| outcome)
+                .collect())
+        };
+        assert_eq!(runs().await?, Vec::<String>::new(), "{key:?}");
+        f.starts.gate.add_permits(1);
+        until("the record", async || Ok(!runs().await?.is_empty())).await?;
+        assert_eq!(runs().await?, ["allowed"], "{key:?}");
+    }
     Ok(())
 }
 

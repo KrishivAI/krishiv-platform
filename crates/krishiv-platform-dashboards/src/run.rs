@@ -7,23 +7,25 @@
 //! [`crate::values`]'s. A panel that cannot start answers why and leaves the others alone.
 //!
 //! **A repeat with the same `Idempotency-Key`** answers the same statements: the answer is kept once every panel has
-//! been started. A process that ends before that leaves statements nobody reads; a repeat then starts new ones. The
-//! engine's session only reads, so neither changes anything.
+//! been started. A process that ends before that leaves statements nobody reads, and a caller who leaves before that
+//! gives the key back; a repeat then starts new ones. The engine's session only reads, so neither changes anything.
 //!
-//! **Records.** A run leaves one audit record on the dashboard, in the transaction that keeps the answer; one that
-//! fails leaves its own. A panel that could not start does not make the run a failed one.
+//! **Records.** A run leaves one audit record on the dashboard, in the transaction that keeps the answer, also when the
+//! caller has left; one that fails leaves its own. A panel that could not start does not make the run a failed one.
 
 use std::collections::{BTreeMap, HashSet};
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::statement_start::{StartStatement, StartStatements};
-use krishiv_platform_api::{ApiJson, Audit, Method, RouteEntry, store_error};
-use krishiv_platform_types::{ApiError, DashboardId, PlatformId};
+use krishiv_platform_api::{ApiJson, Audit, Caller, Method, RouteEntry, store_error};
+use krishiv_platform_types::{ApiError, DashboardId, ErrorCode, PlatformId};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::api::request;
 use crate::document::{Dashboard, PanelSource};
@@ -152,30 +154,49 @@ impl Dashboards {
     /// Starts the panels of a dashboard the caller may read.
     pub(crate) async fn run(
         &self,
-        act: &Act<'_>,
-        id: &str,
+        caller: Caller,
+        recorder: Recorder,
+        ws: Uuid,
+        id: String,
         body: &[u8],
-        reservation: Option<&Reservation>,
+        reservation: Option<Reservation>,
     ) -> Result<Response, ApiError> {
         let body: RunDashboard = object_body(body)?;
-        let object = self.readable::<Dashboard>(act.caller, act.ws, id).await?;
-        let object_id = DashboardId::from_uuid(object.id).to_string();
-        let on = recorded::<Dashboard>(Some(&object_id), &object.name);
-        let ran = self.start_panels(act, &object, id, &body).await;
-        // Opened after the statements started: no connection is held while they do.
-        let mut attempt = self.attempt(act).await?;
-        let tx = attempt.tx();
-        let made = async {
-            let answer = ran?;
-            act.allowed(tx, &on).await?;
-            let kept =
-                serde_json::to_value(&answer).map_err(|_| internal("a run does not serialize"))?;
-            let kept = StoredAnswer::new(StatusCode::OK, kept);
-            idempotency::store_answer(tx, reservation, &kept).await?;
-            Ok(answer)
-        }
-        .await;
-        let answer = act.end(attempt, &on, made).await?;
+        let object = self.readable::<Dashboard>(&caller, ws, &id).await?;
+        let this = self.clone();
+        // Detached: a caller who leaves must not leave started statements without their record.
+        let run = tokio::spawn(async move {
+            let act = Act {
+                caller: &caller,
+                ws,
+                recorder: &recorder,
+                entry: &RUN_DASHBOARD,
+            };
+            let object_id = DashboardId::from_uuid(object.id).to_string();
+            let on = recorded::<Dashboard>(Some(&object_id), &object.name);
+            let ran = this.start_panels(&act, &object, &id, &body).await;
+            // Opened after the statements started: no connection is held while they do.
+            let mut attempt = this.attempt(&act).await?;
+            let tx = attempt.tx();
+            let made = async {
+                let answer = ran?;
+                act.allowed(tx, &on).await?;
+                let kept = serde_json::to_value(&answer)
+                    .map_err(|_| internal("a run does not serialize"))?;
+                let kept = StoredAnswer::new(StatusCode::OK, kept);
+                match idempotency::store_answer(tx, reservation.as_ref(), &kept).await {
+                    // The key went with the caller who left. The statements did start, so the record stays.
+                    Err(e) if e.code() == ErrorCode::Conflict => {}
+                    stored => stored?,
+                }
+                Ok(answer)
+            }
+            .await;
+            act.end(attempt, &on, made).await
+        });
+        let answer = run
+            .await
+            .map_err(|_| internal("a dashboard's run ended without an answer"))??;
         Ok(ApiJson(answer).into_response())
     }
 

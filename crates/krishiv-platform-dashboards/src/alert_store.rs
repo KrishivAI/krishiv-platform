@@ -42,6 +42,9 @@ pub enum AlertError {
         /// The version it is at.
         current: u64,
     },
+    /// The document names a dashboard panel that is not there, or that the saver may not read.
+    #[error("no such dashboard panel")]
+    NoPanel,
     /// The document gives the saved query's parameters no value that binds.
     #[error(transparent)]
     Parameter(#[from] ParameterProblem),
@@ -182,6 +185,7 @@ pub async fn create(
     }
     check(saved)?;
     may_run_as(conn, at.0, author).await?;
+    seen_panel(conn, at, saved.document, reader).await?;
     let query = seen_query(conn, at, saved, reader).await?;
     room_for_one(conn, at).await?;
     let id = Uuid::now_v7();
@@ -258,6 +262,10 @@ pub async fn update(
         may_run_as(conn, at.0, author).await?;
     }
     if let Some(saved) = change.saved {
+        // One kept as it is may be of a dashboard deleted since: that must not make the alert unsaveable.
+        if saved.document.panel != now.document.panel {
+            seen_panel(conn, at, saved.document, reader).await?;
+        }
         let query = seen_query(conn, at, saved, reader).await?;
         let asks_the_same = query.id == now.query_id
             && query.document == now.query
@@ -540,6 +548,38 @@ struct SeenQuery {
     version: i64,
     json: String,
     document: SavedQuery,
+}
+
+/// Refuses a document whose panel is not in the workspace. One of a dashboard that the saver may not read is refused as
+/// if it did not exist.
+async fn seen_panel(
+    conn: &mut PgConnection,
+    at: (Uuid, Uuid),
+    document: &Alert,
+    reader: Author,
+) -> Result<(), AlertError> {
+    let Some(panel) = &document.panel else {
+        return Ok(());
+    };
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM dashboards \
+         WHERE org_id = $1 AND workspace_id = $2 AND name = $3 AND deleted_at IS NULL \
+           AND ($4 OR created_by = $5) \
+           AND document->'panels' @> jsonb_build_array(jsonb_build_object('id', $6::text)))",
+    )
+    .bind(at.0)
+    .bind(at.1)
+    .bind(&panel.dashboard)
+    .bind(reader.reads_all_dashboards)
+    .bind(reader.id)
+    .bind(&panel.panel)
+    .fetch_one(&mut *conn)
+    .await?;
+    if found {
+        Ok(())
+    } else {
+        Err(AlertError::NoPanel)
+    }
 }
 
 /// Reads the document's saved query and holds it against a change until the transaction ends. One that the saver may
