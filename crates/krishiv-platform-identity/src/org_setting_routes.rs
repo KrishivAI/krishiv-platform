@@ -13,6 +13,9 @@
 //! | `session.idle_minutes` | minutes, 15 to 43,200 (30 days) | 720 (12 hours) | [`crate::session`] |
 //! | `token.max_days` | days, 1 to 365 | 365 | tokens (section 3), `GET /api/v1/me` |
 //!
+//! **A session's longest life** is [`crate::session::MAX_DAYS`] (7 days) whatever `session.idle_minutes` is, so a
+//! value over 10,080 minutes acts as 7 days.
+//!
 //! **An unset key** reads as its default with `version` 0 and `set_at` the organization's `created_at`; a `PUT`
 //! with `If-Match: "0"` (or none) makes the row at version 1. Every later `PUT` raises the version, and the write
 //! is guarded by the version read, so a conditional `PUT` that a second writer overtook is `412`; one without
@@ -20,7 +23,10 @@
 //!
 //! **An admin keeps a way in (section 6a rules 1a and 3).** A `PUT` of `sign_in.methods` first locks the
 //! organization's OIDC provider rows (`SELECT ... FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE`,
-//! the contract [`crate::oidc_provider`] states), then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
+//! the contract [`crate::oidc_provider`] states), then the credential rows of its admins, in id order
+//! (`lock_ways_in`): [`crate::credential::delete`] locks the person's rows before it reads the setting, so
+//! whichever of the two waits sees the other's commit in its next statement, and they cannot both go through on
+//! stale reads. It then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
 //! active organization admin has no credential the new value accepts: a passkey, or a password with a one-time
 //! code, or a password inside the enrolment window (`password_and_second_step`); a passkey (`passkey_only`); a
 //! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes.
@@ -206,8 +212,28 @@ async fn get(
     answer(setting)
 }
 
-/// The active organization admins with no credential that `methods` accepts. The caller holds the provider rows'
-/// locks.
+/// Locks what [`admins_without_a_way_in`] counts until the transaction ends: the organization's provider rows, then
+/// its admins' credential rows, each in id order.
+async fn lock_ways_in(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT id FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE")
+        .bind(org_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "SELECT c.id FROM credentials c \
+         WHERE c.org_id = $1 \
+           AND EXISTS (SELECT 1 FROM org_role_bindings b \
+                       WHERE b.org_id = c.org_id AND b.principal_id = c.principal_id AND b.role = 'org_admin') \
+         ORDER BY c.id FOR UPDATE OF c",
+    )
+    .bind(org_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The active organization admins with no credential that `methods` accepts. The caller holds the locks of
+/// [`lock_ways_in`].
 async fn admins_without_a_way_in(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -329,11 +355,7 @@ async fn put(
     let made = async {
         let tx = attempt.tx();
         if key == SIGN_IN_METHODS {
-            sqlx::query("SELECT id FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE")
-                .bind(org_id)
-                .execute(&mut **tx)
-                .await
-                .map_err(db)?;
+            lock_ways_in(tx, org_id).await.map_err(db)?;
             let methods = body.value.as_str().unwrap_or(METHODS[0]);
             let admins = admins_without_a_way_in(tx, org_id, methods)
                 .await

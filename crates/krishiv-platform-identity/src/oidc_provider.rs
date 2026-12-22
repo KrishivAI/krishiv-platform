@@ -16,13 +16,13 @@
 //! subjects stay bound but are no way in. The organization's provider rows are locked first, so two changes
 //! cannot each leave the other's provider the last.
 //!
-//! **The contract of the other writers of rule 1a** (not built yet): the `PUT` of `sign_in.methods` to
-//! `oidc_only` takes the same lock (`SELECT ... FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE`)
-//! before its check and counts a subject only through an enabled provider; with read-committed transactions,
-//! whichever of it and a change here waits reads the other's commit in its next statement, so a provider delete
-//! under the password setting and a `PUT oidc_only` cannot both go through on stale reads. A new `org_admin`
-//! binding (`/org/role-bindings`) takes no way in away, so rule 1a does not cover it; the people page shows such
-//! an admin as `needs_reset`.
+//! **The contract of the other writer of rule 1a**: the `PUT` of `sign_in.methods` ([`crate::org_setting_routes`])
+//! takes the same lock (`SELECT ... FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE`) before its check
+//! and counts a subject only through an enabled provider; with read-committed transactions, whichever of it and a
+//! change here waits reads the other's commit in its next statement, so a provider delete under the password
+//! setting and a `PUT oidc_only` cannot both go through on stale reads. A new `org_admin` binding
+//! (`/org/role-bindings`) takes no way in away, so rule 1a does not cover it; the people page shows such an admin
+//! as `needs_reset`.
 //!
 //! **The issuer** is an `https` address without a query, a fragment or user information, as OpenID Connect
 //! Discovery 1.0 section 4 requires of the issuer it compares; one trailing `/` is kept as given, since the
