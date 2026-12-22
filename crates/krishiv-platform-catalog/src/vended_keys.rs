@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The writer of `vended_keys`: every storage key that is cut, and every later
 //! hand-out of it from the cutter's cache, is in the database before the key leaves `platformd`.
 //!

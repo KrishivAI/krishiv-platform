@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! How often key mode `sts` asks its STS for a key: per principal, per organization and for the whole process.
 //! Every key that is not in the cache counts, those the backend cuts to sign its own URLs included; a cached one does not.
 

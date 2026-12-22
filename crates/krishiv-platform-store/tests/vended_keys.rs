@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `vended_keys` migration (`storage.md` section 4.4, ST6): its month partitions, the drop of a month a year after
 //! it ended, who may call the two functions, and that the application role cannot edit or remove a key's record.
 

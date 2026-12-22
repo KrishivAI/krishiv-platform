@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The writer of `vended_keys` on a real Postgres: a cut's row, its hand-outs, groups of several
 //! organizations, what a refused or late write answers, and that no other organization reads a row.
 

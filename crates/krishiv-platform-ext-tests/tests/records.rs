@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The suite's record case on the `sts` backend over an STS in memory, so it runs without a MinIO;
 //! `tests/minio.rs` has it on a real one.
 
