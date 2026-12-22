@@ -335,6 +335,42 @@ async fn rows_past_the_period_or_exported_leave_and_the_rest_are_held_and_counte
 }
 
 #[tokio::test]
+async fn agent_activity_leaves_after_the_audit_period_without_an_export() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    // The open edition keeps audit rows 365 days; this table has no export to wait for.
+    organization(&mut admin, "open").await?;
+    old_partition(&mut admin, "agent_activity", 400).await?;
+    old_partition(&mut admin, "agent_activity", 40).await?;
+    for (call, ago) in [("past", 400), ("kept", 40), ("recent", 2)] {
+        admin_sql(
+            &mut admin,
+            &format!(
+                "INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, \
+                     principal_name, principal_kind, surface, tool, tool_class, vocabulary_version, \
+                     inputs_redacted, outcome, latency_ms, support_id) \
+                 VALUES ('{ORG}', '{WS_A}', now() - interval '{ago} days', '{call}', 'p', 'p', 'person', \
+                     'platform_mcp', 'run_query', 'read', '1', '{{}}', 'ok', 1, 's')"
+            ),
+        )
+        .await?;
+    }
+    let counters = Arc::new(RecordsCounters::default());
+    run(&db, &counters, 1_000).await?;
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT call_id FROM agent_activity ORDER BY call_id")
+            .fetch_all(&mut admin)
+            .await?;
+    assert_eq!(left, ["kept", "recent"]);
+    assert_eq!(
+        counters.snapshot().rows_deleted,
+        BTreeMap::from([("audit", 1)])
+    );
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_workspace_setting_and_a_legal_hold_keep_rows() -> TestResult {
     let db = TestDb::new().await?;
     let mut admin = db.connect_admin().await?;

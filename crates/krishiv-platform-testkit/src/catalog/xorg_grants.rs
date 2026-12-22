@@ -120,6 +120,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         why: "retention.apply, organization.update (plan) and the denial sweep's summaries (audit 10.2, 5.4)",
     },
     XorgGrant {
+        table: "agent_activity",
+        privilege: "DELETE",
+        why: "the hourly retention delete (tenancy.md section 5 Who deletes rows (a); audit section 10.2 step 2)",
+    },
+    XorgGrant {
         table: "org_audit_records",
         privilege: "DELETE",
         why: "the hourly retention delete (tenancy.md section 5 Who deletes rows (a); audit section 10.2 step 2)",

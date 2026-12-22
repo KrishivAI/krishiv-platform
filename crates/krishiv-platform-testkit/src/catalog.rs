@@ -359,6 +359,7 @@ pub const POSITIONED: &[&str] = &[
     "audit_records",
     "org_audit_records",
     "install_audit_records",
+    "agent_activity",
 ];
 
 /// The column besides `position_apply`'s that the position role reads on a tenant table partitioned by day, its
@@ -367,6 +368,7 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("query_history", "ended_at"),
     ("audit_records", "at"),
     ("org_audit_records", "at"),
+    ("agent_activity", "event_time"),
 ];
 
 /// A tenant table on which the application role has less than the helper's `SELECT, INSERT, UPDATE, DELETE`: the
@@ -655,6 +657,11 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     (
         "budget_alerts",
         &["org_id", "workspace_id", "budget_id", "month"],
+    ),
+    // The retention delete ages a tool call's row by `event_time`; the relay stamps its position (AM-T8).
+    (
+        "agent_activity",
+        &["org_id", "workspace_id", "event_time", "position"],
     ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),

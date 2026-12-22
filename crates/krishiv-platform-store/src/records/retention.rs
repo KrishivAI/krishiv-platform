@@ -101,6 +101,14 @@ pub const RETENTION_TABLES: &[RetentionTable] = &[
         partition_column: "ended_at",
         exported: false,
     },
+    // No export writes it yet: Postgres keeps it for the whole audit period (AM-T8).
+    RetentionTable {
+        name: "agent_activity",
+        class: "audit",
+        holder: Holder::Workspace,
+        partition_column: "event_time",
+        exported: false,
+    },
     RetentionTable {
         name: "org_audit_records",
         class: "audit",
@@ -590,6 +598,28 @@ async fn delete_batch(
         .fetch_one(&mut *tx)
         .await?,
         // No export, so no cursor: the period alone.
+        "agent_activity" => sqlx::query_scalar!(
+            r#"WITH cut AS (
+                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,
+                          NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free
+               ), bound AS (
+                   SELECT a.event_time FROM agent_activity a, cut
+                   WHERE cut.free AND a.org_id = $1 AND a.workspace_id = $2 AND a.event_time < cut.uncapped
+                   ORDER BY a.event_time OFFSET $4::bigint - 1 LIMIT 1
+               ), gone AS (
+                   DELETE FROM agent_activity a USING cut
+                   WHERE cut.free AND a.org_id = $1 AND a.workspace_id = $2 AND a.event_time < cut.uncapped
+                     AND a.event_time <= coalesce((SELECT b.event_time FROM bound b), 'infinity')
+                   RETURNING 1
+               )
+               SELECT count(*) AS "deleted!" FROM gone"#,
+            key.org,
+            key.workspace,
+            cut.uncapped,
+            batch,
+        )
+        .fetch_one(&mut *tx)
+        .await?,
         "query_diagnoses" => sqlx::query_scalar!(
             r#"WITH cut AS (
                    SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,
