@@ -134,11 +134,14 @@ use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_projects::room::Limits;
+use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
@@ -186,6 +189,7 @@ use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
+use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
@@ -717,6 +721,8 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
+    entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(project_entries());
     entries
 }
 
@@ -798,6 +804,8 @@ pub struct Started {
     signer: TokenSignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
+    /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
+    job_loops: Option<JobLoops>,
 }
 
 impl fmt::Debug for Started {
@@ -993,6 +1001,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         krishiv_platform_catalog::OWNED_KINDS
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
+            .chain(krishiv_platform_jobs::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
@@ -1110,6 +1119,33 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(&store, signer.clone()))?;
+    // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
+    let job_loops = match (&config.computes, &authority) {
+        (Some(_), Some(authority)) => Some(JobLoops {
+            store: store.clone(),
+            authority: Arc::clone(authority),
+            computes: computes.clone(),
+            clock: Arc::clone(&clock),
+            metrics: Arc::clone(&metrics),
+        }),
+        _ => {
+            log("job_loops", "not started: a run stays queued");
+            None
+        }
+    };
+    let jobs = Jobs::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::clone(&metrics),
+    );
+    let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
+    let projects = Projects::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Limits::default(),
+    );
+    let router = mount_projects(router, &projects)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let mut kept_root = None;
@@ -1338,6 +1374,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         signer,
         ingest,
         admission: config.admission,
+        job_loops,
     })
 }
 
@@ -1699,6 +1736,17 @@ impl Started {
                 }
             }
         });
+        // The job loops stop with the compute loop: a run's compute is asked of that one.
+        let mut job_loops = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let job_loops = self.job_loops;
+            async move {
+                match job_loops {
+                    Some(job_loops) => job_loops.run(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1760,6 +1808,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut job_loops).await {
+            log("job_loops_failed", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

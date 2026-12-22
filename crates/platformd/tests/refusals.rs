@@ -29,8 +29,8 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     ComputePolicyId, ConnectionId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId,
-    OperationId, PersonId, PlatformId as _, SavedQueryId, SessionId, TeamId, TokenId, VolumeId,
-    WebhookId, WorkspaceId,
+    OperationId, PersonId, PlatformId as _, ProjectDeploymentId, SavedQueryId, SessionId, TeamId,
+    TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -65,27 +65,38 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("approve_device_request", [404, 404, 404, 404]),
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
+    ("cancel_run", [404, 404, 404, 200]),
     ("cancel_statement", [404, 404, 404, 200]),
     ("complete_file_upload", [404, 404, 404, 404]),
+    ("create_agent", [403, 403, 403, 201]),
+    ("create_agent_credential", [404, 404, 404, 201]),
     ("create_alert_rule", [403, 403, 404, 201]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
     ("create_compute_policy", [403, 403, 404, 201]),
     ("delete_compute_policy", [403, 403, 404, 404]),
     ("get_compute_policy", [403, 403, 404, 404]),
+    ("get_project_deployment", [404, 404, 404, 200]),
+    ("get_project_deployment_bundle", [404, 404, 404, 200]),
+    ("get_project_target", [404, 404, 404, 200]),
     ("list_compute_policies", [403, 403, 404, 200]),
     ("list_compute_policy_compliance", [403, 403, 404, 200]),
+    ("list_project_deployments", [404, 404, 404, 200]),
+    ("list_project_targets", [200, 200, 404, 200]),
+    ("make_project_suffix", [200, 200, 404, 200]),
+    ("plan_project_deployment", [410, 410, 404, 200]),
+    ("put_project_bundle", [404, 404, 404, 400]),
     ("update_compute_policy", [403, 403, 404, 404]),
     ("create_catalog", [403, 403, 404, 201]),
     ("create_connection", [403, 403, 404, 201]),
     ("change_my_password", [400, 400, 400, 400]),
-    ("create_agent", [403, 403, 403, 201]),
-    ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_compute_token", [404, 503, 404, 503]),
+    ("create_context_item", [403, 403, 404, 201]),
     // No member of the compute runs, so the admin's answer is `409 STATEMENTS_UNAVAILABLE` (reason `no_member`).
     ("create_statement_token", [404, 409, 404, 409]),
     ("create_dashboard", [403, 403, 404, 201]),
+    ("create_job", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_notebook_session", [400, 400, 404, 400]),
     ("create_notebook_ticket", [400, 400, 404, 400]),
@@ -95,23 +106,24 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
-    ("create_context_item", [403, 403, 404, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
     ("decide_client_consent", [400, 400, 400, 400]),
     ("declare_cost_tags", [403, 403, 403, 412]),
+    ("delete_agent", [403, 403, 403, 412]),
+    ("delete_agent_credential", [404, 404, 404, 204]),
     ("delete_alert_rule", [403, 403, 404, 404]),
     ("delete_connection", [404, 404, 404, 404]),
     ("delete_budget", [403, 403, 404, 412]),
     ("delete_compute", [403, 403, 404, 412]),
-    ("delete_agent", [403, 403, 403, 412]),
-    ("delete_agent_credential", [404, 404, 404, 204]),
+    ("delete_context_item", [403, 403, 404, 404]),
     ("delete_dashboard", [404, 404, 404, 404]),
     ("delete_file", [404, 404, 404, 404]),
     ("delete_flag", [403, 403, 403, 404]),
     ("delete_flag_rule", [403, 403, 403, 404]),
+    ("delete_job", [404, 404, 404, 412]),
     ("delete_my_credential", [404, 404, 404, 404]),
     ("delete_my_current_token", [400, 400, 400, 400]),
     ("delete_my_session", [404, 404, 404, 204]),
@@ -122,7 +134,6 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
-    ("delete_context_item", [403, 403, 404, 404]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -133,6 +144,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
+    ("get_agent", [404, 404, 404, 200]),
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_connection", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
@@ -140,7 +152,6 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_budget", [404, 404, 404, 200]),
     ("get_budget_status", [404, 404, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
-    ("get_agent", [404, 404, 404, 200]),
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_cost_tags", [200, 200, 200, 200]),
@@ -150,6 +161,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
+    ("get_job", [404, 404, 404, 200]),
     ("get_me", [200, 200, 200, 200]),
     ("get_my_capabilities", [200, 200, 404, 200]),
     ("get_notebook_presence", [404, 404, 404, 404]),
@@ -164,6 +176,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_organization_quotas", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),
     ("get_query", [404, 404, 404, 200]),
+    ("get_run", [404, 404, 404, 200]),
     ("get_saved_query", [404, 404, 404, 404]),
     ("get_saved_query_version", [404, 404, 404, 404]),
     ("get_schema", [404, 404, 404, 200]),
@@ -176,20 +189,21 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_usage", [200, 200, 404, 200]),
     ("get_webhook", [403, 403, 404, 404]),
     ("get_workspace", [200, 200, 404, 200]),
+    ("get_workspace_flags", [200, 200, 404, 200]),
     ("get_workspace_health", [200, 200, 404, 200]),
     ("get_workspace_setting", [200, 200, 404, 200]),
-    ("get_workspace_flags", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
+    ("list_agent_credentials", [404, 404, 404, 200]),
+    ("list_agents", [200, 200, 200, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),
     ("list_connections", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
-    ("list_agent_credentials", [404, 404, 404, 200]),
-    ("list_agents", [200, 200, 200, 200]),
     ("list_compute_auto_decisions", [200, 200, 404, 200]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
+    ("list_context_items", [200, 200, 404, 200]),
     ("list_dashboard_versions", [404, 404, 404, 404]),
     ("list_dashboards", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
@@ -197,6 +211,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_files", [404, 404, 404, 404]),
     ("list_flags", [403, 403, 403, 200]),
     ("list_grants", [200, 200, 404, 200]),
+    ("list_job_fires", [200, 200, 404, 200]),
+    ("list_job_versions", [404, 404, 404, 200]),
+    ("list_jobs", [200, 200, 404, 200]),
     ("list_kernels", [200, 200, 404, 200]),
     ("list_members", [403, 403, 404, 200]),
     ("list_my_credentials", [200, 200, 200, 200]),
@@ -210,6 +227,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_person_owned", [403, 403, 403, 200]),
     ("list_queries", [200, 200, 404, 200]),
     ("list_role_bindings", [403, 403, 404, 200]),
+    ("list_run_events", [404, 404, 404, 200]),
+    ("list_run_tasks", [404, 404, 404, 200]),
+    ("list_runs", [200, 200, 404, 200]),
     ("list_saved_queries", [200, 200, 404, 200]),
     ("list_saved_query_versions", [404, 404, 404, 404]),
     ("list_schemas", [404, 200, 404, 200]),
@@ -219,7 +239,6 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_table_commits", [404, 404, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
-    ("list_context_items", [200, 200, 404, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -230,6 +249,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("patch_catalog", [404, 403, 404, 412]),
     ("patch_object", [404, 404, 404, 412]),
     ("patch_schema", [404, 404, 404, 412]),
+    ("pause_job", [404, 404, 404, 200]),
+    ("preview_job_fires", [200, 200, 404, 200]),
     ("purge_catalog", [404, 404, 404, 202]),
     ("purge_object", [404, 404, 404, 202]),
     ("purge_schema", [404, 404, 404, 202]),
@@ -239,27 +260,30 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("regenerate_my_recovery_codes", [409, 409, 409, 409]),
     ("reinvite_person", [403, 403, 403, 200]),
     ("release_notebook_presence", [404, 404, 404, 404]),
-    ("remove_grants", [403, 403, 404, 204]),
     ("remove_agent", [403, 403, 404, 204]),
+    ("remove_grants", [403, 403, 404, 204]),
     ("remove_member", [403, 403, 404, 204]),
     ("remove_org_grants", [403, 403, 403, 204]),
     ("remove_team_member", [403, 403, 403, 204]),
     ("rename_my_credential", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
     ("resize_compute", [403, 403, 404, 202]),
+    ("repair_run", [404, 404, 404, 202]),
     ("restart_compute", [403, 403, 404, 409]),
     ("restore_file", [404, 404, 404, 404]),
-    ("resume_agent", [404, 404, 404, 200]),
     ("restore_dashboard", [404, 404, 404, 404]),
     ("restore_saved_query", [404, 404, 404, 404]),
     ("restore_workspace", [403, 403, 403, 200]),
+    ("resume_agent", [404, 404, 404, 200]),
+    ("resume_job", [404, 404, 404, 200]),
     ("retry_workspace", [403, 403, 403, 409]),
-    ("set_flag_rule", [403, 403, 403, 404]),
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
+    ("run_job", [404, 404, 404, 202]),
     ("run_statement", [404, 200, 404, 200]),
     ("search_audit", [200, 200, 404, 200]),
     ("search_org_audit", [403, 403, 403, 200]),
+    ("set_flag_rule", [403, 403, 403, 404]),
     ("set_org_role_binding", [403, 403, 403, 200]),
     ("set_org_setting", [403, 403, 403, 412]),
     ("set_organization_quotas", [403, 403, 403, 412]),
@@ -272,18 +296,20 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("suspend_agent", [404, 404, 404, 200]),
     ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
+    ("transfer_agent", [403, 403, 403, 200]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
     ("unmute_table_stats", [404, 404, 404, 200]),
+    ("update_agent", [404, 404, 404, 412]),
     ("update_alert_rule", [403, 403, 404, 404]),
     ("update_connection", [404, 404, 404, 404]),
     ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
-    ("transfer_agent", [403, 403, 403, 200]),
-    ("update_agent", [404, 404, 404, 412]),
+    ("update_context_item", [403, 403, 404, 404]),
     ("update_dashboard", [404, 404, 404, 404]),
     ("update_flag", [403, 403, 403, 404]),
+    ("update_job", [404, 404, 404, 412]),
     ("update_me", [412, 412, 412, 412]),
     ("update_oidc_provider", [403, 403, 403, 412]),
     ("update_organization", [403, 403, 403, 412]),
@@ -291,7 +317,6 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
     ("update_team", [403, 403, 403, 412]),
-    ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
@@ -713,6 +738,23 @@ impl World {
         self.name("dashboard", DashboardId::from_uuid(Uuid::new_v4()));
         self.name("saved_query", SavedQueryId::from_uuid(Uuid::new_v4()));
         self.name("number", 1);
+        // A job and a run of it, so that a refusal is not a missing job.
+        self.make(
+            boss,
+            "/w/{ws}/jobs",
+            json!({
+                "name": "daily",
+                "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]}
+            }),
+        )
+        .await?;
+        self.name("job", "daily");
+        let queued = self.make(boss, "/w/{ws}/jobs/daily:run", json!({})).await?;
+        self.name(
+            "run",
+            queued["id"].as_str().ok_or_else(|| queued.to_string())?,
+        );
+        self.project().await?;
         // As a webhook: a rule that is not there.
         self.name("rule", krishiv_platform_records::alerts::new_rule_id());
         let operation = self
@@ -811,6 +853,56 @@ impl World {
         Ok(())
     }
 
+    /// The admin's project `sales`, with a deployment of its target `prod` and an upload of the admin's to plan.
+    async fn project(&mut self) -> TestResult {
+        // The bytes of no tar: its hash only has to name the upload.
+        let hash = "decode(repeat('11', 32), 'hex')";
+        self.plant(&format!(
+            "INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) \
+             VALUES ($1, $2, {hash}, 'tar'::bytea, 3) RETURNING $3::uuid"
+        ))
+        .await?;
+        self.plant(&format!(
+            "INSERT INTO project_bundles (org_id, workspace_id, id, project_name, uploaded_by, hash) \
+             VALUES ($1, $2, gen_random_uuid(), 'sales', $3, {hash}) RETURNING id"
+        ))
+        .await?;
+        let project = self
+            .plant(
+                "INSERT INTO projects (org_id, workspace_id, id, name, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'sales', $3) RETURNING id",
+            )
+            .await?;
+        let name = self
+            .plant(&format!(
+                "INSERT INTO project_target_names (org_id, workspace_id, id, project_id, name, per_person, \
+                                                   created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), '{project}', 'prod', false, $3) RETURNING id"
+            ))
+            .await?;
+        let target = self
+            .plant(&format!(
+                "INSERT INTO project_targets (org_id, workspace_id, id, target_name_id, per_person, owner_id) \
+                 VALUES ($1, $2, gen_random_uuid(), '{name}', false, $3) RETURNING id"
+            ))
+            .await?;
+        let deployment = self
+            .plant(&format!(
+                "INSERT INTO project_deployments (org_id, workspace_id, id, target_id, deployed_by, bundle_hash, \
+                                                  resolved_hash, outcome, ended_at) \
+                 VALUES ($1, $2, gen_random_uuid(), '{target}', $3, {hash}, {hash}, 'done', now()) RETURNING id"
+            ))
+            .await?;
+        self.name("project", "sales");
+        self.name("target", "prod");
+        self.name("deployment", ProjectDeploymentId::from_uuid(deployment));
+        self.name(
+            "put_project_bundle.version",
+            format!("sha256%3A{}", "11".repeat(32)),
+        );
+        Ok(())
+    }
+
     /// The query a call needs.
     fn query(&self, operation: &str) -> String {
         match operation {
@@ -819,6 +911,8 @@ impl World {
             "list_shared" => "?direction=with_me".to_owned(),
             "diff_dashboard_versions" | "diff_saved_query_versions" => "?from=1&to=2".to_owned(),
             "lookup_name" => "?name=main.sales.orders".to_owned(),
+            "list_job_fires" => "?from=2030-01-01T00:00:00Z&to=2030-01-02T00:00:00Z".to_owned(),
+            "preview_job_fires" => "?expression=0%202%20%2A%20%2A%20%2A&time_zone=UTC".to_owned(),
             _ => String::new(),
         }
     }
@@ -848,7 +942,9 @@ impl World {
             "create_compute" => json!({"name": "mine", "size": "XS"}),
             "update_compute" => json!({"idle_timeout": 120}),
             "resize_compute" => json!({"size": "S"}),
-            "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
+            // The compute has no member here: waiting for the statement would spend the default 10 seconds on each
+            // caller it takes, of the 60 the test has.
+            "run_statement" => json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
             "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
             "create_catalog" | "create_schema" => json!({"name": "walked"}),
             "rename_object" => json!({"name": "walked"}),
@@ -870,6 +966,13 @@ impl World {
             }
             "create_agent_credential" | "suspend_agent" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
+            "create_job" => json!({
+                "name": "walked",
+                "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]},
+            }),
+            "update_job" => json!({
+                "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 2"]}]},
+            }),
             "create_compute_policy" => json!({"subject": self.named["person"], "max_size": "S"}),
             "update_compute_policy" => json!({"max_size": "XS"}),
             "create_budget" => json!({
@@ -909,6 +1012,9 @@ impl World {
             "set_organization_quotas" => json!({"compute_vcpus": 64}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
+            "plan_project_deployment" => json!({
+                "bundle": format!("sha256:{}", "11".repeat(32)), "params": {}, "resources": [],
+            }),
             "undrop_catalog" | "undrop_schema" | "undrop_object" | "deactivate_person" => json!({}),
             "create_service_principal"
             | "create_team"

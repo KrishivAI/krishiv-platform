@@ -22,6 +22,7 @@ import {
   setupLink,
   stubApi,
   type Overrides,
+  METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
 
@@ -158,6 +159,14 @@ const PAGES: Screen[] = [
     ready: "main.sales.order",
     at: NOW,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-metric-view",
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    at: NOW,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
   },
   {
     name: "catalog-files",

@@ -1551,7 +1551,22 @@ async fn the_samples_install_copies_the_bundle_into_the_managed_folder() -> Test
     })
     .await??;
     let (state, class, catalog) = ended;
-    assert_eq!((state.as_str(), class), ("installed", None));
+    // What stopped a failed install is on its operation only.
+    let mut tx = db.store.workspace(org, ws).await?;
+    let cause: Vec<String> = sqlx::query_scalar(
+        "SELECT error::text FROM operations \
+             WHERE org_id = $1 AND workspace_id = $2 AND error IS NOT NULL",
+    )
+    .bind(org)
+    .bind(ws)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(
+        (state.as_str(), class),
+        ("installed", None),
+        "stopped by {cause:?}"
+    );
     let catalog = catalog.ok_or("the row names its catalog")?;
 
     let nation = format!("{ICEBERG_ROOT}/v1/{ws}.{catalog}/namespaces/tpch/tables/nation");
@@ -2612,6 +2627,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         user_id: &user,
         groups: STATEMENT_GROUPS,
         mode: krishiv_platform_engine_client::SessionMode::Read,
+        observed: None,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
     let mut responses = 0;

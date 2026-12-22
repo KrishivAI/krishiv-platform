@@ -1,0 +1,1 @@
+- Added: every change of a job or a run, but not a fire that is skipped, now leaves an audit record.

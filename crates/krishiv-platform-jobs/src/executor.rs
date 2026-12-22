@@ -12,11 +12,13 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use krishiv_platform_api::task_session::EngineSession;
 use krishiv_platform_store::records::job_query::{self, QueryKey, Work};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
 use sqlx::Row as _;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::dispatch::Claim;
@@ -94,6 +96,8 @@ pub(crate) struct Started {
     pub(crate) asked: Duration,
     /// The query ids of the statements started so far, in their order.
     pub(crate) query_ids: Vec<String>,
+    /// The engine's side of the session, stored before the first statement.
+    pub(crate) engine: Option<EngineSession>,
     /// How many statements have a recorded outcome; all of them succeeded, or the attempt would be over.
     pub(crate) ended: usize,
 }
@@ -177,6 +181,37 @@ impl Executor<'_> {
         Ok(lease)
     }
 
+    /// Stores what the engine answered to the open of the attempt's session. Every statement is marked after it.
+    pub(crate) async fn opened(
+        &self,
+        claim: &Claim,
+        engine: &EngineSession,
+    ) -> Result<Ended, StoreError> {
+        let key = &claim.attempt;
+        let mut tx = self.begin(claim).await?;
+        if self.fence(&mut tx, claim).await?.is_none() {
+            tx.rollback().await?;
+            return Ok(Ended::TakenOver);
+        }
+        sqlx::query(
+            "UPDATE task_attempts SET engine_server_session_id = $5, engine_member_id = $6 \
+             WHERE org_id = $7 AND workspace_id = $8 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4",
+        )
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .bind(&engine.server_id)
+        .bind(engine.member_id)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ended::Written)
+    }
+
     /// What the attempt of `claim` runs and how far it came.
     pub(crate) async fn started(&self, claim: &Claim) -> Result<Started, StoreError> {
         let key = &claim.attempt;
@@ -187,6 +222,7 @@ impl Executor<'_> {
         let asked = crate::sql_task::now();
         let row = sqlx::query(
             "SELECT r.job_id, r.run_as_principal, r.parameters, a.query_ids, \
+                    a.engine_server_session_id, a.engine_member_id, \
                     greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
                     (SELECT count(*) FROM job_run_events e \
                      WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.run_id = a.run_id \
@@ -225,6 +261,7 @@ impl Executor<'_> {
             .map_err(decode)?,
             asked,
             query_ids: row.try_get("query_ids")?,
+            engine: engine_session(&row)?,
             ended: usize::try_from(ended).map_err(decode)?,
         })
     }
@@ -405,6 +442,18 @@ impl Executor<'_> {
         )
         .await
     }
+}
+
+/// The engine's side of an attempt's session, from a row with its two columns.
+pub(crate) fn engine_session(row: &PgRow) -> Result<Option<EngineSession>, StoreError> {
+    let server_id: Option<String> = row.try_get("engine_server_session_id")?;
+    let member_id: Option<Uuid> = row.try_get("engine_member_id")?;
+    Ok(server_id
+        .zip(member_id)
+        .map(|(server_id, member_id)| EngineSession {
+            server_id,
+            member_id,
+        }))
 }
 
 fn decode(e: impl std::error::Error + Send + Sync + 'static) -> StoreError {

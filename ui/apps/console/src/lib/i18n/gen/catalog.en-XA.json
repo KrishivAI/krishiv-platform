@@ -142,5 +142,28 @@
     "other": "[{count} çrédîtš ····]"
   },
   "sampleEmpty": "[Ñö röwš ·]",
-  "tabFiles": "[Fîléš ·]"
+  "tabFiles": "[Fîléš ·]",
+  "tabDefinition": "[Défîñîtîöñ ··]",
+  "mvMeasures": "[Méášüréš ··]",
+  "mvDimensions": "[Dîméñšîöñš ··]",
+  "mvNoMeasures": "[Ñö méášüréš ···]",
+  "mvNoDimensions": "[Ñö dîméñšîöñš ····]",
+  "mvExpr": "[Éxpréššîöñ ··]",
+  "mvColumn": "[çölümñ {name} ····]",
+  "mvSource": "[Šöürçé ·]",
+  "mvReadsFrom": "[Réádš fröm ··]",
+  "mvSourceAccess": "[Tö qüérý thîš métrîç vîéw, ýöü álšö ñééd áççéšš tö réád îtš šöürçé. ·························]",
+  "mvFilter": "[Fîltér ·]",
+  "mvYaml": "[Défîñîtîöñ áš YÅML ······]",
+  "mvWhereUsed": "[Whéré üšéd ··]",
+  "mvWhereUsedNone": "[Ñöt tráçkéd ýét ····]",
+  "mvDimensionCount": {
+    "one": "[{count} dîméñšîöñ ·····]",
+    "other": "[{count} dîméñšîöñš ······]"
+  },
+  "mvMeasureCount": {
+    "one": "[{count} méášüré ····]",
+    "other": "[{count} méášüréš ·····]"
+  },
+  "mvNeedsRead": "[Yöü ñééd RÉÅD öñ thîš métrîç vîéw tö šéé îtš défîñîtîöñ. ·····················]"
 }
