@@ -380,7 +380,7 @@ async fn issue(
         (Some(_), None) => return Err(Cause::new("no statement token signer yet")),
         (Some(row), Some(signer)) => Some(
             signer
-                .statement_token(
+                .act_as_token(
                     row.org_id,
                     row.workspace_id,
                     asserted.member_id,

@@ -9,5 +9,5 @@
   itself: with `concurrency_max` set and no concurrency named by a person, the first value Auto applies is
   `concurrency_max`; otherwise it is the first decision's value (a full queue raises the stored concurrency by its
   step, for example 4 to 6, cause `queue_wait`).
-- Upgrade: migration `20261222000600_compute_member_groups` adds `compute_members.groups_version`; existing running
+- Upgrade: migration `20261222073700_compute_member_groups` adds `compute_members.groups_version`; existing running
   members get the group document on the first reconcile pass after the upgrade.

@@ -436,7 +436,7 @@ async fn every_refusal_is_the_same_and_recorded() -> TestResult {
         .compute_internal_token(w.org, w.ws, w.member, now)?;
     let statement_token = w
         .signer
-        .statement_token(w.org, w.ws, w.member, w.open, w.asha, now)?;
+        .act_as_token(w.org, w.ws, w.member, w.open, w.asha, now)?;
     let unverified = [
         String::new(),
         "%zz".to_owned(),

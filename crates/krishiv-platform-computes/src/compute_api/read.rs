@@ -32,6 +32,7 @@ use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
 use crate::home::{REGISTERED_FRESH_SECONDS, page_state, page_word, parsed};
 use crate::member::MemberState;
 use crate::settings::{Limits, Profile};
+use crate::statement_token::capability;
 
 /// Every word `state` takes, the filter's closed list.
 pub(super) const STATE_WORDS: [&str; 9] = [
@@ -331,7 +332,7 @@ fn wire(
             tls_root: Some(TlsRoot::Admin),
             statements: None,
         });
-        compute.statements = StatementsCapability::unavailable(StatementsUnavailable::Registered);
+        compute.statements = capability(&compute.kind, &compute.backend, false);
         return Ok(compute);
     }
     let parse = |e: StoreError| internal(e);
@@ -388,14 +389,9 @@ fn wire(
                 member_endpoints(m.client_endpoints.as_deref(), &compute.backend)?;
             compute.endpoints = Some(endpoints);
             compute.endpoints_note = note;
-            // No member reports a statement surface yet; the capability is read from its answer when one does.
-            compute.statements =
-                StatementsCapability::unavailable(StatementsUnavailable::EngineHasNoStatements);
         }
     }
-    if compute.kind == "job" {
-        compute.statements = StatementsCapability::unavailable(StatementsUnavailable::JobCompute);
-    }
+    compute.statements = capability(&compute.kind, &compute.backend, serving.is_some());
     Ok(compute)
 }
 

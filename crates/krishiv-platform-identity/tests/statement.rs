@@ -18,7 +18,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::internal::{InternalClaims, StatementClaim, TokenKind};
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::signer::statement::{
-    ASSERTION_LIFE, ASSERTION_TYPE, AssertedStatement, STATEMENT_TOKEN_LIFE, StatementAssertion,
+    ACT_AS_TOKEN_LIFE, ASSERTION_LIFE, ASSERTION_TYPE, AssertedStatement, StatementAssertion,
     member_audience,
 };
 use krishiv_platform_identity::verifier::{PlatformKeys, SKEW};
@@ -149,11 +149,11 @@ fn the_statement_token_is_an_internal_token_of_its_statement() -> TestResult {
     let keys = set(&signer);
     let (org, workspace, member) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let (statement, principal) = (Uuid::new_v4(), Uuid::new_v4());
-    let minted = signer.statement_token(org, workspace, member, statement, principal, now)?;
+    let minted = signer.act_as_token(org, workspace, member, statement, principal, now)?;
 
     let claims = keys.verify_at(&minted, now)?;
-    assert_eq!(claims["exp"], unix(now)? + STATEMENT_TOKEN_LIFE.as_secs());
-    assert_eq!(STATEMENT_TOKEN_LIFE, Duration::from_secs(15 * 60));
+    assert_eq!(claims["exp"], unix(now)? + ACT_AS_TOKEN_LIFE.as_secs());
+    assert_eq!(ACT_AS_TOKEN_LIFE, Duration::from_secs(15 * 60));
     let caller = serde_json::from_value::<InternalClaims>(claims)?.caller()?;
     assert_eq!(caller.kind, TokenKind::Statement);
     assert_eq!(

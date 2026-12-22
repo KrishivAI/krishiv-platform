@@ -122,6 +122,8 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/w/{ws}/dashboards",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
+  // A compute policy: a create makes one policy.
+  "POST /api/v1/w/{ws}/compute-policies",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);

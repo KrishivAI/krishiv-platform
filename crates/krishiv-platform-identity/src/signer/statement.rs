@@ -8,9 +8,9 @@
 //! statement group, `act.sub` the name on `platformd`'s program certificate, `scope` `statement:<id>` ([`scope`]) and
 //! `jti` the statement id; `iat` is the row's submit time, `exp` [`ASSERTION_LIFE`] after it. It has no `kind`.
 //!
-//! **The statement token** ([`Signer::statement_token`]) is what the listener's token route answers for a checked
+//! **The act-as token** ([`Signer::act_as_token`]) is what the listener's token route answers for a checked
 //! assertion: an internal token of kind [`KIND_STATEMENT`] naming the member, the statement and its owner, for
-//! [`STATEMENT_TOKEN_LIFE`]. Only the Iceberg act-as check takes it.
+//! [`ACT_AS_TOKEN_LIFE`]. Only the Iceberg act-as check takes it.
 //!
 //! Both share the `platform` key with every internal token. They are kept apart by `typ`, `iss`, `aud` and `kind`:
 //! the internal verifier ([`crate::verifier::PlatformKeys::verify_at`]) refuses an `at+jwt` and any issuer but
@@ -33,9 +33,9 @@ use crate::authority::AuthorityError;
 pub const ASSERTION_TYPE: &str = "at+jwt";
 /// How long an assertion lives after its statement's submit time; a statement is stopped before (23 h).
 pub const ASSERTION_LIFE: Duration = Duration::from_secs(24 * 60 * 60);
-/// How long a statement token lives.
-pub const STATEMENT_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
-/// The `kind` of a statement token.
+/// How long an act-as token lives.
+pub const ACT_AS_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
+/// The `kind` of an act-as token.
 pub const KIND_STATEMENT: &str = "statement";
 
 const MEMBER_AUDIENCE_PREFIX: &str = "krishiv:member:";
@@ -149,13 +149,13 @@ impl Signer {
         )
     }
 
-    /// The statement token of statement `statement`, owned by `principal`, on member `member` of a compute of
-    /// workspace `workspace` in organisation `org`, issued at `now` for [`STATEMENT_TOKEN_LIFE`]. Its `sub` is the
+    /// The act-as token of statement `statement`, owned by `principal`, on member `member` of a compute of
+    /// workspace `workspace` in organisation `org`, issued at `now` for [`ACT_AS_TOKEN_LIFE`]. Its `sub` is the
     /// member, as a member token's is.
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
-    pub fn statement_token(
+    pub fn act_as_token(
         &self,
         org: Uuid,
         workspace: Uuid,
@@ -174,7 +174,7 @@ impl Signer {
                 workspace,
                 member,
                 now,
-                STATEMENT_TOKEN_LIFE,
+                ACT_AS_TOKEN_LIFE,
             )
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
