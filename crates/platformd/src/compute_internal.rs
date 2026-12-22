@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
-//! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the
-//! Iceberg REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
-//! statement's owner (`crate::act_as`), and [`ACCESS_CHECK`], which says whether a session may open on the member.
+//! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the Iceberg
+//! REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
+//! statement's owner (`crate::act_as`), [`ACCESS_CHECK`], which says whether a session may open on the member, and
+//! records ingest (`records:ingest`, a member's collector posting its query events:
+//! `krishiv_platform_records::serve`).
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
 //! [`InternalAuth`] ([`BearerTokens`] over a [`VerifyToken`]); a missing or refused token is `401`
@@ -22,8 +24,8 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds [`ACCESS_CHECK`] (`records:ingest` is another row's); the catalog is a protocol root, so the
-//! frame gives it the support id, the deadline and the body limit.
+//! The table holds [`ACCESS_CHECK`] and `records:ingest`; the catalog is a protocol root, so the frame gives it the
+//! support id, the deadline and the body limit.
 
 use std::sync::Arc;
 
@@ -36,6 +38,8 @@ use krishiv_platform_api::{ApiRouter, FrameConfig, HttpError, Listener, Protocol
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState, frame_error,
 };
+use krishiv_platform_records::ingest::ingest_entries;
+use krishiv_platform_records::serve::{IngestService, mount_ingest};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::SystemClock;
 use serde_json::Value;
@@ -77,27 +81,32 @@ pub fn router(
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
         SessionAccess::new(store.clone(), Arc::new(SystemClock), authority),
+        &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
     )
 }
 
-/// [`router`] over `state`, the Iceberg side (gate and commits) the public listener serves, and `access`.
+/// [`router`] over `state`, the Iceberg side (gate and commits) the public listener serves, `access` and `ingest`.
 pub(crate) fn router_over(
     state: IcebergState,
     access: SessionAccess,
+    ingest: &IngestService,
     verifier: impl VerifyToken,
     frame: FrameConfig,
 ) -> Result<Router, ServeError> {
     let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
     let catalog =
         iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
-    let table = RouteTable::new(vec![&ACCESS_CHECK]).map_err(ServeError::Table)?;
+    let mut entries = ingest_entries();
+    entries.push(&ACCESS_CHECK);
+    let table = RouteTable::new(entries).map_err(ServeError::Table)?;
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(ICEBERG_BODY_LIMIT);
-    Ok(ApiRouter::internal(table, Listener::ComputeInternal, auth)?
-        .mount(&ACCESS_CHECK, check_access)?
+    let router = ApiRouter::internal(table, Listener::ComputeInternal, auth)?
+        .mount(&ACCESS_CHECK, check_access)?;
+    Ok(mount_ingest(router, ingest)?
         .protocol(protocol)?
         .finish(access, frame)?)
 }

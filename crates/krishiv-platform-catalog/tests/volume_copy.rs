@@ -565,6 +565,16 @@ impl StorageBackend for Racing<'_> {
     async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
         self.folder.backend.sha256(key, max).await
     }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.folder.backend.read_range(key, etag, offset, len).await
+    }
     async fn put_new(
         &self,
         request: &KeyRequest,
@@ -748,7 +758,7 @@ async fn rename_to_new(v: &Vol, file: Uuid) -> TestResult {
     sqlx::query(
         "INSERT INTO file_versions \
              (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key, source_key) \
-         SELECT org_id, workspace_id, gen_random_uuid(), id, 2, 'rename', false, 'pending', $3, $2 \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, version_seq + 1, 'rename', false, 'pending', $3, $2 \
          FROM volume_files WHERE id = $1",
     )
     .bind(file)
@@ -756,10 +766,12 @@ async fn rename_to_new(v: &Vol, file: Uuid) -> TestResult {
     .bind(NEW_KEY)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE volume_files SET path = 'new', version_seq = 2 WHERE id = $1")
-        .bind(file)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE volume_files SET path = 'new', version_seq = version_seq + 1 WHERE id = $1",
+    )
+    .bind(file)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -822,6 +834,38 @@ async fn an_outside_write_at_a_new_key_is_announced_once() -> TestResult {
             delete: false
         }
     );
+    assert_eq!(
+        v.written(file).await?,
+        [written(1, PATH), written(3, "new")]
+    );
+    Ok(())
+}
+
+/// An outside write adopted at the old path while a rename waits gets a later number than the rename, so only the
+/// rename announces, at the path the object ends up at: the events' `seq` never falls.
+#[tokio::test]
+async fn an_outside_write_before_a_waiting_rename_keeps_the_events_in_order() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let file = v.save(&f, b"one", false).await?.file_id;
+    v.step(&f, file).await?;
+    v.save(&f, b"two", false).await?;
+    rename_to_new(&v, file).await?;
+    f.put(PATH_KEY, b"engine")?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Adopted {
+            seq: 2,
+            delete: false
+        }
+    );
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Renamed {
+            seq: 3,
+            own_copy: false
+        }
+    );
+    assert_eq!(f.bytes(NEW_KEY).await?.as_deref(), Some(&b"engine"[..]));
     assert_eq!(
         v.written(file).await?,
         [written(1, PATH), written(3, "new")]
@@ -1159,6 +1203,19 @@ impl StorageBackend for NoHash<'_> {
         self.s3.backend.stat(key).await
     }
     async fn sha256(&self, key: &Prefix, _max: u64) -> Result<[u8; 32], StorageError> {
+        Err(StorageError::Io {
+            key: key.to_string(),
+            source: std::io::Error::other("this test reads no object's bytes"),
+        })
+    }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        _etag: &str,
+        _offset: u64,
+        _len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
         Err(StorageError::Io {
             key: key.to_string(),
             source: std::io::Error::other("this test reads no object's bytes"),

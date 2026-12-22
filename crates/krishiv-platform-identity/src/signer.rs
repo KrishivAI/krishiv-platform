@@ -39,7 +39,7 @@ use krishiv_platform_api::internal::{
     Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims, Profile,
 };
 use krishiv_platform_api::workspace_token::{KIND_SANDBOX, SandboxRun, Subject, WorkspaceClaims};
-use krishiv_platform_types::{McpClientId, PlatformId as _, Secret, WorkspaceId};
+use krishiv_platform_types::{ComputeId, McpClientId, PlatformId as _, Secret, WorkspaceId};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
@@ -69,6 +69,9 @@ pub const MCP_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
 /// A compute token's life. It is neither renewed nor recalled: the holder asks for a new one, which is decided again,
 /// so this is also how long one outlives its holder's `RUN`.
 pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
+/// The page's statement token's life. Not renewed: the page mints again before the end, and each mint is decided
+/// again.
+pub const STATEMENT_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 /// The only audience of a notebook ticket: the relay *(mine)*.
 pub const NOTEBOOK_RELAY_AUDIENCE: &str = "krishiv-notebook-relay";
 /// The internal token's caller kind of a compute's member.
@@ -221,6 +224,17 @@ pub struct Minted {
     pub token: Secret,
     /// Its `exp`.
     pub expires_at: Timestamp,
+}
+
+/// `life`, shortened so that a token issued at `now` (in whole seconds, as its `iat`) ends no later than `ends_by`.
+fn capped_life(life: Duration, now: SystemTime, ends_by: Option<Timestamp>) -> Duration {
+    let Some(end) = ends_by else {
+        return life;
+    };
+    let left = end
+        .as_second()
+        .saturating_sub(i64::try_from(unix_secs(now)).unwrap_or(i64::MAX));
+    life.min(Duration::from_secs(u64::try_from(left).unwrap_or(0)))
 }
 
 /// A private key with its id.
@@ -682,7 +696,9 @@ impl Signer {
     }
 
     /// The compute token of `subject` (section 3a rule 4): good at every compute of its workspace, issued at `now` for
-    /// [`WORKSPACE_TOKEN_LIFE`].
+    /// [`WORKSPACE_TOKEN_LIFE`], and never past `ends_by`, the end of the credential that asked for it (token exchange
+    /// note [R 6]: a token made with a 15-minute exchange token does not outlive it). An `ends_by` at or before `now`
+    /// gives a token that ends as it is issued.
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
@@ -690,10 +706,31 @@ impl Signer {
         &self,
         subject: Subject,
         now: SystemTime,
+        ends_by: Option<Timestamp>,
     ) -> Result<Minted, AuthorityError> {
         self.workspace_token(
             &WorkspaceClaims::compute(subject),
-            WORKSPACE_TOKEN_LIFE,
+            capped_life(WORKSPACE_TOKEN_LIFE, now, ends_by),
+            now,
+        )
+    }
+
+    /// The page's statement token of `subject` for `compute` (HQ2): that compute's own audience, issued at `now` for
+    /// [`STATEMENT_TOKEN_LIFE`] and never past `ends_by`, as [`Signer::compute_token`]; role `user`, no `kind`,
+    /// `profile` or `workload`.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn statement_token(
+        &self,
+        subject: Subject,
+        compute: ComputeId,
+        now: SystemTime,
+        ends_by: Option<Timestamp>,
+    ) -> Result<Minted, AuthorityError> {
+        self.workspace_token(
+            &WorkspaceClaims::statement(subject, compute),
+            capped_life(STATEMENT_TOKEN_LIFE, now, ends_by),
             now,
         )
     }

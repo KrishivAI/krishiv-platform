@@ -337,10 +337,12 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Command`: only the `command_type` arm `write_operation_v2`.
+    /// `spark.connect.Command`: the `command_type` arms `write_operation_v2` and `sql_command`.
     Command {
         /// `write_operation_v2 = 4`.
         write_operation_v2: Option<WriteOperationV2> = 4 optional message,
+        /// `sql_command = 5`.
+        sql_command: Option<SqlCommand> = 5 optional message,
     }
 }
 
@@ -357,6 +359,14 @@ message! {
         sql: Option<Sql> = 10 optional message,
         /// `catalog = 200`.
         catalog: Option<Catalog> = 200 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.SqlCommand`: the statement as a relation.
+    SqlCommand {
+        /// `input = 6`.
+        input: Option<Relation> = 6 optional message,
     }
 }
 
@@ -401,6 +411,10 @@ message! {
         request_options: Vec<RequestOption> = 5 repeated message,
         /// The client's operation id.
         operation_id: Option<String> = 6 optional string,
+        /// The operation's tags. None holds a comma.
+        tags: Vec<String> = 7 repeated string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 8 optional string,
     }
 }
 
@@ -413,6 +427,14 @@ message! {
         data: Vec<u8> = 2 scalar bytes,
         /// The batch's first row in the result.
         start_offset: Option<i64> = 3 optional int64,
+    }
+}
+
+message! {
+    /// `ExecutePlanResponse.SqlCommandResult`.
+    SqlCommandResult {
+        /// A command's rows (an arm not read here), or for a query its own `sql` relation: the engine only analyzed it.
+        relation: Option<Relation> = 1 optional message,
     }
 }
 
@@ -552,6 +574,8 @@ message! {
         session_id: String = 1 scalar string,
         /// `arrow_batch = 2`.
         arrow_batch: Option<ArrowBatch> = 2 optional message,
+        /// `sql_command_result = 5`.
+        sql_command_result: Option<SqlCommandResult> = 5 optional message,
         /// The result's schema: sent once, in the result's first response.
         schema: Option<DataType> = 7 optional message,
         /// The operation id.
@@ -587,6 +611,8 @@ message! {
         client_type: Option<String> = 4 optional string,
         /// Resume after this response (`None`: from the first one still held).
         last_response_id: Option<String> = 5 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 6 optional string,
     }
 }
 
@@ -618,6 +644,8 @@ message! {
         release_all: Option<ReleaseAll> = 5 optional message,
         /// `release_until = 6`.
         release_until: Option<ReleaseUntil> = 6 optional message,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 7 optional string,
     }
 }
 
@@ -647,6 +675,8 @@ message! {
         interrupt_type: i32 = 4 scalar int32,
         /// `operation_id = 6`.
         operation_id: Option<String> = 6 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 7 optional string,
     }
 }
 
@@ -679,6 +709,8 @@ message! {
         client_type: Option<String> = 3 optional string,
         /// The operations asked about.
         operation_status: Option<OperationStatusRequest> = 5 optional message,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 4 optional string,
     }
 }
 
@@ -703,6 +735,48 @@ message! {
 }
 
 message! {
+    /// `ConfigRequest.GetOption`.
+    ConfigGetOption {
+        /// The settings asked for.
+        keys: Vec<String> = 1 repeated string,
+    }
+}
+
+message! {
+    /// `ConfigRequest.Operation`: only the arm `get_option`.
+    ConfigOperation {
+        /// `get_option = 4`.
+        get_option: Option<ConfigGetOption> = 4 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.ConfigRequest`.
+    ConfigRequest {
+        /// The session id.
+        session_id: String = 1 scalar string,
+        /// Who the session is for.
+        user_context: Option<UserContext> = 2 optional message,
+        /// What is asked.
+        operation: Option<ConfigOperation> = 3 optional message,
+        /// The client's name.
+        client_type: Option<String> = 4 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 8 optional string,
+    }
+}
+
+message! {
+    /// `spark.connect.ConfigResponse`: the fields read.
+    ConfigResponse {
+        /// The session id.
+        session_id: String = 1 scalar string,
+        /// The server's session id.
+        server_side_session_id: String = 4 scalar string,
+    }
+}
+
+message! {
     /// `spark.connect.ReleaseSessionRequest`.
     ReleaseSessionRequest {
         /// The session id.
@@ -721,6 +795,8 @@ message! {
     ReleaseSessionResponse {
         /// The session id.
         session_id: String = 1 scalar string,
+        /// The server-side id of the session released; empty when the engine had none.
+        server_side_session_id: String = 2 scalar string,
     }
 }
 
@@ -748,6 +824,8 @@ message! {
         error_id: String = 3 scalar string,
         /// The client's name.
         client_type: Option<String> = 4 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 5 optional string,
     }
 }
 
@@ -1003,7 +1081,6 @@ mod tests {
                 user_name: String::new(),
             }),
             plan: Some(Plan {
-                command: None,
                 root: Some(Relation {
                     sql: Some(Sql {
                         query: "SELECT 1".into(),
@@ -1011,12 +1088,15 @@ mod tests {
                     }),
                     ..Default::default()
                 }),
+                command: None,
             }),
             client_type: Some("c".into()),
             request_options: vec![RequestOption {
                 reattach_options: Some(ReattachOptions { reattachable: true }),
             }],
             operation_id: Some("o".into()),
+            tags: vec!["t=1".into()],
+            client_observed_server_side_session_id: Some("e".into()),
         };
         let bytes = request.encode_to_vec();
         // session_id = 1 (0x0a), user_context = 2 (0x12) holding user_id = 1, and no empty user_name.
@@ -1024,7 +1104,6 @@ mod tests {
         assert_eq!(ExecutePlanRequest::decode(bytes.as_slice())?, request);
         // plan = 3 { root = 1 { sql = 10 (0x52) { query = 1 } } }.
         let plan = Plan {
-            command: None,
             root: Some(Relation {
                 sql: Some(Sql {
                     query: "x".into(),
@@ -1032,9 +1111,49 @@ mod tests {
                 }),
                 ..Default::default()
             }),
+            command: None,
         }
         .encode_to_vec();
         assert_eq!(plan, vec![0x0a, 5, 0x52, 3, 0x0a, 1, b'x']);
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_goes_out_with_its_arguments_by_name() -> Result<(), prost::DecodeError> {
+        let value = Expression {
+            literal: Some(Literal {
+                string: Some("v".into()),
+                ..Default::default()
+            }),
+            ..Expression::default()
+        };
+        let plan = Plan {
+            root: None,
+            command: Some(Command {
+                write_operation_v2: None,
+                sql_command: Some(SqlCommand {
+                    input: Some(Relation {
+                        sql: Some(Sql {
+                            query: "x".into(),
+                            named_arguments: vec![NamedArgument {
+                                key: "k".into(),
+                                value: Some(value),
+                            }],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                }),
+            }),
+        };
+        // command = 2 { sql_command = 5 { input = 6 { sql = 10 { query = 1, named_arguments = 4 { key = 1,
+        // value = 2 { literal = 1 { string = 13 } } } } } } }.
+        let bytes = [
+            0x12, 21, 0x2a, 19, 0x32, 17, 0x52, 15, 0x0a, 1, b'x', 0x22, 10, 0x0a, 1, b'k', 0x12,
+            5, 0x0a, 3, 0x6a, 1, b'v',
+        ];
+        assert_eq!(plan.encode_to_vec(), bytes);
+        assert_eq!(Plan::decode(&bytes[..])?, plan);
         Ok(())
     }
 
@@ -1046,8 +1165,8 @@ mod tests {
         };
         assert_eq!(done.encode_to_vec(), vec![0x72, 0]);
         assert_eq!(ExecutePlanResponse::decode(&[0x72u8, 0][..])?, done);
-        // sql_command_result = 5 (0x2a, empty) and response_id = 13 (0x6a): the arm is skipped, the id read.
-        let other = ExecutePlanResponse::decode(&[0x2au8, 0, 0x6a, 1, b'r'][..])?;
+        // metrics = 4 (0x22, empty) and response_id = 13 (0x6a): the arm is skipped, the id read.
+        let other = ExecutePlanResponse::decode(&[0x22u8, 0, 0x6a, 1, b'r'][..])?;
         assert_eq!(
             other,
             ExecutePlanResponse {

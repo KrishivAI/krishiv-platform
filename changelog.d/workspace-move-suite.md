@@ -1,0 +1,1 @@
+- Internal: `platformd` has a one-workspace `Tenancy` and a reusable test suite for any `Tenancy`, behind the `ext-suite` feature; the open binary links the same behaviour as before.

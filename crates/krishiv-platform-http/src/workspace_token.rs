@@ -6,7 +6,8 @@
 //!
 //! | Claim | Compute token | Statement token | `session` sandbox | `task` sandbox |
 //! |---|---|---|---|---|
-//! | `aud`, `sub`, `org_id`, `workspace_id`, `role` | yes | yes | yes | yes |
+//! | `aud` | the workspace's | the compute's | the workspace's | the workspace's |
+//! | `sub`, `org_id`, `workspace_id`, `role` | yes | yes | yes | yes |
 //! | `compute_id` | no: good at every compute | yes | yes | yes |
 //! | `kind` `sandbox`, `profile`, `sandbox_id` | no | no | yes | yes |
 //! | `job` | no | no | no | yes |
@@ -22,7 +23,7 @@
 //! `sub` is the principal's id as bare UUID text, what the statement path sends as `x-krishiv-act-as-user`: the
 //! engine knows a person by that text, so a second form would make two people of one.
 
-use krishiv_platform_types::{PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -38,6 +39,20 @@ pub const KIND_SANDBOX: &str = "sandbox";
 #[must_use]
 pub fn workspace_audience(workspace: WorkspaceId) -> String {
     format!("krishiv:ws:{workspace}")
+}
+
+/// The audience of the statement token for `compute` of `workspace`: `krishiv:cmp:<workspace>/<compute>`. Never
+/// the workspace's, so an engine that checks no compute claim refuses the token instead of taking it at every
+/// compute of the workspace.
+#[must_use]
+pub fn compute_audience(workspace: WorkspaceId, compute: ComputeId) -> String {
+    format!("krishiv:cmp:{workspace}/{compute}")
+}
+
+/// Whether `audience` is the statement audience of `compute` of `workspace`: compared whole, never by prefix.
+#[must_use]
+pub fn is_compute_audience(audience: &str, workspace: WorkspaceId, compute: ComputeId) -> bool {
+    audience == compute_audience(workspace, compute)
 }
 
 /// Whose rights a token carries, and where.
@@ -114,11 +129,12 @@ impl WorkspaceClaims {
         }
     }
 
-    /// The page's statement token, for one compute.
+    /// The page's statement token, for one compute: that compute's own audience and its claim.
     #[must_use]
-    pub fn statement(subject: Subject, compute_id: Uuid) -> Self {
+    pub fn statement(subject: Subject, compute: ComputeId) -> Self {
         Self {
-            compute_id: Some(compute_id),
+            aud: compute_audience(subject.workspace_id, compute),
+            compute_id: Some(compute.as_uuid()),
             ..Self::compute(subject)
         }
     }
@@ -135,7 +151,8 @@ impl WorkspaceClaims {
             profile: Some(profile.as_str()),
             sandbox_id: Some(sandbox_id),
             job,
-            ..Self::statement(subject, compute_id)
+            compute_id: Some(compute_id),
+            ..Self::compute(subject)
         }
     }
 }
@@ -202,6 +219,10 @@ mod tests {
         Ok(())
     }
 
+    fn want_aud(claims: &Value) -> &str {
+        claims["aud"].as_str().unwrap_or_default()
+    }
+
     #[test]
     fn a_compute_token_names_no_compute() -> Result<(), Box<dyn Error>> {
         let claims = serde_json::to_value(WorkspaceClaims::compute(subject()))?;
@@ -211,8 +232,23 @@ mod tests {
 
     #[test]
     fn a_statement_token_names_its_compute_and_no_sandbox() -> Result<(), Box<dyn Error>> {
-        let claims = serde_json::to_value(WorkspaceClaims::statement(subject(), COMPUTE))?;
-        assert_eq!(claims, with(json!({ "compute_id": COMPUTE })));
+        let compute = ComputeId::from_uuid(COMPUTE);
+        let claims = serde_json::to_value(WorkspaceClaims::statement(subject(), compute))?;
+        let want = json!({
+            "aud": "krishiv:cmp:ws_00000000000000000000000002/cmp_00000000000000000000000004",
+            "compute_id": COMPUTE,
+        });
+        assert_eq!(claims, with(want));
+        assert!(is_compute_audience(
+            want_aud(&claims),
+            WorkspaceId::from_uuid(WS),
+            compute
+        ));
+        assert!(!is_compute_audience(
+            AUDIENCE,
+            WorkspaceId::from_uuid(WS),
+            compute
+        ));
         Ok(())
     }
 
