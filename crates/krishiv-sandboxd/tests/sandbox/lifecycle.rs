@@ -176,8 +176,8 @@ fn the_deadline_ends_everything() {
         text.trim().parse().ok()
     });
     let at_ms = now_ms() + 300;
-    let reply = control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
-    assert_eq!(reply, ControlReply::Done);
+    // No reply is awaited: a slow machine may pass the deadline before the agent writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     assert!(!runs(child));
 }
