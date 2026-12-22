@@ -6690,6 +6690,41 @@
         ],
         "type": "object"
       },
+      "NewTagPolicy": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/tags/{tag}/policies`.",
+        "properties": {
+          "except_teams": {
+            "description": "The teams it does not apply to (`team_…`), at most 100; none by default.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "SQL of at most 4,000 characters, checked when it is saved: literals, operators, `CASE`, `CAST` and the\ndeterministic built-in functions. A mask names the column's value `col` and gives the value to show; a row\nfilter is a condition over the table's columns, and a row is shown when it is true. `:groups` is the list\nof the reader's teams. Subqueries, other tables, windows and aggregates are refused.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "A mask or a row filter.",
+            "enum": [
+              "mask",
+              "row_filter"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "value": {
+            "description": "One of the tag's allowed values; absent for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "expression"
+        ],
+        "type": "object"
+      },
       "NewToken": {
         "additionalProperties": false,
         "description": "The body that makes a token.",
@@ -8704,7 +8739,8 @@
                   "trust rule",
                   "tag",
                   "tag assignment",
-                  "compute policy"
+                  "compute policy",
+                  "tag policy"
                 ],
                 "type": "string"
               },
@@ -10145,7 +10181,7 @@
         "description": "The body of `PATCH /api/v1/w/{ws}/tags/{tag}`: the fields to change; an absent one is kept.",
         "properties": {
           "allowed_values": {
-            "description": "Every allowed value after the call. A value in use by an assignment cannot be removed, and a\ntag that is assigned without a value cannot be given its first values (`409`).",
+            "description": "Every allowed value after the call. A value in use by an assignment, a grant or a policy cannot be removed,\nand a tag that is assigned without a value cannot be given its first values (`409`).",
             "items": {
               "type": "string"
             },
@@ -10157,6 +10193,86 @@
           }
         },
         "type": "object"
+      },
+      "TagPolicy": {
+        "description": "A policy of a tag: what a compute shows of what carries it.",
+        "properties": {
+          "created_at": {
+            "description": "When.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who made it."
+          },
+          "except_teams": {
+            "description": "The teams it does not apply to; one deleted since is left out.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "Its SQL.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TagPolicyId",
+            "description": "The policy's id (`tgp_…`)."
+          },
+          "key": {
+            "description": "The tag's key.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TagPolicyKind",
+            "description": "A mask or a row filter."
+          },
+          "tag": {
+            "description": "The tag (`tag_…`).",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value it is for; absent when it is for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tag",
+          "key",
+          "kind",
+          "expression",
+          "except_teams",
+          "created_by",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TagPolicyId": {
+        "description": "A tag policy id.",
+        "examples": [
+          "tgp_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^tgp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "TagPolicyKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "mask",
+              "row_filter"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a tag's policy does.",
+        "x-krishiv-open": true
       },
       "Team": {
         "description": "A team.",
@@ -33008,7 +33124,7 @@
             }
           }
         },
-        "summary": "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it.",
+        "summary": "Deletes a tag with its assignments, grants and policies, in one change; needs `MANAGE` on it.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -33163,7 +33279,7 @@
             }
           }
         },
-        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`.",
+        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value that an assignment, a grant or a policy uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -33254,6 +33370,293 @@
           }
         },
         "summary": "The objects and columns a tag is on; needs `USE` on the tag. Objects the caller cannot see are left out.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/policies": {
+      "get": {
+        "operationId": "list_tag_policies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/TagPolicy"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The masks and row filters of a tag; needs `USE` on the tag.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTagPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagPolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives a tag a mask for the columns that carry it, or a row filter for the tables that do; needs `MANAGE` on the tag. A table that a policy applies to is read through a compute only.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/policies/{id}": {
+      "delete": {
+        "operationId": "delete_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a policy of a tag; needs `MANAGE` on the tag.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

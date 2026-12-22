@@ -29,8 +29,8 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     ComputePolicyId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
-    PersonId, PlatformId as _, SavedQueryId, SessionId, TagId, TeamId, TokenId, VolumeId,
-    WebhookId, WorkspaceId,
+    PersonId, PlatformId as _, SavedQueryId, SessionId, TagId, TagPolicyId, TeamId, TokenId,
+    VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -102,6 +102,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
     ("create_tag", [403, 403, 404, 201]),
+    ("create_tag_policy", [404, 404, 404, 201]),
     ("create_team", [403, 403, 403, 201]),
     ("create_trust_rule", [403, 403, 403, 201]),
     ("create_context_item", [403, 403, 404, 201]),
@@ -130,6 +131,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_tag", [404, 404, 404, 204]),
+    ("delete_tag_policy", [404, 404, 404, 204]),
     ("delete_team", [403, 403, 403, 412]),
     ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_context_item", [403, 403, 404, 404]),
@@ -227,6 +229,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_shared", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
     ("list_tag_assignments", [404, 404, 404, 200]),
+    ("list_tag_policies", [404, 404, 404, 200]),
     ("list_tags", [200, 200, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
@@ -708,6 +711,13 @@ impl World {
             )
             .await?;
         self.name("tag", TagId::from_uuid(tag));
+        let policy = self
+            .plant(&format!(
+                "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), '{tag}', 'mask', 'NULL', $3) RETURNING id"
+            ))
+            .await?;
+        self.name("delete_tag_policy.id", TagPolicyId::from_uuid(policy));
         // The kind word of a tag assignment's path; `{id}` is the table above.
         self.name("type", "table");
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
@@ -879,6 +889,7 @@ impl World {
             }),
             "update_webhook" => json!({"name": "renamed"}),
             "create_tag" => json!({"key": "walked", "allowed_values": ["a"]}),
+            "create_tag_policy" => json!({"kind": "mask", "expression": "NULL"}),
             "assign_tag" => json!({}),
             "update_tag" => json!({"description": "changed"}),
             "create_context_item" | "update_context_item" => json!({
@@ -962,9 +973,10 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.
     all.sort_by_key(|(id, e)| {
-        // A tag is taken off its object while both are there.
-        let removes =
-            (e.method.as_str() == "DELETE" && *id != "unassign_tag") || id.starts_with("purge");
+        // A tag is taken off its object while both are there, and a policy off its tag.
+        let removes = (e.method.as_str() == "DELETE"
+            && !["unassign_tag", "delete_tag_policy"].contains(id))
+            || id.starts_with("purge");
         (*id == "revoke_my_sessions", removes, *id)
     });
     let mut answers: BTreeMap<&str, Vec<(u16, Value)>> = BTreeMap::new();

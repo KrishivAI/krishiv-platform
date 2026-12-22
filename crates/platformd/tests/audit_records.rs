@@ -603,7 +603,7 @@ const WITHOUT_ALLOWED: [&str; 13] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 33] = [
+const WITHOUT_FAILED: [&str; 35] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -616,6 +616,9 @@ const WITHOUT_FAILED: [&str; 33] = [
     "cancel_statement",
     // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
     "create_compute_token",
+    // `400` for a value, an expression or a team that is not good, and `409` for one policy too many: the access
+    // crate's `tag_routes` tests.
+    "create_tag_policy",
     // `404` for a service principal that is not there; else only an error of ours.
     "deactivate_service_principal",
     // `404` for a credential that is not there; else only an error of ours.
@@ -631,6 +634,8 @@ const WITHOUT_FAILED: [&str; 33] = [
     "delete_service_token",
     // `404` for a tag that is not there or hidden; else only an error of ours.
     "delete_tag",
+    // `404` for a policy that is not there; else only an error of ours.
+    "delete_tag_policy",
     // `404` for a rule that is not the service principal's; else only an error of ours.
     "delete_trust_rule",
     // As `approve_device_request`.
@@ -1323,6 +1328,10 @@ async fn every_operation_leaves_records() -> TestResult {
     )
     .await?;
     run.made("unassign_tag", to(&on)).await?;
+    let mask = json!({"kind": "mask", "expression": "NULL"});
+    let policy = run.made("create_tag_policy", with(&tag, mask)).await?;
+    let policy = format!("{tag}/{}", text(&policy, "id")?);
+    run.made("delete_tag_policy", to(&policy)).await?;
     run.made("delete_tag", to(&tag)).await?;
     // The saved queries and the dashboards.
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});

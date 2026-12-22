@@ -598,7 +598,7 @@ impl TagAssignmentRoutes {
 }
 
 /// The caller's `verb` decision on `nodes` in `tx`.
-async fn decide_one(
+pub(crate) async fn decide_one(
     tx: &mut TenantTx,
     caller: Caller,
     workspace: Uuid,
@@ -686,7 +686,7 @@ async fn put_row(
 }
 
 /// A principal as an answer names it; one removed since keeps its id, as a person's.
-fn named(refs: &BTreeMap<Uuid, PrincipalRef>, id: Uuid) -> PrincipalRef {
+pub(crate) fn named(refs: &BTreeMap<Uuid, PrincipalRef>, id: Uuid) -> PrincipalRef {
     refs.get(&id).cloned().unwrap_or_else(|| PrincipalRef {
         kind: PrincipalKind::Person,
         id: PersonId::from_uuid(id).to_string(),
@@ -719,7 +719,7 @@ async fn answer(
 }
 
 /// The key a token resumes after: `(assigned_at, id)`.
-fn after_of(key: &[Value]) -> Result<(String, Uuid), ApiError> {
+pub(crate) fn after_of(key: &[Value]) -> Result<(String, Uuid), ApiError> {
     let at = key.first().and_then(Value::as_str).map(str::to_owned);
     let id = key
         .get(1)

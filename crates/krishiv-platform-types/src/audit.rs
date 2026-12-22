@@ -461,6 +461,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.update", &["update_person"]),
+    action("policy.create", &["create_tag_policy"]),
+    action("policy.delete", &["delete_tag_policy"]),
     AuditAction {
         audited_read: true,
         ..action(

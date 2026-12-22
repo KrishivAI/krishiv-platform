@@ -1444,6 +1444,15 @@ class NewTag(TypedDict):
     key: Required[str]
 
 
+class NewTagPolicy(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/tags/{tag}/policies`."""
+
+    except_teams: NotRequired[list[str]]
+    expression: Required[str]
+    kind: Required[Literal["mask", "row_filter"]]
+    value: NotRequired[str]
+
+
 class NewToken(TypedDict):
     """The body that makes a token."""
 
@@ -1923,7 +1932,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2272,6 +2281,20 @@ class TagPatch(TypedDict):
 
     allowed_values: NotRequired[list[str]]
     description: NotRequired[str]
+
+
+class TagPolicy(TypedDict):
+    """A policy of a tag: what a compute shows of what carries it."""
+
+    created_at: Required[str]
+    created_by: Required["PrincipalRef"]
+    except_teams: Required[list["PrincipalRef"]]
+    expression: Required[str]
+    id: Required["TagPolicyId"]
+    key: Required[str]
+    kind: Required["TagPolicyKind"]
+    tag: Required[str]
+    value: NotRequired[str]
 
 
 class Team(TypedDict):
@@ -2733,6 +2756,10 @@ TableId: TypeAlias = str
 
 TagAssignmentId: TypeAlias = str
 
+TagPolicyId: TypeAlias = str
+
+TagPolicyKind: TypeAlias = Union[Literal["mask", "row_filter"], str]
+
 TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
@@ -2957,6 +2984,7 @@ __all__ = [
     "NewPasskey",
     "NewPerson",
     "NewTag",
+    "NewTagPolicy",
     "NewToken",
     "NewTrustRule",
     "NewWebhook",
@@ -3075,6 +3103,9 @@ __all__ = [
     "TagAssignmentId",
     "TagAssignmentPage",
     "TagPatch",
+    "TagPolicy",
+    "TagPolicyId",
+    "TagPolicyKind",
     "Team",
     "TeamId",
     "TeamRef",
@@ -3168,6 +3199,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_tag": ("POST", "/api/v1/w/{ws}/tags"),
+    "create_tag_policy": ("POST", "/api/v1/w/{ws}/tags/{tag}/policies"),
     "create_team": ("POST", "/api/v1/org/teams"),
     "create_trust_rule": ("POST", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
     "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
@@ -3197,6 +3229,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
     "delete_tag": ("DELETE", "/api/v1/w/{ws}/tags/{tag}"),
+    "delete_tag_policy": ("DELETE", "/api/v1/w/{ws}/tags/{tag}/policies/{id}"),
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_trust_rule": ("DELETE", "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}"),
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
@@ -3305,6 +3338,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_shared": ("GET", "/api/v1/w/{ws}/shared"),
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
     "list_tag_assignments": ("GET", "/api/v1/w/{ws}/tags/{tag}/assignments"),
+    "list_tag_policies": ("GET", "/api/v1/w/{ws}/tags/{tag}/policies"),
     "list_tags": ("GET", "/api/v1/w/{ws}/tags"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),

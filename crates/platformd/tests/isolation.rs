@@ -26,6 +26,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
@@ -64,7 +65,8 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     BranchId, BudgetId, ComputeId, FileWriteHandleId, McpClientId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, ServicePrincipalId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    OrgId, PersonId, PlatformId, ServicePrincipalId, TagId, TagPolicyId, TeamId, TokenId, VolumeId,
+    WorkspaceId,
 };
 use platformd::catalog_objects::with_catalog_objects;
 use platformd::volume_access::PublicCheck;
@@ -465,6 +467,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/tags", Class::Workspace),
     ("/api/v1/w/{ws}/tags/{tag}", Class::Tag),
     ("/api/v1/w/{ws}/tags/{tag}/assignments", Class::Tag),
+    ("/api/v1/w/{ws}/tags/{tag}/policies", Class::Tag),
+    ("/api/v1/w/{ws}/tags/{tag}/policies/{id}", Class::Tag),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
     (
         "/api/v1/w/{ws}/secrets",
@@ -897,6 +901,10 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_tag_assignments(
         router,
         &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
+    )?;
+    let router = mount_tag_policies(
+        router,
+        &TagPolicyRoutes::new(TagRoutes::new(db.store.clone())),
     )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
     // No pages: who sees the workspace is asked before any page is.
@@ -2118,13 +2126,15 @@ async fn the_other_organizations_agents_are_absent() -> TestResult {
 }
 
 /// A governed tag of the other organization, by id: `404` as an absent one, to a read, a change, its assignments'
-/// list, an assignment, an unassignment and a delete, in the caller's own workspace and in the other side's; an assignment names the caller's own table, so the
-/// tag alone makes the `404`. The caller's list holds its own tag and not the other side's, and the other side's tag
+/// list, an assignment, an unassignment, its policies' list, a policy's create and delete, and a delete, in the
+/// caller's own workspace and in the other side's; an assignment names the caller's own table, so the tag alone
+/// makes the `404`. The caller's list holds its own tag and not the other side's, and the other side's tag
 /// stays.
 #[tokio::test]
 async fn the_other_organizations_tags_are_absent() -> TestResult {
     let w = world().await?;
     let absent = TagId::from_uuid(Uuid::new_v4()).to_string();
+    let policy = TagPolicyId::from_uuid(Uuid::new_v4());
     let mut tags = Vec::new();
     for (side, key) in [(&w.a, "tag_of_a"), (&w.b, "tag_of_b")] {
         let uri = format!("/api/v1/w/{}/tags", side.ws_id());
@@ -2145,6 +2155,13 @@ async fn the_other_organizations_tags_are_absent() -> TestResult {
                     ("GET", format!("{one}/assignments"), None),
                     ("PUT", on.clone(), Some(json!({"value": "x"}))),
                     ("DELETE", on, None),
+                    ("GET", format!("{one}/policies"), None),
+                    (
+                        "POST",
+                        format!("{one}/policies"),
+                        Some(json!({"kind": "mask", "expression": "NULL"})),
+                    ),
+                    ("DELETE", format!("{one}/policies/{policy}"), None),
                     ("DELETE", one, None),
                 ]
             };
