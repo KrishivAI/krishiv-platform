@@ -66,6 +66,7 @@ async fn run(lab: &Lab, who: Uuid, load: LoadPlan) -> Result<Result<i64, String>
         user_id: &user,
         groups: groups(mode),
         mode,
+        observed: None,
     };
     let mut stream = match client.execute_load(ids, load).await {
         Ok(stream) => stream,

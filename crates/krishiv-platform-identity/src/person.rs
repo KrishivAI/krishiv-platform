@@ -300,6 +300,8 @@ pub async fn any(
 /// The database.
 pub async fn reset(conn: &mut PgConnection, org_id: Uuid, id: Uuid) -> Result<(), sqlx::Error> {
     for &statement in &[
+        // In id order, as a change of `sign_in.methods` locks the admins' rows; a plain `DELETE` could deadlock with it.
+        "SELECT id FROM credentials WHERE org_id = $1 AND principal_id = $2 ORDER BY id FOR UPDATE",
         "DELETE FROM credentials WHERE org_id = $1 AND principal_id = $2",
         "DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2",
         "DELETE FROM sign_in_steps WHERE org_id = $1 AND principal_id = $2",

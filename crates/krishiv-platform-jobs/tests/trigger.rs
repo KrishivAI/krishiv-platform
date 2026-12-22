@@ -10,6 +10,7 @@ use krishiv_platform_jobs::model::RunState;
 use krishiv_platform_jobs::trigger::{self, TriggerKey};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PlatformId, RunId, TriggerId};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -248,6 +249,29 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
     assert_eq!(again.run, None);
     assert_eq!(texts(&db, &a, RUNS).await?, ["01 01:00 succeeded"]);
     assert_eq!(trigger::fire(&db.store, &metrics, &key, now).await?, None);
+
+    // Each workspace has the one audit record of its one run.
+    let mut conn = db.connect_admin().await?;
+    for w in [&a, &b] {
+        let mut tx = db.store.workspace(w.org, w.ws).await?;
+        let (run, trigger): (Uuid, Uuid) = sqlx::query_as(
+            "SELECT r.id, t.id FROM runs r JOIN job_triggers t ON t.id = r.trigger_id",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        let (run, trigger) = (RunId::from_uuid(run), TriggerId::from_uuid(trigger));
+        let records: Vec<String> = sqlx::query_scalar(
+            "SELECT concat_ws(' ', action, outcome, object_kind, details->>'actor', details->>'trigger', \
+                              details->>'run_id', details->>'trigger_id', principal_id) \
+             FROM audit_records WHERE workspace_id = $1",
+        )
+        .bind(w.ws)
+        .fetch_all(&mut conn)
+        .await?;
+        let want = format!("job.run allowed job scheduler cron {run} {trigger}");
+        assert_eq!(records, [want]);
+    }
     Ok(())
 }
 

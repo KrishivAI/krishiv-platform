@@ -60,6 +60,7 @@ const CATALOGS: OwnedKind = OwnedKind {
     kind: "'catalog'",
     owner: "owner_id",
     touch: "version = version + 1, updated_at = now()",
+    live: "deleted_at IS NULL",
 };
 
 /// Lets `admin` through and refuses anyone else.
