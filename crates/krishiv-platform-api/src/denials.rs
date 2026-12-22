@@ -66,6 +66,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
+    ("policy", "compute_policy"),
     ("principal", "principal"),
     ("proposal", "proposal"),
     ("provider", "oidc_provider"),

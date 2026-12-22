@@ -5,6 +5,9 @@
 //! Today one seam, [`Tenancy`]: the workspace lifecycle (list, create, rename, delete, restore, retry). The open edition
 //! links [`Extensions::open`].
 
+#[cfg(feature = "ext-suite")]
+mod suite;
+
 use std::sync::Arc;
 
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
@@ -15,6 +18,9 @@ use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 
 use crate::mounts::PublicState;
 use crate::serve::log;
+
+#[cfg(feature = "ext-suite")]
+pub use suite::{SuiteError, tenancy_suite};
 
 /// The extensions one binary links: [`crate::run`] threads them to the public routes and the housekeeping loop.
 #[derive(Clone)]
@@ -56,6 +62,28 @@ pub trait Tenancy: Send + Sync {
 
     /// The housekeeping work this extension runs.
     fn work(&self, store: &Store) -> Vec<Arc<dyn Work>>;
+}
+
+/// The open platform's single workspace, made by `platformd init`: no lifecycle routes and no work of its own.
+#[derive(Debug, Clone, Copy)]
+pub struct OneWorkspace;
+
+impl Tenancy for OneWorkspace {
+    fn entries(&self) -> Vec<&'static RouteEntry> {
+        Vec::new()
+    }
+
+    fn mount(
+        &self,
+        router: ApiRouter<PublicState>,
+        _store: &Store,
+    ) -> Result<ApiRouter<PublicState>, MountError> {
+        Ok(router)
+    }
+
+    fn work(&self, _store: &Store) -> Vec<Arc<dyn Work>> {
+        Vec::new()
+    }
 }
 
 /// Today's behaviour, until the workspace routes move out of the open platform: the tenancy module's entries and mount
