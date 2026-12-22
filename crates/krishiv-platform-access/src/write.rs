@@ -892,6 +892,21 @@ pub(crate) async fn permissions_event(
     event(tx, workspace, actor, "grant.changed", subject, data).await
 }
 
+/// An event `kind` that a write of a tag or of its assignments raises: what a grant on the tag reads has changed, so
+/// the workspace's permission version rises with it. Its subject and sequence are as in [`permissions_event`].
+pub(crate) async fn tag_event(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    actor: Uuid,
+    kind: &str,
+    data: &serde_json::Value,
+) -> Result<(), StoreError> {
+    let version = raise_permissions(tx, workspace).await?;
+    let actor = serde_json::json!({ "principal_id": actor.to_string() }).to_string();
+    let subject = ("workspace_permissions", workspace, version);
+    event(tx, workspace, &actor, kind, subject, data).await
+}
+
 /// One outbox event, its subject's type, id and sequence in `subject`.
 async fn event(
     tx: &mut TenantTx,

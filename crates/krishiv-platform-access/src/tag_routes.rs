@@ -21,8 +21,14 @@
 //! one, is `409 KRISHIV_TAG_VALUE_IN_USE`, with the count. A `PATCH` that changes nothing writes nothing more.
 //!
 //! A `DELETE` takes the tag's assignments (the foreign key cascades) and its grants ([`purge_grants`]) with its
-//! row, in one transaction. As with a purged securable, no permission version is raised and no `grant.*` record or
-//! event is written: nothing can be decided on a tag that has no row. The `tag.delete` record carries the counts.
+//! row, in one transaction. No `grant.*` record or event is written. What carried the tag may have been read through
+//! it, so the workspace's permission version rises and a `tag.deleted` event drops the cached decisions. The
+//! `tag.delete` record carries the counts.
+//!
+//! **Grants on a tag** ([`TagObject`]): `tag/tag_…` is the tag with any value, `tag/tag_…=<value>` one of its
+//! allowed values, which lies under the tag, so `MANAGE` on the tag reaches it. A `READ` on either reads what
+//! carries the tag ([`crate::read`]). A value that a grant names is in use as an assigned one is: a `PATCH` that
+//! removes it is `409`.
 //!
 //! Each allowed change writes one record (`tag.create`, `tag.update`, `tag.delete`); one that was allowed and then
 //! failed writes one `failed` record ([`Attempt`]).
@@ -57,12 +63,14 @@ use crate::decide::failure;
 use crate::decision::{Kind, Node, Outcome, Verb};
 use crate::grant_read::{Named, principal_refs};
 use crate::grant_routes::{
-    GrantRoutes, ListedFuture, ObjectPath, PathFuture, action, denial_minute, hidden,
-    principal_party, problem, signed_in, workspace_named, workspace_of, write_denied,
+    GrantRoutes, ListedFuture, ObjectPath, PathFuture, Removable, RemovableFuture, action,
+    denial_minute, hidden, principal_party, problem, signed_in, workspace_named, workspace_of,
+    write_denied,
 };
 use crate::purge::purge_grants;
 use crate::read::{decide_many_in, lock_permissions, lock_principal};
 use crate::tags::{self, NewTag, Tag, TagPatch};
+use crate::write::tag_event;
 
 /// The class of a `POST` whose key another tag of the workspace has.
 pub const TAG_EXISTS: &str = "KRISHIV_TAG_EXISTS";
@@ -157,6 +165,31 @@ pub(crate) fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
             owner: Some(owner),
         },
     ]
+}
+
+/// The tag a wire id names and, for `tag_…=<value>`, the value.
+fn tag_and_value(wire: &str) -> Option<(Uuid, Option<&str>)> {
+    match wire.split_once('=') {
+        Some((tag, value)) => Some((tag_of(tag)?, Some(value))),
+        None => Some((tag_of(wire)?, None)),
+    }
+}
+
+/// The path of a tag, or of `value` of it, as the grant routes name it.
+fn tag_path(workspace: Uuid, tag: Uuid, owner: Uuid, value: Option<&str>) -> Vec<Named> {
+    let [_, node] = tag_nodes(workspace, tag, owner);
+    let wire = TagId::from_uuid(tag).to_string();
+    let under = value.map(|value| Named {
+        node: Node {
+            kind: Kind::Tag,
+            id: format!("{tag}={value}"),
+            owner: Some(owner),
+        },
+        wire: format!("{wire}={value}"),
+    });
+    let mut path = vec![workspace_named(workspace), Named { node, wire }];
+    path.extend(under);
+    path
 }
 
 /// Whether `text` holds a control character.
@@ -631,10 +664,17 @@ impl TagRoutes {
             compute_id: None,
         };
         let made = match made {
-            Ok(_) => recorder
-                .record(attempt.tx(), &tags::TAG_DELETE, &on)
-                .await
-                .map(|()| StatusCode::NO_CONTENT.into_response()),
+            Ok(_) => {
+                let data = serde_json::json!({ "tag_id": wire });
+                let by = caller.principal_id;
+                match recorder.record(attempt.tx(), &tags::TAG_DELETE, &on).await {
+                    Ok(()) => tag_event(attempt.tx(), workspace, by, "tag.deleted", &data)
+                        .await
+                        .map(|()| StatusCode::NO_CONTENT.into_response())
+                        .map_err(|e| HttpError(failure(&e))),
+                    Err(error) => Err(error),
+                }
+            }
             Err(error) => Err(HttpError(error)),
         };
         attempt
@@ -808,6 +848,23 @@ async fn update_tag(
             .with_class(TAG_VALUE_IN_USE, None)
             .with_hint("Change or remove those assignments first."));
         }
+        let named: Vec<String> = dropped.iter().map(|v| format!("{}={v}", row.0)).collect();
+        let granted: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM grants WHERE object_type = 'tag' AND object_id = ANY($1) \
+               AND (expires_at IS NULL OR expires_at > now())",
+        )
+        .bind(&named)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?;
+        if granted > 0 {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                format!("{granted} grants name a value the change removes."),
+            )
+            .with_class(TAG_VALUE_IN_USE, None)
+            .with_hint("Remove those grants first."));
+        }
     }
     if values == row.2.as_slice() && description == row.3.as_deref() {
         return answers(tx, vec![row.clone()])
@@ -848,7 +905,8 @@ async fn delete_tag(
             .await
             .map_err(db)?;
     let grants: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM grants WHERE object_type = 'tag' AND object_id COLLATE \"C\" = $1",
+        "SELECT count(*) FROM grants WHERE object_type = 'tag' AND (object_id COLLATE \"C\" = $1 \
+           OR (object_id COLLATE \"C\" >= $1 || '=' AND object_id COLLATE \"C\" < $1 || '>'))",
     )
     .bind(id.to_string())
     .fetch_one(&mut **tx)
@@ -865,9 +923,38 @@ async fn delete_tag(
     Ok((assignments, grants))
 }
 
-/// The kind `tag` for the grant routes: a tag of the route's workspace, by its `tag_…` id.
+/// The kind `tag` for the grant routes: a tag of the route's workspace by its `tag_…` id, or one of its values as
+/// `tag_…=<value>` (module doc).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TagObject;
+
+/// The path of the tag or value `wire`. A value must be one the tag takes, unless `any_value`: a grant on a value
+/// the tag took before can still be revoked.
+async fn resolve(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    wire: &str,
+    any_value: bool,
+) -> Result<Option<Vec<Named>>, StoreError> {
+    let Some((tag, value)) = tag_and_value(wire) else {
+        return Ok(None);
+    };
+    // A text column takes no U+0000, and no value has a control character.
+    if value.is_some_and(|v| v.is_empty() || has_control(v)) {
+        return Ok(None);
+    }
+    let mut tx = store.workspace(org, workspace).await?;
+    let row: Option<(Uuid, Vec<String>)> =
+        sqlx::query_as("SELECT owner_id, allowed_values FROM tags WHERE id = $1")
+            .bind(tag)
+            .fetch_optional(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(row
+        .filter(|(_, values)| value.is_none_or(|v| any_value || values.iter().any(|a| a == v)))
+        .map(|(owner, _)| tag_path(workspace, tag, owner, value)))
+}
 
 impl ObjectPath for TagObject {
     fn path<'a>(
@@ -877,25 +964,21 @@ impl ObjectPath for TagObject {
         workspace: Uuid,
         id: &'a str,
     ) -> PathFuture<'a> {
+        Box::pin(resolve(store, org, workspace, id, false))
+    }
+
+    fn removable<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        id: &'a str,
+    ) -> RemovableFuture<'a> {
         Box::pin(async move {
-            let Some(tag) = tag_of(id) else {
-                return Ok(None);
-            };
-            let mut tx = store.workspace(org, workspace).await?;
-            let owner: Option<Uuid> = sqlx::query_scalar("SELECT owner_id FROM tags WHERE id = $1")
-                .bind(tag)
-                .fetch_optional(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            Ok(owner.map(|owner| {
-                let [_, node] = tag_nodes(workspace, tag, owner);
-                vec![
-                    workspace_named(workspace),
-                    Named {
-                        node,
-                        wire: TagId::from_uuid(tag).to_string(),
-                    },
-                ]
+            let path = resolve(store, org, workspace, id, true).await?;
+            Ok(path.map(|path| Removable {
+                path,
+                dropped: None,
             }))
         })
     }
@@ -908,35 +991,39 @@ impl ObjectPath for TagObject {
         ids: &'a [String],
     ) -> ListedFuture<'a> {
         Box::pin(async move {
-            let wanted: Vec<Uuid> = ids
-                .iter()
-                .filter_map(|id| Uuid::parse_str(id).ok())
-                .collect();
+            // A node id is the tag's uuid, with `=<value>` for one value.
+            let split = |id: &'a String| -> Option<(Uuid, Option<&'a str>)> {
+                match id.split_once('=') {
+                    Some((tag, value)) => Some((Uuid::parse_str(tag).ok()?, Some(value))),
+                    None => Some((Uuid::parse_str(id).ok()?, None)),
+                }
+            };
+            let wanted: Vec<Uuid> = ids.iter().filter_map(split).map(|(tag, _)| tag).collect();
             if wanted.is_empty() {
                 return Ok(vec![None; ids.len()]);
             }
             let mut tx = store.workspace(org, workspace).await?;
-            let read: Vec<(Uuid, String, Uuid)> =
-                sqlx::query_as("SELECT id, key, owner_id FROM tags WHERE id = ANY($1)")
-                    .bind(&wanted)
-                    .fetch_all(&mut *tx)
-                    .await?;
+            let read: Vec<(Uuid, String, Uuid, Vec<String>)> = sqlx::query_as(
+                "SELECT id, key, owner_id, allowed_values FROM tags WHERE id = ANY($1)",
+            )
+            .bind(&wanted)
+            .fetch_all(&mut *tx)
+            .await?;
             tx.commit().await?;
             Ok(ids
                 .iter()
                 .map(|id| {
-                    let id = Uuid::parse_str(id).ok()?;
-                    let (tag, key, owner) = read.iter().find(|(tag, _, _)| *tag == id)?;
-                    let [_, node] = tag_nodes(workspace, *tag, *owner);
+                    let (id, value) = split(id)?;
+                    let (tag, key, owner, values) = read.iter().find(|(tag, ..)| *tag == id)?;
+                    if value.is_some_and(|v| !values.iter().any(|a| a == v)) {
+                        return None;
+                    }
                     Some(crate::grant_routes::Listed {
-                        path: vec![
-                            workspace_named(workspace),
-                            Named {
-                                node,
-                                wire: TagId::from_uuid(*tag).to_string(),
-                            },
-                        ],
-                        name: key.clone(),
+                        path: tag_path(workspace, *tag, *owner, value),
+                        name: match value {
+                            Some(value) => format!("{key}={value}"),
+                            None => key.clone(),
+                        },
                     })
                 })
                 .collect())

@@ -1588,7 +1588,7 @@
             "type": "string"
           },
           "held_by": {
-            "description": "How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),\n`organization_admin`; or `missing`.",
+            "description": "How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),\n`organization_admin`, `tag` (a `READ` on a governed tag that `object` carries); or `missing`.",
             "type": "string"
           },
           "object": {
@@ -1599,8 +1599,12 @@
             "description": "The role (`viewer`, `operator`, `admin`) of a `role` link.",
             "type": "string"
           },
+          "tag": {
+            "description": "The governed tag (`tag_…`) the grant of a `tag` link sits on.",
+            "type": "string"
+          },
           "through": {
-            "description": "The team it is held through (`team`, or `role` bound to a team), if any.",
+            "description": "The team it is held through (`team`, or a `role` or `tag` grant of a team), if any.",
             "type": "string"
           },
           "verb": {
@@ -4503,10 +4507,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "A grant on a parent that reaches this object: `<kind>/<id>` of the parent.",
+            "description": "A grant on a parent that reaches this object: `<kind>/<id>` of the parent; or one on a governed tag that this object or a parent carries: `tag/<tag_…>`, with `=<value>` for a grant on one value.",
             "properties": {
               "inherited_from": {
-                "description": "A grant on a parent that reaches this object: `<kind>/<id>` of the parent.",
+                "description": "A grant on a parent that reaches this object: `<kind>/<id>` of the parent; or one on a governed tag that this object or a parent carries: `tag/<tag_…>`, with `=<value>` for a grant on one value.",
                 "type": "string"
               }
             },

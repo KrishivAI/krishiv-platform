@@ -41,12 +41,17 @@
 //!    (its rows and roles), whatever the store holds: a grant written before the grant-time refusal, or a row
 //!    the store kept, gives nothing. What is left is its own rows of the other verbs, its own `viewer` role and
 //!    membership. A right refused this way is a missing link.
+//! 9. **A grant on a tag** (design `platform-id2-governed-tags.md` section 3). A `READ` row on a governed tag, held by
+//!    a holder, counts as a `READ` row on each node of the path that carries the tag ([`GrantRow::tag`]), and flows
+//!    from there by rule 2. It gives no other verb, and nothing above the carrier: the `USE` of the nodes above it
+//!    is still each to be held.
 //!
 //! **The chain** names, top down, how each node above the object is held with `USE` and then how the object is
 //! held with the verb ([`Link`]: the node the right is about, the node the row or the role sits on, and how it is
 //! held). A denial or a hidden object ends the chain at the first missing link ([`How::Missing`]), so `access
 //! explain` names the missing `USE` (section 7). Which source a link names, when several give the right, is
-//! fixed: the verb's own row (the principal's before a team's, the nearest node first), then the principal's
+//! fixed: the verb's own row (the nearest node first; on one node the principal's before a team's, and a row of the
+//! node before one of a tag on it), then the principal's
 //! roles, then `MANAGE` by a row, by ownership, then the admin role, then the organization admin. **What has no end
 //! comes before every grant with one** ([`GrantRow::expires_at`]): the chain names a grant that ends only when
 //! nothing permanent gives the right, so the end it shows is one the principal will notice.
@@ -422,6 +427,9 @@ pub struct GrantRow {
     /// When the grant ends; `None` for one without an end. The decision does not compare it with a clock: a row past
     /// its end is never read (the store's policy hides it). It orders the sources and is carried to the [`Link`].
     pub expires_at: Option<Timestamp>,
+    /// The governed tag the row is on, when it is a grant on a tag that the node carries (rule 9); `None` for a row
+    /// on the node itself.
+    pub tag: Option<Uuid>,
 }
 
 /// Whether a grant row of `row_verb` on `path[at]` reaches `path[on]` (rule 2, and rule 5's exceptions for
@@ -476,6 +484,14 @@ pub enum How {
     Direct,
     /// A row whose grantee is this team of the principal.
     Team(Uuid),
+    /// A `READ` row on a governed tag that the node carries (rule 9), whose grantee is the principal (`team` is
+    /// `None`) or this team of it.
+    Tag {
+        /// The tag.
+        tag: Uuid,
+        /// The team that holds the grant on the tag.
+        team: Option<Uuid>,
+    },
     /// This workspace role, bound to the principal (`None`) or to this team of it.
     Role(Role, Option<Uuid>),
     /// The principal owns the node the link sits on.
@@ -619,7 +635,7 @@ struct HeldRow {
 struct Held<'a> {
     subject: &'a Subject,
     path: &'a [Node],
-    /// The rows the subject holds, nearest node first, the principal's before a team's.
+    /// The rows the subject holds, nearest node first, the principal's before a team's, a tag's last.
     rows: Vec<HeldRow>,
     /// Index of the first foreign catalog on the path, if any.
     foreign: Option<usize>,
@@ -631,21 +647,31 @@ impl<'a> Held<'a> {
             .iter()
             .filter(|row| row.at < path.len())
             .filter(|row| !(subject.agent && matches!(row.verb, Verb::Manage | Verb::Write)))
+            // Rule 9: a grant on a tag gives `READ` and nothing else.
+            .filter(|row| row.tag.is_none() || row.verb == Verb::Read)
             .filter_map(|row| {
                 subject.holds_as(row.grantee).map(|how| HeldRow {
                     at: row.at,
-                    how,
+                    how: match (row.tag, how) {
+                        (None, how) => how,
+                        (Some(tag), How::Team(team)) => How::Tag {
+                            tag,
+                            team: Some(team),
+                        },
+                        (Some(tag), _) => How::Tag { tag, team: None },
+                    },
                     verb: row.verb,
                     expires_at: row.expires_at,
                 })
             })
             .collect();
         rows.sort_by_key(|row| {
-            let team = match row.how {
-                How::Team(team) => Some(team),
-                _ => None,
+            let (tag, team) = match row.how {
+                How::Team(team) => (None, Some(team)),
+                How::Tag { tag, team } => (Some(tag), team),
+                _ => (None, None),
             };
-            (std::cmp::Reverse(row.at), team)
+            (std::cmp::Reverse(row.at), tag.is_some(), team, tag)
         });
         let foreign = path
             .iter()

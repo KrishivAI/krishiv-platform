@@ -5,7 +5,8 @@
 //! the privilege the caller lacked; the `409`s; the list's paging over hidden tags; and a tag as a grant's object.
 //! Then the assignments (`…/objects/{type}/{id}/tags/{tag}`, `…/tags/{tag}/assignments`) on two fake tables:
 //! `WRITE` on the tag and `MANAGE` on the object, the order of their `404`s and `403`s, the values a tag takes, and
-//! the list holding only the objects one sees.
+//! the list holding only the objects one sees. Last, `READ` on a tag (design/platform-id2-governed-tags.md section 5): it
+//! reads the tables that carry the tag, or one value of it, and nothing else.
 
 use std::error::Error;
 use std::sync::{Arc, OnceLock};
@@ -16,10 +17,12 @@ use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decision::{Kind, Node};
+use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
     GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, mount_grants, workspace_named,
 };
+use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
 use krishiv_platform_access::tag_routes::{
     TAG_EXISTS, TAG_VALUE_IN_USE, TagObject, TagRoutes, mount_tags,
@@ -29,7 +32,9 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, TagId, WorkspaceId};
+use krishiv_platform_types::{
+    PersonId, PlatformId, ServicePrincipalId, TagId, TeamId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -250,6 +255,7 @@ impl World {
             &grants::GRANTS,
             &grants::GRANT_ADD,
             &grants::GRANT_REMOVE,
+            &grants::EXPLAIN,
         ];
         let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
         let check = DecisionCheck::new(self.db.store.clone(), Arc::new(Cache::default()));
@@ -269,7 +275,7 @@ impl World {
                     tables: self.tables,
                 }),
             );
-        let router = mount_grants(router, &grant_routes)?;
+        let router = mount_explain(mount_grants(router, &grant_routes)?, &grant_routes)?;
         let tag_routes = TagRoutes::new(self.db.store.clone()).with_clock(denial_clock());
         let router = mount_tags(router, &tag_routes)?;
         let router =
@@ -1016,5 +1022,263 @@ async fn the_list_holds_only_the_objects_one_sees_and_needs_use_on_the_tag() -> 
         .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["items"][0]["name"], "t1", "{page}");
+    Ok(())
+}
+
+/// Governance through a tag (section 5 of the design; steps 3, 4, 6 and 7 of its journey J16).
+impl World {
+    /// A team with `sp` in it, by its wire id.
+    async fn team(&self) -> Result<String, Box<dyn Error>> {
+        let team = Uuid::new_v4();
+        exec(
+            &self.db,
+            self.org,
+            None,
+            "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 'Team', 'team')",
+            &[self.org, team],
+        )
+        .await?;
+        exec(
+            &self.db,
+            self.org,
+            None,
+            "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)",
+            &[self.org, team, self.sp],
+        )
+        .await?;
+        Ok(TeamId::from_uuid(team).to_string())
+    }
+
+    /// `access:explain`, asked by `admin`, for `sp` on a table.
+    async fn why(&self, table: usize, verb: &str) -> Result<Value, Box<dyn Error>> {
+        let uri = format!(
+            "/api/v1/w/{}/access:explain",
+            WorkspaceId::from_uuid(self.ws)
+        );
+        let body = json!({
+            "principal": ServicePrincipalId::from_uuid(self.sp).to_string(),
+            "verb": verb,
+            "object": format!("table/{}", self.table(table)),
+        });
+        let (status, answer) = self.send(self.admin, "POST", &uri, Some(body)).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        Ok(answer)
+    }
+
+    async fn reads(&self, table: usize) -> Result<bool, Box<dyn Error>> {
+        Ok(self.why(table, "READ").await?["allowed"] == json!(true))
+    }
+
+    /// The status of a grant (`POST`) or its removal (`DELETE`) by `admin`, and the answer.
+    async fn try_grant(
+        &self,
+        method: &str,
+        object: &str,
+        grantee: &str,
+        verbs: &[&str],
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let uri = format!("/api/v1/w/{}/grants", WorkspaceId::from_uuid(self.ws));
+        let body = json!({"object": object, "grantee": grantee, "verbs": verbs});
+        self.send(self.admin, method, &uri, Some(body)).await
+    }
+
+    /// `(type, sequence)` of the workspace's `tag.*` events, oldest first.
+    async fn tag_events(&self) -> Result<Vec<(String, i64)>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let rows = sqlx::query_as(
+            "SELECT type, seq FROM outbox WHERE type LIKE 'tag.%' AND subject_type = 'workspace_permissions' \
+             ORDER BY insert_order",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+}
+
+#[tokio::test]
+async fn read_on_a_tag_reads_the_tables_that_carry_it_until_it_is_taken_off() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let team = w.team().await?;
+    w.grant(&tag, &team, &["READ"]).await?;
+    assert!(!w.reads(0).await?, "nothing carries the tag yet");
+    let (status, answer) = w.put(w.admin, 0, &tag, json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let why = w.why(0, "READ").await?;
+    assert_eq!(why["allowed"], true, "{why}");
+    let link = why["chain"]
+        .as_array()
+        .and_then(|c| c.last())
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(link["object"], format!("table/{}", w.table(0)), "{why}");
+    assert_eq!(link["verb"], "READ", "{why}");
+    assert_eq!(link["held_by"], "tag", "{why}");
+    assert_eq!(link["tag"], tag.as_str(), "{why}");
+    assert_eq!(link["through"], team.as_str(), "{why}");
+
+    // Only the table that carries it, and only `READ`.
+    assert!(!w.reads(1).await?);
+    for verb in ["WRITE", "MANAGE"] {
+        let why = w.why(0, verb).await?;
+        assert_eq!(why["allowed"], false, "{verb}: {why}");
+    }
+    // The other table too, once it carries it.
+    let (status, _) = w.put(w.admin, 1, &tag, json!({})).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(w.reads(1).await?);
+
+    let uri = w.on("table", &w.table(0), &tag);
+    let (status, _) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!w.reads(0).await?, "the next read is refused");
+    assert!(w.reads(1).await?);
+
+    let (status, _) = w.delete(w.admin, &tag).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!w.reads(1).await?);
+
+    // Each change told the caches, under a permission version of its own.
+    let events = w.tag_events().await?;
+    let kinds: Vec<&str> = events.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "tag.assignment_changed",
+            "tag.assignment_changed",
+            "tag.assignment_changed",
+            "tag.deleted"
+        ]
+    );
+    assert!(events.windows(2).all(|e| e[0].1 < e[1].1), "{events:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn use_and_manage_on_a_tag_give_nothing_on_what_carries_it() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    w.grant(&tag, &sp, &["USE", "MANAGE"]).await?;
+    let (status, _) = w.put(w.admin, 0, &tag, json!({})).await?;
+    assert_eq!(status, StatusCode::OK);
+    for verb in ["READ", "WRITE", "MANAGE"] {
+        let why = w.why(0, verb).await?;
+        assert_eq!(why["allowed"], false, "{verb}: {why}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tag_on_a_column_does_not_give_the_table() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    w.grant(&tag, &sp, &["READ"]).await?;
+    let (status, answer) = w.put(w.admin, 0, &tag, json!({"column": "mail"})).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(!w.reads(0).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_on_a_value_reads_the_tables_with_that_value_and_keeps_the_value() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email", "phone"]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    let email = format!("tag/{tag}=email");
+    for (table, value) in [(0, "email"), (1, "phone")] {
+        let (status, answer) = w.put(w.admin, table, &tag, json!({"value": value})).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    // A value takes `READ` only, and must be one the tag takes.
+    let (status, answer) = w.try_grant("POST", &email, &sp, &["USE"]).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    for object in [format!("tag/{tag}=fax"), format!("tag/{tag}=")] {
+        let (status, answer) = w.try_grant("POST", &object, &sp, &["READ"]).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{object}: {answer}");
+    }
+    assert!(!w.reads(0).await?);
+
+    w.grant_on(&email, &sp, &["READ"]).await?;
+    assert!(w.reads(0).await?);
+    assert!(!w.reads(1).await?);
+
+    // While the grant names it, the value stays, even when nothing carries it any more.
+    let (status, _) = w.put(w.admin, 0, &tag, json!({"value": "phone"})).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!w.reads(0).await?, "the table has another value now");
+    let only_phone = json!({"allowed_values": ["phone"]});
+    let (status, answer) = w.patch(w.admin, &tag, only_phone.clone()).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(class(&answer), TAG_VALUE_IN_USE);
+    let (status, answer) = w.try_grant("DELETE", &email, &sp, &["READ"]).await?;
+    assert!(status.is_success(), "{answer}");
+    let (status, answer) = w.patch(w.admin, &tag, only_phone).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_tag_takes_the_grants_on_its_values() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    w.grant_on(&format!("tag/{tag}=email"), &sp, &["READ"])
+        .await?;
+    let (status, _) = w.delete(w.admin, &tag).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let left =
+        "SELECT count(*) FROM grants WHERE object_type = 'tag' AND object_id LIKE $1::text || '%'";
+    assert_eq!(w.count(left, uuid_of(&tag)?).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_grants_of_a_table_list_what_its_tags_give() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    let value = format!("tag/{tag}=email");
+    w.grant(&tag, &sp, &["READ"]).await?;
+    w.grant_on(&value, &sp, &["READ"]).await?;
+    let (status, _) = w.put(w.admin, 0, &tag, json!({"value": "email"})).await?;
+    assert_eq!(status, StatusCode::OK);
+    let list = |table: usize| {
+        format!(
+            "/api/v1/w/{}/grants?object=table/{}",
+            WorkspaceId::from_uuid(w.ws),
+            w.table(table)
+        )
+    };
+    let (status, answer) = w.send(w.admin, "GET", &list(0), None).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let answer = answer.to_string();
+    for object in [format!("tag/{tag}"), value] {
+        let from = json!({"inherited_from": object}).to_string();
+        assert!(answer.contains(&from), "{from}: {answer}");
+    }
+    let (status, answer) = w.send(w.admin, "GET", &list(1), None).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(!answer.to_string().contains(&tag), "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_purged_table_loses_its_tags_and_the_tag_stays() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    for table in [0, 1] {
+        let (status, _) = w.put(w.admin, table, &tag, json!({})).await?;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    purge_grants(&mut tx, w.org, w.ws, w.tables[0]).await?;
+    tx.commit().await?;
+    let left = w.assigned(w.admin, &tag, 10).await?;
+    let objects: Vec<&str> = left.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(objects, [format!("table/{}", w.table(1))]);
     Ok(())
 }

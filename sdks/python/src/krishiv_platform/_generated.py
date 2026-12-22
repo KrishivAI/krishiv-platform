@@ -339,6 +339,7 @@ class ChainLink(TypedDict):
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
+    tag: NotRequired[str]
     through: NotRequired[str]
     verb: Required[str]
 

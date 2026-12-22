@@ -24,7 +24,9 @@
 //! A tag with allowed values takes one of them; a tag with none takes no value. A `PUT` that changes nothing
 //! writes nothing: no row and no record. Otherwise the assignment keeps its id, takes the new value and is
 //! assigned again by the caller, and one `tag.assign` record is written; a `DELETE` writes one `tag.unassign`.
-//! Both name the tag as their object and carry the key, the object, the column and the value.
+//! Both name the tag as their object and carry the key, the object, the column and the value. A grant on the tag reads
+//! what carries it, so either also raises the workspace's permission version and writes one
+//! `tag.assignment_changed` event, in the same transaction.
 //!
 //! **Listing a tag's assignments** needs `USE` on the tag (else the `404` of a tag that is not there) and holds
 //! only the objects the caller sees ([`GrantRoutes::visible`]), by `(assigned_at, id)`, in rounds of
@@ -59,6 +61,7 @@ use crate::read::{decide_many_in, lock_permissions, lock_principal};
 use crate::shared::{ROUND, ROUNDS};
 use crate::tag_routes::{MAX_WORD, Refusal, TagRoutes, db, denied, has_control, tag_nodes, tag_of};
 use crate::tags::{self, TagAssignment, TagAssignmentBody, TagAssignmentPage};
+use crate::write::tag_event;
 
 /// The kinds a tag goes on.
 const TAGGABLE: [Kind; 8] = [
@@ -130,6 +133,26 @@ struct Target<'a> {
 struct Allowed {
     tag: TagRow,
     path: Vec<Named>,
+}
+
+/// The `tag.assignment_changed` event of a changed assignment of the tag on `object`: a grant on the tag may read
+/// more or less now, so the permission version rises with it.
+async fn told(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    caller: Caller,
+    (tag, object): (&str, &str),
+) -> Result<(), HttpError> {
+    let data = serde_json::json!({ "tag_id": tag, "object": object });
+    tag_event(
+        tx,
+        workspace,
+        caller.principal_id,
+        "tag.assignment_changed",
+        &data,
+    )
+    .await
+    .map_err(|e| HttpError(failure(&e)))
 }
 
 fn bad_token() -> ApiError {
@@ -364,10 +387,13 @@ impl TagAssignmentRoutes {
         };
         let made = match made {
             Ok((answer, false)) => Ok((StatusCode::OK, axum::Json(answer)).into_response()),
-            Ok((answer, true)) => recorder
-                .record(attempt.tx(), &tags::TAG_ASSIGN, &on)
-                .await
-                .map(|()| (StatusCode::OK, axum::Json(answer)).into_response()),
+            Ok((answer, true)) => match recorder.record(attempt.tx(), &tags::TAG_ASSIGN, &on).await
+            {
+                Ok(()) => told(attempt.tx(), workspace, caller, (&tag_wire, &object))
+                    .await
+                    .map(|()| (StatusCode::OK, axum::Json(answer)).into_response()),
+                Err(error) => Err(error),
+            },
             Err(error) => Err(HttpError(error)),
         };
         attempt
@@ -432,10 +458,15 @@ impl TagAssignmentRoutes {
             compute_id: None,
         };
         let made = match removed {
-            Ok(Some(_)) => recorder
+            Ok(Some(_)) => match recorder
                 .record(attempt.tx(), &tags::TAG_UNASSIGN, &on)
                 .await
-                .map(|()| StatusCode::NO_CONTENT.into_response()),
+            {
+                Ok(()) => told(attempt.tx(), workspace, caller, (&tag_wire, &object))
+                    .await
+                    .map(|()| StatusCode::NO_CONTENT.into_response()),
+                Err(error) => Err(error),
+            },
             Ok(None) => Err(HttpError(ApiError::not_found())),
             Err(error) => Err(HttpError(error)),
         };
