@@ -44,10 +44,10 @@ export function finished(state: Onboarding): boolean {
 
 /**
  * Home sends the person to the page on a first run: steps left, the page not hidden. A server without the route
- * (404) or a failed read sends no one anywhere; Home stays Home.
+ * (404), a failed read or a list with no step this console knows sends no one anywhere; Home stays Home.
  */
 export function wantsSetupPage(state: Onboarding | undefined): boolean {
-  return state !== undefined && !state.dismissed && !finished(state);
+  return state !== undefined && !state.dismissed && currentStep(state) !== undefined;
 }
 
 /** The step the page marks as current: the first one not done, if any. */

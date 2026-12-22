@@ -3,8 +3,8 @@
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
 // workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, the
-// one-reload flag of a missing chunk, and the workspaces whose setup page Home already opened in this tab. Storage may be off (a private window, a policy), so every call survives an
-// exception.
+// one-reload flag of a missing chunk, and the workspaces whose setup page Home already opened since the last sign-in.
+// Storage may be off (a private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
 const CHUNK_RELOADED = "krishiv.chunkReloaded";
@@ -102,20 +102,20 @@ export function chunkLoaded(url: string): void {
 const setupShown = new Set<string>();
 
 /**
- * True the first time in this tab for workspace `ws`, and remembers it: Home then opens the setup page once, and
- * "Go to Home" does not bounce the person back.
+ * True the first time since the last sign-in for workspace `ws`, and remembers it for every tab: Home then opens the
+ * setup page once, and neither "Go to Home" nor a new tab sends the person back there.
  */
 export function takeSetupRedirect(ws: string): boolean {
   if (setupShown.has(ws)) return false;
   setupShown.add(ws);
-  const shown = (read(session, SETUP_SHOWN) ?? "").split("\n").filter(Boolean);
+  const shown = (read(local, SETUP_SHOWN) ?? "").split("\n").filter(Boolean);
   if (shown.includes(ws)) return false;
-  write(session, SETUP_SHOWN, [...shown, ws].join("\n"));
+  write(local, SETUP_SHOWN, [...shown, ws].join("\n"));
   return true;
 }
 
 /** Forgets the redirects; the sign-in page calls it, where every session ends, so the next person gets their own. */
 export function forgetSetupRedirects(): void {
   setupShown.clear();
-  write(session, SETUP_SHOWN, null);
+  write(local, SETUP_SHOWN, null);
 }

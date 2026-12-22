@@ -37,6 +37,7 @@ describe("onboarding rules", () => {
     expect(wantsSetupPage(state(2, true))).toBe(false);
     expect(wantsSetupPage(state(5))).toBe(false);
     expect(wantsSetupPage(undefined)).toBe(false);
+    expect(wantsSetupPage({ ...state(0), steps: [] })).toBe(false);
   });
 
   it("marks the first step not done as current", () => {
@@ -70,21 +71,21 @@ describe("onboarding rules", () => {
 });
 
 describe("takeSetupRedirect", () => {
-  it("is true once per workspace in a tab", () => {
+  it("is true once per workspace", () => {
     expect(takeSetupRedirect("once-a")).toBe(true);
     expect(takeSetupRedirect("once-a")).toBe(false);
     expect(takeSetupRedirect("once-b")).toBe(true);
     expect(takeSetupRedirect("once-a")).toBe(false);
   });
 
-  describe("with session storage off", () => {
+  describe("with storage off", () => {
     afterEach(() => vi.unstubAllGlobals());
 
     it("still answers true only once per page load, so Home does not loop back", () => {
       const off = () => {
         throw new DOMException("storage off", "SecurityError");
       };
-      vi.stubGlobal("sessionStorage", { getItem: off, setItem: off, removeItem: off });
+      vi.stubGlobal("localStorage", { getItem: off, setItem: off, removeItem: off });
       expect(takeSetupRedirect("off-a")).toBe(true);
       expect(takeSetupRedirect("off-a")).toBe(false);
       expect(takeSetupRedirect("off-a")).toBe(false);

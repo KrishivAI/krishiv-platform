@@ -45,7 +45,8 @@
   const live = getLive();
   $effect(() => live?.watch([ONBOARDING_TOPIC]));
 
-  const absent = $derived(ob.error instanceof ApiError && [404, 405].includes(ob.error.status));
+  // Only when nothing was ever read: a later 404 keeps the steps, with the error above them.
+  const absent = $derived(!ob.data && ob.error instanceof ApiError && [404, 405].includes(ob.error.status));
   const address = $derived(mcpAddress(page.url.origin, ws));
   const commands = $derived(agentCommands(address));
   const current = $derived(ob.data ? currentStep(ob.data) : undefined);
@@ -286,6 +287,7 @@
     overflow-wrap: anywhere;
   }
   /* A long label (a translation) wraps inside the button instead of widening the card. */
+  .ob-copy .k-btn,
   .ob-steps .k-btn {
     white-space: normal;
     height: auto;

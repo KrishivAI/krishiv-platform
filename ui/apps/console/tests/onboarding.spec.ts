@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// "Set up with your agent" (AO1-P): Home's first-run redirect (once per tab, never when hidden, finished or
+// "Set up with your agent" (AO1-P): Home's first-run redirect (once per sign-in, never when hidden, finished or
 // without the route), the steps as the server reports them, the MCP commands from the console's own origin, the
 // sample-data button (the person's click; one Idempotency-Key), the connection form's entry, and Hide / Show
 // again.
@@ -25,7 +25,7 @@ const MAY_NOT_CONNECT = {
   },
 };
 
-test("a first run opens the setup page from Home, once per tab", async ({ page }) => {
+test("a first run opens the setup page from Home, once per sign-in", async ({ page }) => {
   const stubs = await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
@@ -47,6 +47,14 @@ test("a first run opens the setup page from Home, once per tab", async ({ page }
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+
+  // A new tab of the same sign-in stays on Home too.
+  const tab = await page.context().newPage();
+  const tabStubs = await stubApi(tab, { [READ]: { json: onboarding(2) } });
+  await tab.goto("/w/acme");
+  await expect(tab.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await tabStubs.idle();
+  await expect(tab).toHaveURL(/\/w\/acme$/);
 });
 
 for (const [name, json] of [
@@ -61,7 +69,7 @@ for (const [name, json] of [
   });
 }
 
-test("a session that ends with a 401 forgets the tab's redirects: the next sign-in gets its own", async ({ page }) => {
+test("a session that ends with a 401 forgets the redirects: the next sign-in gets its own", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
@@ -114,7 +122,7 @@ test("the MCP commands carry this install's address and no secret", async ({ pag
   await expect(mcp.getByRole("heading", { level: 3 })).toHaveText([
     "Claude Code",
     "Codex (the second command signs in)",
-    "Cursor: add to .cursor/mcp.json",
+    "Cursor: merge into .cursor/mcp.json",
   ]);
   await expect(mcp.locator("pre")).toHaveText([
     `claude mcp add --transport http krishiv ${address}`,
@@ -144,7 +152,7 @@ test("an address a shell would not read as one word gets no command, only the ad
   const address = `${new URL(baseURL ?? "").origin}/w/acme(eu)/mcp`;
   const mcp = steps(page).nth(2);
   await expect(mcp.getByRole("code")).toHaveText(address);
-  await expect(mcp.getByRole("heading", { level: 3 })).toHaveText(["Cursor: add to .cursor/mcp.json"]);
+  await expect(mcp.getByRole("heading", { level: 3 })).toHaveText(["Cursor: merge into .cursor/mcp.json"]);
   await expect(mcp.locator("pre")).toHaveText([JSON.stringify({ mcpServers: { krishiv: { url: address } } })]);
   await expect(mcp).toContainText("there is no command to copy");
 });
@@ -348,11 +356,56 @@ test("Hide this page dismisses it and goes Home; Show it again restores it", asy
   await page.getByRole("button", { name: "Help" }).click();
   await page.getByRole("menuitem", { name: "Set up with your agent" }).click();
   await expect(page.getByText("This page is hidden from Home.")).toBeVisible();
-  await page.getByRole("button", { name: "Show it again on first visits" }).click();
+  await page.getByRole("button", { name: "Let Home open this page again" }).click();
   await expect(page.getByRole("button", { name: "Hide this page" })).toBeVisible();
   expect(posted).toEqual([
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss",
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:restore",
   ]);
   expect(dismissed).toBe(false);
+});
+
+test("a refused Hide says so and stays on the page", async ({ page }) => {
+  await stubApi(page, { [READ]: { json: onboarding(2) } });
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss", (route) =>
+    route.fulfill({ status: 403, json: { error: { code: "permission_denied", message: "not a member" } } }),
+  );
+  await page.goto("/w/acme/onboarding");
+  await page.getByRole("button", { name: "Hide this page" }).click();
+  await expect(page.getByRole("alert")).toContainText("not a member");
+  await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
+  await expect(page.getByRole("button", { name: "Hide this page" })).toBeEnabled();
+});
+
+test("Hide holds on Home even when the re-read after it fails", async ({ page }) => {
+  await stubApi(page, { [READ]: { json: onboarding(2) } });
+  let dismissed = false;
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss", async (route) => {
+    dismissed = true;
+    await route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding", (route) =>
+    dismissed
+      ? route.fulfill({ status: 503, json: { error: { code: "UNAVAILABLE", message: "try later" } } })
+      : route.fulfill({ json: onboarding(2) }),
+  );
+  // Opened directly, so Home's one redirect is still unused.
+  await page.goto("/w/acme/onboarding");
+  await page.getByRole("button", { name: "Hide this page" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home", { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/w\/acme$/);
+});
+
+test("a switch of workspace on Home goes by the new workspace's own steps", async ({ page }) => {
+  const stubs = await stubApi(page, { [READ]: { json: onboarding(2) } });
+  await page.goto("/w/acme");
+  await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
+  await page.getByRole("link", { name: "Go to Home" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  // acme has steps left; beta is all set up (the stub's default), so beta's Home stays.
+  await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
+  await page.getByRole("menuitemradio", { name: "beta", exact: true }).click();
+  await expect(page).toHaveURL(/\/w\/beta$/);
+  await stubs.idle();
+  await expect(page).toHaveURL(/\/w\/beta$/);
 });
