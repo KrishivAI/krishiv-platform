@@ -17,6 +17,7 @@ use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::connections::Connections;
 use krishiv_platform_catalog::connections::routes::{entries, mount_connections};
+use krishiv_platform_store::owned;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ConnectionId, PersonId, PlatformId, WorkspaceId};
@@ -636,5 +637,37 @@ async fn grants_on_a_connection_work_and_go_with_it() -> TestResult {
     // The name is free again.
     let again = w.create(w.maker, "shop", "main.sales.pg").await?;
     assert_eq!(again.status, 201, "{}", again.body);
+    Ok(())
+}
+
+/// A person who leaves hands their connections over: `/org/people/{p}/owned` and `:deactivate` read and move the kinds
+/// that the catalog registers.
+#[tokio::test]
+async fn a_connection_moves_to_the_new_owner_of_a_persons_objects() -> TestResult {
+    let w = world().await?;
+    let path = w.made().await?;
+    let id = uuid_of(&path)?;
+    let kinds: Vec<_> = krishiv_platform_catalog::OWNED_KINDS
+        .iter()
+        .filter(|k| k.table == "connections")
+        .copied()
+        .collect();
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let held = owned::owned(&mut tx, &kinds, w.org, w.ws, w.maker).await?;
+    let [one] = held.as_slice() else {
+        return Err(format!("the maker owns {held:?}").into());
+    };
+    assert_eq!((one.kind.as_str(), one.id), ("connection", id));
+    let moved = owned::reassign(&mut tx, &kinds, w.org, w.ws, w.maker, w.other).await?;
+    assert_eq!(moved, held);
+    assert!(
+        owned::owned(&mut tx, &kinds, w.org, w.ws, w.maker)
+            .await?
+            .is_empty()
+    );
+    tx.commit().await?;
+    let seen = w.get(w.other, &path).await?;
+    assert_eq!(seen.status, 200, "the new owner reads it: {}", seen.body);
+    assert_eq!(seen.tag.as_deref(), Some("\"2\""), "a new version");
     Ok(())
 }

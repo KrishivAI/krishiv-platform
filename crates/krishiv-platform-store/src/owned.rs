@@ -6,7 +6,7 @@
 //! hands the list to identity, which reads ([`owned`]) and moves ([`reassign`]) every kind through it, so identity
 //! depends on no module.
 //!
-//! **Live rows only.** A row in the trash (`deleted_at` set) is neither listed nor moved: it keeps its owner, and an
+//! **Live rows only** ([`OwnedKind::live`]). A row in the trash (`deleted_at` set) is neither listed nor moved: it keeps its owner, and an
 //! organization admin still holds `MANAGE` on it after an `UNDROP`.
 //!
 //! Each call runs in the caller's transaction with `krishiv.workspace_id` set to the one workspace it names (the
@@ -15,8 +15,8 @@
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-/// One registered kind: a workspace table with `org_id`, `workspace_id`, `id`, `name` and `deleted_at`, and the
-/// column that holds its owner. Every field is SQL text fixed at compile time, never a caller's value.
+/// One registered kind: a workspace table with `org_id`, `workspace_id`, `id` and `name`, and the column that holds
+/// its owner. Every field is SQL text fixed at compile time, never a caller's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OwnedKind {
     /// The table.
@@ -28,6 +28,8 @@ pub struct OwnedKind {
     /// The `SET` items a change of owner also writes, besides the owner: the version (the `ETag`) and the change
     /// time.
     pub touch: &'static str,
+    /// The condition a live row meets: `deleted_at IS NULL`, or `true` for a table whose rows a delete removes.
+    pub live: &'static str,
 }
 
 /// One object of a registered kind.
@@ -56,10 +58,11 @@ pub async fn owned(
     for kind in kinds {
         let statement = format!(
             "SELECT ({kind})::text, id, name FROM {table} \
-             WHERE org_id = $1 AND workspace_id = $2 AND {owner} = $3 AND deleted_at IS NULL",
+             WHERE org_id = $1 AND workspace_id = $2 AND {owner} = $3 AND {live}",
             kind = kind.kind,
             table = kind.table,
             owner = kind.owner,
+            live = kind.live,
         );
         let rows: Vec<(String, Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
             .bind(org_id)
@@ -93,12 +96,13 @@ pub async fn reassign(
     for kind in kinds {
         let statement = format!(
             "UPDATE {table} SET {owner} = $4, {touch} \
-             WHERE org_id = $1 AND workspace_id = $2 AND {owner} = $3 AND deleted_at IS NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND {owner} = $3 AND {live} \
              RETURNING ({kind})::text, id, name",
             table = kind.table,
             owner = kind.owner,
             touch = kind.touch,
             kind = kind.kind,
+            live = kind.live,
         );
         let rows: Vec<(String, Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
             .bind(org_id)

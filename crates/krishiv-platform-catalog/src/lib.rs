@@ -32,26 +32,36 @@ pub use trash::{
 
 use krishiv_platform_store::owned::OwnedKind;
 
-/// The catalog's owned kinds (each module registers its owned kinds): catalogs,
-/// schemas and the objects in them (`objects.kind` is the kind word), each with its `owner_id`; a change of owner
-/// raises the row's `version` like any other change (TA4.15).
+/// The catalog's owned kinds (each module registers its owned kinds): catalogs, schemas, the objects in them
+/// (`objects.kind` is the kind word) and connections, each with its `owner_id`; a change of owner raises the row's
+/// `version` like any other change (TA4.15).
 pub const OWNED_KINDS: &[OwnedKind] = &[
     OwnedKind {
         table: "catalogs",
         kind: "'catalog'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
     OwnedKind {
         table: "schemas",
         kind: "'schema'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
     OwnedKind {
         table: "objects",
         kind: "kind",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
+    },
+    OwnedKind {
+        table: "connections",
+        kind: "'connection'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+        live: "true",
     },
 ];
