@@ -111,6 +111,69 @@ export const AUDIT_OVERRIDES = {
   },
 };
 
+/** The Monitoring page's answer (`GET …/health`): one compute failed beside running ones, queries in order. */
+export const HEALTH = {
+  state: "attention",
+  checked_at: "2026-11-28T17:40:56Z",
+  parts: [
+    {
+      part: "computes",
+      state: "attention",
+      reason: "compute_failed",
+      counts: { failed: 1, running: 2, stopped: 1 },
+    },
+    {
+      part: "queries",
+      state: "ok",
+      window: "PT24H",
+      counts: { cancelled: 6, failed: 31, finished: 1842, not_own: 4, undiagnosed: 0 },
+      queue_wait_p95_ms: 840,
+      top_failures: [
+        { error_class: "TABLE_OR_VIEW_NOT_FOUND", count: 14 },
+        { error_class: "UNRESOLVED_COLUMN.WITH_SUGGESTION", count: 9 },
+        { error_class: "KRISHIV_RESOURCE_EXHAUSTED", count: 4 },
+      ],
+    },
+  ],
+};
+
+/** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
+export const SYSTEM_HEALTH = {
+  state: "failing",
+  checked_at: "2026-11-28T17:40:56Z",
+  version: { platform: "0.2.0", release: "0.2", schema_release: "0.2", oldest_release: "0.1" },
+  parts: [
+    { part: "database", state: "ok", counts: { answer_ms: 3, app_pool_idle: 4, app_pool_max: 20, app_pool_size: 6 } },
+    {
+      part: "storage",
+      state: "failing",
+      reason: "not_writable",
+      fix: "the folder `KRISHIV_STORAGE_ROOT` names must be a folder `platformd` can write, on the disk the install chose; see the install guide's storage section",
+    },
+    {
+      part: "signing_key",
+      state: "attention",
+      reason: "renewal_due",
+      counts: { seconds_left: 1_036_800 },
+      fix: "see `platformd`'s log for `install_authority_*`",
+    },
+    {
+      part: "collector",
+      state: "unavailable",
+      reason: "not_running",
+      fix: "nothing to do: this release's `platformd` starts no records collector",
+    },
+    { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
+  ],
+};
+
+/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+export const MONITORING_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: ["etl-m"] },
+  },
+};
+
 export const VERSION = { platform: "0.1.0", api: "1" };
 
 /** `GET /api/v1/auth/methods` (`SignInMethods`): no person's name or host on a public route. */
@@ -1182,6 +1245,61 @@ export const VOLUME_PAGE: Overrides = {
     },
   },
 };
+/** A metric view as a person with READ on it sees it: its definition, and the one source they may see. */
+export const METRIC_VIEW = {
+  ...OBJECT_ORDER,
+  id: "mv_sales",
+  kind: "metric_view",
+  name: "sales_metrics",
+  full_name: "main.sales.sales_metrics",
+  comment: "Sales, measured one way.",
+  details: {
+    spec_version: "1.1",
+    dimension_count: 2,
+    measure_count: 2,
+    source: {
+      type: "asset",
+      text: "main.sales.order",
+      objects: [{ id: "tbl_order", full_name: "main.sales.order" }],
+    },
+    filter: "amount > 0",
+    dimensions: [
+      { name: "Order month", expr: "date_trunc('MONTH', order_date)" },
+      { name: "region", expr: "region" },
+    ],
+    measures: [
+      { name: "Revenue", expr: "sum(amount)" },
+      { name: "order_count", expr: "count(1)" },
+    ],
+    yaml: "version: 1.1\nsource: main.sales.order\nfilter: amount > 0\n",
+  },
+  columns: [
+    { name: "order_month", type: "timestamp", nullable: true, comment: null, masked: false, field: "Order month" },
+    { name: "region", type: "string", nullable: true, comment: null, masked: false, field: "region" },
+    {
+      name: "revenue",
+      type: "decimal(22,2)",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "Revenue",
+      measure: true,
+    },
+    {
+      name: "order_count",
+      type: "bigint",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "order_count",
+      measure: true,
+    },
+  ],
+};
+export const METRIC_VIEW_PAGE: Overrides = {
+  ...lookedUp("mv_sales", "metric_view", "main.sales.sales_metrics"),
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales": { json: METRIC_VIEW },
+};
 /** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
 const volume = (id: string, schema: string, name: string) => ({
   ...object(id, "volume", name, { managed: true }),
@@ -1976,6 +2094,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CREDENTIALS;
       case "/api/v1/me/sessions":
         return MY_SESSIONS;
+      case "/api/v1/org/system/health":
+        return SYSTEM_HEALTH;
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -1994,6 +2114,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
         return OBJECT_ORDER;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
+        return HEALTH;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
