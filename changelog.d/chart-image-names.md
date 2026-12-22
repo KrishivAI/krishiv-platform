@@ -1,0 +1,1 @@
+- Fixed: the Helm chart's default images are the ones a release pushes (`ghcr.io/krishivai/...`; it named a registry path that does not exist). They are set once, as `images.registry` and `images.tag`; `platformd.image`, `operator.image` and `operator.collectorImage` still replace one of them.

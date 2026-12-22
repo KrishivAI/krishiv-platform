@@ -26,9 +26,9 @@ fn config(ns: &str) -> String {
 [operator]
 install_id = "sk8"
 namespace = "{ns}"
-image_prefixes = ["ghcr.io/krishiv-ai/"]
-operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev"
-collector_image = "ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev"
+image_prefixes = ["ghcr.io/krishivai/"]
+operator_image = "ghcr.io/krishivai/operator:0.1.0-dev"
+collector_image = "ghcr.io/krishivai/collector:0.1.0-dev"
 engine_min_version = "0.4.0"
 "#
     )
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "m-smoke",
         KrishivComputeSpec {
             member_id: "mem_smoke".to_owned(),
-            image: format!("ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:{}", "0".repeat(64)),
+            image: format!("ghcr.io/krishivai/krishiv:0.4.0@sha256:{}", "0".repeat(64)),
             spark_version: "4.2".to_owned(),
             workers: 0,
             managed_by: None,

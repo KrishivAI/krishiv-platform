@@ -12,6 +12,7 @@
 //! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that
 //!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount.
 //! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports.
+//! - the chart names its images in one place, `images`, and they are the ones the release workflow pushes.
 
 use std::path::PathBuf;
 
@@ -325,6 +326,51 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
     }
     if !text.contains(r#"namespace: {{ include "krishiv.computeNamespace" . }}"#) {
         return Err("the members' NetworkPolicy is not in the compute namespace".to_owned());
+    }
+    Ok(())
+}
+
+/// Images of the chart that no release has yet. One leaves this list in the change that makes the release build it.
+const NOT_RELEASED: [&str; 2] = ["operator", "collector"];
+
+#[test]
+fn the_charts_images_are_the_releases() -> Result<(), String> {
+    let values = read("charts/krishiv/values.yaml")?;
+    let registry = values
+        .lines()
+        .find_map(|l| l.strip_prefix("  registry: "))
+        .ok_or("values.yaml has no images.registry")?;
+    let helpers = read("charts/krishiv/templates/_helpers.tpl")?;
+    let names: Vec<&str> = helpers
+        .split(r#"include "krishiv.image" (dict "root" . "name" ""#)
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"').map(|(name, _)| name))
+        .collect();
+    if names != ["platformd", "operator", "collector"] {
+        return Err(format!("the chart's images are {names:?}"));
+    }
+    let release = read(".github/workflows/release.yml")?;
+    for name in names {
+        let repo = format!("_REPO: {registry}/{name}");
+        let released = release.lines().any(|l| l.trim_end().ends_with(&repo));
+        if released == NOT_RELEASED.contains(&name) {
+            return Err(format!(
+                "release.yml has `{repo}`: {released}; keep the chart, the release and NOT_RELEASED equal"
+            ));
+        }
+    }
+    // An image written out anywhere else in the chart would be a second source.
+    for file in ["platformd", "operator", "networkpolicy", "preflight"] {
+        let text = read(&format!("charts/krishiv/templates/{file}.yaml"))?;
+        if let Some(line) = text.lines().find(|l| l.contains("ghcr.io/")) {
+            return Err(format!("{file}.yaml names an image itself: {line}"));
+        }
+    }
+    let written = values.lines().filter(|l| l.contains("ghcr.io/")).count();
+    if written != 1 {
+        return Err(format!(
+            "values.yaml names a registry {written} times: only images.registry may"
+        ));
     }
     Ok(())
 }
