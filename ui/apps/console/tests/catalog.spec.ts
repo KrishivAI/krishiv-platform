@@ -161,6 +161,7 @@ test.describe("recover a dropped schema", () => {
     });
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Undrop" }).click();
     const dialog = page.getByRole("dialog", { name: "Undrop under a new name" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Something else is called main.scratch.tmp now.");
     const field = dialog.getByLabel("New name");
@@ -251,6 +252,7 @@ test.describe("recover a dropped schema", () => {
     const before = reads();
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Delete now" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete main.scratch.tmp for good?" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("This deletes 1 item for good. Its stored table data: 512 bytes.");
     await expect(dialog).toContainText("It cannot be brought back");
     expect(stubs.sent.filter((s) => s.path.endsWith(":purge"))).toHaveLength(0);
@@ -1785,11 +1787,6 @@ test.describe("data in", () => {
   });
 
   test.fixme("metric views: the page follows the server's shapes", () => {});
-});
-
-test.describe("Home", () => {
-  test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
-  test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
 });
 
 // The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.

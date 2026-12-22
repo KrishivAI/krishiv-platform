@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
 import { CREDENTIALS, NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -54,6 +55,7 @@ test("Remove asks once, naming the passkey, then deletes it and reads the list a
   const stubs = await open(page);
   await page.getByRole("button", { name: "Remove YubiKey 5C" }).click();
   const dialog = page.getByRole("dialog", { name: "Remove YubiKey 5C?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toBeVisible();
   const reads = sent(stubs, "GET", "/api/v1/me/credentials").length;
   await dialog.getByRole("button", { name: "Remove" }).click();
@@ -97,6 +99,7 @@ test("Add a passkey runs the ceremony and shows a first enrolment's recovery cod
   );
   expect(finish).toEqual({ challenge_id: "ch-passkey", credential: { id: "new-passkey", type: "public-key" } });
   const codes = page.getByRole("dialog", { name: "Your recovery codes" });
+  await fitsEverywhere(page, codes, { modal: true });
   await expect(codes.getByRole("listitem")).toHaveCount(10);
   await codes.getByRole("button", { name: "I have saved them" }).click();
   await expect(codes).toBeHidden();
@@ -109,6 +112,7 @@ test("Set up an authenticator app shows the key and sends the code with its chal
   });
   await page.getByRole("button", { name: "Set up an authenticator app" }).click();
   const dialog = page.getByRole("dialog", { name: "Set up an authenticator app" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
   await expect(dialog.getByRole("link", { name: "Open in an authenticator app" })).toHaveAttribute(
     "href",

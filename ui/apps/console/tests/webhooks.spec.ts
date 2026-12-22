@@ -182,6 +182,7 @@ test("Delete asks for the name and sends the version", async ({ page }) => {
   const stubs = await open(page, { [`DELETE ${path}`]: { status: 204 } });
   await press(page, "Delete", "deploys");
   const dialog = page.getByRole("dialog", { name: "Delete deploys?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
   await dialog.getByLabel("Type deploys to delete it").fill("deploys");
   await dialog.getByRole("button", { name: "Delete" }).click();
