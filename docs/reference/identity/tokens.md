@@ -12,7 +12,7 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 
 | Credential | Held by | Lives | Ends when |
 |---|---|---|---|
-| Console session (cookie `krishiv_session`) | The browser | 12 hours idle, 7 days at most | You sign out or sign out everywhere, or you are deactivated |
+| Console session (cookie `krishiv_session`) | The browser | 12 hours idle by default (organization setting `session.idle_minutes`), 7 days at most | You sign out or sign out everywhere, or you are deactivated |
 | Personal token | Your scripts | Set when you make it | You delete it, or you are deactivated |
 | Service token | A service principal's program | Set when it is made; without end only if an admin allows it | It is deleted, or the service principal is deactivated |
 | CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
