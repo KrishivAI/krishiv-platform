@@ -23,6 +23,7 @@
     type ConnectionField,
     type ConnectionForm,
   } from "#lib/catalog/external.ts";
+  import { CONNECTION_TEST_SERVED } from "#lib/catalog/served.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
@@ -156,7 +157,9 @@
   <div class="k-page-head">
     <div>
       <h1>{m.connectTitle()}</h1>
-      <p class="sub">{chosen === "" ? m.connectIntro1() : m.connectIntro2()}</p>
+      <p class="sub">
+        {chosen === "" ? m.connectIntro1() : CONNECTION_TEST_SERVED ? m.connectIntro2() : m.connectIntro2NoTest()}
+      </p>
     </div>
   </div>
 
@@ -219,7 +222,7 @@
   {:else}
     <div class="stack x-form">
       <p><strong>{connection.data.name}</strong></p>
-      {#key chosen}<ConnectionCheck {ws} id={chosen} />{/key}
+      {#if CONNECTION_TEST_SERVED}{#key chosen}<ConnectionCheck {ws} id={chosen} />{/key}{/if}
       <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
         <fieldset class="stack" disabled={register.isPending}>
           {@render field(

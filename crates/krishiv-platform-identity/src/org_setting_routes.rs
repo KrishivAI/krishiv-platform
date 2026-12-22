@@ -15,14 +15,20 @@
 //! | `analytics.events` | `off` or `on` | `off` | [`krishiv_platform_api::analytics_switch`] (product analytics) |
 //! | `analytics.retention_days` | days, 7 to 395 | 90 | the event retention job (0.2.1); no reader yet |
 //!
+//! **A session's longest life** is [`crate::session::MAX_DAYS`] (7 days) whatever `session.idle_minutes` is, so a
+//! value over 10,080 minutes acts as 7 days.
+//!
 //! **An unset key** reads as its default with `version` 0 and `set_at` the organization's `created_at`; a `PUT`
 //! with `If-Match: "0"` (or none) makes the row at version 1. Every later `PUT` raises the version, and the write
 //! is guarded by the version read, so a conditional `PUT` that a second writer overtook is `412`; one without
 //! `If-Match` reads again and writes once more (the last write wins).
 //!
-//! **An admin keeps a way in (section 6a rules 1a and 3).** A `PUT` of `sign_in.methods` first locks the
-//! organization's OIDC provider rows (`SELECT ... FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE`,
-//! the contract [`crate::oidc_provider`] states), then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
+//! **An admin keeps a way in (section 6a rules 1a and 3).** A `PUT` of `sign_in.methods` first takes the locks of
+//! [`krishiv_platform_store::ways_in::lock_admins`]: the organization's advisory lock, which a new `org_admin`
+//! binding takes too, its OIDC provider rows (the contract [`crate::oidc_provider`] states), then the credential
+//! rows of its admins, in id order. [`crate::credential::delete`] locks the person's rows before it reads the
+//! setting, so whichever of the two waits sees the other's commit in its next statement, and they cannot both go
+//! through on stale reads. It then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
 //! active organization admin has no credential the new value accepts: a passkey, or a password with a one-time
 //! code, or a password inside the enrolment window (`password_and_second_step`); a passkey (`passkey_only`); a
 //! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes.
@@ -43,8 +49,8 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::analytics_switch::ANALYTICS_EVENTS;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry};
-use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::Object;
+use krishiv_platform_store::{StoreError, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, PersonId, PlatformId as _};
 use serde_json::{Map, Value, json};
@@ -229,47 +235,6 @@ async fn get(
     answer(setting)
 }
 
-/// The active organization admins with no credential that `methods` accepts. The caller holds the provider rows'
-/// locks.
-async fn admins_without_a_way_in(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    methods: &str,
-) -> Result<Vec<AdminRef>, sqlx::Error> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT p.id, p.name FROM principals p \
-         CROSS JOIN LATERAL ( \
-             SELECT bool_or(c.kind = 'passkey') IS TRUE AS passkey, \
-                    bool_or(c.kind = 'password') IS TRUE AS password, \
-                    bool_or(c.kind = 'totp') IS TRUE AS totp, \
-                    EXISTS (SELECT 1 FROM oidc_subjects o JOIN oidc_providers v \
-                              ON v.org_id = o.org_id AND v.issuer = o.issuer AND v.enabled \
-                            WHERE o.org_id = p.org_id AND o.principal_id = p.id) AS oidc \
-             FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id) has \
-         WHERE p.org_id = $1 AND p.kind = 'person' AND p.state = 'active' \
-           AND EXISTS (SELECT 1 FROM org_role_bindings b \
-                       WHERE b.org_id = p.org_id AND b.principal_id = p.id AND b.role = 'org_admin') \
-           AND NOT (CASE $2 \
-                        WHEN 'passkey_only' THEN has.passkey \
-                        WHEN 'oidc_only' THEN has.oidc \
-                        ELSE has.passkey OR (has.password AND has.totp) \
-                             OR (has.password AND p.enrol_until > clock_timestamp()) \
-                    END) \
-         ORDER BY p.name_key, p.id",
-    )
-    .bind(org_id)
-    .bind(methods)
-    .fetch_all(&mut *conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name)| AdminRef {
-            id: PersonId::from_uuid(id),
-            name,
-        })
-        .collect())
-}
-
 /// The `409` naming `admins`.
 fn lose_access(admins: &[AdminRef]) -> HttpError {
     let count = admins.len();
@@ -352,15 +317,17 @@ async fn put(
     let made = async {
         let tx = attempt.tx();
         if key == SIGN_IN_METHODS {
-            sqlx::query("SELECT id FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE")
-                .bind(org_id)
-                .execute(&mut **tx)
-                .await
-                .map_err(db)?;
+            ways_in::lock_admins(tx, org_id).await.map_err(db)?;
             let methods = body.value.as_str().unwrap_or(METHODS[0]);
-            let admins = admins_without_a_way_in(tx, org_id, methods)
+            let admins: Vec<AdminRef> = ways_in::without(tx, org_id, methods, None)
                 .await
-                .map_err(db)?;
+                .map_err(db)?
+                .into_iter()
+                .map(|(id, name)| AdminRef {
+                    id: PersonId::from_uuid(id),
+                    name,
+                })
+                .collect();
             if !admins.is_empty() {
                 return Err(lose_access(&admins));
             }

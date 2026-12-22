@@ -854,6 +854,19 @@ macro_rules! racing_backend {
             async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
                 self.folder().backend.sha256(key, max).await
             }
+
+            async fn read_range(
+                &self,
+                key: &Prefix,
+                etag: &str,
+                offset: u64,
+                len: u64,
+            ) -> Result<Vec<u8>, StorageError> {
+                self.folder()
+                    .backend
+                    .read_range(key, etag, offset, len)
+                    .await
+            }
             async fn put_new(
                 &self,
                 request: &KeyRequest,

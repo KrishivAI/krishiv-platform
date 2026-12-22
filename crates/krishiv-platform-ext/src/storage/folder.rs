@@ -26,7 +26,7 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{ErrorKind, Read as _, Write as _};
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
@@ -43,6 +43,7 @@ use super::{
     check_put_new, check_upload, within_write_timeout,
 };
 
+pub mod scratch;
 mod upload;
 
 /// The start of a copy's temporary name in the target's folder; `list` skips such names.
@@ -764,6 +765,41 @@ fn sha256_blocking(root: &PathBuf, key: &Prefix, max: u64) -> Result<[u8; 32], S
     Ok(hashed.digest)
 }
 
+/// The `len` bytes from byte `offset` of the file at `key`.
+fn read_range_blocking(
+    root: &PathBuf,
+    key: &Prefix,
+    offset: u64,
+    len: u64,
+) -> Result<Vec<u8>, StorageError> {
+    let not_found = || StorageError::NotFound {
+        key: key.to_string(),
+    };
+    if split(key).1.starts_with(TEMP_PREFIX) {
+        return Err(not_found());
+    }
+    let mut file = open_file(root, key)?.ok_or_else(not_found)?;
+    let kind = file.metadata().map_err(io(key.as_str()))?.file_type();
+    if kind.is_dir() {
+        return Err(not_found());
+    }
+    if !kind.is_file() {
+        return Err(not_regular(key));
+    }
+    let mut body = Vec::new();
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.take(len).read_to_end(&mut body))
+        .map_err(io(key.as_str()))?;
+    if u64::try_from(body.len()).unwrap_or(u64::MAX) != len {
+        return Err(StorageError::BadResponse {
+            operation: "read",
+            key: key.to_string(),
+            reason: "the file ends before the range asked for",
+        });
+    }
+    Ok(body)
+}
+
 /// What [`StorageBackend::stat`] finds at `key` on a folder store: the file's size and SHA-256, read whole.
 fn stat_blocking(root: &PathBuf, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
     // A temporary name is not an object, as in `list`.
@@ -1010,6 +1046,26 @@ impl StorageBackend for FolderBackend {
         let root = self.root.clone();
         let k = key.clone();
         blocking(key.as_str(), move || sha256_blocking(&root, &k, max)).await
+    }
+
+    /// The `ETag` is not compared: see the trait.
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        _etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        exact(key)?;
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let root = self.root.clone();
+        let k = key.clone();
+        blocking(key.as_str(), move || {
+            read_range_blocking(&root, &k, offset, len)
+        })
+        .await
     }
 
     /// The folder store's `ETag` is the quoted hex of the file's SHA-256.
