@@ -14,6 +14,7 @@ pub mod compute_loop;
 pub mod compute_specs;
 mod computes_mount;
 pub mod config;
+mod event_collectors;
 pub mod flag_routes;
 mod grant_gate;
 pub mod init;
