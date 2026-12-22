@@ -11,7 +11,15 @@
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import { messageLines, planLines, RESULT_TABS, tabAfterKey, type ResultTab, type Statement } from "./model.ts";
+  import {
+    isTerminal,
+    messageLines,
+    planLines,
+    RESULT_TABS,
+    tabAfterKey,
+    type ResultTab,
+    type Statement,
+  } from "./model.ts";
   import { queryRecordQuery } from "./queries.ts";
 
   let {
@@ -31,7 +39,9 @@
     messages: undefined,
   });
 
-  const record = createQuery(() => queryRecordQuery(ws, statement.query_id ?? undefined, planWanted));
+  // The record gets its plan when the statement ends; read before that it would stay without one.
+  const ended = $derived(isTerminal(statement.state));
+  const record = createQuery(() => queryRecordQuery(ws, statement.query_id ?? undefined, planWanted && ended));
   const plan = $derived(record.data?.plan ? planLines(record.data.plan) : []);
   const lines = $derived(messageLines(statement, { truncated, oversized, locale: locale() }));
 
@@ -78,7 +88,9 @@
   {#if tab === "results"}
     {@render results()}
   {:else if tab === "plan"}
-    {#if !statement.query_id}
+    {#if !ended}
+      <p class="sqlx-note" role="status">{m.planPending()}</p>
+    {:else if !statement.query_id}
       <p class="sqlx-note">{m.planNoQuery()}</p>
     {:else if record.error}
       <ErrorState code error={record.error} onRetry={() => void record.refetch()} />

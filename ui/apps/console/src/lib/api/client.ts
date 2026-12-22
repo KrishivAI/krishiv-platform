@@ -2,9 +2,10 @@
 // Copyright 2026 Krishiv AI
 // The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`
 // and `part.ts`). It adds the CSRF
-// header a cookie session needs, an `Idempotency-Key` on the operations the document marks, and turns the
+// header a cookie session needs, an `Idempotency-Key` on the operations in `idempotent.gen.ts`, and turns the
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
+import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
 import type { components, paths } from "./schema.gen";
 import { type Named, WorkspaceIds } from "./workspace-ids";
 
@@ -48,88 +49,6 @@ export function retryAfterSeconds(value: string | null, now: number = Date.now()
   const seconds = Math.ceil((at - now) / 1000);
   return seconds > 0 ? seconds : undefined;
 }
-
-/**
- * Operations the document marks as taking an `Idempotency-Key`: the writes that create something.
- * TODO(API0-3): read from the generated openapi.json's marks instead of this list.
- */
-const IDEMPOTENT_OPERATIONS = new Set<string>([
-  // The ones the console calls, as openapi.json marks them.
-  "POST /api/v1/me/client-consent",
-  "POST /api/v1/w/{ws}/budgets",
-  "POST /api/v1/me/credentials/passkey:begin",
-  "POST /api/v1/me/credentials/passkey:finish",
-  "POST /api/v1/me/credentials/totp:begin",
-  "POST /api/v1/me/credentials/totp:finish",
-  "POST /api/v1/me/device-requests/{user_code}:approve",
-  "POST /api/v1/me/device-requests/{user_code}:deny",
-  "POST /api/v1/me/sessions:revoke-all",
-  // UI-F's tokens. Not `password:change`, whatever the document marks: the server stores a fast hash of a keyed
-  // body, and this one holds passwords; the console never repeats the request, so a key buys nothing.
-  // `secrets` and `secrets/{id}:rotate` are left out for the same reason: their bodies hold the secret's value.
-  "POST /api/v1/me/tokens",
-  // UI-F's people.
-  "POST /api/v1/org/people",
-  "POST /api/v1/org/people/{person}:deactivate",
-  "POST /api/v1/org/people/{person}:reactivate",
-  "POST /api/v1/org/people/{person}:reinvite",
-  "POST /api/v1/org/people/{person}:reset-credentials",
-  "POST /api/v1/org/people/{person}/sessions:revoke-all",
-  "POST /api/v1/org/teams",
-  "POST /api/v1/org/teams/{team}/members",
-  // UI-F's service principals and their tokens.
-  "POST /api/v1/org/service-principals",
-  "POST /api/v1/org/service-principals/{service_principal}/tokens",
-  "POST /api/v1/org/service-principals/{service_principal}:deactivate",
-  "POST /api/v1/org/service-principals/{service_principal}:reactivate",
-  // PG2-f's agents and their credentials.
-  "POST /api/v1/org/agents",
-  "POST /api/v1/org/agents/{agent}/credentials",
-  "POST /api/v1/org/agents/{agent}:transfer",
-  "POST /api/v1/org/agents/{agent}:suspend",
-  "POST /api/v1/org/agents/{agent}:resume",
-  "POST /api/v1/w/{ws}/agents",
-  // UI-F's identity providers.
-  "POST /api/v1/org/oidc-providers",
-  "POST /api/v1/org/oidc-providers/{provider}:test",
-  // UI-F's workspace access.
-  "POST /api/v1/w/{ws}/access:explain",
-  "POST /api/v1/w/{ws}/grants",
-  "POST /api/v1/w/{ws}/members",
-  // UI-D's.
-  "POST /api/v1/w/{ws}/computes",
-  // UI-C's (BP4 statements).
-  "POST /api/v1/w/{ws}/statements",
-  "POST /api/v1/w/{ws}/samples:install",
-  // The catalog pages' (draft shapes until served): an undrop restores one object.
-  "POST /api/v1/w/{ws}/objects/{id}:undrop",
-  "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
-  "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
-  // Files: an upload's start, end or abort changes one file once (the server requires the key on all three), a
-  // move or a restore moves or restores once.
-  "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:restore",
-  // External databases (draft shapes until served): each makes one thing.
-  "POST /api/v1/w/{ws}/connections",
-  "POST /api/v1/w/{ws}/catalogs",
-  // Branches (draft shapes until served): a create makes one branch.
-  "POST /api/v1/w/{ws}/branches",
-  // A job, and Run now.
-  "POST /api/v1/w/{ws}/jobs",
-  "POST /api/v1/w/{ws}/jobs/{job}:run",
-  // An alert, and Evaluate now.
-  "POST /api/v1/w/{ws}/alerts",
-  "POST /api/v1/w/{ws}/alerts/{alert}:evaluate",
-  // A dashboard; a run of its panels starts statements.
-  "POST /api/v1/w/{ws}/dashboards",
-  "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
-  "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
-  // A compute policy: a create makes one policy.
-  "POST /api/v1/w/{ws}/compute-policies",
-]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 

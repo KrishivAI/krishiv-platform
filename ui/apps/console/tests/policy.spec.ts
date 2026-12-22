@@ -129,6 +129,8 @@ test("the frame's JavaScript is within U5's 90 KB (gzip)", async ({ page }) => {
   });
   const stubs = await stubApi(page);
   await page.goto("/w/acme");
+  // Home's part loads last. Under load the page can be quiet before it asks for its code, and a count then is short.
+  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
   await stubs.idle();
   expect(scripts.length).toBeGreaterThan(0);
   let total = 0;

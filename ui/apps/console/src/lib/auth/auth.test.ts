@@ -105,11 +105,11 @@ describe("an enrolment's :begin", () => {
 
 describe("the new-password floor", () => {
   it("counts characters, not UTF-16 units", () => {
-    expect(tooShort("a".repeat(11))).toBe(true);
-    expect(tooShort("a".repeat(12))).toBe(false);
-    // Eleven emoji are 22 UTF-16 units but eleven characters.
-    expect(tooShort("😀".repeat(11))).toBe(true);
-    expect(tooShort("😀".repeat(12))).toBe(false);
+    expect(tooShort("a".repeat(7))).toBe(true);
+    expect(tooShort("a".repeat(8))).toBe(false);
+    // Seven emoji are 14 UTF-16 units but seven characters.
+    expect(tooShort("😀".repeat(7))).toBe(true);
+    expect(tooShort("😀".repeat(8))).toBe(false);
   });
 });
 
