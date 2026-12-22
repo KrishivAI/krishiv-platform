@@ -98,6 +98,12 @@ password. If the passkey was stolen and not just lost, stop the install (`./kris
   for trials, not for data you cannot lose. Each release's notes list the known issues in the third-party images it
   names.
 
+- **There is no backup command yet.** A new install has a database role for it, `krishiv_platform_backup`, that cannot
+  log in; an install made earlier does not have the role and does not need it. The role can read every organization's
+  rows and write none. It is a member of Postgres's `pg_read_all_data`, which covers every database of the server and
+  the password hashes of its roles, so do not put other data on the platform's Postgres server. Two installs on one
+  server share the role.
+
 - **Computes are not separated from the platform.** They run as the same operating system user as `platformd`, in the
   same container. A process of that user can read `platformd`'s keys and the files of every other compute. Run only
   the engine's own SQL on this form, as 0.1 does: it has no Python functions from users.

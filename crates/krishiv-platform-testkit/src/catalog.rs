@@ -162,6 +162,40 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         row_security: false,
         grants: &[(APP, "SELECT")],
     },
+    // Backups are of the whole install. The application role asks for one by hand and edits the schedule; the backup
+    // worker, as the cross-organization role, does the rest.
+    InstallWide {
+        table: "backup_schedule",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (APP, "UPDATE (enabled)"),
+            (APP, "UPDATE (cron)"),
+            (APP, "UPDATE (timezone)"),
+            (APP, "UPDATE (keep)"),
+            (APP, "UPDATE (target)"),
+            (APP, "UPDATE (next_at)"),
+            (APP, "UPDATE (version)"),
+            (APP, "UPDATE (updated_at)"),
+            (APP, "UPDATE (updated_by)"),
+            (XORG, "SELECT"),
+            (XORG, "UPDATE (next_at)"),
+        ],
+    },
+    InstallWide {
+        table: "backups",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (APP, "INSERT (id)"),
+            (APP, "INSERT (target)"),
+            (APP, "INSERT (requested_by)"),
+            (XORG, "SELECT"),
+            (XORG, "INSERT"),
+            (XORG, "UPDATE"),
+            (XORG, "DELETE"),
+        ],
+    },
     InstallWide {
         table: "relay_lease",
         row_security: false,
@@ -1589,7 +1623,8 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
     Ok(())
 }
 
-/// Policies `TO` any role but the two; memberships and attributes of the five; `CREATE` on schema `public`.
+/// Policies `TO` any role but the two; memberships and attributes of the five; the backup role's rule; `CREATE` on
+/// schema `public`.
 async fn policies_and_roles(
     conn: &mut PgConnection,
     found: &mut Vec<String>,
@@ -1645,10 +1680,16 @@ async fn policies_and_roles(
     }
     // No role but the migration owner may create in schema public (finding 2; the first migration revokes it).
     let creators = sqlx::query_scalar::<_, String>(
-        "SELECT r.name FROM unnest($1::text[]) AS r(name) \
-         WHERE r.name <> 'krishiv_platform_owner' AND has_schema_privilege(r.name, 'public', 'CREATE') ORDER BY 1",
+        "SELECT r.rolname::text FROM pg_roles r WHERE r.rolname = ANY ($1) \
+         AND r.rolname <> 'krishiv_platform_owner' AND has_schema_privilege(r.oid, 'public', 'CREATE') ORDER BY 1",
     )
-    .bind(Role::ALL.map(Role::name).to_vec())
+    .bind(
+        Role::ALL
+            .into_iter()
+            .chain([Role::Backup])
+            .map(Role::name)
+            .collect::<Vec<_>>(),
+    )
     .fetch_all(&mut *conn)
     .await?;
     for r in creators {

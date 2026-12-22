@@ -341,8 +341,12 @@ pub(crate) async fn reap_ended(
 
 async fn bootstrap(conn: &mut PgConnection) -> Result<(), TestkitError> {
     conn.execute(BOOTSTRAP_SQL).await?;
-    for role in Role::ALL {
-        let alter = format!("ALTER ROLE {} PASSWORD '{TEST_PASSWORD}'", role.name());
+    for role in Role::ALL.into_iter().chain([Role::Backup]) {
+        // The backup role is made without a login.
+        let alter = format!(
+            "ALTER ROLE {} LOGIN PASSWORD '{TEST_PASSWORD}'",
+            role.name()
+        );
         conn.execute(sqlx::AssertSqlSafe(alter)).await?;
     }
     Ok(())
