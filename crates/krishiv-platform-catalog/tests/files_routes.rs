@@ -692,3 +692,105 @@ async fn a_list_answers_only_a_prefix_the_caller_holds() -> TestResult {
     }
     Ok(())
 }
+
+/// Holds every prefix under one of these folders.
+struct UnderAny(&'static [&'static str]);
+
+impl HoldsCheck for UnderAny {
+    fn holds<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: &'static str,
+        _: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async move {
+            Ok(params
+                .iter()
+                .any(|(n, v)| n == "path" && self.0.iter().any(|f| v.starts_with(f))))
+        })
+    }
+}
+
+/// A `read` grant row to the caller on the folder `prefix`.
+async fn folder_grant(v: &Vol, prefix: &str) -> TestResult {
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    sqlx::query(
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'volume_path', $3, 'READ', '', $4, $4)",
+    )
+    .bind(v.org)
+    .bind(v.ws)
+    .bind(format!("{}/{prefix}", v.volume))
+    .bind(v.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Every page of `query`, one entry each: the file paths and the folders, as they came.
+async fn walk(app: &Router, v: &Vol, query: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut seen = Vec::new();
+    let mut token = String::new();
+    for _ in 0..20 {
+        let uri = format!("{query}{token}");
+        let (status, body) = get(app, v.ws, &vol_id(v), &uri).await?;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        let next = body["next_page_token"].as_str().map(str::to_owned);
+        let list: FileList = serde_json::from_value(body)?;
+        assert!(list.files.len() + list.folders.len() <= 1, "{uri}");
+        seen.extend(list.files.into_iter().map(|f| f.path));
+        seen.extend(list.folders);
+        match next {
+            Some(next) => token = format!("&page_token={next}"),
+            None => return Ok(seen),
+        }
+    }
+    Err("the list does not end".into())
+}
+
+#[tokio::test]
+async fn a_list_above_the_granted_folders_shows_them_alone() -> TestResult {
+    let v = volume().await?;
+    for path in [
+        "a.csv",
+        "in/x.csv",
+        "in/sub/y.csv",
+        "mid/z.csv",
+        "out/deep/q.csv",
+        "out/no.csv",
+        "zz.csv",
+    ] {
+        write(&v, path).await?;
+    }
+    person(&v).await?;
+    // One nested in another, one with no file, one two levels down.
+    for folder in ["in/", "in/sub/", "empty/", "out/deep/"] {
+        folder_grant(&v, folder).await?;
+    }
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(Folder::new().backend.clone()),
+        Arc::new(UnderAny(&["in/", "empty/", "out/deep/"])),
+    );
+    let app = mount_files(router(&v, "read", &vol_id(&v))?, &files)?
+        .finish((), FrameConfig::default())?;
+    let all = ["in/sub/y.csv", "in/x.csv", "out/deep/q.csv"];
+    assert_eq!(walk(&app, &v, "?page_size=1").await?, all);
+    assert_eq!(walk(&app, &v, "?page_size=1&prefix=i").await?, all[..2]);
+    assert_eq!(walk(&app, &v, "?page_size=1&prefix=out/").await?, all[2..]);
+    assert_eq!(
+        walk(&app, &v, "?page_size=1&delimiter=/").await?,
+        ["in/", "out/"]
+    );
+    assert_eq!(
+        walk(&app, &v, "?page_size=1&delimiter=/&prefix=out/").await?,
+        ["out/deep/"]
+    );
+    for query in ["?prefix=mid/", "?prefix=a", "?delimiter=/&prefix=z"] {
+        let (status, _) = get(&app, v.ws, &vol_id(&v), query).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
+    }
+    Ok(())
+}

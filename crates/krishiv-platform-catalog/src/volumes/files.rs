@@ -285,6 +285,102 @@ pub async fn level(
     })
 }
 
+/// The folders of a volume on which the principal or a team of it has a grant of a verb that can read, by the bytes
+/// of their paths, each with its closing `/`. A grant is a candidate only: the access decision says what it gives.
+///
+/// # Errors
+/// The database failed.
+pub async fn granted_folders(
+    conn: &mut PgConnection,
+    volume_id: Uuid,
+    principal_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    let under = format!("{volume_id}/");
+    let objects: Vec<String> = sqlx::query_scalar(
+        "SELECT object_id FROM grants \
+         WHERE object_type = 'volume_path' AND starts_with(object_id, $1) AND verb IN ('READ', 'MANAGE') \
+           AND (grantee_id = $2 \
+                OR grantee_id IN (SELECT team_id FROM team_members WHERE principal_id = $2)) \
+         GROUP BY object_id ORDER BY object_id COLLATE \"C\"",
+    )
+    .bind(&under)
+    .bind(principal_id)
+    .fetch_all(conn)
+    .await?;
+    Ok(objects
+        .into_iter()
+        .filter_map(|object| object.strip_prefix(&under).map(str::to_owned))
+        .collect())
+}
+
+/// [`list`] over `folders` alone: by the bytes of their names, none inside another.
+///
+/// # Errors
+/// The database failed.
+pub async fn list_folders(
+    conn: &mut PgConnection,
+    volume_id: Uuid,
+    folders: &[String],
+    after: Option<&str>,
+    limit: u16,
+) -> Result<Page, sqlx::Error> {
+    let limit = usize::from(limit.clamp(1, MAX_PAGE_SIZE));
+    let mut found = Page::default();
+    for folder in folders {
+        // A full page still asks each folder left for one file: `more` must be true only when a file follows.
+        let room = limit - found.files.len();
+        let ask = u16::try_from(room.max(1)).unwrap_or(MAX_PAGE_SIZE);
+        let page = list(conn, volume_id, folder, after, ask).await?;
+        found.more = page.more || (room == 0 && !page.files.is_empty());
+        found.files.extend(page.files.into_iter().take(room));
+        if found.more {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+/// [`level`] at a prefix above `folders` (as [`list_folders`] takes them): every entry is a folder on the way to one
+/// of them, and only one that holds a file.
+///
+/// # Errors
+/// The database failed.
+pub async fn level_folders(
+    conn: &mut PgConnection,
+    volume_id: Uuid,
+    prefix: &str,
+    folders: &[String],
+    after: Option<&str>,
+    limit: u16,
+) -> Result<Level, sqlx::Error> {
+    let limit = usize::from(limit.clamp(1, MAX_PAGE_SIZE));
+    let mut found = Level::default();
+    for folder in folders {
+        let rest = folder.strip_prefix(prefix).unwrap_or_default();
+        let Some(slash) = rest.find('/') else {
+            continue;
+        };
+        let entry = &folder[..prefix.len() + slash + 1];
+        let listed = found.folders.last().is_some_and(|last| last == entry);
+        if listed || after.is_some_and(|after| entry <= after) {
+            continue;
+        }
+        if list(conn, volume_id, folder, None, 1)
+            .await?
+            .files
+            .is_empty()
+        {
+            continue;
+        }
+        if found.folders.len() == limit {
+            found.next = found.folders.last().cloned();
+            break;
+        }
+        found.folders.push(entry.to_owned());
+    }
+    Ok(found)
+}
+
 /// The live file at `path`; `None` when there is none, or the path is in a reserved folder.
 ///
 /// # Errors

@@ -30,7 +30,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{Caller, RouteEntry};
-use krishiv_platform_catalog::volumes::files::{VolumeAt, volume_at};
+use krishiv_platform_catalog::volumes::files::{VolumeAt, granted_folders, volume_at};
 use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
 use krishiv_platform_catalog::volumes::route::LIST_FILES;
 use krishiv_platform_store::{Store, StoreError};
@@ -39,9 +39,6 @@ use uuid::Uuid;
 
 /// The routes' kind of a volume.
 const VOLUME: &str = "volume";
-
-/// The most folder grants a listing's decision tries.
-const FOLDERS: i64 = 100;
 
 /// The access check of the public router (see the module documentation).
 #[derive(Debug)]
@@ -144,8 +141,8 @@ impl PublicCheck {
     }
 }
 
-/// The folders of the volume `{vol}` on which the caller or a team of the caller has a grant, the first
-/// [`FOLDERS`] in byte order. A grant is a candidate only: the decision says what it gives.
+/// The folders of the volume `{vol}` on which the caller or a team of the caller has a grant that can read
+/// ([`granted_folders`]).
 async fn folder_grants(
     store: &Store,
     caller: &Caller,
@@ -160,29 +157,15 @@ async fn folder_grants(
     let (Some(workspace), Some(volume)) = (workspace, volume) else {
         return Ok(Vec::new());
     };
-    let under = format!("{}/", volume.as_uuid());
     let mut tx = store
         .workspace(caller.org_id, workspace.as_uuid())
         .await
         .map_err(unanswered)?;
-    let objects: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT object_id FROM grants \
-         WHERE object_type = 'volume_path' AND starts_with(object_id, $1) \
-           AND (grantee_id = $2 \
-                OR grantee_id IN (SELECT team_id FROM team_members WHERE principal_id = $2)) \
-         ORDER BY object_id LIMIT $3",
-    )
-    .bind(&under)
-    .bind(caller.principal_id)
-    .bind(FOLDERS)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| unanswered(StoreError::Database(e)))?;
+    let folders = granted_folders(&mut tx, volume.as_uuid(), caller.principal_id)
+        .await
+        .map_err(|e| unanswered(StoreError::Database(e)))?;
     tx.commit().await.map_err(unanswered)?;
-    Ok(objects
-        .into_iter()
-        .filter_map(|object| object.strip_prefix(&under).map(str::to_owned))
-        .collect())
+    Ok(folders)
 }
 
 /// The answer when the folder grants could not be read, without the store's text.

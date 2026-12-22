@@ -283,15 +283,9 @@ impl<B: StorageBackend> Files<B> {
         let filters = page::filters_of(raw);
         let now = jiff::Timestamp::now();
         // The route's decision admits a reader of one folder too: what it may list is asked here.
-        let asked = [
-            ("ws", WorkspaceId::from_uuid(workspace_id).to_string()),
-            ("vol", VolumeId::from_uuid(volume_id).to_string()),
-            ("path", query.prefix.clone()),
-        ]
-        .map(|(name, value)| (name.to_owned(), value));
-        if !self.holds.holds(&caller, "read", "volume", &asked).await? {
-            return Err(ApiError::not_found());
-        }
+        let whole = self
+            .holds_at(&caller, workspace_id, volume_id, &query.prefix)
+            .await?;
         let after = query
             .page_token
             .as_ref()
@@ -308,15 +302,46 @@ impl<B: StorageBackend> Files<B> {
             .map_err(failed)?
             .ok_or_else(ApiError::not_found)?;
         let prefix = query.prefix.as_str();
-        let (found, folders, next) = if one_level {
-            let level = files::level(&mut tx, volume_id, prefix, after.as_deref(), limit)
+        // Above the folders the caller reads, the list is those folders alone.
+        let under = if whole {
+            None
+        } else {
+            let granted = files::granted_folders(&mut tx, volume_id, caller.principal_id)
                 .await
                 .map_err(failed)?;
+            let mut held: Vec<String> = Vec::new();
+            for folder in granted {
+                let nested = held.last().is_some_and(|outer| folder.starts_with(outer));
+                if !nested
+                    && folder.starts_with(prefix)
+                    && self
+                        .holds_at(&caller, workspace_id, volume_id, &folder)
+                        .await?
+                {
+                    held.push(folder);
+                }
+            }
+            if held.is_empty() {
+                return Err(ApiError::not_found());
+            }
+            Some(held)
+        };
+        let after = after.as_deref();
+        let (found, folders, next) = if one_level {
+            let level = match &under {
+                None => files::level(&mut tx, volume_id, prefix, after, limit).await,
+                Some(held) => {
+                    files::level_folders(&mut tx, volume_id, prefix, held, after, limit).await
+                }
+            }
+            .map_err(failed)?;
             (level.files, level.folders, level.next)
         } else {
-            let page = files::list(&mut tx, volume_id, prefix, after.as_deref(), limit)
-                .await
-                .map_err(failed)?;
+            let page = match &under {
+                None => files::list(&mut tx, volume_id, prefix, after, limit).await,
+                Some(held) => files::list_folders(&mut tx, volume_id, held, after, limit).await,
+            }
+            .map_err(failed)?;
             let last = page.files.last().filter(|_| page.more);
             let next = last.map(|f| f.path.clone());
             (page.files, Vec::new(), next)
@@ -328,6 +353,23 @@ impl<B: StorageBackend> Files<B> {
             folders,
             next_page_token: next.map(|path| page::encode(vec![path.into()], &filters, now)),
         })
+    }
+
+    /// Whether the caller reads what is under `path` in the volume.
+    async fn holds_at(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        path: &str,
+    ) -> Result<bool, ApiError> {
+        let asked = [
+            ("ws", WorkspaceId::from_uuid(workspace_id).to_string()),
+            ("vol", VolumeId::from_uuid(volume_id).to_string()),
+            ("path", path.to_owned()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value));
+        self.holds.holds(caller, "read", "volume", &asked).await
     }
 
     /// The file `read` answers, as it is now.
