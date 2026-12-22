@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The Jobs pages' reads: the job list a page at a time.
-import { api, body } from "#lib/api/client.ts";
+import { api, ApiError, body } from "#lib/api/client.ts";
 import { jobKeys } from "#lib/jobs/keys.ts";
 import type { Attempt, Job, JobFire, JobVersion, Run } from "./model.ts";
 
@@ -69,6 +69,31 @@ export const jobVersionsQuery = (ws: string, job: string, enabled: boolean) => (
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: VersionPage) => last.next_page_token ?? undefined,
   enabled,
+});
+
+/**
+ * The definition of one version of a job, found in its versions list (newest first): no route reads one version.
+ * `null` when the job is deleted, cannot be read, or has no such version.
+ */
+export const jobDefinitionQuery = (ws: string, job: string, version: number) => ({
+  queryKey: jobKeys.jobDefinition(ws, job, version),
+  queryFn: async (): Promise<JobVersion["definition"] | null> => {
+    let token: string | null | undefined;
+    try {
+      do {
+        const query = { page_size: PAGE_SIZE, ...(token ? { page_token: token } : {}) };
+        const page = body(await api.GET("/api/v1/w/{ws}/jobs/{job}/versions", { params: { path: { ws, job }, query } }));
+        const found = page.items.find((v) => v.number === version);
+        if (found) return found.definition;
+        if (page.items.some((v) => v.number < version)) return null;
+        token = page.next_page_token;
+      } while (token);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
+    return null;
+  },
+  staleTime: Infinity,
 });
 
 export const runQuery = (ws: string, run: string) => ({

@@ -6,12 +6,14 @@
 import { expect, test } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
+import { COMPARE_SHOWN } from "../src/lib/jobs/compare-shown";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
+  COMPARE_PAGE,
   DROPPED_PAGE,
   EXTERNAL,
   FILES_PAGE,
@@ -215,6 +217,18 @@ const PAGES: Screen[] = [
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  ...(COMPARE_SHOWN
+    ? [
+        {
+          name: "job-compare",
+          path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+          ready: "Compare runs",
+          at: NOW,
+          part: ".jc-pick",
+          overrides: COMPARE_PAGE,
+        },
+      ]
+    : []),
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   {

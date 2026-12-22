@@ -10,6 +10,8 @@ export const jobKeys = {
   jobFires: (ws: string, job?: string) => ["w", ws, "run", "job", "list", "fires", job ?? ""] as const,
   job: (ws: string, job: string) => ["w", ws, "run", "job", "one", job] as const,
   jobVersions: (ws: string, job: string) => ["w", ws, "run", "job", "versions", job] as const,
+  // One version's definition by its number: a version never changes, so it sits under no event's key.
+  jobDefinition: (ws: string, job: string, version: number) => ["w", ws, "job-definition", job, version] as const,
   // The next fires of a schedule being typed (`GET …/jobs/fires/preview`): no event changes them, time does.
   firePreview: (ws: string, expression: string, zone: string) =>
     ["w", ws, "fires", "preview", zone, expression] as const,
@@ -17,6 +19,5 @@ export const jobKeys = {
   jobRuns: (ws: string, job: string) => ["w", ws, "run", "list", job] as const,
   // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
-  // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
 };

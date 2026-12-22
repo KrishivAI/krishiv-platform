@@ -10,6 +10,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
+import { COMPARE_SHOWN } from "../src/lib/jobs/compare-shown";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -17,6 +18,7 @@ import {
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
+  COMPARE_PAGE,
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
@@ -256,6 +258,17 @@ const PAGES: {
     longReady: /run_212/,
     controls: 22,
   },
+  ...(COMPARE_SHOWN
+    ? [
+        {
+          path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+          ready: "Compare runs",
+          longReady: /./,
+          controls: 27,
+          overrides: COMPARE_PAGE,
+        },
+      ]
+    : []),
   { path: "/w/acme/jobs/new", ready: "New job", controls: 31 },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
   {
