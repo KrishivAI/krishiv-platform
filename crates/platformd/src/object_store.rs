@@ -143,9 +143,6 @@ impl ObjectStoreConfig {
             set(bucket, BUCKET)?,
             set(file, CREDENTIALS_FILE)?,
         );
-        let address = |name: &str, url: &str| {
-            endpoint(url).ok_or_else(|| config(format!("{name} is not http(s)://host[:port]")))
-        };
         let endpoint = address(URL, &url)?;
         let public_endpoint = match var(PUBLIC_URL) {
             Some(public) => Some(address(PUBLIC_URL, &public)?),
@@ -275,7 +272,7 @@ fn is_role_arn(arn: &str) -> bool {
 
 /// The address `url` that the variable `name` holds.
 fn address(name: &str, url: &str) -> Result<String, ServeError> {
-    endpoint(url).ok_or_else(|| ServeError::Config(format!("{name} is not http(s)://host[:port]")))
+    endpoint(url).ok_or_else(|| ServeError::Config(format!("{name}: not http(s)://host[:port]")))
 }
 
 /// The host of `http(s)://host[:port]`, without an IPv6 address's brackets.
