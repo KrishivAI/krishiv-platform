@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
 type Doc = {
@@ -54,6 +55,7 @@ test("a new dashboard: the name follows the title, one in use is said, and it op
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");
   await page.getByRole("button", { name: "New dashboard" }).click();
   const dialog = page.getByRole("dialog");
+  await fitsEverywhere(page, dialog, { modal: true });
   await dialog.getByLabel("Title").fill("Weekly sales");
   await expect(dialog.getByLabel("Name")).toHaveValue("weekly_sales");
   await dialog.getByRole("button", { name: "Create dashboard" }).click();
@@ -258,6 +260,8 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
   await settings(page).getByLabel("Title", { exact: true }).fill("Half done");
   await page.getByRole("link", { name: "Done" }).click();
   const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  // The editor, and what it asks, is not shown on a phone.
+  await fitsEverywhere(page, ask, { modal: true, from: 768 });
   await ask.getByRole("button", { name: "Keep editing" }).click();
   await expect(page).toHaveURL(`${SALES_PAGE}/edit`);
   await page.getByRole("link", { name: "Done" }).click();

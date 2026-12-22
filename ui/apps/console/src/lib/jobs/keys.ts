@@ -10,6 +10,7 @@ export const jobKeys = {
   jobFires: (ws: string, job?: string) => ["w", ws, "run", "job", "list", "fires", job ?? ""] as const,
   job: (ws: string, job: string) => ["w", ws, "run", "job", "one", job] as const,
   jobVersions: (ws: string, job: string) => ["w", ws, "run", "job", "versions", job] as const,
+  // One version by its number (it never changes): what a repair would run again, and what two compared runs ran.
   jobVersion: (ws: string, job: string, n: number) => ["w", ws, "run", "job", "version", job, n] as const,
   // The next fires of a schedule being typed (`GET …/jobs/fires/preview`): no event changes them, time does.
   firePreview: (ws: string, expression: string, zone: string) =>
@@ -24,6 +25,5 @@ export const jobKeys = {
   backfillPlan: (ws: string, job: string, ask: unknown) => ["w", ws, "backfill-plan", job, ask] as const,
   // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
-  // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
 };

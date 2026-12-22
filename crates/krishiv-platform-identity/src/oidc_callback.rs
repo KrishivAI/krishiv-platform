@@ -494,6 +494,8 @@ pub async fn bind(
     .bind(principal_id)
     .execute(&mut *conn)
     .await?;
+    // A session their invitation opened under another sign-in setting must not go on as the active person's.
+    session::end_enrol(conn, org_id, principal_id).await?;
     Ok(Ok(Signed {
         principal_id,
         bound: true,

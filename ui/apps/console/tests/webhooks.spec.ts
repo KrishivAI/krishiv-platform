@@ -83,7 +83,8 @@ test("a new webhook's signing secret is shown until Done, and then is nowhere", 
     url: "https://hooks.acme.example/alerts",
     events: ["run.state"],
   });
-  expect(sent[0]?.request.headers()["idempotency-key"]).toBeUndefined();
+  // Keyed, as openapi.json marks it: the server frees the key without storing this answer, so the secret is not kept.
+  expect(sent[0]?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("button", { name: "New webhook" })).toBeFocused();
   await nowhere(page);
@@ -182,6 +183,7 @@ test("Delete asks for the name and sends the version", async ({ page }) => {
   const stubs = await open(page, { [`DELETE ${path}`]: { status: 204 } });
   await press(page, "Delete", "deploys");
   const dialog = page.getByRole("dialog", { name: "Delete deploys?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
   await dialog.getByLabel("Type deploys to delete it").fill("deploys");
   await dialog.getByRole("button", { name: "Delete" }).click();

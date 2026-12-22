@@ -33,6 +33,7 @@
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
+  import { pairSearch } from "#lib/jobs/pair.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -150,6 +151,16 @@
           <button class="k-btn k-btn--danger" disabled={cancel.isPending} onclick={() => cancel.mutate()}>
             {m.cancelRun()}
           </button>
+        {/if}
+        {#if r.job_version != null}
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+          <a
+            class="k-btn"
+            href={resolve("/(app)/w/[ws]/jobs/[job]/compare", { ws, job: jobName }) + pairSearch(undefined, r.id)}
+          >
+            {m.compareRun()}
+          </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
         {/if}
         {#if !v.busy && r.job_version != null}
           <Lazy load={rerun}>
