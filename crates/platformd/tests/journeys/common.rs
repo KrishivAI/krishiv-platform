@@ -140,6 +140,7 @@ impl Install {
             console_url: origin.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: None,
