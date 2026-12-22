@@ -236,6 +236,7 @@ async fn unset_keys_read_their_defaults_and_a_write_moves_the_version() -> TestR
         ("sign_in.methods", json!("password_and_second_step")),
         ("session.idle_minutes", json!(720)),
         ("token.max_days", json!(365)),
+        ("analytics.events", json!("off")),
     ] {
         let read = world.call(&token, "GET", key, None, None).await?;
         assert_eq!(read.status, StatusCode::OK, "{key}: {}", read.body);
