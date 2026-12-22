@@ -1182,6 +1182,61 @@ export const VOLUME_PAGE: Overrides = {
     },
   },
 };
+/** A metric view as a person with READ on it sees it: its definition, and the one source they may see. */
+export const METRIC_VIEW = {
+  ...OBJECT_ORDER,
+  id: "mv_sales",
+  kind: "metric_view",
+  name: "sales_metrics",
+  full_name: "main.sales.sales_metrics",
+  comment: "Sales, measured one way.",
+  details: {
+    spec_version: "1.1",
+    dimension_count: 2,
+    measure_count: 2,
+    source: {
+      type: "asset",
+      text: "main.sales.order",
+      objects: [{ id: "tbl_order", full_name: "main.sales.order" }],
+    },
+    filter: "amount > 0",
+    dimensions: [
+      { name: "Order month", expr: "date_trunc('MONTH', order_date)" },
+      { name: "region", expr: "region" },
+    ],
+    measures: [
+      { name: "Revenue", expr: "sum(amount)" },
+      { name: "order_count", expr: "count(1)" },
+    ],
+    yaml: "version: 1.1\nsource: main.sales.order\nfilter: amount > 0\n",
+  },
+  columns: [
+    { name: "order_month", type: "timestamp", nullable: true, comment: null, masked: false, field: "Order month" },
+    { name: "region", type: "string", nullable: true, comment: null, masked: false, field: "region" },
+    {
+      name: "revenue",
+      type: "decimal(22,2)",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "Revenue",
+      measure: true,
+    },
+    {
+      name: "order_count",
+      type: "bigint",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "order_count",
+      measure: true,
+    },
+  ],
+};
+export const METRIC_VIEW_PAGE: Overrides = {
+  ...lookedUp("mv_sales", "metric_view", "main.sales.sales_metrics"),
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales": { json: METRIC_VIEW },
+};
 /** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
 const volume = (id: string, schema: string, name: string) => ({
   ...object(id, "volume", name, { managed: true }),
