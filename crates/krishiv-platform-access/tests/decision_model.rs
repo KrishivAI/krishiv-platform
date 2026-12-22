@@ -18,6 +18,8 @@ const P: Uuid = Uuid::from_u128(1);
 const T1: Uuid = Uuid::from_u128(2);
 const T2: Uuid = Uuid::from_u128(3);
 const OTHER: Uuid = Uuid::from_u128(4);
+/// A governed tag on a node of the path.
+const TAG: Uuid = Uuid::from_u128(5);
 
 // ---------------------------------------------------------------------------------------------------------------
 // The reference.
@@ -33,6 +35,7 @@ fn verbs_of(kind: Kind) -> &'static [Verb] {
         | Kind::Connection
         | Kind::StorageCredential
         | Kind::ExternalLocation => &[Use],
+        Kind::Tag => &[Use, Write],
         Kind::Table | Kind::StreamingTable | Kind::Volume | Kind::Alert => &[Read, Write],
         Kind::View | Kind::MetricView | Kind::Secret | Kind::Deployment => &[Read],
         Kind::MaterializedView | Kind::App => &[Read, Run],
@@ -119,6 +122,10 @@ fn ref_holds(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: usize) -
 fn ref_holds_any(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: usize) -> bool {
     for r in rows {
         if !is_holder(s, r.grantee) || r.at > d {
+            continue;
+        }
+        // A tag gives `READ` and nothing else (design/platform-id2-governed-tags.md section 5).
+        if r.tag.is_some() && r.verb != Verb::Read {
             continue;
         }
         let gives = r.verb == v || (r.verb == Verb::Manage && manage_covers(path, v, d));
@@ -219,13 +226,19 @@ fn reference(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb) -> Outcome 
 
 /// Whether `link` (not missing) is a true statement about the inputs.
 fn link_is_true(s: &Subject, path: &[Node], rows: &[GrantRow], link: &Link) -> bool {
-    let named_row = |who: Uuid| {
+    let row_of = |who: Uuid, tag: Option<Uuid>| {
         rows.iter()
-            .any(|r| r.at == link.at && r.verb == link.verb && r.grantee == who)
+            .any(|r| r.at == link.at && r.verb == link.verb && r.grantee == who && r.tag == tag)
     };
+    let named_row = |who: Uuid| row_of(who, None);
     let source_ok = match link.how {
         How::Direct => named_row(s.id),
         How::Team(team) => s.teams.contains(&team) && named_row(team),
+        How::Tag { tag, team } => {
+            link.verb == Verb::Read
+                && team.is_none_or(|t| s.teams.contains(&t))
+                && row_of(team.unwrap_or(s.id), Some(tag))
+        }
         How::Role(role, holder) => {
             s.roles.contains(&(role, holder.unwrap_or(s.id)))
                 && role_rights(role).contains(&(link.verb, path[link.on].kind))
@@ -240,7 +253,10 @@ fn link_is_true(s: &Subject, path: &[Node], rows: &[GrantRow], link: &Link) -> b
         || (link.verb != Verb::Manage
             && matches!(
                 link.how,
-                How::Direct | How::Role(Role::Viewer, None) | How::Member
+                How::Direct
+                    | How::Tag { team: None, .. }
+                    | How::Role(Role::Viewer, None)
+                    | How::Member
             ));
     // The link's verb is held on `on` by the reference too (so the named source really reaches it).
     source_ok && agent_ok && link.at <= link.on && ref_holds(s, path, rows, link.verb, link.on)
@@ -358,12 +374,14 @@ fn arb_rows(len: usize) -> impl Strategy<Value = Vec<GrantRow>> {
         0..len,
         arb_verb(),
         prop::sample::select(vec![P, T1, T2, OTHER]),
+        prop_oneof![3 => Just(None), 1 => Just(Some(TAG))],
     )
-        .prop_map(|(at, verb, grantee)| GrantRow {
+        .prop_map(|(at, verb, grantee, tag)| GrantRow {
             at,
             verb,
             grantee,
             expires_at: None,
+            tag,
         });
     prop::collection::vec(row, 0..10)
 }
@@ -481,6 +499,7 @@ fn a_viewer_without_use_on_the_schema_is_told_which_use_is_missing() {
         verb: Verb::Read,
         grantee: P,
         expires_at: None,
+        tag: None,
     }];
     let d = decide(&s, &path, &rows, Verb::Read);
     assert_eq!(d.outcome, Outcome::Hidden);
@@ -518,6 +537,7 @@ fn a_viewer_without_use_on_the_schema_is_told_which_use_is_missing() {
             verb: Verb::Use,
             grantee: T1,
             expires_at: None,
+            tag: None,
         },
     ];
     let d = decide(&s, &path, &rows, Verb::Read);
@@ -557,6 +577,7 @@ fn manage_does_not_give_write_in_a_foreign_catalog() {
         verb: Verb::Write,
         grantee: P,
         expires_at: None,
+        tag: None,
     }];
     assert_eq!(
         decide(&s, &owned, &on_catalog, Verb::Write).outcome,
@@ -568,6 +589,7 @@ fn manage_does_not_give_write_in_a_foreign_catalog() {
         verb: Verb::Write,
         grantee: T1,
         expires_at: None,
+        tag: None,
     }];
     let d = decide(&s, &path, &on_schema, Verb::Write);
     assert_eq!(d.outcome, Outcome::Allowed);
@@ -599,6 +621,7 @@ fn run_code_is_granted_by_name_only() {
         verb: Verb::RunCode,
         grantee: T1,
         expires_at: None,
+        tag: None,
     }];
     assert_eq!(
         decide(&s, &ws, &by_team, Verb::RunCode).outcome,
@@ -609,6 +632,7 @@ fn run_code_is_granted_by_name_only() {
         verb: Verb::RunCode,
         grantee: P,
         expires_at: None,
+        tag: None,
     }];
     let d = decide(&s, &ws, &by_name, Verb::RunCode);
     assert_eq!(d.outcome, Outcome::Allowed);
@@ -693,6 +717,7 @@ fn use_on_the_workspace_is_membership_and_does_not_flow() {
         verb: Verb::Use,
         grantee: P,
         expires_at: None,
+        tag: None,
     }];
     assert_eq!(
         decide(&s, &path[..1], &rows, Verb::Use).outcome,
@@ -708,6 +733,7 @@ fn use_on_the_workspace_is_membership_and_does_not_flow() {
         verb: Verb::Use,
         grantee: P,
         expires_at: None,
+        tag: None,
     }];
     assert_eq!(
         decide(&s, &path[..3], &rows, Verb::Use).outcome,
@@ -725,6 +751,7 @@ fn use_on_the_workspace_is_membership_and_does_not_flow() {
             verb: Verb::Create(Kind::Table),
             grantee: P,
             expires_at: None,
+            tag: None,
         },
     ];
     assert_eq!(
@@ -748,6 +775,7 @@ fn an_agent_holds_no_manage_write_secret_read_operator_admin_or_team_right() {
         verb,
         grantee,
         expires_at: None,
+        tag: None,
     };
     let mut path = data_path(Kind::Catalog);
     path[2].owner = Some(P);

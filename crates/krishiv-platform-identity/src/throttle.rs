@@ -76,6 +76,9 @@ pub enum Reason {
     /// Too many failed device code lookups from one peer address (its wire value is `peer_address`, as
     /// [`Self::PeerAddress`]'s; only the sentence differs).
     DevicePeerAddress,
+    /// Too many tokens exchanged for one service principal (its wire value is `principal`, as
+    /// [`Self::Principal`]'s; only the sentence differs).
+    Exchanged,
     /// Too many statement tokens for one compute by one principal (`compute`).
     StatementCompute,
     /// Too many statement tokens by one principal, all computes together (its wire value is `principal`, as
@@ -93,7 +96,10 @@ impl Reason {
         match self {
             Self::PeerAddress | Self::DevicePeerAddress => "peer_address",
             Self::AddressTried => "address_tried",
-            Self::Principal | Self::StatementPrincipal | Self::PickerPrincipal => "principal",
+            Self::Principal
+            | Self::Exchanged
+            | Self::StatementPrincipal
+            | Self::PickerPrincipal => "principal",
             Self::StatementCompute => "compute",
         }
     }
@@ -136,6 +142,10 @@ impl Refused {
             }
             Reason::PeerAddress | Reason::AddressTried => {
                 "Too many sign-in tries. Wait, then try again.".to_owned()
+            }
+            Reason::Exchanged => {
+                "Too many tokens exchanged for this service principal. Wait, then try again."
+                    .to_owned()
             }
             Reason::StatementCompute | Reason::StatementPrincipal => {
                 let seconds = self.retry_after_seconds();
@@ -242,6 +252,16 @@ impl<K: Eq + Hash + Copy> Table<K> {
         }
     }
 
+    /// Takes back the try of `key` counted at `at`, and no other: a later caller's try stays counted. Tries counted
+    /// at the same instant are interchangeable, so the newest of them goes.
+    fn refund_at(&mut self, key: &K, at: Instant) {
+        if let Some(tries) = self.keys.get_mut(key)
+            && let Some(index) = tries.0.iter().rposition(|t| *t == at)
+        {
+            tries.0.remove(index);
+        }
+    }
+
     /// Drops every key with no try left in the window; if none, the key whose newest try is the oldest.
     fn make_room(&mut self, now: Instant) {
         let window = self.limit.window;
@@ -269,6 +289,11 @@ impl<K: Eq + Hash + Copy> Table<K> {
 /// one.
 type AddressKey = [u8; 32];
 
+/// One request counted by [`SignInLimits::peer`]: its key and when it was counted, or nothing when the listener gave
+/// no address.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PeerTry(Option<((&'static str, Peer), Instant)>);
+
 /// The sign-in routes' limits; one per `AuthApi`, shared by its clones.
 #[derive(Debug)]
 pub struct SignInLimits {
@@ -292,11 +317,12 @@ impl SignInLimits {
         }
     }
 
-    /// Counts a request of `route` from `peer` (nothing when the listener gave no address).
+    /// Counts a request of `route` from `peer` (nothing when the listener gave no address). The answer is the try
+    /// counted, for [`SignInLimits::peer_refund`]; a caller that takes none back drops it.
     ///
     /// # Errors
     /// [`Refused`] when the peer has used the route's window.
-    pub fn peer(&self, route: &'static str, peer: Option<IpAddr>) -> Result<(), Refused> {
+    pub fn peer(&self, route: &'static str, peer: Option<IpAddr>) -> Result<PeerTry, Refused> {
         self.peer_at(route, peer, Instant::now())
     }
 
@@ -317,14 +343,14 @@ impl SignInLimits {
             .clear(&key);
     }
 
-    /// The request of `route` counted by [`SignInLimits::peer`] is taken back (a device poll that found its
-    /// request: the request's own interval bounds those, section 6).
-    pub fn peer_refund(&self, route: &'static str, peer: Option<IpAddr>) {
-        if let Some(address) = peer {
+    /// The request counted as `counted` is taken back, and no other request's of the same address (a device poll that
+    /// found its request: the request's own interval bounds those, section 6).
+    pub fn peer_refund(&self, counted: PeerTry) {
+        if let Some((key, at)) = counted.0 {
             self.peers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .refund(&(route, Peer::of(address)));
+                .refund_at(&key, at);
         }
     }
 
@@ -333,14 +359,16 @@ impl SignInLimits {
         route: &'static str,
         peer: Option<IpAddr>,
         now: Instant,
-    ) -> Result<(), Refused> {
+    ) -> Result<PeerTry, Refused> {
         let Some(address) = peer else {
-            return Ok(());
+            return Ok(PeerTry(None));
         };
+        let key = (route, Peer::of(address));
         self.peers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take((route, Peer::of(address)), now)
+            .take(key, now)
+            .map(|()| PeerTry(Some((key, now))))
             .map_err(|retry_after| Refused {
                 reason: Reason::PeerAddress,
                 retry_after,
@@ -456,6 +484,97 @@ impl DeviceLimits {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .refund(&Peer::of(address));
+        }
+    }
+}
+
+/// The default per service principal of the token exchange: 300 accepted exchanges in 10 minutes
+/// (`platform-id2-token-exchange.md` section 8; mine).
+pub const EXCHANGE_PER_PRINCIPAL: Limit = Limit {
+    tries: 300,
+    window: Duration::from_secs(600),
+};
+
+/// The token exchange's limit per service principal (`grant_type` `token-exchange` of `/auth/token`, section 8):
+/// it is taken after a subject token matched a rule and before the token is made, so it counts accepted exchanges
+/// (the peer limit counts the refused ones). In memory, per process, as [`SignInLimits`].
+#[derive(Debug)]
+pub struct ExchangeLimits {
+    principals: Mutex<Table<uuid::Uuid>>,
+}
+
+impl Default for ExchangeLimits {
+    fn default() -> Self {
+        Self::new(EXCHANGE_PER_PRINCIPAL)
+    }
+}
+
+impl ExchangeLimits {
+    /// A limit of `per_principal` exchanges.
+    #[must_use]
+    pub fn new(per_principal: Limit) -> Self {
+        Self {
+            principals: Mutex::new(Table::new(per_principal)),
+        }
+    }
+
+    /// Counts an exchange for `principal`, until the [`Counted`] is dropped without [`Counted::keep`].
+    ///
+    /// # Errors
+    /// [`Refused`] ([`Reason::Exchanged`]) when the window is full; nothing is counted then.
+    pub fn take(&self, principal: uuid::Uuid) -> Result<Counted<'_>, Refused> {
+        self.take_at(principal, Instant::now())
+    }
+
+    pub(crate) fn take_at(
+        &self,
+        principal: uuid::Uuid,
+        now: Instant,
+    ) -> Result<Counted<'_>, Refused> {
+        self.principals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(principal, now)
+            .map(|()| Counted {
+                limits: self,
+                principal,
+                at: now,
+                kept: false,
+            })
+            .map_err(|retry_after| Refused {
+                reason: Reason::Exchanged,
+                retry_after,
+            })
+    }
+}
+
+/// One exchange counted by [`ExchangeLimits::take`]. Dropping it takes that try back, and no other request's: the
+/// exchange made no token (the service principal or the rule changed meanwhile, the store failed, or the caller
+/// went away and the request was dropped). [`Counted::keep`] leaves it counted.
+#[derive(Debug)]
+#[must_use = "a counted exchange is taken back when this is dropped"]
+pub struct Counted<'a> {
+    limits: &'a ExchangeLimits,
+    principal: uuid::Uuid,
+    at: Instant,
+    kept: bool,
+}
+
+impl Counted<'_> {
+    /// The exchange made its token: the try stays counted until its window ends.
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.limits
+                .principals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .refund_at(&self.principal, self.at);
         }
     }
 }
@@ -852,6 +971,92 @@ mod tests {
             limits.lookup_at(me, peer, now + MINUTE),
             Ok(()),
             "the window passed"
+        );
+    }
+
+    /// Takes a try of `principal` at `now` and keeps it, as an exchange that made its token does.
+    fn kept(limits: &ExchangeLimits, principal: uuid::Uuid, now: Instant) -> Result<(), Reason> {
+        limits
+            .take_at(principal, now)
+            .map(Counted::keep)
+            .map_err(|r| r.reason)
+    }
+
+    #[test]
+    fn an_exchange_counts_per_principal_and_a_dropped_one_is_given_back() {
+        let limits = ExchangeLimits::new(Limit {
+            tries: 2,
+            window: MINUTE,
+        });
+        let (me, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let now = Instant::now();
+        let first = limits.take_at(me, now);
+        assert!(first.is_ok());
+        assert_eq!(kept(&limits, me, now), Ok(()));
+        assert_eq!(
+            kept(&limits, me, now),
+            Err(Reason::Exchanged),
+            "the third of one principal"
+        );
+        assert_eq!(Reason::Exchanged.as_str(), "principal");
+        assert_eq!(kept(&limits, other, now), Ok(()), "another principal");
+        drop(first);
+        assert_eq!(kept(&limits, me, now), Ok(()), "a drop gives one back");
+        assert_eq!(kept(&limits, me, now), Err(Reason::Exchanged), "only one");
+        assert_eq!(kept(&limits, me, now + MINUTE), Ok(()), "the window passed");
+    }
+
+    #[test]
+    fn a_refunded_request_takes_back_only_its_own_try() -> TestResult {
+        let limits = SignInLimits::new(
+            Limit {
+                tries: 2,
+                window: MINUTE,
+            },
+            PER_ADDRESS,
+        );
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        // A is counted, then B, then A is taken back: B's try stays, so the window holds B and C only.
+        let a = limits.peer_at(ROUTE, v4(1), start)?;
+        limits.peer_at(ROUTE, v4(1), start + second)?;
+        limits.peer_refund(a);
+        limits.peer_at(ROUTE, v4(1), start + 2 * second)?;
+        // A minute after A, B and C are still in the window: D must wait.
+        assert!(limits.peer_at(ROUTE, v4(1), start + MINUTE).is_err(), "D");
+        limits.peer_at(ROUTE, v4(1), start + second + MINUTE)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropped_exchange_takes_back_only_its_own_try() {
+        let limits = ExchangeLimits::new(Limit {
+            tries: 2,
+            window: MINUTE,
+        });
+        let me = uuid::Uuid::new_v4();
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        // A is counted, then B, then A fails: B's try stays, so the window holds B and the next one only.
+        let a = limits.take_at(me, start);
+        assert!(a.is_ok(), "A");
+        assert_eq!(kept(&limits, me, start + second), Ok(()), "B");
+        drop(a);
+        assert_eq!(
+            kept(&limits, me, start + 2 * second),
+            Ok(()),
+            "C, in A's place"
+        );
+        // A minute after A, B and C are still in the window: D must wait.
+        assert_eq!(
+            kept(&limits, me, start + MINUTE),
+            Err(Reason::Exchanged),
+            "B and C fill the window"
+        );
+        assert_eq!(
+            kept(&limits, me, start + second + MINUTE),
+            Ok(()),
+            "B left the window"
         );
     }
 
