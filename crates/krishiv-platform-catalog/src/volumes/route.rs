@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use axum::extract::{Path, RawQuery};
 use axum::{Extension, Json};
+use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
@@ -43,7 +44,7 @@ use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{
     ApiError, DEFAULT_PAGE_SIZE, ErrorCode, ErrorEnvelope, FieldProblem, FileId, MAX_PAGE_SIZE,
     PageSize, PageToken, PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId,
-    TeamId, VolumeId,
+    TeamId, VolumeId, WorkspaceId,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -214,11 +215,20 @@ struct ToRead {
     copy_pending: bool,
 }
 
-/// The routes' state: the database, and the store that holds the volumes' objects.
-#[derive(Debug)]
+/// The routes' state: the database, the store that holds the volumes' objects, and the access question a listing asks.
 pub struct Files<B> {
     pub(crate) store: Store,
     pub(crate) backend: Arc<B>,
+    holds: Arc<dyn HoldsCheck>,
+}
+
+impl<B: std::fmt::Debug> std::fmt::Debug for Files<B> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Files")
+            .field("store", &self.store)
+            .field("backend", &self.backend)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<B> Clone for Files<B> {
@@ -226,15 +236,20 @@ impl<B> Clone for Files<B> {
         Self {
             store: self.store.clone(),
             backend: Arc::clone(&self.backend),
+            holds: Arc::clone(&self.holds),
         }
     }
 }
 
 impl<B: StorageBackend> Files<B> {
-    /// The routes over `store` and `backend`.
+    /// The routes over `store` and `backend`. The listing asks `holds` about the prefix it lists.
     #[must_use]
-    pub const fn new(store: Store, backend: Arc<B>) -> Self {
-        Self { store, backend }
+    pub const fn new(store: Store, backend: Arc<B>, holds: Arc<dyn HoldsCheck>) -> Self {
+        Self {
+            store,
+            backend,
+            holds,
+        }
     }
 
     async fn list(
@@ -267,6 +282,16 @@ impl<B: StorageBackend> Files<B> {
         }
         let filters = page::filters_of(raw);
         let now = jiff::Timestamp::now();
+        // The route's decision admits a reader of one folder too: what it may list is asked here.
+        let asked = [
+            ("ws", WorkspaceId::from_uuid(workspace_id).to_string()),
+            ("vol", VolumeId::from_uuid(volume_id).to_string()),
+            ("path", query.prefix.clone()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value));
+        if !self.holds.holds(&caller, "read", "volume", &asked).await? {
+            return Err(ApiError::not_found());
+        }
         let after = query
             .page_token
             .as_ref()

@@ -35,6 +35,8 @@ use uuid::Uuid;
     reason = "these tests put nothing in the store (`Folder::put`)"
 )]
 mod common;
+#[path = "common/holds.rs"]
+mod holds;
 mod records;
 
 use common::{Folder, TestResult, Vol, volume};
@@ -108,7 +110,11 @@ fn app<B: StorageBackend + 'static>(
             org_id: v.org,
             principal_id: who,
         }));
-    let files = Files::new(v.db.store.clone(), Arc::clone(backend));
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::clone(backend),
+        Arc::new(holds::HoldsAll),
+    );
     Ok(mount_files(router, &files)?.finish((), FrameConfig::default())?)
 }
 

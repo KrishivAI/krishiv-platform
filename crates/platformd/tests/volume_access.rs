@@ -6,7 +6,7 @@
 
 use std::error::Error;
 
-use krishiv_platform_api::access::AccessCheck as _;
+use krishiv_platform_api::access::{AccessCheck as _, HoldsCheck as _};
 use krishiv_platform_api::{Caller, Credential, RouteEntry};
 use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
 use krishiv_platform_catalog::volumes::route::{DELETE_FILE, LIST_FILES, READ_FILE};
@@ -88,6 +88,21 @@ impl World {
     async fn folder_grant(&self, prefix: &str, verb: &str, to: Uuid) -> TestResult {
         let object = format!("{}/{prefix}", self.volume);
         self.grant_on("volume_path", &object, verb, to).await
+    }
+
+    /// Whether `who` may list the volume's files under `prefix`, as the listing's handler asks.
+    async fn holds_at(&self, who: Uuid, prefix: &str) -> Result<bool, Box<dyn Error>> {
+        let caller = Caller {
+            org_id: self.org,
+            principal_id: who,
+        };
+        let params = [
+            ("ws", WorkspaceId::from_uuid(self.ws).to_string()),
+            ("vol", VolumeId::from_uuid(self.volume).to_string()),
+            ("path", prefix.to_owned()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value));
+        Ok(self.check.holds(&caller, "read", "volume", &params).await?)
     }
 
     /// The answers of read and delete on the file `file` of the volume.
@@ -416,5 +431,44 @@ async fn a_grant_on_a_folder_reaches_the_files_under_it_and_no_other() -> TestRe
         [404, 404],
         "a grant without `USE` above the volume"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_grantee_reaches_the_listing_and_holds_its_folders_alone() -> TestResult {
+    let w = world().await?;
+    let reader = w.entrant().await?;
+    let params = [
+        ("ws", WorkspaceId::from_uuid(w.ws).to_string()),
+        ("vol", VolumeId::from_uuid(w.volume).to_string()),
+    ];
+    assert_eq!(w.ask_with(reader, &LIST_FILES, &params).await?, 404);
+    w.folder_grant("in/a/", "READ", reader).await?;
+    assert_eq!(w.ask_with(reader, &LIST_FILES, &params).await?, 200);
+    for under in ["in/a/", "in/a/b/", "in/a/x"] {
+        assert!(w.holds_at(reader, under).await?, "{under}");
+    }
+    for outside in ["", "in/", "in/a", "in/ab/", "IN/a/"] {
+        assert!(!w.holds_at(reader, outside).await?, "{outside}");
+    }
+    // A grant that does not give `READ` lists nothing.
+    let writer = w.entrant().await?;
+    w.folder_grant("in/", "WRITE", writer).await?;
+    assert_ne!(w.ask_with(writer, &LIST_FILES, &params).await?, 200);
+    // A grant without `USE` above the volume.
+    let stranger = w.principal("service").await?;
+    w.folder_grant("in/", "READ", stranger).await?;
+    assert_eq!(w.ask_with(stranger, &LIST_FILES, &params).await?, 404);
+    // A team's grant counts for its members.
+    let member = w.entrant().await?;
+    let team = w.principal("team").await?;
+    w.exec(
+        None,
+        "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)",
+        &[w.org, team, member],
+    )
+    .await?;
+    w.folder_grant("out/", "READ", team).await?;
+    assert_eq!(w.ask_with(member, &LIST_FILES, &params).await?, 200);
     Ok(())
 }

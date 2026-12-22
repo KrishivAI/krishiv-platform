@@ -13,8 +13,9 @@
 //! dropped catalog or schema has no path: the route answers `404`, as it does for a volume the caller does not see.
 //!
 //! **A folder grant** (`volume_path`, object `<volume>/<prefix>/`) reaches the files under the prefix, on the
-//! routes whose URL names the file. A route that names no file is decided on the volume alone, and so is a move: its
-//! destination is in the body.
+//! routes whose URL names the file, and the listing of a prefix inside the folder: the gate admits a reader of any
+//! folder, and the handler asks about the prefix it lists ([`HoldsCheck`]). Another route that names no file is
+//! decided on the volume alone, and so is a move: its destination is in the body.
 //!
 //! **No decision is kept.** A kept decision must be dropped on the outbox event of a revoke or of a team member's
 //! removal, and nothing here reads the outbox for it yet. With a time to live of zero every request reads the grants
@@ -27,20 +28,25 @@ use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::{DecisionCheck, Resolve, ResolveFuture, workspace_node};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
-use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{Caller, RouteEntry};
 use krishiv_platform_catalog::volumes::files::{VolumeAt, volume_at};
 use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
+use krishiv_platform_catalog::volumes::route::LIST_FILES;
 use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::{PlatformId as _, VolumeId};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use uuid::Uuid;
 
 /// The routes' kind of a volume.
 const VOLUME: &str = "volume";
 
+/// The most folder grants a listing's decision tries.
+const FOLDERS: i64 = 100;
+
 /// The access check of the public router (see the module documentation).
 #[derive(Debug)]
 pub struct PublicCheck {
+    store: Store,
     volumes: DecisionCheck,
     roles: RoleCheck,
 }
@@ -51,6 +57,7 @@ impl PublicCheck {
     pub fn new(store: &Store) -> Self {
         let cache = Arc::new(Cache::new(Duration::ZERO));
         Self {
+            store: store.clone(),
             volumes: DecisionCheck::new(store.clone(), cache)
                 .with(VOLUME, Arc::new(VolumeResolver)),
             roles: RoleCheck::new(store.clone()),
@@ -70,6 +77,14 @@ impl AccessCheck for PublicCheck {
         if resource_kind != VOLUME {
             return self.roles.check(caller, verb, resource_kind, entry, params);
         }
+        if entry.path == LIST_FILES.path && verb == "read" {
+            return Box::pin(async move {
+                let params = self.listing_params(caller, params).await?;
+                self.volumes
+                    .check(caller, verb, resource_kind, entry, &params)
+                    .await
+            });
+        }
         // A move's destination is in the body, which no decision here sees, so no folder grant allows a move.
         if entry.path != MOVE_FILE.path {
             return self
@@ -87,6 +102,92 @@ impl AccessCheck for PublicCheck {
                 .await
         })
     }
+}
+
+impl HoldsCheck for PublicCheck {
+    fn holds<'a>(
+        &'a self,
+        caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        if resource_kind == VOLUME {
+            self.volumes.holds(caller, verb, resource_kind, params)
+        } else {
+            self.roles.holds(caller, verb, resource_kind, params)
+        }
+    }
+}
+
+impl PublicCheck {
+    /// The parameters a listing is decided on. A caller who reads the volume is decided on the volume. Another is
+    /// decided on the first folder of the volume it reads, if it reads one: the handler then asks about the prefix
+    /// it lists. With none, the volume's decision refuses.
+    async fn listing_params(
+        &self,
+        caller: &Caller,
+        params: &[(String, String)],
+    ) -> Result<Vec<(String, String)>, ApiError> {
+        let mut decided = params.to_vec();
+        if self.volumes.holds(caller, "read", VOLUME, params).await? {
+            return Ok(decided);
+        }
+        for folder in folder_grants(&self.store, caller, params).await? {
+            decided.push(("path".to_owned(), folder));
+            if self.volumes.holds(caller, "read", VOLUME, &decided).await? {
+                return Ok(decided);
+            }
+            decided.pop();
+        }
+        Ok(decided)
+    }
+}
+
+/// The folders of the volume `{vol}` on which the caller or a team of the caller has a grant, the first
+/// [`FOLDERS`] in byte order. A grant is a candidate only: the decision says what it gives.
+async fn folder_grants(
+    store: &Store,
+    caller: &Caller,
+    params: &[(String, String)],
+) -> Result<Vec<String>, ApiError> {
+    let param = |wanted: &str| {
+        let found = params.iter().find(|(name, _)| name == wanted);
+        found.map(|(_, value)| value.as_str())
+    };
+    let workspace = param("ws").and_then(|v| v.parse::<WorkspaceId>().ok());
+    let volume = param("vol").and_then(|v| v.parse::<VolumeId>().ok());
+    let (Some(workspace), Some(volume)) = (workspace, volume) else {
+        return Ok(Vec::new());
+    };
+    let under = format!("{}/", volume.as_uuid());
+    let mut tx = store
+        .workspace(caller.org_id, workspace.as_uuid())
+        .await
+        .map_err(unanswered)?;
+    let objects: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT object_id FROM grants \
+         WHERE object_type = 'volume_path' AND starts_with(object_id, $1) \
+           AND (grantee_id = $2 \
+                OR grantee_id IN (SELECT team_id FROM team_members WHERE principal_id = $2)) \
+         ORDER BY object_id LIMIT $3",
+    )
+    .bind(&under)
+    .bind(caller.principal_id)
+    .bind(FOLDERS)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| unanswered(StoreError::Database(e)))?;
+    tx.commit().await.map_err(unanswered)?;
+    Ok(objects
+        .into_iter()
+        .filter_map(|object| object.strip_prefix(&under).map(str::to_owned))
+        .collect())
+}
+
+/// The answer when the folder grants could not be read, without the store's text.
+fn unanswered(_: StoreError) -> ApiError {
+    ApiError::new(ErrorCode::Internal, "The server failed to answer.")
 }
 
 /// The path of the volume a route names by `{vol}`.

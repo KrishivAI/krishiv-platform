@@ -52,6 +52,7 @@ use crate::log_text::log_error;
 use crate::object_store::{ObjectStoreConfig, PUBLIC_URL};
 use crate::s3_transport::StoreTransport;
 use crate::serve::{ServeConfig, ServeError, log, step};
+use crate::volume_access::PublicCheck;
 
 /// The waits between two tries to make the bucket: the first, doubled up to the second.
 const BUCKET_WAITS: (Duration, Duration) = (Duration::from_secs(1), Duration::from_mins(1));
@@ -204,7 +205,9 @@ where
     S: Clone + Send + Sync + 'static,
     B: StorageBackend + 'static,
 {
-    let router = mount_files(router, &Files::new(store.clone(), Arc::clone(&backend)))?;
+    let holds = Arc::new(PublicCheck::new(store));
+    let files = Files::new(store.clone(), Arc::clone(&backend), holds);
+    let router = mount_files(router, &files)?;
     let copies = CopyLoop::new(
         store.clone(),
         Arc::new(SystemClock),

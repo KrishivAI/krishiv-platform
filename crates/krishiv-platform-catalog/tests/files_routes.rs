@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
-use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::api::{DeleteAnswer, FileList, FileVersionList, ROUTES};
@@ -32,6 +32,8 @@ use uuid::Uuid;
     reason = "these tests put nothing in the store (`Folder::put`)"
 )]
 mod common;
+#[path = "common/holds.rs"]
+mod holds;
 mod records;
 
 use common::{Folder, TestResult, Vol, volume};
@@ -84,7 +86,11 @@ fn mounted<B: StorageBackend + 'static>(
     v: &Vol,
     backend: B,
 ) -> Result<Router, Box<dyn Error>> {
-    let files = Files::new(v.db.store.clone(), Arc::new(backend));
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(backend),
+        Arc::new(holds::HoldsAll),
+    );
     Ok(mount_files(router, &files)?.finish((), FrameConfig::default())?)
 }
 
@@ -643,5 +649,46 @@ async fn the_versions_page_and_need_read_on_a_visible_file() -> TestResult {
     let other = VolumeId::from_uuid(Uuid::new_v4()).to_string();
     let (status, _) = get(&app(&v, &other)?, v.ws, &other, "/a/versions").await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Holds `read` on the folders under one prefix alone.
+struct UnderFolder(&'static str);
+
+impl HoldsCheck for UnderFolder {
+    fn holds<'a>(
+        &'a self,
+        _: &'a Caller,
+        verb: &'static str,
+        kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async move {
+            let inside = params
+                .iter()
+                .any(|(n, v)| n == "path" && v.starts_with(self.0));
+            Ok((verb, kind) == ("read", "volume") && inside)
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_list_answers_only_a_prefix_the_caller_holds() -> TestResult {
+    let v = volume().await?;
+    write(&v, "in/x.csv").await?;
+    write(&v, "out/y.csv").await?;
+    let vol = vol_id(&v);
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(Folder::new().backend.clone()),
+        Arc::new(UnderFolder("in/")),
+    );
+    let app = mount_files(router(&v, "read", &vol)?, &files)?.finish((), FrameConfig::default())?;
+    let (status, _) = get(&app, v.ws, &vol, "?prefix=in/").await?;
+    assert_eq!(status, StatusCode::OK);
+    for query in ["", "?prefix=out/", "?prefix=in", "?delimiter=/"] {
+        let (status, _) = get(&app, v.ws, &vol, query).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
+    }
     Ok(())
 }
