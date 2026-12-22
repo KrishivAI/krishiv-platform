@@ -50,7 +50,7 @@
   "costKeeps": "It stops after {idle} without work. Once alerts are checked on a schedule, this one asks more often than that, so it keeps the compute running.",
   "costStops": "It stops again after {idle} without work.",
   "costNever": "It never stops by itself, so once started it runs until somebody stops it.",
-  "costRefused": "If a person stopped the compute, or it reached its spending cap, the evaluation ends as Error.",
+  "costRefused": "If a person stopped the compute, or it reached its spending cap, the query does not run, and Evaluate now says why.",
   "queryTitle": "Query",
   "queryCopy": "The alert runs this copy, version {version} of {query}. A change of the saved query does not change the alert.",
   "queryChanged": "{query} has changed since this alert was saved. The alert still runs the older copy. To run the new text, edit the alert and save it.",

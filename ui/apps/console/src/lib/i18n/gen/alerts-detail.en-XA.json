@@ -50,7 +50,7 @@
   "costKeeps": "[Ît štöpš áftér {idle} wîthöüt wörk. Öñçé álértš áré çhéçkéd öñ á šçhédülé, thîš öñé áškš möré öftéñ tháñ thát, šö ît kéépš thé çömpüté rüññîñg. ························································]",
   "costStops": "[Ît štöpš ágáîñ áftér {idle} wîthöüt wörk. ···············]",
   "costNever": "[Ît ñévér štöpš bý îtšélf, šö öñçé štártéd ît rüñš üñtîl šömébödý štöpš ît. ····························]",
-  "costRefused": "[Îf á péršöñ štöppéd thé çömpüté, ör ît réáçhéd îtš špéñdîñg çáp, thé éválüátîöñ éñdš áš Érrör. ····································]",
+  "costRefused": "[Îf á péršöñ štöppéd thé çömpüté, ör ît réáçhéd îtš špéñdîñg çáp, thé qüérý döéš ñöt rüñ, áñd Éválüáté ñöw šáýš whý. ············································]",
   "queryTitle": "[Qüérý ·]",
   "queryCopy": "[Thé álért rüñš thîš çöpý, véršîöñ {version} öf {query}. Å çháñgé öf thé šávéd qüérý döéš ñöt çháñgé thé álért. ··········································]",
   "queryChanged": "[{query} háš çháñgéd šîñçé thîš álért wáš šávéd. Thé álért štîll rüñš thé öldér çöpý. Tö rüñ thé ñéw téxt, édît thé álért áñd šávé ît. ····················································]",
