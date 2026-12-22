@@ -150,12 +150,12 @@ test("one call makes the first person, then a passkey and Home, each page naming
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
 });
 
-test("a password under 12 characters is caught before the call", async ({ page }) => {
+test("a password under 8 characters is caught before the call", async ({ page }) => {
   const stubs = await stubApi(page);
   await open(page);
   await fill(page, "short");
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByText("Use 12 characters or more.")).toBeVisible();
+  await expect(page.getByText("Use 8 characters or more.")).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
   expect(stubs.sent.some((s) => s.path === "/api/v1/auth/setup")).toBe(false);
 });
@@ -175,7 +175,7 @@ const REFUSALS = [
   { field: "organization", label: "Organization name", text: "Enter your organization's name." },
   { field: "name", label: "Your name", text: "Enter your name." },
   { field: "email", label: "Email", text: "Enter an email address, such as you@example.com." },
-  { field: "password", label: "Password", text: "Use a password of 12 characters or more." },
+  { field: "password", label: "Password", text: "Use a password of 8 characters or more." },
 ] as const;
 
 for (const { field, label, text } of REFUSALS) {
@@ -226,7 +226,7 @@ test("sending an empty form names every empty field under it, focuses the first 
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByLabel("Organization name")).toHaveAccessibleDescription("Enter your organization's name.");
   await expect(page.getByLabel("Email")).toHaveAccessibleDescription("Enter your email address.");
-  await expect(page.getByLabel("Password")).toHaveAccessibleDescription("Use 12 characters or more.");
+  await expect(page.getByLabel("Password")).toHaveAccessibleDescription("Use 8 characters or more.");
   await expect(page.getByLabel("Your name")).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator('[aria-invalid="true"]')).toHaveCount(3);
   await expect(page.getByLabel("Organization name")).toBeFocused();
