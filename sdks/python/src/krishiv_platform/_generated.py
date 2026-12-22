@@ -307,7 +307,9 @@ class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
     comment: NotRequired[Union[str, None]]
+    field: NotRequired[str]
     masked: Required[bool]
+    measure: NotRequired[bool]
     name: Required[str]
     nullable: Required[bool]
     type: Required[str]

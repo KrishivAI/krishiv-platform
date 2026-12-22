@@ -5,8 +5,8 @@
 -- and nothing removed an ended row before.
 --
 -- The checks and the foreign key on existing tables are added NOT VALID, so the locks are held only for the catalog
--- change: existing rows are validated by 20261222043900 under a lock that lets reads and writes go on. New writes are
--- checked from here on. The indexes on `api_tokens` are built CONCURRENTLY by 20261222044000 and 20261222044100.
+-- change: existing rows are validated by 20261222121900 under a lock that lets reads and writes go on. New writes are
+-- checked from here on. The indexes on `api_tokens` are built CONCURRENTLY by 20261222122000 and 20261222122100.
 SET lock_timeout = '5s';
 
 -- What a subject token from an outside issuer must show to be exchanged for a token of one service principal. A rule
