@@ -16041,7 +16041,10 @@ export interface operations {
   create_connection: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+      };
       path: {
         ws: string;
       };
