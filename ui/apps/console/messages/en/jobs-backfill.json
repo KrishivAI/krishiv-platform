@@ -1,0 +1,73 @@
+{
+  "backfill": "Backfill",
+  "backfillAction": {
+    "one": "Start {count} run",
+    "other": "Start {count} runs"
+  },
+  "backfillAppends": "These tasks add rows with INSERT INTO: {tasks}. A day that already ran gets its rows twice.",
+  "backfillAtOnce": "Runs at the same time",
+  "backfillAtOnceRange": "Enter a whole number from 1 to {max}.",
+  "backfillBar": "Runs that are over",
+  "backfillBehind": "Scheduled runs go first.",
+  "backfillBody": "Runs the job once for each past hour, day or week in a range of dates.",
+  "backfillCreating": "Its runs are being created.",
+  "backfillDatesMissing": "Enter the first and the last day.",
+  "backfillDatesOrder": "The last day is before the first day.",
+  "backfillEvery": "One run for",
+  "backfillFailed": "The backfill did not start",
+  "backfillFinished": "Finished.",
+  "backfillFrom": "First day",
+  "backfillNoEstimate": "No time estimate yet: no run of this job has succeeded.",
+  "backfillNothing": "Nothing to run in this range.",
+  "backfillOffSchedule": {
+    "one": "{count} step in this range has no scheduled run.",
+    "other": "{count} steps in this range have no scheduled run."
+  },
+  "backfillOnlyBackfills": "The schedule is too frequent to match its runs here, so only runs of earlier backfills count as succeeded.",
+  "backfillOver": "{done} of {total} runs are over",
+  "backfillRange": "Backfill {from} to {to}",
+  "backfillRows": "Failed and running first. {n} of {total}.",
+  "backfillRuns": {
+    "one": "{count} run.",
+    "other": "{count} runs."
+  },
+  "backfillRunsLabel": "Runs of the backfill {from} to {to}",
+  "backfillSkip": {
+    "one": "Skip {count} that already succeeded",
+    "other": "Skip {count} that already succeeded"
+  },
+  "backfillStop": "Stop queued runs",
+  "backfillStopFailed": "The backfill did not stop",
+  "backfillStopKeeps": {
+    "one": "Stopping cancels the queued runs and lets the {count} running run finish.",
+    "other": "Stopping cancels the queued runs and lets the {count} running runs finish."
+  },
+  "backfillStopped": "Stopped.",
+  "backfillStopping": {
+    "one": "Stopping: {count} running run finishes.",
+    "other": "Stopping: {count} running runs finish."
+  },
+  "backfillTitle": "Backfill {job}",
+  "backfillTo": "Last day",
+  "backfillZone": "Both days are included. Days are counted in {zone}.",
+  "colDay": "Day",
+  "everyDay": "Every day",
+  "everyHour": "Every hour",
+  "everyWeek": "Every week",
+  "leftHours": {
+    "one": "About {count} hour left.",
+    "other": "About {count} hours left."
+  },
+  "leftMinutes": {
+    "one": "About {count} minute left.",
+    "other": "About {count} minutes left."
+  },
+  "takesHours": {
+    "one": "Takes about {count} hour.",
+    "other": "Takes about {count} hours."
+  },
+  "takesMinutes": {
+    "one": "Takes about {count} minute.",
+    "other": "Takes about {count} minutes."
+  }
+}

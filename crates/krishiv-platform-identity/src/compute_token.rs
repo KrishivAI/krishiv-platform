@@ -149,7 +149,11 @@ async fn answer(api: &AuthApi, context: &Context, place: &Place) -> Result<Respo
         principal_id: caller.principal_id,
     };
     let minted = signer
-        .compute_token(subject, SystemTime::from(api.now()))
+        .compute_token(
+            subject,
+            SystemTime::from(api.now()),
+            context.signed.expires_at,
+        )
         .map_err(|_| internal("a token of the workspace audience could not be signed"))?;
     let mut tx = api
         .store()

@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The handler of the page's statement token (HQ14-1): `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens`
 //! ([`workspace::STATEMENT_TOKEN`]). The token's audience is the compute's own (`krishiv:cmp:<ws>/<cmp>`), it lives
-//! 10 minutes ([`crate::signer::STATEMENT_TOKEN_LIFE`]) and the page holds it in memory for that one compute.
+//! 10 minutes ([`crate::signer::STATEMENT_TOKEN_LIFE`]) and never past the credential that asked for it, and the page
+//! holds it in memory for that one compute.
 //!
 //! **The order.**
 //! 1. The credential: a console session or a token of scope `write` (`own::may_change`, as the compute token: the
@@ -219,7 +220,12 @@ async fn mint(
         principal_id: caller.principal_id,
     };
     let minted = signer
-        .statement_token(subject, compute, SystemTime::from(api.now()))
+        .statement_token(
+            subject,
+            compute,
+            SystemTime::from(api.now()),
+            context.signed.expires_at,
+        )
         .map_err(|_| internal("a statement token could not be signed"))?;
     Ok(StatementToken {
         token: minted.token,

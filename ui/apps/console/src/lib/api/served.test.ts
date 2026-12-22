@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
+import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -41,6 +42,10 @@ const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
+  // Replay from a task: `jobs/served.ts` keeps its button off the run page.
+  "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
+  // Backfill: the same file keeps its button and its progress off the job page.
+  "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
@@ -125,6 +130,17 @@ describe("the routes the console calls", () => {
       ).toEqual([]);
       expect(SERVED[part], part).toBe(routes.every((c) => served.has(c)));
     }
+  });
+
+  it("open Replay on a finished run exactly when the server answers it", () => {
+    expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("open Backfill on a job exactly when the server answers all of it", () => {
+    expect(BACKFILL_SERVED).toBe(WAITING["JB-2 backfill"]?.every((c) => served.has(c)) ?? true);
+    // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
+    const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
+    if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {

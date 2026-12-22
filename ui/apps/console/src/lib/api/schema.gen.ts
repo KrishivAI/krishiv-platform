@@ -2072,6 +2072,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}:repair": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Runs the tasks of a finished run that did not succeed again, with every task after them (RUN on its job); the other tasks keep their results. The run is `queued` again, in its next repair pass. Refused while the run is not over, when no task could run, and while an earlier statement of a task to repair may still run (`KRISHIV_JOB_SESSION_OPEN`), unless `accept_unfinished` is set. Answers `202` with the run. */
+    post: operations["repair_run"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/runs/{run}:replay": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Starts a new run of the job's current version at `from_task` (RUN on the run's job): that task and every task after it run, and the tasks before it keep their results and values of this run. Refused while this run is not over, and when a task whose result is needed was changed since. Answers `202` with the new run. Not yet served. */
+    post: operations["replay_run"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/jobs/{job}:backfill": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start. Not yet served. */
+    post: operations["backfill_job"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/jobs/{job}/backfills": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The job's backfills, newest first. Not yet served. */
+    get: operations["list_backfills"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/backfills/{backfill}:cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged. Not yet served. */
+    post: operations["cancel_backfill"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/projects": {
     parameters: {
       query?: never;
@@ -2566,6 +2651,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/system/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read. */
+    get: operations["get_system_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/audit/{record}": {
     parameters: {
       query?: never;
@@ -2575,6 +2677,23 @@ export interface paths {
     };
     /** One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself. */
     get: operations["get_org_audit_record"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether the workspace is healthy, part by part: computes, queries. A part that cannot be read is `unavailable`, never zero. */
+    get: operations["get_workspace_health"];
     put?: never;
     post?: never;
     delete?: never;
@@ -5686,6 +5805,10 @@ export interface components {
       comment?: string | null;
       /** @description Masked for the caller (X9). */
       masked?: boolean;
+      /** @description A metric view's column: the dimension or measure it is, by its name in the definition. */
+      field?: string;
+      /** @description A metric view's column is a measure. Left out of every other column. */
+      measure?: boolean;
     };
     ObjectList: {
       items: components["schemas"]["ObjectItem"][];
@@ -5952,11 +6075,132 @@ export interface components {
       trigger_kind: string;
       /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
       wait_reason?: string | null;
+      /** @description The run this one replays (`run_…`), which may since be removed; `None` for a run that is no replay. */
+      replay_of?: string | null;
     };
     /** @description One page of a list answer. */
     RunList: {
       items: components["schemas"]["Run"][];
       next_page_token?: string | null;
+    };
+    /** @description One run for each step of a time range. */
+    StartBackfill: {
+      /**
+       * Format: date-time
+       * @description The first step's start.
+       */
+      start: string;
+      /**
+       * Format: date-time
+       * @description Where the last step ends: exclusive.
+       */
+      end: string;
+      /**
+       * @description `<n>d`, `<n>h` or `<n>m`.
+       * @default 1d
+       */
+      step: string;
+      /**
+       * @description Runs of this backfill at once.
+       * @default 2
+       */
+      max_concurrency: number;
+      /**
+       * @description Leaves out the steps that already succeeded.
+       * @default false
+       */
+      skip_succeeded: boolean;
+      /**
+       * @description Answers the plan and starts nothing.
+       * @default false
+       */
+      dry_run: boolean;
+    };
+    /** @description How long the backfill may take, from the job's last succeeded runs. */
+    BackfillEstimate: {
+      duration_seconds: number;
+      /** @description How many runs it is based on. */
+      basis_runs: number;
+    };
+    /** @description What a backfill would start. */
+    BackfillPlan: {
+      /** @description How many runs start. */
+      runs: number;
+      /** @description How many steps the range holds. */
+      steps_total: number;
+      /** @description How many steps `skip_succeeded` leaves out, or would. */
+      succeeded_steps: number;
+      /** @description Their starts, at most 1,000. */
+      succeeded_step_starts: string[];
+      /** @description Steps that hold no fire of the job's cron triggers. */
+      steps_without_fire: number | null;
+      /** @description `used`, `no_cron` or `skipped_too_many_fires`; with the last two only earlier backfills' runs count as succeeded. */
+      fire_match: string;
+      /** @description Null while no run has succeeded. */
+      estimate: components["schemas"]["BackfillEstimate"] | null;
+    };
+    /** @description How many of a backfill's runs are in each state. */
+    BackfillRuns: {
+      queued: number;
+      running: number;
+      succeeded: number;
+      failed: number;
+      cancelled: number;
+    };
+    /** @description One backfill of a job. */
+    Backfill: {
+      /** @description `bf_…`. */
+      id: string;
+      job_id: string;
+      /** @description `creating`, `running`, `stopping`, `stopped`, `finished` or `unknown`. */
+      state: string;
+      /**
+       * Format: date-time
+       * @description The first step's start.
+       */
+      start: string;
+      /**
+       * Format: date-time
+       * @description Where the last step ends: exclusive.
+       */
+      end: string;
+      step: string;
+      /** @description The zone the steps are counted in. */
+      time_zone: string;
+      max_concurrency: number;
+      skip_succeeded: boolean;
+      /** @description Steps left out because they had succeeded. */
+      succeeded_steps: number;
+      runs: components["schemas"]["BackfillRuns"];
+      /**
+       * Format: date-time
+       * @description When it was asked for.
+       */
+      created_at: string;
+      /**
+       * Format: date-time
+       * @description When its first run started.
+       */
+      started_at?: string | null;
+      /**
+       * Format: date-time
+       * @description When it was over.
+       */
+      ended_at?: string | null;
+      operation_id: string;
+    };
+    /** @description One page of a list answer. */
+    BackfillList: {
+      items: components["schemas"]["Backfill"][];
+      next_page_token?: string | null;
+    };
+    /** @description How to stop a backfill. */
+    CancelBackfill: {
+      /**
+       * @description Also cancels the running runs.
+       * @default false
+       */
+      force: boolean;
     };
     /** @description One attempt in `GET /runs/{run}/tasks`. */
     Attempt: {
@@ -5986,6 +6230,8 @@ export interface components {
       task_key: string;
       /** @description Its kind ([`crate::model::TaskKind`]). */
       task_kind: string;
+      /** @description Its result was taken from the run that this run replays: nothing ran here. */
+      replayed?: boolean;
     };
     /** @description The attempts of a run. */
     AttemptList: {
@@ -6298,6 +6544,106 @@ export interface components {
       kind?: string | null;
       /** @description Its name when the record was written, else its name now; null when it has none. */
       name?: string | null;
+    };
+    /** @description The answer of `GET /api/v1/w/{ws}/health`. */
+    HealthBody: {
+      /**
+       * Format: date-time
+       * @description When the parts were read (RFC 3339).
+       */
+      checked_at: string;
+      /** @description The parts, in the order `platformd` registers them. */
+      parts: components["schemas"]["PartReport"][];
+      /** @description The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is. */
+      state: components["schemas"]["HealthState"];
+    };
+    /** @description A part's or the page's state, from the best to the worst; `unavailable` is not on that scale. */
+    HealthState: ("ok" | "attention" | "failing" | "unavailable") | string;
+    /** @description One part of the page. */
+    PartReport: {
+      /** @description Its counts, by name; absent when it is `unavailable`. */
+      counts?: {
+        [key: string]: number;
+      };
+      /**
+       * @description What to do about it, when it is not `ok` (system health only): a setting, a command or a log word to look
+       *     for, never a value.
+       */
+      fix?: string | null;
+      /** @description The part's name (`computes`, `queries`). */
+      part: string;
+      /**
+       * Format: int64
+       * @description The 95th percentile of the queue wait in the window, in milliseconds (`queries`); absent without a query.
+       */
+      queue_wait_p95_ms?: number | null;
+      reason?: components["schemas"]["PartReason"] | null;
+      /** @description Its state. */
+      state: components["schemas"]["HealthState"];
+      /** @description The most frequent error classes of the window's failed queries, the most frequent first (`queries`). */
+      top_failures?: components["schemas"]["FailureCount"][];
+      /** @description The window its counts cover (ISO 8601, `PT24H`); absent for a count of now. */
+      window?: string | null;
+    };
+    /** @description Why a part is in its state (a closed list; adding one is an API change). */
+    PartReason:
+      | (
+          | "timeout"
+          | "error"
+          | "diagnosis_behind"
+          | "failures"
+          | "compute_failed"
+          | "pool_full"
+          | "slow"
+          | "migrations_behind"
+          | "binary_too_old"
+          | "not_configured"
+          | "not_writable"
+          | "not_a_folder"
+          | "replaced"
+          | "full"
+          | "not_installed"
+          | "renewal_due"
+          | "expired"
+          | "not_running"
+          | "low"
+          | "very_low"
+        )
+      | string;
+    /** @description An error class and how many failed queries had it. */
+    FailureCount: {
+      /**
+       * Format: int64
+       * @description How many failed queries in the window had it.
+       */
+      count: number;
+      /** @description The engine's error class. */
+      error_class: string;
+    };
+    /** @description The answer of `GET /api/v1/org/system/health`. */
+    SystemHealthBody: {
+      /**
+       * Format: date-time
+       * @description When the parts were read (RFC 3339).
+       */
+      checked_at: string;
+      /** @description The parts, in the order `platformd` registers them. */
+      parts: components["schemas"]["PartReport"][];
+      /** @description The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is. */
+      state: components["schemas"]["HealthState"];
+      /** @description The version. */
+      version: components["schemas"]["VersionFacts"];
+    };
+    /** @description The install's version: facts, no state (the open edition has no update check). */
+    VersionFacts: {
+      /** @description The oldest release the schema serves; absent when the database part did not read it. */
+      oldest_release?: string | null;
+      /** @description This `platformd`'s package version. */
+      platform: string;
+      /** @description This binary's release (`<major>.<minor>`). */
+      release: string;
+      /** @description The release whose migrations made the schema; absent when the database part did not read it. */
+      schema_release?: string | null;
     };
     /** @description `POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold. */
     AdmitAgent: {
@@ -7250,6 +7596,34 @@ export interface components {
     StatementPosition: {
       line: number;
       column?: number;
+    };
+    /** @description `POST /runs/{run}:repair`. */
+    RepairRun: {
+      /**
+       * @description Repairs a task although the engine has not confirmed that its earlier statements ended: one of them may still
+       *     finish, next to the repaired task.
+       */
+      accept_unfinished?: boolean;
+      /**
+       * @description The keys of the tasks to repair; left out, every task that did not succeed. A named task that succeeded runs only
+       *     when it comes after a repaired one. Tasks that never started always run.
+       */
+      tasks?: string[] | null;
+      /** @description The job version the repaired tasks run. */
+      version?: components["schemas"]["RepairVersion"];
+    };
+    /**
+     * @description The job version a repair runs.
+     * @enum {string}
+     */
+    RepairVersion: "current" | "original";
+    /**
+     * @description `POST /runs/{run}:replay`: a new run that starts at a chosen task, with the results and values of the tasks before it.
+     *     Refused when one of those tasks was changed since.
+     */
+    ReplayRun: {
+      /** @description The key of the task to start at; the tasks after it run too. */
+      from_task: string;
     };
     /**
      * @description A file write handle id.
@@ -13797,6 +14171,8 @@ export interface operations {
         state?: string;
         /** @description Runs of one trigger kind. Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet. */
         trigger?: string;
+        /** @description Runs of one backfill (`bf_…`). Not served yet: the server refuses it until the backfill routes land. */
+        backfill?: string;
       };
       header?: never;
       path: {
@@ -13961,6 +14337,246 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  repair_run: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RepairRun"];
+      };
+    };
+    responses: {
+      /** @description The queued run. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  replay_run: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReplayRun"];
+      };
+    };
+    responses: {
+      /** @description The queued run. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  backfill_job: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        job: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StartBackfill"];
+      };
+    };
+    responses: {
+      /** @description What the backfill would start (`dry_run`). */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackfillPlan"];
+        };
+      };
+      /** @description The operation that creates the backfill's runs. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_backfills: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        job: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of backfills. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackfillList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  cancel_backfill: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        backfill: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CancelBackfill"];
+      };
+    };
+    responses: {
+      /** @description The backfill. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Backfill"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -15274,6 +15890,39 @@ export interface operations {
       };
     };
   };
+  get_system_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The install's health, at most 10 seconds old. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SystemHealthBody"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_org_audit_record: {
     parameters: {
       query?: never;
@@ -15306,6 +15955,42 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_workspace_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The workspace's health; the same for every member, at most 10 seconds old. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HealthBody"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
