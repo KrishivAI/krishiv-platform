@@ -3765,8 +3765,12 @@ export interface components {
         CatalogColumn: {
             /** @description The comment, if any. */
             comment?: string | null;
+            /** @description A metric view's column: the dimension or measure it is, by its name in the definition. */
+            field?: string;
             /** @description A column mask applies for the caller. */
             masked: boolean;
+            /** @description A metric view's column is a measure. Left out of every other column. */
+            measure?: boolean;
             /** @description Its name as created. */
             name: string;
             /** @description Whether it may hold `NULL`. */
