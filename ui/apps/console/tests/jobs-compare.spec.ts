@@ -2,12 +2,9 @@
 // Copyright 2026 Krishiv AI
 // Compare runs over the runs, their tasks and the job's versions: the spec's task "211 worked, 212 failed: why?", a
 // pair with no difference, and the states (nothing to compare, the same run, a run that is gone, one that still moves,
-// a deleted job). Skipped while the page is not shown; `jobs-compare-hidden.spec.ts` runs instead.
+// a deleted job).
 import { expect, test, type Page } from "@playwright/test";
-import { COMPARE_SHOWN } from "../src/lib/jobs/compare-shown";
 import { COMPARE_PAGE, fullRun, JOB_RUNS, NOW, stubApi, type Overrides } from "./stubs";
-
-test.skip(!COMPARE_SHOWN, "this release does not show Compare runs");
 
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const COMPARE = "/w/acme/jobs/daily_device_stats/compare";

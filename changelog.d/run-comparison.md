@@ -1,2 +1,2 @@
-- Internal: the console's Compare runs page is back in the source, over the served run, task and job version routes; it
-  is not shown in this release.
+- The console compares two runs of a job on the Compare runs page: outcome, job version, times, parameters, tasks, and
+  what changed in the job's definition between their two versions.
