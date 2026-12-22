@@ -9647,7 +9647,7 @@
         "type": "object"
       },
       "StatementTokenRequest": {
-        "description": "`POST …/statement-tokens`: `{}` for the page's statement token, or `statement` and `space` together for a handle-bound one.",
+        "description": "`POST …/statement-tokens`: no body or `{}` for the page's statement token. `statement` and `space` together ask for a handle-bound one, which is not served yet (`400`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -9656,7 +9656,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A token bound to one statement handle (HQ2a).",
+            "description": "A token bound to one statement handle (HQ2a). Not served yet: `400`.",
             "properties": {
               "space": {
                 "description": "The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the compute.",
@@ -24333,7 +24333,7 @@
               }
             }
           },
-          "required": true
+          "required": false
         },
         "responses": {
           "201": {
@@ -24375,7 +24375,7 @@
             }
           }
         },
-        "summary": "The page's statement token (`RUN` on the compute), or with `statement` and `space` a handle-bound one (`USE` on the space instead); the handler checks which.",
+        "summary": "The page's statement token (`RUN` on the compute). A handle-bound one (`statement` and `space`) is not served yet: `400`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

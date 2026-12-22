@@ -118,7 +118,7 @@ impl utoipa::PartialSchema for StatementTokenRequest {
             .additional_properties(Some(closed()));
         let bound = ObjectBuilder::new()
             .schema_type(Type::Object)
-            .description(Some("A token bound to one statement handle (HQ2a)."))
+            .description(Some("A token bound to one statement handle (HQ2a). Not served yet: `400`."))
             .property(
                 "statement",
                 text("The statement handle the token is bound to."),
@@ -135,8 +135,8 @@ impl utoipa::PartialSchema for StatementTokenRequest {
             .additional_properties(Some(closed()));
         OneOfBuilder::new()
             .description(Some(
-                "`POST …/statement-tokens`: `{}` for the page's statement token, or `statement` and `space` \
-                 together for a handle-bound one.",
+                "`POST …/statement-tokens`: no body or `{}` for the page's statement token. `statement` and \
+                 `space` together ask for a handle-bound one, which is not served yet (`400`).",
             ))
             .item(page)
             .item(bound)
@@ -313,9 +313,10 @@ pub static STATEMENT_TOKEN: RouteEntry = RouteEntry::new(
 )
 .phase(1)
 .records_own_denials()
+.optional_body()
 .doc(Doc {
     operation_id: "create_statement_token",
-    summary: "The page's statement token (`RUN` on the compute), or with `statement` and `space` a handle-bound one (`USE` on the space instead); the handler checks which.",
+    summary: "The page's statement token (`RUN` on the compute). A handle-bound one (`statement` and `space`) is not served yet: `400`.",
     request: Some(schema::<StatementTokenRequest>),
     answers: &[Answer::json(201, "The token.", schema::<StatementToken>)],
 });

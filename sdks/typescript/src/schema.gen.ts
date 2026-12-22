@@ -1868,7 +1868,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The page's statement token (`RUN` on the compute), or with `statement` and `space` a handle-bound one (`USE` on the space instead); the handler checks which. */
+        /** The page's statement token (`RUN` on the compute). A handle-bound one (`statement` and `space`) is not served yet: `400`. */
         post: operations["create_statement_token"];
         delete?: never;
         options?: never;
@@ -6784,7 +6784,7 @@ export interface components {
             /** @description The token, for `Authorization: Bearer` on the compute's statement routes. */
             token: components["schemas"]["Secret"];
         };
-        /** @description `POST …/statement-tokens`: `{}` for the page's statement token, or `statement` and `space` together for a handle-bound one. */
+        /** @description `POST …/statement-tokens`: no body or `{}` for the page's statement token. `statement` and `space` together ask for a handle-bound one, which is not served yet (`400`). */
         StatementTokenRequest: Record<string, never> | {
             /** @description The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the compute. */
             space: string;
@@ -14233,7 +14233,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["StatementTokenRequest"];
             };

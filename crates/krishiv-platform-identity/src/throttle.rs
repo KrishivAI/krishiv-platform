@@ -499,16 +499,29 @@ impl StatementLimits {
     /// [`Refused`] ([`Reason::StatementCompute`] or [`Reason::StatementPrincipal`]) when either window is full;
     /// nothing is counted then.
     pub fn mint(&self, principal: uuid::Uuid, compute: uuid::Uuid) -> Result<(), Refused> {
-        self.mint_at(principal, compute, Instant::now())
+        self.mint_when(principal, compute, Instant::now)
     }
 
-    pub(crate) fn mint_at(
+    #[cfg(test)]
+    fn mint_at(
         &self,
         principal: uuid::Uuid,
         compute: uuid::Uuid,
         now: Instant,
     ) -> Result<(), Refused> {
+        self.mint_when(principal, compute, || now)
+    }
+
+    /// Reads `clock` under the lock: both tables are written under it, so their tries stay in time order, and an
+    /// expired try is never kept behind a newer one.
+    fn mint_when(
+        &self,
+        principal: uuid::Uuid,
+        compute: uuid::Uuid,
+        clock: impl FnOnce() -> Instant,
+    ) -> Result<(), Refused> {
         let mut computes = self.computes.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = clock();
         computes
             .take((principal, compute), now)
             .map_err(|retry_after| Refused {
@@ -829,6 +842,19 @@ mod tests {
         let later = now + MINUTE;
         assert_eq!(limits.mint_at(me, three, later), Ok(()));
         assert_eq!(limits.mint_at(me, three, later), Ok(()));
+    }
+
+    /// Two mints at once: read before the lock, the later time could be written first.
+    #[test]
+    fn a_statement_mint_reads_the_clock_under_the_lock() {
+        let limits = StatementLimits::default();
+        let mut held = false;
+        let taken = limits.mint_when(uuid::Uuid::now_v7(), uuid::Uuid::now_v7(), || {
+            held = limits.computes.try_lock().is_err();
+            Instant::now()
+        });
+        assert_eq!(taken, Ok(()));
+        assert!(held, "the clock was read without the lock");
     }
 
     #[test]

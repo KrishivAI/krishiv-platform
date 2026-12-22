@@ -105,7 +105,8 @@ impl World {
             .with_statement_limits(StatementLimits::new(
                 Limit {
                     tries: 3,
-                    window: Duration::from_secs(60),
+                    // Real time: longer than any run of the test.
+                    window: Duration::from_secs(3600),
                 },
                 Limit {
                     tries: 100,
