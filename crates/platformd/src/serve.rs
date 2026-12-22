@@ -1030,93 +1030,19 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
         .mount_version()?
         .mount_audit_actions()?;
-    let router = krishiv_platform_identity::routes::mount(router)?;
-    let router = krishiv_platform_identity::own::mount(router)?;
-    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
-    let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
-    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
-    let router = krishiv_platform_identity::agent_routes::mount(router)?;
-    let router = krishiv_platform_identity::team_routes::mount(router)?;
-    let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
-    let router = krishiv_platform_identity::people_routes::mount(router)?;
-    let router = krishiv_platform_identity::passkey_routes::mount(router)?;
-    let router = krishiv_platform_identity::compute_token::mount(router)?;
-    // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
-    // resolves the `workspace` kind only: governed tags (ID2-3a) and the catalog's securables are added here, and
-    // grants on any other kind answer `404`.
-    let grants = with_catalog_objects(GrantRoutes::new(store.clone()).with(
-        krishiv_platform_access::decision::Kind::Tag,
-        Arc::new(TagObject),
-    ));
-    let router = mount_shared(
-        mount_explain(mount_grants(router, &grants)?, &grants)?,
-        &grants,
-    )?;
-    let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
-    let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
-    // Tag assignments resolve their objects with the grants' resolvers.
-    let router = mount_tag_assignments(
-        router,
-        &TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
-    )?;
-    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
-    let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
+    // Plain functions: what they move stays off this future's stack frame, which every start pays for.
+    let router = identity_routes(router)?;
+    let router = access_routes(router, &store, access)?;
     let router = ext.tenancy.mount(router, &store)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
     let router = krishiv_platform_computes::compute_api::mount(router)?;
-    // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
-    let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
-    let router = mount_home(router, &home)?;
-    // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
-    let health = Health::new(store.clone())
-        .part(Arc::new(ComputesHealth))
-        .part(Arc::new(QueriesHealth));
-    let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
-    let router = mount_queries(router, &queries)?;
-    // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
-    let alert_rules = AlertRules::new(
-        store.clone(),
-        Arc::new(mounts::AdminManaged::new(store.clone())),
-    );
-    let router = mount_alert_rules(router, &alert_rules)?;
-    // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
-    let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
-    let router = mount_audit(router, &trail)?;
-    // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
-    // answers the admin question.
-    let usage = Usage::new(
-        store.clone(),
-        Arc::new(SystemClock),
-        Arc::new(RoleCheck::new(store.clone())),
-    )
-    .rates(size_rates());
-    let router = mount_usage(router, &usage)?;
-    // The organization's declared cost tag keys and the workspaces' budgets; the role check says who is an admin.
-    let budgets = Budgets::new(
-        store.clone(),
-        Arc::new(SystemClock),
-        Arc::new(RoleCheck::new(store.clone())),
-        Sizes {
-            cores: size_cores(),
-            rates: size_rates(),
-        },
-    );
-    let router = krishiv_platform_cost::mount(router, &budgets)?;
-    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
-    let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
-        store.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
-    );
-    let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
-    // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
-    // rotation replaces.
-    let router = mount_notebooks(router, &notebooks_mount::notebooks(&store, signer.clone()))?;
+    let router = workspace_routes(router, &store, &queries, &signer)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let mut kept_root = None;
@@ -1362,6 +1288,111 @@ fn rp_id(console_url: &str) -> String {
         _ => host,
     };
     name.to_ascii_lowercase()
+}
+
+/// Mounts the identity module's routes.
+fn identity_routes(
+    router: ApiRouter<mounts::PublicState>,
+) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
+    let router = krishiv_platform_identity::routes::mount(router)?;
+    let router = krishiv_platform_identity::own::mount(router)?;
+    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
+    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::agent_routes::mount(router)?;
+    let router = krishiv_platform_identity::team_routes::mount(router)?;
+    let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
+    let router = krishiv_platform_identity::people_routes::mount(router)?;
+    let router = krishiv_platform_identity::passkey_routes::mount(router)?;
+    let router = krishiv_platform_identity::compute_token::mount(router)?;
+    Ok(router)
+}
+
+/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards and notebooks.
+fn workspace_routes(
+    router: ApiRouter<mounts::PublicState>,
+    store: &Store,
+    queries: &Queries,
+    signer: &TokenSignerSlot,
+) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
+    // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
+    let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
+    let router = mount_home(router, &home)?;
+    // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
+    let health = Health::new(store.clone())
+        .part(Arc::new(ComputesHealth))
+        .part(Arc::new(QueriesHealth));
+    let router = mount_health(router, &health)?;
+    // The query history (J6-D, AU-T3).
+    let router = mount_queries(router, queries)?;
+    // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
+    let alert_rules = AlertRules::new(
+        store.clone(),
+        Arc::new(mounts::AdminManaged::new(store.clone())),
+    );
+    let router = mount_alert_rules(router, &alert_rules)?;
+    // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
+    let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
+    let router = mount_audit(router, &trail)?;
+    // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
+    // answers the admin question.
+    let usage = Usage::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(store.clone())),
+    )
+    .rates(size_rates());
+    let router = mount_usage(router, &usage)?;
+    // The organization's declared cost tag keys and the workspaces' budgets; the role check says who is an admin.
+    let budgets = Budgets::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(store.clone())),
+        Sizes {
+            cores: size_cores(),
+            rates: size_rates(),
+        },
+    );
+    let router = krishiv_platform_cost::mount(router, &budgets)?;
+    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
+    let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+    );
+    let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
+    // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
+    // rotation replaces.
+    let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
+    Ok(router)
+}
+
+/// Mounts the access module's routes: grants, roles, governed tags and the caller's capabilities by `access`.
+fn access_routes(
+    router: ApiRouter<mounts::PublicState>,
+    store: &Store,
+    access: Arc<dyn AccessCheck>,
+) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
+    // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
+    // resolves the `workspace` kind only: governed tags (ID2-3a) and the catalog's securables are added here, and
+    // grants on any other kind answer `404`.
+    let grants = with_catalog_objects(GrantRoutes::new(store.clone()).with(
+        krishiv_platform_access::decision::Kind::Tag,
+        Arc::new(TagObject),
+    ));
+    let router = mount_shared(
+        mount_explain(mount_grants(router, &grants)?, &grants)?,
+        &grants,
+    )?;
+    let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
+    let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
+    // Tag assignments resolve their objects with the grants' resolvers.
+    let router = mount_tag_assignments(
+        router,
+        &TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
+    )?;
+    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
+    let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
+    Ok(router)
 }
 
 /// The program-internal router: the MCP statement and read routes over the store, their callers proven by their socket peer's
