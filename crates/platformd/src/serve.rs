@@ -41,7 +41,7 @@
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
 //! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags and the catalog's securables
-//! ([`with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
+//! ([`crate::catalog_objects::with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
 //! write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
 //! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
 //! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
@@ -79,16 +79,7 @@ use crate::ext::Extensions;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use jiff::Timestamp;
-use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_access::explain::mount_explain;
-use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
-use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
-use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
-use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
-use krishiv_platform_access::shared::mount_shared;
-use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
-use krishiv_platform_access::tag_routes::{TagObject, TagRoutes, mount_tags};
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
@@ -137,11 +128,14 @@ use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_projects::room::Limits;
+use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
@@ -160,9 +154,8 @@ use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
+use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
-use crate::capability_lists::{CREATES, PAGES};
-use crate::catalog_objects::with_catalog_objects;
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
@@ -189,6 +182,7 @@ use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
+use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
@@ -719,6 +713,8 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
+    entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(project_entries());
     entries
 }
 
@@ -800,6 +796,8 @@ pub struct Started {
     signer: TokenSignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
+    /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
+    job_loops: Option<JobLoops>,
 }
 
 impl fmt::Debug for Started {
@@ -995,6 +993,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         krishiv_platform_catalog::OWNED_KINDS
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
+            .chain(krishiv_platform_jobs::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
@@ -1052,6 +1051,33 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
     let router = workspace_routes(router, &store, &queries, &signer)?;
+    // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
+    let job_loops = match (&config.computes, &authority) {
+        (Some(_), Some(authority)) => Some(JobLoops {
+            store: store.clone(),
+            authority: Arc::clone(authority),
+            computes: computes.clone(),
+            clock: Arc::clone(&clock),
+            metrics: Arc::clone(&metrics),
+        }),
+        _ => {
+            log("job_loops", "not started: a run stays queued");
+            None
+        }
+    };
+    let jobs = Jobs::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::clone(&metrics),
+    );
+    let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
+    let projects = Projects::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Limits::default(),
+    );
+    let router = mount_projects(router, &projects)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let mut kept_root = None;
@@ -1278,6 +1304,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         signer,
         ingest,
         admission: config.admission,
+        job_loops,
     })
 }
 
@@ -1377,36 +1404,6 @@ fn workspace_routes(
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
-    Ok(router)
-}
-
-/// Mounts the access module's routes: grants, roles, governed tags and the caller's capabilities by `access`.
-fn access_routes(
-    router: ApiRouter<mounts::PublicState>,
-    store: &Store,
-    access: Arc<dyn AccessCheck>,
-) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
-    // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
-    // resolves the `workspace` kind only: governed tags (ID2-3a) and the catalog's securables are added here, and
-    // grants on any other kind answer `404`.
-    let grants = with_catalog_objects(GrantRoutes::new(store.clone()).with(
-        krishiv_platform_access::decision::Kind::Tag,
-        Arc::new(TagObject),
-    ));
-    let router = mount_shared(
-        mount_explain(mount_grants(router, &grants)?, &grants)?,
-        &grants,
-    )?;
-    let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
-    let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
-    // Tag assignments resolve their objects with the grants' resolvers.
-    let router = mount_tag_assignments(
-        router,
-        &TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
-    )?;
-    let router = mount_tag_policies(router, &TagPolicyRoutes::new(TagRoutes::new(store.clone())))?;
-    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
-    let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     Ok(router)
 }
 
@@ -1746,6 +1743,17 @@ impl Started {
                 }
             }
         });
+        // The job loops stop with the compute loop: a run's compute is asked of that one.
+        let mut job_loops = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let job_loops = self.job_loops;
+            async move {
+                match job_loops {
+                    Some(job_loops) => job_loops.run(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1807,6 +1815,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut job_loops).await {
+            log("job_loops_failed", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
