@@ -39,6 +39,7 @@
   import { workspacesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
@@ -225,6 +226,7 @@
   let cleared = $state<FlagRule | undefined>();
   // The flag as it was when the question was asked: a change made while it is open is refused, not written over.
   let asked = $state<Flag | undefined>();
+  const confirm = () => import("#lib/computes/Confirm.svelte");
 
   function act(flag: Flag | undefined, change: Change, said: string) {
     archiving = removing = clearing = false;
@@ -502,39 +504,42 @@
     </section>
 
     {#if asked}
+      {@const flag = asked}
       <!-- Loaded when a question is first asked, so the page does not carry the dialog. -->
-      {#await import("#lib/computes/Confirm.svelte") then { default: Confirm }}
-        <Confirm
-          bind:open={archiving}
-          title={m.archiveTitle({ flag: f.key })}
-          action={m.archive()}
-          onconfirm={() => act(asked, { kind: "update", update: { state: "archived" } }, m.archived({ flag: f.key }))}
-        >
-          <p>{m.archiveBody({ value: shipped })}</p>
-        </Confirm>
-        <Confirm
-          bind:open={removing}
-          title={m.removeTitle({ flag: f.key })}
-          action={m.remove()}
-          danger
-          onconfirm={() => act(asked, { kind: "remove" }, "")}
-        >
-          <p>{m.removeBody()}</p>
-        </Confirm>
-        {#if cleared}
-          {@const rule = cleared}
-          {@const where = placeOf(rule, names)}
+      <Lazy load={confirm}>
+        {#snippet children(Confirm)}
           <Confirm
-            bind:open={clearing}
-            title={m.clearTitle({ place: where })}
-            action={m.clear()}
-            danger
-            onconfirm={() => act(asked, { kind: "clear", rule }, m.ruleCleared({ place: where }))}
+            bind:open={archiving}
+            title={m.archiveTitle({ flag: f.key })}
+            action={m.archive()}
+            onconfirm={() => act(flag, { kind: "update", update: { state: "archived" } }, m.archived({ flag: f.key }))}
           >
-            <p>{m.clearBody()}</p>
+            <p>{m.archiveBody({ value: shipped })}</p>
           </Confirm>
-        {/if}
-      {/await}
+          <Confirm
+            bind:open={removing}
+            title={m.removeTitle({ flag: f.key })}
+            action={m.remove()}
+            danger
+            onconfirm={() => act(flag, { kind: "remove" }, "")}
+          >
+            <p>{m.removeBody()}</p>
+          </Confirm>
+          {#if cleared}
+            {@const rule = cleared}
+            {@const where = placeOf(rule, names)}
+            <Confirm
+              bind:open={clearing}
+              title={m.clearTitle({ place: where })}
+              action={m.clear()}
+              danger
+              onconfirm={() => act(flag, { kind: "clear", rule }, m.ruleCleared({ place: where }))}
+            >
+              <p>{m.clearBody()}</p>
+            </Confirm>
+          {/if}
+        {/snippet}
+      </Lazy>
     {/if}
   {/if}
 </div>

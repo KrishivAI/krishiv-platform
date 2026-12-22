@@ -104,6 +104,7 @@
   "runTookLine": "Took {took}",
   "runWaiting": "Waiting: {reason}",
   "cancelRun": "Cancel run",
+  "compareRun": "Compare with another run",
   "cancelFailed": "Could not cancel the run",
   "cancelAsked": "Cancel asked; the run stops after its running tasks are stopped.",
   "repairRun": "Repair",

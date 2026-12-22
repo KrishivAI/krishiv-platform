@@ -345,7 +345,11 @@
             "description": "Who made it."
           },
           "document": {
+            "additionalProperties": {},
             "description": "The current document, in the form a create takes.",
+            "propertyNames": {
+              "type": "string"
+            },
             "type": "object"
           },
           "enabled": {
@@ -10401,6 +10405,15 @@
             "description": "The logical fire time of a cron run.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "first_job_version": {
+            "description": "The number of the version it started with, which a repair with `original` runs; `job_version` is the version\nof the last repair. `None` once the job is deleted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
