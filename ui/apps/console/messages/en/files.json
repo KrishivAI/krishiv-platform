@@ -66,6 +66,8 @@
   "filesAsItIs": "{size}, modified {when}",
   "filesDelete": "Delete",
   "filesDeleteOf": "Delete {name}",
+  "filesDeleteTitle": "Delete {name}?",
+  "filesDeleteForGood": "This volume keeps no versions, so the file cannot be brought back.",
   "filesDeleted": "{name} is deleted",
   "filesDeleteChanged": "{name} was not deleted: changed since you opened it",
   "filesDeleteFailed": "{name} was not deleted: {reason}",

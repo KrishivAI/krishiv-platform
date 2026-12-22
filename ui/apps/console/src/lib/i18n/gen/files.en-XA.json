@@ -66,6 +66,8 @@
   "filesAsItIs": "[{size}, mödîfîéd {when} ········]",
   "filesDelete": "[Délété ·]",
   "filesDeleteOf": "[Délété {name} ····]",
+  "filesDeleteTitle": "[Délété {name}? ····]",
+  "filesDeleteForGood": "[Thîš völümé kéépš ñö véršîöñš, šö thé fîlé çáññöt bé bröüght báçk. ·························]",
   "filesDeleted": "[{name} îš délétéd ·····]",
   "filesDeleteChanged": "[{name} wáš ñöt délétéd: çháñgéd šîñçé ýöü öpéñéd ît ···················]",
   "filesDeleteFailed": "[{name} wáš ñöt délétéd: {reason} ···········]",

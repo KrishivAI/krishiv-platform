@@ -21782,6 +21782,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "current": {
+            "description": "Whether it is the live file's current version, which a restore of it leaves as it is. A deleted file has none.",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/VersionKind",
             "description": "What made it."
@@ -21801,7 +21805,7 @@
             "description": "The principal that wrote it, with its name; absent for bytes written outside the platform."
           }
         },
-        "required": ["version", "kind", "committed_at"],
+        "required": ["version", "kind", "current", "committed_at"],
         "type": "object"
       },
       "FileVersionList": {

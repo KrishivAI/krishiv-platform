@@ -32,7 +32,18 @@
   } from "./files.ts";
   import FileChanges from "./FileChanges.svelte";
 
-  let { ws, vol, name }: { ws: string; vol: string; name: string } = $props();
+  let {
+    ws,
+    vol,
+    name,
+    versioned,
+  }: {
+    ws: string;
+    vol: string;
+    name: string;
+    /** Whether the volume keeps versions of its files. */
+    versioned: boolean;
+  } = $props();
 
   const client = useQueryClient();
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
@@ -253,7 +264,7 @@
     </ul>
   {/if}
 
-  <FileChanges bind:this={changes} {ws} {vol} {prefix} files={level.files} {dateText} />
+  <FileChanges bind:this={changes} {ws} {vol} {prefix} {versioned} files={level.files} {dateText} />
 
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
 

@@ -1480,6 +1480,7 @@ export const NB_VERSIONS = {
     {
       version: "s14",
       kind: "save",
+      current: true,
       committed_at: "2026-11-28T17:30:00Z",
       size: 900,
       written_by: { kind: "person", id: "p-1", name: "Asha Rao" },
@@ -1487,11 +1488,12 @@ export const NB_VERSIONS = {
     {
       version: "s9",
       kind: "save",
+      current: false,
       committed_at: "2026-11-27T09:12:00Z",
       size: 640,
       written_by: { kind: "person", id: "usr_bea", name: "Bea Lindqvist" },
     },
-    { version: "x7f2c", kind: "outside", committed_at: "2026-11-20T16:05:00Z", size: 512 },
+    { version: "x7f2c", kind: "outside", current: false, committed_at: "2026-11-20T16:05:00Z", size: 512 },
   ],
 };
 /** Bea's earlier version `s9`, as the relay's `?version=` read gives it. */

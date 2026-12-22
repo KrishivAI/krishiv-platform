@@ -7,6 +7,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { COMPUTES, GRANTS, NOW, OBJECT_ORDER, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -1332,6 +1333,20 @@ test.describe("data in", () => {
       },
     },
   };
+  // Another file is at the new path: the same class, with the path in its details.
+  const TAKEN = {
+    status: 409,
+    json: {
+      error: {
+        code: "conflict",
+        class: "KRISHIV_FILE_CHANGED",
+        message: "Another file is at `notes.txt`.",
+        hint: "Nothing was moved.",
+        details: { taken: "notes.txt" },
+        support_id: "stub-409",
+      },
+    },
+  };
   const BROKEN = {
     status: 503,
     json: { error: { code: "unavailable", class: "unavailable", message: "Try again.", support_id: "stub-503" } },
@@ -1346,8 +1361,9 @@ test.describe("data in", () => {
   const inList = (page: Page, text: string) =>
     expect(page.getByRole("table", { name: "Files", includeHidden: true })).toContainText(text);
   const saved = (n: number, day: string) => ({
-    version: uuid(n),
+    version: `s${n}`,
     kind: "save",
+    current: false,
     committed_at: `2026-12-${day}T09:00:00Z`,
     size: n,
     written_by: { kind: "user", id: "usr_ana", name: "Ana" },
@@ -1396,17 +1412,29 @@ test.describe("data in", () => {
   test("a move to a path that is taken stays in its dialog with the server's reason, and reads the folder again", async ({
     page,
   }) => {
-    const stubs = await openVolume(page, { ...VOLUME, [`POST ${AT}:move`]: CHANGED });
+    const stubs = await openVolume(page, { ...VOLUME, [`POST ${AT}:move`]: TAKEN });
     const before = stubs.listed.length;
     await page.getByRole("button", { name: "Rename or move readme.txt" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("New path in this volume").fill("notes.txt");
     await dialog.getByRole("button", { name: "Move" }).click();
     // The file is as it was, so the refusal is about something else: the server's sentence says what.
-    await expect(dialog.getByRole("alert")).toHaveText("The file changed since you read it. Read it again.");
+    await expect(dialog.getByRole("alert")).toHaveText("Another file is at `notes.txt`. Nothing was moved.");
     await expect(dialog.getByLabel("New path in this volume")).toHaveValue("notes.txt");
     await expect(dialog.getByRole("button", { name: "Move" })).toBeEnabled();
     expect(stubs.listed.length).toBeGreaterThan(before);
+    await fitsEverywhere(page, dialog, { modal: true });
+  });
+
+  test("a folder's move that a taken path stops offers no Retry: it would stop there again", async ({ page }) => {
+    await openVolume(page, { ...VOLUME, [`POST ${FILES_API}/incoming%2F:move`]: TAKEN });
+    await page.getByRole("button", { name: "Rename or move incoming" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("New path in this volume").fill("archive");
+    await dialog.getByRole("button", { name: "Move" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Another file is at `notes.txt`.");
+    await expect(dialog.getByRole("button", { name: "Move" })).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: "Retry" })).toHaveCount(0);
   });
 
   test("a rename of a file that changed moves nothing and says so; a second try names the version now shown", async ({
@@ -1564,13 +1592,14 @@ test.describe("data in", () => {
     await expect(page.getByRole("status").filter({ hasText: "readme.txt is deleted" })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+    await fitsEverywhere(page, page.getByRole("main"));
     const deleted = stubs.sent.filter((s) => s.method === "DELETE");
     expect(deleted.map((s) => new URL(s.request.url()).searchParams.get("if_version"))).toEqual([README.version]);
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.getByRole("status").filter({ hasText: "readme.txt is back" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
     expect(sentTo(stubs, `${AT}:restore`).map((r) => r.postDataJSON())).toEqual([
-      { version: uuid(7), if_version: GONE.version, file_id: GONE.file_id },
+      { version: "s7", if_version: GONE.version, file_id: GONE.file_id },
     ]);
   });
 
@@ -1585,6 +1614,71 @@ test.describe("data in", () => {
     await expect(page.getByRole("alert")).toHaveText(
       "readme.txt cannot come back: this volume holds no version of it.",
     );
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  });
+
+  test("a delete answered after the folder was left puts no Undo in the next one", async ({ page }) => {
+    await openVolume(page, VOLUME);
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route(
+      (u) => u.pathname === AT,
+      async (route) => {
+        await held;
+        await route.fulfill({ json: { file_id: GONE.file_id, version: GONE.version } });
+      },
+    );
+    await page.getByRole("button", { name: "Delete readme.txt" }).click();
+    await page.getByRole("button", { name: "incoming/" }).click();
+    await inList(page, "a.csv");
+    const answered = page.waitForResponse((r) => r.request().method() === "DELETE");
+    const reread = page.waitForResponse((r) => new URL(r.url()).pathname === FILES_API);
+    answer();
+    await answered;
+    // The folder is read again after the answer was handled.
+    await reread;
+    await expect(page.getByText("readme.txt is deleted")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  });
+
+  test("a delete that fails takes the line of what was done before it away", async ({ page }) => {
+    await openVolume(page, {
+      ...VOLUME,
+      [`DELETE ${AT}`]: BROKEN,
+      [`POST ${FILES_API}/incoming%2F:move`]: { json: { moved: 3 } },
+    });
+    await page.getByRole("button", { name: "Rename or move incoming" }).click();
+    await page.getByRole("dialog").getByLabel("New path in this volume").fill("archive");
+    await page.getByRole("dialog").getByRole("button", { name: "Move" }).click();
+    await expect(page.getByText("Moved 3 files to archive/")).toBeVisible();
+    await page.getByRole("button", { name: "Delete readme.txt" }).click();
+    await expect(page.getByRole("alert")).toHaveText("readme.txt was not deleted: Try again.");
+    await expect(page.getByText("Moved 3 files to archive/")).toHaveCount(0);
+  });
+
+  test("in a volume that keeps no versions a delete asks first, and has no Undo", async ({ page }) => {
+    const details = { kind: "managed", versions: false };
+    const object = `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/${VOL}` as const;
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [object]: { json: { ...(VOLUME[object] as { json: object }).json, details } },
+      [`DELETE ${AT}`]: { json: { file_id: GONE.file_id, version: GONE.version } },
+    });
+    const deletes = () => stubs.sent.filter((s) => s.method === "DELETE").length;
+    const ask = page.getByRole("button", { name: "Delete readme.txt" });
+    await ask.click();
+    const dialog = page.getByRole("dialog", { name: "Delete readme.txt?" });
+    await expect(dialog).toContainText("This volume keeps no versions, so the file cannot be brought back.");
+    await axe(page);
+    await fitsEverywhere(page, dialog, { modal: true });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(deletes()).toBe(0);
+    await ask.click();
+    await dialog.getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "readme.txt is deleted" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    expect(deletes()).toBe(1);
   });
 
   test("Undo waits for a busy file; when it cannot come back, its deleted versions are one click away", async ({
@@ -1619,7 +1713,7 @@ test.describe("data in", () => {
     const outside = { ...saved(3, "09"), version: "x3HL4kqtJvjVBH40N", kind: "outside", written_by: undefined };
     const stubs = await openVolume(page, {
       ...VOLUME,
-      [`GET ${AT}/versions`]: { json: { versions: [saved(110, "11"), saved(5, "10"), outside] } },
+      [`GET ${AT}/versions`]: { json: { versions: [{ ...saved(110, "11"), current: true }, saved(5, "10"), outside] } },
       [`POST ${AT}:restore`]: { json: README },
     });
     await page.getByRole("button", { name: "Show versions of readme.txt" }).click();
@@ -1627,7 +1721,10 @@ test.describe("data in", () => {
     const rows = dialog.getByRole("table").getByRole("row");
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(1).getByRole("button")).toHaveCount(0);
+    await expect(rows.nth(1).getByText("Current", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Current", { exact: true })).toHaveCount(1);
     await axe(page);
+    await fitsEverywhere(page, dialog, { modal: true });
     await rows
       .nth(2)
       .getByRole("button", { name: /^Restore the version of / })
@@ -1635,7 +1732,7 @@ test.describe("data in", () => {
     await expect(page.getByRole("status").filter({ hasText: "readme.txt is back to its version of" })).toBeVisible();
     await expect(dialog).toHaveCount(0);
     expect(sentTo(stubs, `${AT}:restore`).map((r) => r.postDataJSON())).toEqual([
-      { version: uuid(5), if_version: README.version },
+      { version: "s5", if_version: README.version },
     ]);
   });
 
@@ -1675,6 +1772,7 @@ test.describe("data in", () => {
     await expect(rows.nth(2)).toContainText("No version is held");
     await expect(rows.nth(2).getByRole("button")).toHaveCount(0);
     await axe(page);
+    await fitsEverywhere(page, dialog, { modal: true });
     await rows
       .nth(1)
       .getByRole("button", { name: /^Bring back the file deleted / })
@@ -1682,7 +1780,7 @@ test.describe("data in", () => {
     await expect(page.getByRole("status").filter({ hasText: "readme.txt is back" })).toBeVisible();
     await expect(dialog).toHaveCount(0);
     expect(sentTo(stubs, `${AT}:restore`).map((r) => r.postDataJSON())).toEqual([
-      { version: uuid(7), if_version: GONE.version, file_id: GONE.file_id },
+      { version: "s7", if_version: GONE.version, file_id: GONE.file_id },
     ]);
   });
 

@@ -61,6 +61,8 @@ export const filesPathLong = (): string => msg("files", "filesPathLong", "The pa
 export const filesAsItIs = (values: { size: string | number; when: string | number }): string => msg("files", "filesAsItIs", "{size}, modified {when}", values);
 export const filesDelete = (): string => msg("files", "filesDelete", "Delete");
 export const filesDeleteOf = (values: { name: string | number }): string => msg("files", "filesDeleteOf", "Delete {name}", values);
+export const filesDeleteTitle = (values: { name: string | number }): string => msg("files", "filesDeleteTitle", "Delete {name}?", values);
+export const filesDeleteForGood = (): string => msg("files", "filesDeleteForGood", "This volume keeps no versions, so the file cannot be brought back.");
 export const filesDeleted = (values: { name: string | number }): string => msg("files", "filesDeleted", "{name} is deleted", values);
 export const filesDeleteChanged = (values: { name: string | number }): string => msg("files", "filesDeleteChanged", "{name} was not deleted: changed since you opened it", values);
 export const filesDeleteFailed = (values: { name: string | number; reason: string | number }): string => msg("files", "filesDeleteFailed", "{name} was not deleted: {reason}", values);

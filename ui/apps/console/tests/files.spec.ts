@@ -112,3 +112,15 @@ test("text dragged over the list is left alone", async ({ page }) => {
   await zone.dispatchEvent("dragover", { dataTransfer: data });
   await expect(zone).not.toHaveClass(/f-over/);
 });
+
+test("a volume that keeps no versions asks before a delete here too", async ({ page }) => {
+  const object = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vol_landing" as const;
+  const volume = (FILES_PAGE[object] as { json: object }).json;
+  const stubs = await open(page, LANDING, {
+    ...FILES_PAGE,
+    [object]: { json: { ...volume, details: { kind: "managed", versions: false } } },
+  });
+  await page.getByRole("button", { name: "Delete readme.txt" }).click();
+  await expect(page.getByRole("dialog", { name: "Delete readme.txt?" })).toContainText("keeps no versions");
+  expect(stubs.sent.filter((s) => s.method === "DELETE")).toEqual([]);
+});

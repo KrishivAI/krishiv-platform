@@ -8,7 +8,8 @@
   import { page } from "$app/state";
   import { resolve } from "$app/paths";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { addressName, addressParts, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
+  import { addressName, addressParts, keepsVersions, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
+  import { objectQuery } from "#lib/catalog/queries.ts";
   import { placesOf, placesQuery } from "#lib/files/places.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -35,6 +36,8 @@
     retry: false,
   }));
   const found = $derived(lookup.data?.items[0]);
+  /** The volume itself: the lookup does not say whether it keeps versions, which a delete must know first. */
+  const volume = createQuery(() => ({ ...objectQuery(ws, found?.id ?? ""), enabled: found !== undefined }));
 
   let view = $state<{ open: (prefix: string) => void }>();
   const pathOf = (names: string[]) => names.map(encodeURIComponent).join("/");
@@ -103,11 +106,21 @@
           <Loading />
         {:else if lookup.isError || !found}
           <ErrorState read error={lookup.error} title={m.filesNotFound()} onRetry={() => lookup.refetch()} />
+        {:else if volume.isPending}
+          <Loading />
+        {:else if volume.isError && !volume.data}
+          <ErrorState read error={volume.error} onRetry={() => volume.refetch()} />
         {:else}
           {#await filesView()}
             <Loading />
           {:then { default: FilesView }}
-            {#key found.id}<FilesView bind:this={view} {ws} vol={found.id} name={parts.at(-1) ?? ""} />{/key}
+            {#key found.id}<FilesView
+                bind:this={view}
+                {ws}
+                vol={found.id}
+                name={parts.at(-1) ?? ""}
+                versioned={keepsVersions(volume.data?.details)}
+              />{/key}
           {:catch error}
             <ErrorState read {error} />
           {/await}

@@ -311,6 +311,8 @@ pub struct FileVersionEntry {
     pub version: String,
     /// What made it.
     pub kind: VersionKind,
+    /// Whether it is the live file's current version, which a restore of it leaves as it is. A deleted file has none.
+    pub current: bool,
     /// RFC 3339.
     #[schema(format = DateTime)]
     pub committed_at: String,

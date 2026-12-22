@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The Files tab's changes to what is there: its dialogs (rename or move, versions, restore a deleted file) and
      the lines that say what was done. A delete asks nothing: its line has an Undo, which stays until the folder is
-     left. The tab opens them by the functions below. A refused change reads the folder again. When the refusal says that the file changed, the dialog shows the file as
+     left. In a volume that keeps no versions it cannot be undone, so there it asks first. The tab opens them by the functions below. A refused change reads the folder again. When the refusal says that the file changed, the dialog shows the file as
      it is now and a second try names that version; after any other error it still names the one the person saw. -->
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
@@ -26,6 +26,7 @@
     moveTarget,
     NothingHeld,
     pathProblem,
+    pathTaken,
     refusal,
     undoDelete,
     type DeleteAnswer,
@@ -37,6 +38,7 @@
     ws,
     vol,
     prefix,
+    versioned,
     files,
     dateText,
   }: {
@@ -44,6 +46,8 @@
     vol: string;
     /** The open folder. */
     prefix: string;
+    /** Whether the volume keeps versions, so that a delete can be undone. */
+    versioned: boolean;
     /** The open folder's files as last read. */
     files: readonly FileEntry[];
     dateText: (iso: string) => string;
@@ -93,6 +97,9 @@
 
   /** The files whose delete is on its way. */
   const deleting = new SvelteSet<string>();
+  /** The file whose delete is asked about: its volume keeps no versions. */
+  let asking = $state.raw<FileEntry | undefined>();
+  let askOpen = $state(false);
 
   let versionsOf = $state<FileEntry | undefined>();
   /** "Restore a deleted file" is open, at a path to look at when one is known. */
@@ -175,8 +182,10 @@
       }
       pathRefused = isRefusal(why, "KRISHIV_FILE_PATH_INVALID", "KRISHIV_NAME_RESERVED");
       if (!fileChanged(why)) return;
-      if (item.file === undefined) again = true;
-      else {
+      if (item.file === undefined) {
+        // At a path where another file is, the same move would stop again.
+        again = !pathTaken(why);
+      } else {
         // The same refusal says that another file is at the new path; then this one is as it was.
         const now = asNow(item.file);
         if (now.version !== item.file.version) error = m.filesChanged();
@@ -187,20 +196,35 @@
     }
   }
 
-  /** Deletes at once, if the file is still the one its row shows; the line that says so has the Undo. */
-  export async function remove(file: FileEntry) {
+  /** Deletes at once when the volume keeps versions; the line that says so has the Undo. Asks first when it does not. */
+  export function remove(file: FileEntry) {
+    if (versioned) return confirmRemove(file);
+    asking = file;
+    askOpen = true;
+  }
+
+  /** Deletes the file if it is still the one its row shows. */
+  async function confirmRemove(file: FileEntry) {
+    askOpen = false;
     if (deleting.has(file.file_id)) return;
     deleting.add(file.file_id);
+    const folder = prefix;
     const from = document.activeElement;
     try {
       const answer = await deleteFile(ws, vol, file);
-      say(undefined);
-      undos = [{ path: file.path, answer }, ...undos].slice(0, MAX_UNDO);
-      await tick();
-      // The row and its button go; the focus goes to the Undo unless the person has moved on.
-      if (document.activeElement === from) document.getElementById(`${id}-undo-${answer.version}`)?.focus();
+      // Answered after the folder was left: its lines went with it.
+      if (prefix === folder) {
+        if (versioned) {
+          say(undefined);
+          undos = [{ path: file.path, answer }, ...undos].slice(0, MAX_UNDO);
+          await tick();
+          // The row and its button go; the focus goes to the Undo unless the person has moved on.
+          if (document.activeElement === from) document.getElementById(`${id}-undo-${answer.version}`)?.focus();
+        } else say(m.filesDeleted({ name: baseName(file.path) }));
+      }
     } catch (e) {
       const name = baseName(file.path);
+      say(undefined);
       problem = {
         text: fileChanged(e) ? m.filesDeleteChanged({ name }) : m.filesDeleteFailed({ name, reason: refusal(e) }),
       };
@@ -222,8 +246,10 @@
       say(m.filesBroughtBack({ path }));
     } catch (e) {
       const name = baseName(path);
-      if (e instanceof NothingHeld) problem = { text: m.filesNothingHeld({ name }) };
-      else {
+      if (e instanceof NothingHeld) {
+        undos = undos.filter((u) => u !== gone);
+        problem = { text: m.filesNothingHeld({ name }) };
+      } else {
         // Restored by someone else, or a volume that keeps no versions: there is nothing left to undo.
         if (isRefusal(e, "KRISHIV_FILE_NOT_DELETED", "KRISHIV_VOLUME_NOT_VERSIONED")) {
           undos = undos.filter((u) => u !== gone);
@@ -302,6 +328,20 @@
     <p>{moving.file ? m.filesMoveBody() : m.filesMoveFolderBody()}</p>
     {#if busy && movedSoFar > 0}<p role="status">{m.filesMovedSoFar({ count: movedSoFar })}</p>{/if}
     {#if error}<p id="{id}-error" role="alert">{error}</p>{/if}
+  </Confirm>
+{/if}
+
+{#if asking}
+  {@const file = asking}
+  <Confirm
+    bind:open={askOpen}
+    title={m.filesDeleteTitle({ name: baseName(file.path) })}
+    action={m.filesDelete()}
+    danger
+    onconfirm={() => confirmRemove(file)}
+  >
+    <p>{sizeAndTime(file)}</p>
+    <p>{m.filesDeleteForGood()}</p>
   </Confirm>
 {/if}
 

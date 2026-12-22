@@ -223,6 +223,10 @@ export async function undoDelete(ws: string, vol: string, path: string, answer: 
 export const fileChanged = (e: unknown): boolean =>
   e instanceof ApiError && e.status === 409 && isRefusal(e, "KRISHIV_FILE_CHANGED");
 
+/** Whether a move was refused because another file is at the new path, a refusal of the same class as a changed file. */
+export const pathTaken = (e: unknown): boolean =>
+  fileChanged(e) && e instanceof ApiError && "taken" in (e.body?.details ?? {});
+
 /** Whether the server refused with one of these names, as the error's class or its code. */
 export const isRefusal = (e: unknown, ...names: string[]): boolean =>
   e instanceof ApiError && names.some((name) => name === e.errorClass || name === e.code);

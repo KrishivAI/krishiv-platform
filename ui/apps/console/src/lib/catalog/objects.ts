@@ -332,6 +332,9 @@ export function detailRows(details: Record<string, unknown>, bytes: (n: number) 
 /** Whether a table can be branched: a managed one (Iceberg). One whose details do not say is left to the server. */
 export const branchable = (details: Record<string, unknown> | undefined): boolean => details?.managed !== false;
 
+/** Whether a volume keeps its files' versions. One whose details do not say is left to the server. */
+export const keepsVersions = (details: Record<string, unknown> | undefined): boolean => details?.versions !== false;
+
 /** Kinds whose page has Columns (`columns` in `GET /objects/{id}` for these only). */
 export const HAS_COLUMNS: readonly string[] = ["table", "view", "metric_view"];
 

@@ -13,6 +13,7 @@ import {
   moveTarget,
   NothingHeld,
   pathProblem,
+  pathTaken,
   refusal,
   restoreVersion,
   undoDelete,
@@ -34,7 +35,7 @@ const gone = (file_id: string, version: string, held: string[] = [V1]): DeletedF
   file_id,
   version,
   deleted_at: "2026-12-12T09:00:00Z",
-  versions: held.map((v) => ({ version: v, kind: "save", committed_at: "2026-12-12T08:00:00Z" })),
+  versions: held.map((v) => ({ version: v, kind: "save", current: false, committed_at: "2026-12-12T08:00:00Z" })),
   more_versions: false,
 });
 const answers = (data: unknown) => ({ data, response: new Response() }) as never;
@@ -283,6 +284,14 @@ describe("a refusal", () => {
     expect(fileChanged(of(409, { code: "conflict", class: "KRISHIV_FILE_EXISTS" }))).toBe(false);
     expect(fileChanged(of(503, { code: "unavailable" }))).toBe(false);
     expect(fileChanged(new TypeError("no network"))).toBe(false);
+  });
+  it("is a taken path only when the server names it", () => {
+    const changed = { code: "conflict", class: "KRISHIV_FILE_CHANGED", message: "m", support_id: "s" };
+    const of = (details?: unknown) => new ApiError(409, { ...changed, details } as never);
+    expect(pathTaken(of({ taken: "raw/b.csv" }))).toBe(true);
+    expect(pathTaken(of())).toBe(false);
+    expect(pathTaken(of([{ field: "path", problem: "p" }]))).toBe(false);
+    expect(pathTaken(new TypeError("no network"))).toBe(false);
   });
   it("is the server's sentence with its hint", () => {
     const error = { code: "CONFLICT", message: "The file changed.", support_id: "s" };
