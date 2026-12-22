@@ -1293,7 +1293,7 @@ async fn every_operation_leaves_records() -> TestResult {
         with(&tag, json!({"description": "Personal data."})),
     )
     .await?;
-    let on = format!("catalog/{}/{tag}", tagged_catalog(&run.w).await?);
+    let on = format!("catalog/{}/{tag}", tagged_catalog(run.w).await?);
     run.made("assign_tag", with(&on, json!({"value": "phone"})))
         .await?;
     run.fails(
