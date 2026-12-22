@@ -354,11 +354,13 @@ fn verified_claims(token: &str, keys: &[Jwk]) -> Result<Map<String, Value>, Jose
 /// step 2), never as a fact.
 ///
 /// # Errors
-/// [`JoseError::Malformed`] for a token of another form; [`JoseError::Claim`] for no string `iss`.
+/// [`JoseError::Malformed`] for a token of another form; [`JoseError::Claim`] for no string `iss`, or one
+/// with a control character, which no issuer has and the database refuses.
 pub fn unverified_issuer(token: &str) -> Result<String, JoseError> {
     let (_, body, _) = parts(token)?;
     let claims = object(&decode(body)?, "the token's claims are not an object")?;
     text(&claims, "iss")
+        .filter(|issuer| !issuer.contains(char::is_control))
         .map(str::to_owned)
         .ok_or(JoseError::Claim("iss"))
 }
@@ -868,6 +870,8 @@ mod tests {
         assert!(unverified_issuer("a.b").is_err());
         let no_iss = ec.sign(&json!({"alg": "ES256"}), &json!({"iss": 7}))?;
         assert_eq!(unverified_issuer(&no_iss), Err(JoseError::Claim("iss")));
+        let nul = ec.sign(&json!({"alg": "ES256"}), &json!({"iss": "https://a\u{0}"}))?;
+        assert_eq!(unverified_issuer(&nul), Err(JoseError::Claim("iss")));
         assert!(unverified_issuer(&"a".repeat(MAX_TOKEN_BYTES + 1)).is_err());
         Ok(())
     }

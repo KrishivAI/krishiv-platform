@@ -24,7 +24,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, RouteTable};
 use krishiv_platform_identity::authn::authenticate;
-use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
+use krishiv_platform_identity::exchange_keys::{
+    ExchangeKeys as _, FAILURE_SECONDS, OutboundExchangeKeys, REFETCH_SECONDS,
+};
 use krishiv_platform_identity::oidc_client::{Fetch, FetchFuture};
 use krishiv_platform_identity::org::Named;
 use krishiv_platform_identity::own::{self, OwnPrincipal};
@@ -95,6 +97,8 @@ impl Fetch for Issuer {
             asked.push(request.url.clone());
         }
         Box::pin(async move {
+            // Long enough that concurrent callers overlap.
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             let (status, body) =
                 answer.ok_or_else(|| OutboundError::Connect("no such address".to_owned()))?;
             Ok(Response {
@@ -388,6 +392,8 @@ async fn a_matching_token_is_exchanged_and_recorded() -> TestResult {
     assert_eq!(details["issuer"], GITHUB, "{details}");
     assert_eq!(details["jti"], "jti-1", "{details}");
     assert_eq!(details["run_id"], "42", "{details}");
+    let claims: Value = serde_json::from_str(details["claims"].as_str().unwrap_or_default())?;
+    assert_eq!(claims, repository("acme/app"), "{details}");
     assert!(
         !details.to_string().contains(&subject),
         "the record holds no subject token"
@@ -423,6 +429,18 @@ async fn refusals_are_one_answer() -> TestResult {
     );
     let message = body.pointer("/error/message").cloned();
     assert_eq!(w.issuer.asked(), 0, "no rule, no fetch");
+    // A long issuer is recorded cut.
+    let mut claims = w.github();
+    claims["iss"] = json!(format!("{GITHUB}/{}", "a".repeat(5_000)));
+    let long = key.sign(&claims)?;
+    let (status, _) = w.exchange(&w.body(&long, &json!({}))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        w.records().await?.iter().any(|(_, d)| d["issuer"]
+            .as_str()
+            .is_some_and(|issuer| issuer.len() == 200)),
+        "the long issuer is cut"
+    );
 
     w.rule("github", GITHUB, &repository("acme/app"), None, "read")
         .await?;
@@ -473,6 +491,10 @@ async fn refusals_are_one_answer() -> TestResult {
     cases.push(("expired", w.body(&key.sign(&claims)?, &json!({}))));
     // Not a token.
     cases.push(("not a token", w.body("not.a.token", &json!({}))));
+    // An issuer no rule can have.
+    let mut claims = good.clone();
+    claims["iss"] = json!(format!("{GITHUB}\u{0}"));
+    cases.push(("a NUL issuer", w.body(&key.sign(&claims)?, &json!({}))));
 
     for (name, request) in &cases {
         let (status, body) = w.exchange(request).await?;
@@ -492,6 +514,12 @@ async fn refusals_are_one_answer() -> TestResult {
     let records = w.records().await?;
     assert!(
         records.iter().all(|(outcome, _)| outcome == "denied"),
+        "{records:?}"
+    );
+    assert!(
+        records.iter().all(|(_, d)| d["issuer"]
+            .as_str()
+            .is_some_and(|issuer| issuer.starts_with(GITHUB))),
         "{records:?}"
     );
     let reasons: Vec<&str> = records
@@ -662,6 +690,64 @@ async fn keys_unavailable_and_pasted_keys() -> TestResult {
         (StatusCode::BAD_REQUEST, Some(INVALID_SUBJECT_TOKEN)),
         "{body}"
     );
+    Ok(())
+}
+
+/// A down issuer is asked once: not once per rule, nor per concurrent or later token until the failure time ends.
+#[tokio::test]
+async fn a_down_issuer_is_asked_once() -> TestResult {
+    let key = Key::new("k1")?;
+    let w = World::new(&[&key]).await?;
+    w.issuer
+        .answer(JWKS, StatusCode::INTERNAL_SERVER_ERROR, "{}");
+    for _ in 0..20 {
+        w.rule("github", GITHUB, &repository("acme/app"), None, "read")
+            .await?;
+    }
+    let body = w.body(&key.sign(&w.github())?, &json!({}));
+    let answers = tokio::try_join!(w.exchange(&body), w.exchange(&body), w.exchange(&body))?;
+    for (status, body) in [answers.0, answers.1, answers.2] {
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    }
+    assert_eq!(w.issuer.count(JWKS), 1);
+
+    // The issuer is back: asked again once the failure time has passed.
+    w.issuer.keys(&[&key]);
+    let (status, _) = w.exchange(&body).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(w.issuer.count(JWKS), 1);
+    w.clock.advance(SignedDuration::from_secs(FAILURE_SECONDS));
+    let (status, answer) = w.exchange(&body).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(w.issuer.count(JWKS), 2);
+    Ok(())
+}
+
+/// Concurrent callers share one fetch, and one refetch of a rotated set.
+#[tokio::test]
+async fn concurrent_callers_share_a_fetch() -> TestResult {
+    let old = Key::new("old")?;
+    let new = Key::new("new")?;
+    let issuer = Arc::new(Issuer::default());
+    let discovery = json!({"issuer": GITHUB, "jwks_uri": JWKS}).to_string();
+    issuer.answer(
+        &format!("{GITHUB}/.well-known/openid-configuration"),
+        StatusCode::OK,
+        discovery,
+    );
+    issuer.keys(&[&old]);
+    let clock = Arc::new(ManualClock::at(Timestamp::from_second(1_800_000_000)?));
+    let keys = OutboundExchangeKeys::new(issuer.clone(), clock.clone());
+    let (held, other) = tokio::try_join!(keys.keys(GITHUB), keys.keys(GITHUB))?;
+    assert_eq!((held.len(), other.len()), (1, 1));
+    assert_eq!(issuer.count(JWKS), 1);
+
+    issuer.keys(&[&old, &new]);
+    clock.advance(SignedDuration::from_secs(REFETCH_SECONDS));
+    let (a, b) = tokio::try_join!(keys.refetch(GITHUB, &held), keys.refetch(GITHUB, &held))?;
+    let lengths = (a.map(|k| k.len()), b.map(|k| k.len()));
+    assert_eq!(lengths, (Some(2), Some(2)), "both see the new key");
+    assert_eq!(issuer.count(JWKS), 2);
     Ok(())
 }
 

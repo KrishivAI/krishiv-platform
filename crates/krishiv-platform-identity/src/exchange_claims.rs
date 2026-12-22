@@ -6,8 +6,9 @@
 //!
 //! **Every claim of the rule, as an exact string.** The token's claim must be a JSON string equal to the rule's
 //! value; a missing claim, or one of another JSON type, is no match (rule 9). GitLab's `ref_protected` and
-//! `environment_protected` are the one exception: GitLab sends them as strings or booleans, so a boolean is
-//! compared as `true` or `false`. A Kubernetes rule's `uid` is the service account's, nested at
+//! `environment_protected` arrive as strings or booleans, so a boolean is compared as `true` or `false`. The numeric
+//! ids (GitHub's `repository_id` and `repository_owner_id`, GitLab's `project_id` and `namespace_id`) may arrive as
+//! a JSON integer, compared by its digits; a fraction or an exponent is no match. No other claim has an exception. A Kubernetes rule's `uid` is the service account's, nested at
 //! `kubernetes.io.serviceaccount.uid`.
 //!
 //! **The closed lists, whatever the rule names.** GitHub's `event_name` is one of [`GITHUB_DEFAULT_EVENTS`] when
@@ -22,7 +23,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use crate::trust_rule::TrustProvider;
+use crate::trust_rule::{self, TrustProvider};
 
 /// GitHub's `event_name` values a token may have when its rule names none.
 pub const GITHUB_DEFAULT_EVENTS: &[&str] = &["push", "workflow_dispatch", "schedule", "release"];
@@ -69,6 +70,11 @@ pub fn matches(
                     && GITLAB_BOOLEANS.contains(&name.as_str()) =>
             {
                 want == if *got { "true" } else { "false" }
+            }
+            Some(Value::Number(got))
+                if trust_rule::id_claims(provider).contains(&name.as_str()) =>
+            {
+                got.as_u64().is_some_and(|id| id.to_string() == *want)
             }
             _ => false,
         };
@@ -203,7 +209,7 @@ mod tests {
         matches(provider, rule, &map(token))
     }
 
-    /// Each claim of the rule missing, different, and of another JSON type.
+    /// Each claim of the rule missing, different, and of another JSON type; an id as an integer matches.
     fn each_claim_is_exact(
         provider: TrustProvider,
         rule: &BTreeMap<String, String>,
@@ -224,6 +230,12 @@ mod tests {
                 missing.as_object_mut().map(|o| o.remove(name));
                 different[name] = json!(format!("{}x", rule[name]));
                 number[name] = rule[name].parse::<i64>().map_or(json!(["x"]), |n| json!(n));
+            }
+            if trust_rule::id_claims(provider).contains(&name.as_str()) {
+                assert_eq!(check(provider, rule, &number), Ok(()), "{name} integer");
+                let id = rule[name].parse::<u32>().unwrap_or_default();
+                number[name] = json!(f64::from(id));
+                different[name] = json!(id + 1);
             }
             for (what, token) in [
                 ("missing", missing),

@@ -78,10 +78,11 @@ the rule's workspaces and lives the rule's `token_minutes`, ending no later than
 | `400` `invalid_request`, `KRISHIV_INVALID_SUBJECT_TOKEN` | Any refusal: an unknown organization or service principal, a deactivated one, no rule for the issuer, no rule that matches. The answer does not say which; the organization's audit log does. |
 | `400` `invalid_request`, `KRISHIV_INVALID_SCOPE` | `scope` is not `read`, `run` or `write`, or is wider than the matching rule's. |
 | `429` | More than 300 accepted exchanges in 10 minutes for one service principal, or too many requests from one address. |
-| `503` | The issuer did not answer with its keys and no rule matched otherwise. Try again later. |
+| `503` | The issuer did not answer with its keys and no rule matched otherwise. An issuer that did not answer is asked again after 15 seconds. |
 
 Every accepted exchange, and every refusal for an organization and service principal that exist, is recorded as
-`token.exchange`, with the rule, the issuer and the names of the claims that matched.
+`token.exchange`, with the rule, the issuer and the claims that matched with
+their values, each cut at 200 characters.
 
 ## Revocation and its bounds
 

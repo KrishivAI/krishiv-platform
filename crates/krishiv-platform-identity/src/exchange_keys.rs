@@ -10,7 +10,11 @@
 //! keyed by the exact issuer text.
 //!
 //! **A key the set lacks** (an issuer that rotated) fetches the set again, at most once per [`REFETCH_SECONDS`] per
-//! issuer, claimed before the fetch so concurrent tokens make one request.
+//! issuer, claimed before the fetch.
+//!
+//! **One request at a time per issuer.** Concurrent tokens wait for the first one's fetch and use what it found. An
+//! issuer that did not answer is not asked again for [`FAILURE_SECONDS`]: until then its keys are unavailable at
+//! once, so a down issuer costs one request's time-out, not one per token.
 //!
 //! A Kubernetes rule's pasted keys never pass here: they verify their own rule only ([`crate::jose::parse_pasted_jwks`]).
 
@@ -36,6 +40,9 @@ pub const DISCOVERY_TTL_SECONDS: i64 = 3_600;
 /// The least time between two fetches of an issuer's key set for an unknown key.
 pub const REFETCH_SECONDS: i64 = 60;
 
+/// How long an issuer that did not answer is not asked again.
+pub const FAILURE_SECONDS: i64 = 15;
+
 /// The most issuers kept; past it the cache starts again empty.
 pub const MAX_ISSUERS: usize = 1_024;
 
@@ -53,9 +60,14 @@ pub trait ExchangeKeys: Send + Sync + fmt::Debug {
     /// The issuer's key set, kept or fetched.
     fn keys<'a>(&'a self, issuer: &'a str) -> KeysFuture<'a, Arc<[Jwk]>>;
 
-    /// The key set fetched again for a token whose key it lacks; `None` when it was fetched less than
-    /// [`REFETCH_SECONDS`] ago (or by a concurrent caller), so the kept set is all there is.
-    fn refetch<'a>(&'a self, issuer: &'a str) -> KeysFuture<'a, Option<Arc<[Jwk]>>>;
+    /// A newer key set than `lacking`, which [`ExchangeKeys::keys`] answered and which lacks a token's key: the one
+    /// a concurrent caller fetched, or fetched now; `None` when the set was fetched less than [`REFETCH_SECONDS`]
+    /// ago, so `lacking` is all there is.
+    fn refetch<'a>(
+        &'a self,
+        issuer: &'a str,
+        lacking: &'a Arc<[Jwk]>,
+    ) -> KeysFuture<'a, Option<Arc<[Jwk]>>>;
 }
 
 /// An issuer's discovery, as kept.
@@ -72,6 +84,10 @@ pub struct OutboundExchangeKeys {
     fetch: Arc<dyn Fetch>,
     clock: Arc<dyn Clock>,
     cache: Mutex<HashMap<String, Issuer>>,
+    /// The issuers that did not answer, and when.
+    failed: Mutex<HashMap<String, (Timestamp, KeysUnavailable)>>,
+    /// One per issuer being fetched, held during the fetch.
+    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl fmt::Debug for OutboundExchangeKeys {
@@ -102,6 +118,8 @@ impl OutboundExchangeKeys {
             fetch,
             clock,
             cache: Mutex::new(HashMap::new()),
+            failed: Mutex::new(HashMap::new()),
+            gates: Mutex::new(HashMap::new()),
         }
     }
 
@@ -136,6 +154,45 @@ impl OutboundExchangeKeys {
         cache.insert(issuer.to_owned(), kept);
     }
 
+    /// The issuer's gate. A gate nobody holds or waits at is dropped here, so the map is as large as the fetches
+    /// under way.
+    fn gate(&self, issuer: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
+        gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+        gates.entry(issuer.to_owned()).or_default().clone()
+    }
+
+    /// Refuses an issuer that did not answer less than [`FAILURE_SECONDS`] ago.
+    fn not_failed(&self, issuer: &str) -> Result<(), KeysUnavailable> {
+        let failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.clock.now().as_second();
+        match failed.get(issuer) {
+            Some((at, error)) if now - at.as_second() < FAILURE_SECONDS => Err(error.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Notes whether the issuer answered, and passes its answer on.
+    fn noted<T>(
+        &self,
+        issuer: &str,
+        fetched: Result<T, KeysUnavailable>,
+    ) -> Result<T, KeysUnavailable> {
+        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        match &fetched {
+            Ok(_) => {
+                failed.remove(issuer);
+            }
+            Err(error) => {
+                if failed.len() >= MAX_ISSUERS && !failed.contains_key(issuer) {
+                    failed.clear();
+                }
+                failed.insert(issuer.to_owned(), (self.clock.now(), error.clone()));
+            }
+        }
+        fetched
+    }
+
     async fn json(&self, url: &str, what: &str) -> Result<Vec<u8>, KeysUnavailable> {
         let answer = self.fetch.fetch(get(url)).await.map_err(unavailable)?;
         if !answer.status.is_success() {
@@ -147,10 +204,8 @@ impl OutboundExchangeKeys {
         Ok(answer.body.to_vec())
     }
 
-    async fn issuer(&self, issuer: &str) -> Result<Issuer, KeysUnavailable> {
-        if let Some(kept) = self.kept(issuer) {
-            return Ok(kept);
-        }
+    /// Fetches the issuer's discovery and key set, and keeps them.
+    async fn discover(&self, issuer: &str) -> Result<Issuer, KeysUnavailable> {
         let address = format!(
             "{}/.well-known/openid-configuration",
             issuer.strip_suffix('/').unwrap_or(issuer)
@@ -186,39 +241,51 @@ impl OutboundExchangeKeys {
 
 impl ExchangeKeys for OutboundExchangeKeys {
     fn keys<'a>(&'a self, issuer: &'a str) -> KeysFuture<'a, Arc<[Jwk]>> {
-        Box::pin(async move { Ok(self.issuer(issuer).await?.keys) })
+        Box::pin(async move {
+            if let Some(kept) = self.kept(issuer) {
+                return Ok(kept.keys);
+            }
+            let gate = self.gate(issuer);
+            let _held = gate.lock().await;
+            // The caller before this one at the gate may have fetched them, or found the issuer down.
+            if let Some(kept) = self.kept(issuer) {
+                return Ok(kept.keys);
+            }
+            self.not_failed(issuer)?;
+            let fetched = self.discover(issuer).await;
+            Ok(self.noted(issuer, fetched)?.keys)
+        })
     }
 
-    fn refetch<'a>(&'a self, issuer: &'a str) -> KeysFuture<'a, Option<Arc<[Jwk]>>> {
+    fn refetch<'a>(
+        &'a self,
+        issuer: &'a str,
+        lacking: &'a Arc<[Jwk]>,
+    ) -> KeysFuture<'a, Option<Arc<[Jwk]>>> {
         Box::pin(async move {
-            let known = self.issuer(issuer).await?;
+            let gate = self.gate(issuer);
+            let _held = gate.lock().await;
+            let Some(mut known) = self.kept(issuer) else {
+                // The kept set ended meanwhile: the whole discovery again.
+                self.not_failed(issuer)?;
+                let fetched = self.discover(issuer).await;
+                return Ok(Some(self.noted(issuer, fetched)?.keys));
+            };
+            if !Arc::ptr_eq(&known.keys, lacking) {
+                return Ok(Some(known.keys));
+            }
+            self.not_failed(issuer)?;
             let now = self.clock.now();
-            {
-                let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-                let last = cache
-                    .get(issuer)
-                    .map_or(known.keys_fetched, |i| i.keys_fetched);
-                if now.as_second() - last.as_second() < REFETCH_SECONDS {
-                    return Ok(None);
-                }
-                // Claimed before the fetch, so concurrent tokens with unknown keys make one request.
-                if let Some(kept) = cache.get_mut(issuer) {
-                    kept.keys_fetched = now;
-                } else {
-                    if cache.len() >= MAX_ISSUERS {
-                        cache.clear();
-                    }
-                    let mut claimed = known.clone();
-                    claimed.keys_fetched = now;
-                    cache.insert(issuer.to_owned(), claimed);
-                }
+            if now.as_second() - known.keys_fetched.as_second() < REFETCH_SECONDS {
+                return Ok(None);
             }
-            let keys = self.key_set(&known.jwks_uri).await?;
-            let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(kept) = cache.get_mut(issuer) {
-                kept.keys = keys.clone();
-            }
-            Ok(Some(keys))
+            // Claimed before the fetch: one that fails, or is dropped, counts too.
+            known.keys_fetched = now;
+            self.keep(issuer, known.clone());
+            let fetched = self.key_set(&known.jwks_uri).await;
+            known.keys = self.noted(issuer, fetched)?;
+            self.keep(issuer, known.clone());
+            Ok(Some(known.keys))
         })
     }
 }
@@ -233,7 +300,11 @@ impl ExchangeKeys for NoExchangeKeys {
         Box::pin(async { Err(KeysUnavailable("no issuer keys are configured".to_owned())) })
     }
 
-    fn refetch<'a>(&'a self, _issuer: &'a str) -> KeysFuture<'a, Option<Arc<[Jwk]>>> {
+    fn refetch<'a>(
+        &'a self,
+        _issuer: &'a str,
+        _lacking: &'a Arc<[Jwk]>,
+    ) -> KeysFuture<'a, Option<Arc<[Jwk]>>> {
         Box::pin(async { Ok(None) })
     }
 }

@@ -1274,9 +1274,22 @@ async fn a_purged_table_loses_its_tags_and_the_tag_stays() -> TestResult {
         let (status, _) = w.put(w.admin, table, &tag, json!({})).await?;
         assert_eq!(status, StatusCode::OK);
     }
+    // A value only the purged table uses.
+    let valued = w.made("class", &["email", "phone"]).await?;
+    let (status, _) = w
+        .put(w.admin, 0, &valued, json!({"value": "phone"}))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     purge_grants(&mut tx, w.org, w.ws, w.tables[0]).await?;
     tx.commit().await?;
+    let narrower = json!({"allowed_values": ["email"]});
+    let (status, answer) = w.patch(w.admin, &valued, narrower).await?;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a purged table's value is free: {answer}"
+    );
     let left = w.assigned(w.admin, &tag, 10).await?;
     let objects: Vec<&str> = left.iter().map(|a| a.0.as_str()).collect();
     assert_eq!(objects, [format!("table/{}", w.table(1))]);

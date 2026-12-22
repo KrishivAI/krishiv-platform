@@ -9,10 +9,11 @@
 //! `requested_token_type` than an access token, a `scope` word if any. Then the organization from `audience`
 //! (`<origin>/org/<id>`, the install's organization only), the service principal from `client_id`, and its live
 //! rules whose issuer is the token's `iss`, read unverified. **No rule: no request leaves the platform.** Each rule,
-//! in the order it was made, is tried whole: its own keys (a Kubernetes rule's pasted ones, or the issuer's
-//! fetched through [`crate::exchange_keys`], fetched again once for a key the set lacks), the token's times and
-//! audience ([`crate::jose::verify_exchange_token`]; `iat` not before the rule nor the principal's last
-//! reactivation), then the rule's claims ([`crate::exchange_claims::matches`]). The first that matches is used.
+//! in the order it was made, is tried whole: its own keys (a Kubernetes rule's pasted ones, or the issuer's fetched
+//! through [`crate::exchange_keys`], fetched again once for a key the set lacks; both at most once per request,
+//! whatever the number of rules), the token's times and audience ([`crate::jose::verify_exchange_token`]; `iat` not
+//! before the rule nor the principal's last reactivation), then the rule's claims
+//! ([`crate::exchange_claims::matches`]). The first that matches is used.
 //!
 //! **Answers.** Every refused token is the same `400 invalid_request` with the class [`INVALID_SUBJECT_TOKEN`]:
 //! an unknown organization or service principal, a deactivated one, no rule, no match, a malformed token. A scope
@@ -23,13 +24,14 @@
 //! it, and counts instead against the service principal, [`crate::throttle::EXCHANGE_PER_PRINCIPAL`].
 //!
 //! **Audit** (section 9). `token.exchange`, with the service principal, the new token, the rule, the issuer, the
-//! names of the matched claims, the subject token's `jti`, GitHub's `run_id` and GitLab's `pipeline_id` when the
-//! token has them, and the peer. A refusal is recorded, denied with the reason, only when the organization and the
-//! service principal exist. The subject token is never logged or stored; replay until it ends is allowed
-//! (section 7).
+//! matched claims with their values (each cut at 200 characters), the subject token's `jti`, GitHub's `run_id` and
+//! GitLab's `pipeline_id` when the token has them, and the peer. A refusal is recorded, denied with the reason and
+//! the issuer (cut the same), only when the organization and the service principal exist. The subject token is never
+//! logged or stored; replay until it ends is allowed (section 7).
 
 use std::collections::BTreeMap;
 use std::str::FromStr as _;
+use std::sync::Arc;
 
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
@@ -323,23 +325,78 @@ impl Expect<'_> {
     }
 }
 
+/// The issuer's fetched keys during one request: asked for by the first rule without pasted keys, then shared, so
+/// that a principal's many rules make one fetch (and one refetch) of a slow or down issuer.
+#[derive(Default)]
+struct IssuerKeys {
+    kept: Option<Arc<[Jwk]>>,
+    unavailable: bool,
+    refetched: bool,
+}
+
+impl IssuerKeys {
+    /// The issuer's keys, `None` when they are unavailable.
+    async fn get(&mut self, api: &AuthApi, issuer: &str) -> Option<Arc<[Jwk]>> {
+        if self.unavailable {
+            return None;
+        }
+        if self.kept.is_none() {
+            match api.exchange_keys().keys(issuer).await {
+                Ok(keys) => self.kept = Some(keys),
+                Err(_) => self.unavailable = true,
+            }
+        }
+        self.kept.clone()
+    }
+
+    /// Asks once for a newer set than `lacking`: whether there is one, `None` when the issuer did not answer.
+    async fn newer(
+        &mut self,
+        api: &AuthApi,
+        issuer: &str,
+        lacking: &Arc<[Jwk]>,
+    ) -> Option<Option<Arc<[Jwk]>>> {
+        if self.refetched {
+            return Some(None);
+        }
+        self.refetched = true;
+        match api.exchange_keys().refetch(issuer, lacking).await {
+            Ok(fresh) => {
+                if fresh.is_some() {
+                    self.kept.clone_from(&fresh);
+                }
+                Some(fresh)
+            }
+            Err(_) => {
+                self.unavailable = true;
+                None
+            }
+        }
+    }
+}
+
 /// Tries one rule whole: its keys, the token's checks, its claims.
-async fn try_rule(api: &AuthApi, rule: &Candidate, subject: &str, expect: &Expect<'_>) -> Tried {
+async fn try_rule(
+    api: &AuthApi,
+    rule: &Candidate,
+    subject: &str,
+    expect: &Expect<'_>,
+    issuer_keys: &mut IssuerKeys,
+) -> Tried {
     let verified = if let Some(pasted) = &rule.keys {
         let Ok(keys) = jose::parse_pasted_jwks(pasted.as_bytes()) else {
             return Tried::Refused;
         };
         verify_with(subject, &keys, &expect.now(api))
     } else {
-        let keys = match api.exchange_keys().keys(expect.issuer).await {
-            Ok(keys) => keys,
-            Err(_) => return Tried::KeysUnavailable,
+        let Some(keys) = issuer_keys.get(api, expect.issuer).await else {
+            return Tried::KeysUnavailable;
         };
         match verify_with(subject, &keys, &expect.now(api)) {
-            Err(JoseError::NoKey) => match api.exchange_keys().refetch(expect.issuer).await {
-                Ok(Some(fresh)) => verify_with(subject, &fresh, &expect.now(api)),
-                Ok(None) => Err(JoseError::NoKey),
-                Err(_) => return Tried::KeysUnavailable,
+            Err(JoseError::NoKey) => match issuer_keys.newer(api, expect.issuer, &keys).await {
+                Some(Some(fresh)) => verify_with(subject, &fresh, &expect.now(api)),
+                Some(None) => Err(JoseError::NoKey),
+                None => return Tried::KeysUnavailable,
             },
             other => other,
         }
@@ -361,10 +418,15 @@ fn verify_with(
     jose::verify_exchange_token(subject, keys, expected)
 }
 
+/// A value cut to the length the audit record keeps.
+fn cut(text: &str) -> String {
+    text.chars().take(200).collect()
+}
+
 /// A claim's value as text for the audit record: a string, or a number as GitLab's ids may be.
 fn claim_text(claims: &Map<String, Value>, name: &str) -> Option<String> {
     match claims.get(name)? {
-        Value::String(text) => Some(text.chars().take(200).collect()),
+        Value::String(text) => Some(cut(text)),
         Value::Number(number) => Some(number.to_string()),
         _ => None,
     }
@@ -396,7 +458,9 @@ async fn record_refusal(
         kind: PrincipalKind::Service,
     });
     let mut details = vec![("grant_type", "token_exchange"), ("reason", why.as_str())];
-    if let Some(issuer) = issuer {
+    // Read from a token that may not be verified: as long as its sender likes.
+    let issuer = issuer.map(cut);
+    if let Some(issuer) = &issuer {
         details.push(("issuer", issuer));
     }
     record.details = &details;
@@ -470,7 +534,7 @@ pub(crate) async fn exchange(
             support,
             &principal_text,
             Why::Deactivated,
-            None,
+            Some(&issuer),
         )
         .await?;
         return Err(refused());
@@ -483,7 +547,7 @@ pub(crate) async fn exchange(
             support,
             &principal_text,
             Why::NoRule,
-            None,
+            Some(&issuer),
         )
         .await?;
         return Err(refused());
@@ -492,6 +556,7 @@ pub(crate) async fn exchange(
     // Each rule whole, in the order made; the first match is used (section 5 step 3).
     let mut keys_unavailable = false;
     let mut matched = None;
+    let mut issuer_keys = IssuerKeys::default();
     for rule in &rules {
         let not_before = rule
             .created_at
@@ -504,7 +569,7 @@ pub(crate) async fn exchange(
             audience: shape.audience,
             not_before,
         };
-        match try_rule(api, rule, shape.subject, &expect).await {
+        match try_rule(api, rule, shape.subject, &expect, &mut issuer_keys).await {
             Tried::Matched(claims) => {
                 matched = Some((rule, claims));
                 break;
@@ -598,7 +663,14 @@ pub(crate) async fn exchange(
     };
     let token_text = made.made.id.to_string();
     let rule_text = TrustRuleId::from_uuid(rule.id).to_string();
-    let claim_names = rule.claims.keys().cloned().collect::<Vec<_>>().join(",");
+    // The token's claims equal the rule's, so these are the matched values.
+    let matched_claims: BTreeMap<&str, String> = rule
+        .claims
+        .iter()
+        .map(|(name, value)| (name.as_str(), cut(value)))
+        .collect();
+    let matched_claims = serde_json::to_string(&matched_claims)
+        .map_err(|_| internal("the matched claims are not JSON"))?;
     let kept: Vec<(&str, String)> = ["jti", "run_id", "pipeline_id"]
         .into_iter()
         .filter_map(|name| claim_text(&claims, name).map(|value| (name, value)))
@@ -608,7 +680,7 @@ pub(crate) async fn exchange(
         ("grant_type", "token_exchange"),
         ("rule", rule_text.as_str()),
         ("issuer", issuer.as_str()),
-        ("claims", claim_names.as_str()),
+        ("claims", matched_claims.as_str()),
         ("scope", scope_word(scope)),
     ];
     details.extend(kept.iter().map(|(name, value)| (*name, value.as_str())));

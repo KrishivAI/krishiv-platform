@@ -616,7 +616,8 @@ pub struct TokenPage {
 /// `GET /api/v1/me/tokens`: one page of the principal's live tokens, `size` at most, after `after`, oldest
 /// first (by `created_at`, then the id: a total order, so a page token resumes exactly). An ended token is not
 /// listed (nor a CLI token idle [`CLI_IDLE_DAYS`] days): [`find`] no longer answers it and the housekeeping sweep
-/// removes it. Nor is an exchange token: one is made per pipeline run, and the rule that made it lists them.
+/// removes it. Nor is an exchange token: one is made per pipeline run and ends within minutes; the audit trail's
+/// `token.exchange` records name each one and its rule.
 ///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`]; a stored kind or scope that is not one of ours as a decode

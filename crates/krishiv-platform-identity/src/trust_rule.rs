@@ -222,6 +222,11 @@ struct Claims {
     ids: &'static [&'static str],
 }
 
+/// The claims of `provider` that are numeric ids.
+pub(crate) fn id_claims(provider: TrustProvider) -> &'static [&'static str] {
+    claims_of(provider).ids
+}
+
 fn claims_of(provider: TrustProvider) -> Claims {
     match provider {
         TrustProvider::Github => Claims {

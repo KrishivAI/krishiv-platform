@@ -503,12 +503,17 @@ impl TagAssignmentRoutes {
         if decide_one(&mut tx, caller, workspace, Verb::Use, &nodes).await? != Outcome::Allowed {
             return Err(ApiError::not_found());
         }
+        tx.commit().await.map_err(|e| failure(&e))?;
         let round_rows = usize::try_from(ROUND).unwrap_or(usize::MAX);
         let mut kept: Vec<(AssignmentRow, String, String)> = Vec::new();
         let mut full = false;
         let mut ended = false;
         for _ in 0..ROUNDS {
+            // Ended before `visible`, which opens its own: a request never holds two connections, so that requests
+            // cannot wait on one another for a pool's last one.
+            let mut tx = self.tags.begin(caller, workspace).await?;
             let mut round = next_rows(&mut tx, tag, after.as_ref()).await?;
+            tx.commit().await.map_err(|e| failure(&e))?;
             // One row past the round says whether the rows go on.
             let more = round.len() > round_rows;
             round.truncate(round_rows);
@@ -535,6 +540,7 @@ impl TagAssignmentRoutes {
             }
         }
         let by: BTreeSet<Uuid> = kept.iter().map(|(r, _, _)| r.5).collect();
+        let mut tx = self.tags.begin(caller, workspace).await?;
         let refs = principal_refs(&mut tx, &by)
             .await
             .map_err(|e| failure(&e))?;
