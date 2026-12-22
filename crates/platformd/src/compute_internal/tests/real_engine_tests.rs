@@ -62,6 +62,7 @@ use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod load_route;
 mod loads;
 mod writes;
 

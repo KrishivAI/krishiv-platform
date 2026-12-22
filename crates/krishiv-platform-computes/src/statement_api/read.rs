@@ -18,7 +18,9 @@ use krishiv_platform_engine_client::load::LoadStep;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, StatementId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, OperationId, PlatformId, StatementId, WorkspaceId,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -29,7 +31,8 @@ use super::engine::{
 use super::rows::ResultTypes;
 use super::{
     Caught, Live, MAX_PAGE_TOKEN, ResultColumn, ResultLimits, ResultPage, ResultQuery, StateQuery,
-    StatementApi, StatementBody, body, internal, invalid, statement_path, store_internal, wait,
+    StatementApi, StatementBody, body, caller, internal, invalid, statement_path, store_internal,
+    wait,
 };
 use crate::statements::{
     self, EXPIRED, End, ErrorDetail, MEMBER_LOST, MEMBER_LOST_MESSAGE, OUTCOME_UNKNOWN,
@@ -437,6 +440,27 @@ pub(super) async fn result(
     // a check of this token.
     let token = page_token(query.page_token)?;
     Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+}
+
+/// `GET /api/v1/w/{ws}/table-loads/{operation}/preview`.
+pub(super) async fn load_preview(
+    State(api): State<StatementApi>,
+    caught: Caught,
+    path: Result<Path<(String, String)>, PathRejection>,
+    ApiQuery(query): ApiQuery<ResultQuery>,
+) -> Result<ApiJson<ResultPage>, HttpError> {
+    let caller = caller(caught)?;
+    let missing = || HttpError(ApiError::not_found());
+    let Path((ws, operation)) = path.map_err(|_| missing())?;
+    let workspace: WorkspaceId = ws.parse().map_err(|_| missing())?;
+    let operation: OperationId = operation.parse().map_err(|_| missing())?;
+    let owner = Owner {
+        org_id: caller.org_id,
+        workspace_id: workspace.as_uuid(),
+        principal: caller.principal_id,
+    };
+    let page = load_page(&api, &owner, operation.as_uuid(), query.page_token).await?;
+    Ok(ApiJson(page))
 }
 
 /// The token as a caller sent it: an empty one is none, a longer one than any given is refused.

@@ -516,6 +516,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     ),
     action("session.sign_out", &["sign_out"]),
     action("table.commit", &[]),
+    starting("table.load", &["load_table"], "table.load"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])

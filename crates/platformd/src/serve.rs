@@ -93,6 +93,7 @@ use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
+use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
@@ -172,6 +173,7 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
+use krishiv_platform_catalog::table_loads::route::TableLoads;
 use krishiv_platform_identity::verifier::PlatformKeys;
 use sqlx::postgres::PgConnectOptions;
 use tokio::net::{TcpListener, UnixListener};
@@ -193,6 +195,7 @@ use crate::statement_access::DecisionStatements;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
+use crate::table_loads::{self, StatementLoads};
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -309,6 +312,9 @@ pub enum ServeError {
     /// The stored name keys were made by another fold version: names would be found and compared wrongly.
     #[error("the name keys: {0}")]
     Names(#[from] FoldVersionError),
+    /// The loads a stopped process left open could not be ended.
+    #[error("{0}")]
+    TableLoads(#[from] krishiv_platform_catalog::table_loads::recover::RecoverError),
     /// The start's sweep of stopped sample installs failed (the store, not a setting).
     #[error("the samples sweep: {0}")]
     Sweep(#[from] SweepError),
@@ -696,6 +702,8 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_access::entries());
     entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
+    entries.extend(krishiv_platform_computes::statement_api::load_entries());
+    entries.extend(krishiv_platform_catalog::table_loads::route::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
@@ -933,15 +941,25 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     if volumes.is_none() {
         volume_files::leave_out(&mut entries);
     }
-    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
-    // which the housekeeping loop's runner ends (see `Started::run`).
-    let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
         .computes
         .as_ref()
         .map_or(local::KIND, Computes::backend);
+    let with_loads =
+        backend == local::KIND && volumes.as_ref().is_some_and(VolumeStore::has_folder);
+    if !with_loads {
+        table_loads::leave_out(&mut entries);
+    }
+    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
+    // `workspace.create` is not registered: the housekeeping loop's runner ends it (see `Started::run`).
+    let operations = Operations::new(store.clone())
+        .kind(
+            krishiv_platform_catalog::table_loads::KIND,
+            CancelRule::Never,
+        )
+        .listen()
+        .await;
     let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
@@ -1038,7 +1056,10 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
-    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
+    let router = mount_capabilities(
+        router,
+        &Capabilities::new(Arc::clone(&access), PAGES, CREATES),
+    )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     let router = ext.tenancy.mount(router, &store)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
@@ -1161,6 +1182,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         );
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
+    let statements = mounts::statements(&store, &computes, Arc::clone(&engine));
     let router = mount_samples(router, &samples)?;
     // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
     let disk_folders = kept_root
@@ -1180,7 +1202,16 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
-            let (router, copies) = volumes.mount(router, &store).await?;
+            let (router, copies, files) = volumes.mount(router, &store).await?;
+            let router = match files.filter(|_| with_loads) {
+                Some(files) => {
+                    let runner = StatementLoads::new(statements.clone(), store.clone());
+                    let loads =
+                        TableLoads::new(iceberg_state.clone(), files, Arc::new(runner), access);
+                    table_loads::mount(router, &loads).await?
+                }
+                None => router,
+            };
             (router, Some(copies))
         }
         None => {
@@ -1229,7 +1260,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let public_router = mount_operations(router, &operations)?
         .protocol(iceberg)?
         .finish(
-            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine), webhooks),
+            PublicState::new(store.clone(), auth, computes, statements, webhooks),
             frame.clone(),
         )?;
     let keys = PlatformKeys::new();

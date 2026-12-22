@@ -12,8 +12,11 @@
 use std::fmt;
 use std::time::Duration;
 
+use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::{Caller, HttpError};
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::{LoadPlan, LoadStep};
+use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use tokio::time::{Instant, sleep, timeout};
@@ -71,6 +74,58 @@ impl fmt::Debug for TableLoad {
             .field("step", &self.plan.step())
             .finish_non_exhaustive()
     }
+}
+
+/// A compute the caller may run a load on.
+#[derive(Debug)]
+pub struct LoadPlace {
+    /// The compute.
+    pub compute_id: Uuid,
+    /// The rows' owner: the caller.
+    pub owner: Owner,
+    /// The start gate's outside causes.
+    pub outside: Outside,
+    /// The caller's statements there may write.
+    pub may_write: bool,
+}
+
+/// The compute `name` of the workspace, once the caller's `RUN` on it is decided and recorded.
+///
+/// # Errors
+/// As the statements route: `404` with no such compute, `403` with the decision's chain.
+pub async fn load_place(
+    api: &StatementApi,
+    caller: &Caller,
+    recorder: &Recorder,
+    workspace_id: Uuid,
+    name: &str,
+) -> Result<LoadPlace, HttpError> {
+    let allowed = super::run::allowed(api, caller, recorder, workspace_id, name).await?;
+    Ok(allowed.load_place())
+}
+
+/// Whether the load `id` was ever given to a compute's member, whoever asked for it. A row names its member before
+/// the submit, so `false` says that no engine got it.
+///
+/// # Errors
+/// The store's failure.
+pub async fn load_submitted(
+    store: &Store,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+) -> Result<bool, StoreError> {
+    let mut tx = store.workspace(org_id, workspace_id).await?;
+    let submitted = sqlx::query_scalar!(
+        "SELECT EXISTS (SELECT 1 FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+         AND member_id IS NOT NULL) AS \"submitted!\"",
+        org_id,
+        workspace_id,
+        id,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(submitted)
 }
 
 /// How a load ended.

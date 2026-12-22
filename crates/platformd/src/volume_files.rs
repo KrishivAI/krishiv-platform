@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_api::{ApiRouter, RouteEntry};
+use krishiv_platform_catalog::table_loads::runner::{LocalFiles, SourceFiles};
 use krishiv_platform_catalog::volumes::copy_loop::{CopyLoop, CopyPass, Failure};
 use krishiv_platform_catalog::volumes::copy_mark::CopyKeys;
 use krishiv_platform_catalog::volumes::copy_worker::CopyError;
@@ -97,6 +98,15 @@ pub fn leave_out(entries: &mut Vec<&'static RouteEntry>) {
 }
 
 impl VolumeStore {
+    /// Whether there is a folder of this machine for the files of table loads.
+    #[must_use]
+    pub const fn has_folder(&self) -> bool {
+        match self {
+            Self::Bucket { scratch, .. } => scratch.is_some(),
+            Self::Folder { .. } => true,
+        }
+    }
+
     /// The store `config` gives the volumes; `None` when it names no object store and no storage root.
     ///
     /// # Errors
@@ -127,7 +137,7 @@ impl VolumeStore {
         self,
         router: ApiRouter<S>,
         store: &Store,
-    ) -> Result<(ApiRouter<S>, VolumeCopies), ServeError> {
+    ) -> Result<(ApiRouter<S>, VolumeCopies, Option<Arc<dyn SourceFiles>>), ServeError> {
         let key = step("the volumes' copy key", async {
             let mut tx = store.cross_organization().await?;
             let key = volume_copy_key(&mut tx).await?;
@@ -157,6 +167,9 @@ impl VolumeStore {
                     Arc::clone(&backend),
                     Uuid::new_v4(),
                 );
+                let files = scratch.clone().map(|s| {
+                    Arc::new(LocalFiles::new(Arc::clone(&backend), s)) as Arc<dyn SourceFiles>
+                });
                 let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
                 let (router, copies) = over(backend, keys, router, store)?;
                 (
@@ -168,10 +181,13 @@ impl VolumeStore {
                         loads,
                         to_make,
                     },
+                    files,
                 )
             }
             Self::Folder { backend, scratch } => {
                 let backend = Arc::new(backend);
+                let files: Arc<dyn SourceFiles> =
+                    Arc::new(LocalFiles::new(Arc::clone(&backend), scratch.clone()));
                 let loads = Box::new(load_sweep(&backend, scratch, store));
                 let (router, copies) = over(backend, keys, router, store)?;
                 (
@@ -180,6 +196,7 @@ impl VolumeStore {
                         copies: Box::new(copies),
                         loads,
                     },
+                    Some(files),
                 )
             }
         })

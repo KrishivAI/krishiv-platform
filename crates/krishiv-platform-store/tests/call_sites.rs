@@ -482,10 +482,21 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
         // It may read any path its member may, so nobody but the load itself may ask for one.
         "SessionMode::Load",
         &[
+            "crates/krishiv-platform-computes/src/statement_api/load.rs",
+            // The rows of a preview, read back by the person who asked for it.
+            "crates/krishiv-platform-computes/src/statement_api/read.rs",
             "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
             // The mode of a load's row, which never takes a statement's session, nor a statement's row a load's.
             "crates/krishiv-platform-computes/src/statements.rs",
             "crates/krishiv-platform-engine-client/src/client.rs",
+        ],
+    ),
+    (
+        // The one way from a load route to the statements that run a load.
+        "run_load(",
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/load.rs",
+            "crates/platformd/src/table_loads.rs",
         ],
     ),
     // A mode named without its type would pass the lines above.

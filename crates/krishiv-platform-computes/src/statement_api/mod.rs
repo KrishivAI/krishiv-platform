@@ -79,7 +79,9 @@ pub use engine::{
     Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
-pub use load::{LOAD_START_MAX, LoadEnd, TableLoad, run_load};
+pub use load::{
+    LOAD_START_MAX, LoadEnd, LoadPlace, TableLoad, load_place, load_submitted, run_load,
+};
 pub use mcp::{McpRefused, McpRows, McpStatement, run_read_only};
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page};
 #[cfg(feature = "bench")]
@@ -306,6 +308,27 @@ pub static RESULT: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The page.", schema::<ResultPage>)],
 });
 
+/// `GET /api/v1/w/{ws}/table-loads/{operation}/preview`: here because its rows are a statement's.
+pub static LOAD_PREVIEW: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/table-loads/{operation}/preview",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.preview()
+.cost(1, 3)
+.query(&[QueryParam::optional(
+    "page_token",
+    "The previous page's `next_page_token`; none for the first page.",
+)])
+.doc(Doc {
+    operation_id: "get_table_load_preview",
+    summary: "One page of the rows of the caller's own table-load preview, read from its compute and never kept.",
+    request: None,
+    answers: &[Answer::json(200, "The page.", schema::<ResultPage>)],
+});
+
 /// `POST /api/v1/w/{ws}/statements/{statement}:cancel`.
 pub static CANCEL: RouteEntry = RouteEntry::new(
     Method::Post,
@@ -327,6 +350,24 @@ pub static CANCEL: RouteEntry = RouteEntry::new(
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![&RUN, &STATE, &RESULT, &CANCEL]
+}
+
+/// The table loads' own entry, for an install whose files the engine can read; mounted by [`mount_load_preview`].
+#[must_use]
+pub fn load_entries() -> Vec<&'static RouteEntry> {
+    vec![&LOAD_PREVIEW]
+}
+
+/// Mounts [`load_entries`].
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount_load_preview<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    StatementApi: FromRef<S>,
+{
+    router.mount(&LOAD_PREVIEW, read::load_preview)
 }
 
 /// Mounts the routes on a router whose state gives a [`StatementApi`].

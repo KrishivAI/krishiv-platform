@@ -43,6 +43,7 @@ mod signer_keys;
 mod statement_access;
 pub mod status;
 pub mod system_health;
+pub mod table_loads;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;
