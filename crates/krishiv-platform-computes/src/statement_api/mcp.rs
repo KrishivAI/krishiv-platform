@@ -340,6 +340,16 @@ impl Work {
                 .await;
                 return Err(McpRefused::api(gate_error(refusal)));
             }
+            Err(AskError::Quota(over)) => {
+                self.end_unsubmitted(&End::Failed {
+                    class: crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED.to_owned(),
+                    error: Some(ErrorDetail::Platform(
+                        "the organization's vCPU quota is full: it did not run and is safe to run again",
+                    )),
+                })
+                .await;
+                return Err(McpRefused::api(over.error()));
+            }
             Err(AskError::Full(full)) => {
                 full.count(
                     &self.api.metrics,

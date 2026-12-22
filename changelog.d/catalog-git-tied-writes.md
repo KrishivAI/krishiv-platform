@@ -1,0 +1,1 @@
+- Internal: the catalog's writes of a Git working copy (`krishiv_platform_api::git::GitFiles`): a cut, delete or commit tied to a Git operation is made only while the operation lives, the marking of a lost operation voids its open handles, and a file's ties can be read back. No route uses them yet.

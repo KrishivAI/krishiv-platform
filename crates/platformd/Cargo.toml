@@ -15,8 +15,11 @@ console = []
 
 [dependencies]
 axum = { workspace = true }
+bytes = { workspace = true }
 http = { workspace = true }
-hyper = { workspace = true, features = ["http1", "server"] }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-util = { workspace = true, features = ["service", "tokio"] }
 jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
@@ -46,8 +49,8 @@ sqlx = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-rustls = { workspace = true }
 toml = { workspace = true }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
 tower = { workspace = true, features = ["util"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
@@ -56,6 +59,7 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 axum = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
+krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde_json = { workspace = true }

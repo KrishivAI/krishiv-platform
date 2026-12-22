@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
 use axum::http::uri::PathAndQuery;
+use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use krishiv_platform_api::Caller;
@@ -62,6 +62,7 @@ use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod loads;
 mod writes;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -567,18 +568,35 @@ impl Lab {
 
     /// `POST`s `body` to `path` of the first catalog's Iceberg routes as asha.
     async fn post(&self, path: &str, body: &serde_json::Value) -> TestResult {
-        let request = Request::post(format!("{ICEBERG_ROOT}/v1/{}{path}", self.prefix))
+        self.ask(Method::POST, path, body.to_string()).await?;
+        Ok(())
+    }
+
+    /// The answer to `method` on `path` of the first catalog's Iceberg routes as asha.
+    async fn ask(
+        &self,
+        method: Method,
+        path: &str,
+        body: String,
+    ) -> Result<String, Box<dyn Error>> {
+        let request = Request::builder()
+            .method(&method)
+            .uri(format!("{ICEBERG_ROOT}/v1/{}{path}", self.prefix))
             .header("authorization", format!("Bearer {}", self.token))
             .header("x-krishiv-act-as-user", self.asha.to_string())
             .header("content-type", "application/json")
-            .body(axum::body::Body::from(body.to_string()))?;
+            .body(axum::body::Body::from(body))?;
         let answer = self.router.clone().oneshot(request).await?;
         let status = answer.status();
         let text = axum::body::to_bytes(answer.into_body(), 1 << 20).await?;
         if status.is_success() {
-            Ok(())
+            Ok(String::from_utf8(text.to_vec())?)
         } else {
-            Err(format!("POST {path}: {status} {}", String::from_utf8_lossy(&text)).into())
+            Err(format!(
+                "{method} {path}: {status} {}",
+                String::from_utf8_lossy(&text)
+            )
+            .into())
         }
     }
 
@@ -612,8 +630,9 @@ impl Lab {
                         named_arguments: Vec::new(),
                         pos_arguments: Vec::new(),
                     }),
-                    catalog: None,
+                    ..Relation::default()
                 }),
+                command: None,
             }),
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options: Vec::new(),

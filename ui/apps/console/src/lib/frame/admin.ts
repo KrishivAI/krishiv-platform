@@ -13,9 +13,11 @@ export const ORG_MENU: readonly MenuEntry[] = [
   { id: "people", icon: "user", path: "/people", group: "admin" },
   { id: "teams", icon: "users", path: "/teams", group: "admin" },
   { id: "service-principals", icon: "key", path: "/service-principals", group: "admin" },
+  { id: "agents", icon: "cpu", path: "/agents", group: "admin" },
   { id: "sign-in", icon: "lock", path: "/sign-in", group: "admin" },
   { id: "workspaces", icon: "layers", path: "/workspaces", group: "admin" },
   { id: "settings", icon: "sliders", path: "/settings", group: "admin" },
+  { id: "flags", icon: "code", path: "/flags", group: "admin" },
   { id: "audit", icon: "audit", path: "/audit", group: "admin" },
 ];
 
@@ -23,9 +25,11 @@ const LABELS: Record<string, () => string> = {
   people: m.people,
   teams: m.teams,
   "service-principals": m.servicePrincipals,
+  agents: m.agents,
   "sign-in": m.signIn,
   workspaces: m.workspaces,
   settings: m.settings,
+  flags: m.flags,
   audit: m.audit,
 };
 

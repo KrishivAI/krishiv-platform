@@ -2422,6 +2422,7 @@ dependencies = [
  "hmac",
  "http-body",
  "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-ext",
  "krishiv-platform-ext-tests",
@@ -2506,7 +2507,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tower",
- "tracing",
  "uuid",
 ]
 
@@ -3803,7 +3803,10 @@ name = "platformd"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "http",
+ "http-body",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "jiff 0.2.46",
@@ -3816,6 +3819,7 @@ dependencies = [
  "krishiv-platform-dashboards",
  "krishiv-platform-engine-client",
  "krishiv-platform-ext",
+ "krishiv-platform-ext-tests",
  "krishiv-platform-http",
  "krishiv-platform-identity",
  "krishiv-platform-mcp",

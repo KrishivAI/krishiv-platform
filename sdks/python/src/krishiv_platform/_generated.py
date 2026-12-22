@@ -411,6 +411,13 @@ class ClosedPage(TypedDict):
     reason: Required["ClosedReason"]
 
 
+class ColumnsOf(TypedDict):
+    """Columns of one table."""
+
+    columns: Required[list[str]]
+    table: Required["TableId"]
+
+
 class CommitItem(TypedDict):
     """`GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first."""
 
@@ -421,6 +428,20 @@ class CommitItem(TypedDict):
     operation: NotRequired[Union[str, None]]
     restore_statement: NotRequired[Union[str, None]]
     snapshot_id: NotRequired[Union[str, None]]
+
+
+class CompleteRequest(TypedDict):
+    """`POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional."""
+
+    handle: Required["FileWriteHandleId"]
+    parts: Required[list["CompletedPart"]]
+
+
+class CompletedPart(TypedDict):
+    """One stored part, as the store answered its `PUT`."""
+
+    etag: Required[str]
+    number: Required[int]
 
 
 class Compute(TypedDict):
@@ -553,6 +574,18 @@ class ComputeToken(TypedDict):
     token: Required["Secret"]
 
 
+class ContextItem(TypedDict):
+    """One item of the workspace's context."""
+
+    document: Required["ContextDocument"]
+    id: Required["ContextItemId"]
+    name: Required[str]
+    published: Required[bool]
+    source: Required[str]
+    tables: Required[list["TableId"]]
+    version: Required[int]
+
+
 class CostTagKey(TypedDict):
     """One declared cost tag key."""
 
@@ -647,6 +680,18 @@ class Credential(TypedDict):
     remaining: NotRequired[int]
 
 
+class CredentialRename(TypedDict):
+    """`POST /api/v1/me/credentials/{credential}:rename`."""
+
+    name: Required[str]
+
+
+class Credentials(TypedDict):
+    """The caller's credentials."""
+
+    items: Required[list["Credential"]]
+
+
 class Dashboard(TypedDict):
     """A dashboard definition."""
 
@@ -683,6 +728,24 @@ class Deactivate(TypedDict):
     `reassign_to`)."""
 
     reassign_to: NotRequired[str]
+
+
+class DeleteAnswer(TypedDict):
+    """The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
+    an undelete (`:restore` with `file_id`) names."""
+
+    file_id: Required["FileId"]
+    version: Required[str]
+
+
+class DeletedFile(TypedDict):
+    """A deleted file of the path: what an undelete (`:restore` with `file_id`) names."""
+
+    deleted_at: Required[str]
+    file_id: Required["FileId"]
+    more_versions: Required[bool]
+    version: Required[str]
+    versions: Required[list["FileVersionEntry"]]
 
 
 class Deprecated(TypedDict):
@@ -857,6 +920,55 @@ class Figures(TypedDict):
     wall_ns: Required[int]
 
 
+class FileEntry(TypedDict):
+    """A file as a list or a completed upload shows it."""
+
+    file_id: Required["FileId"]
+    modified_at: Required[str]
+    modified_by: NotRequired["PrincipalRef"]
+    path: Required[str]
+    size: Required[int]
+    version: Required[str]
+
+
+class FileList(TypedDict):
+    """`GET /volumes/{vol}/files?prefix=&delimiter=&page_token=&page_size=`: cursor-paged by path (TA4.3); `.staging/`
+    and `.versions/` never shown. Without `delimiter` every file under the prefix, flat. With `delimiter=/` (the only
+    one) one level: the files directly under the prefix and its `folders`, which page together in one byte order, so
+    `page_size` counts both."""
+
+    files: Required[list["FileEntry"]]
+    folders: NotRequired[list[str]]
+    next_page_token: NotRequired["PageToken"]
+
+
+class FileRead(TypedDict):
+    """The answer to `GET /volumes/{vol}/files/{path}` (`{path}` is one percent-encoded segment): the file, and
+    where its bytes are. No content passes through this API."""
+
+    file: Required["FileEntry"]
+    url: Required[str]
+
+
+class FileVersionEntry(TypedDict):
+    """A version of a file whose bytes are still held."""
+
+    committed_at: Required[str]
+    kind: Required["VersionKind"]
+    size: NotRequired[int]
+    version: Required[str]
+    written_by: NotRequired["PrincipalRef"]
+
+
+class FileVersionList(TypedDict):
+    """The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with
+    `deleted=true`, the files deleted there. `page_size` counts the one it lists."""
+
+    deleted: NotRequired[list["DeletedFile"]]
+    next_page_token: NotRequired["PageToken"]
+    versions: Required[list["FileVersionEntry"]]
+
+
 class FirstStep(TypedDict):
     """One first step."""
 
@@ -971,6 +1083,12 @@ class Group(Figures):
     tag: NotRequired[Union[str, None]]
     team: NotRequired[Union[str, None]]
     team_name: NotRequired[Union[str, None]]
+
+
+class HandleRequest(TypedDict):
+    """`POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional."""
+
+    handle: Required["FileWriteHandleId"]
 
 
 class HealthBody(TypedDict):
@@ -1161,6 +1279,21 @@ class Member(TypedDict):
     id: Required[str]
     name: Required[str]
     principal: Required["PrincipalRef"]
+
+
+class MoveAnswer(TypedDict):
+    """The answer to `:move`."""
+
+    file: NotRequired["FileEntry"]
+    moved: Required[int]
+
+
+class MoveRequest(TypedDict):
+    """`POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file
+    of a folder."""
+
+    if_version: NotRequired[str]
+    to: Required[str]
 
 
 class MuteAnswer(TypedDict):
@@ -1448,6 +1581,19 @@ class OrgNamed(TypedDict):
     name: Required[str]
 
 
+class OrgQuotaValues(TypedDict):
+    """The body that sets the organization's limits."""
+
+    compute_vcpus: Required[Union[int, None]]
+
+
+class OrgQuotas(TypedDict):
+    """The organization's limits; `null` is no limit."""
+
+    compute_vcpus: Required[Union[int, None]]
+    version: Required[int]
+
+
 class Organization(TypedDict):
     """The caller's organization."""
 
@@ -1530,6 +1676,13 @@ class PasskeyResponse(TypedDict):
 
     challenge_id: Required[str]
     credential: Required[dict[str, Any]]
+
+
+class PasswordChange(TypedDict):
+    """`POST /api/v1/me/credentials/password:change`."""
+
+    current: Required["Secret"]
+    new: Required["Secret"]
 
 
 class PasswordSignIn(TypedDict):
@@ -1676,7 +1829,16 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch"], str]]
+
+
+class RestoreRequest(TypedDict):
+    """`POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
+    `file_id`, brings back a file deleted at the path."""
+
+    file_id: NotRequired["FileId"]
+    if_version: Required[str]
+    version: Required[str]
 
 
 class RestoreVersion(TypedDict):
@@ -2046,6 +2208,53 @@ class UpdateSavedQuery(TypedDict):
     note: NotRequired[Union[str, None]]
 
 
+class UploadAnswer(TypedDict):
+    """The answer to `files:upload`: `201`."""
+
+    expires_at: Required[str]
+    file_id: Required["FileId"]
+    handle: Required["FileWriteHandleId"]
+    parts: Required[list["UploadPartUrl"]]
+
+
+class UploadPart(TypedDict):
+    """One declared part of an upload."""
+
+    number: Required[int]
+    sha256: Required[str]
+    size: Required[int]
+
+
+class UploadPartUrl(TypedDict):
+    """A part's URL: `PUT` the part's bytes there with exactly `headers`."""
+
+    headers: Required[list[list[str]]]
+    number: Required[int]
+    url: Required[str]
+
+
+class UploadRequest(TypedDict):
+    """`POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused."""
+
+    if_version: NotRequired[str]
+    parts: Required[list["UploadPart"]]
+    path: Required[str]
+    size: Required[int]
+
+
+class UploadState(TypedDict):
+    """The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with
+    it. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`."""
+
+    expires_at: Required[str]
+    file_id: Required["FileId"]
+    handle: Required["FileWriteHandleId"]
+    missing: Required[list["UploadPartUrl"]]
+    parts: Required[list["UploadPart"]]
+    path: Required[str]
+    stored: Required[list["CompletedPart"]]
+
+
 UsageBody = TypedDict(
     "UsageBody",
     {
@@ -2208,6 +2417,16 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+
+class WriteContextItem(TypedDict):
+    """`POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item."""
+
+    document: Required[dict[str, Any]]
+    name: Required[str]
+    published: NotRequired[bool]
+    source: Required[str]
+    tables: NotRequired[list["TableId"]]
+
 AgentCredentialId: TypeAlias = str
 
 AgentOwnerKind: TypeAlias = Literal["person", "team"]
@@ -2234,6 +2453,10 @@ ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
 
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
 
+ContextDocument: TypeAlias = dict[str, Any]
+
+ContextItemId: TypeAlias = str
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -2245,6 +2468,10 @@ Enforcement: TypeAlias = Union[Literal["locked", "session_default", "pending", "
 ErrorCode: TypeAlias = Union[Literal["invalid_request", "unauthenticated", "permission_denied", "quota_exceeded", "not_found", "conflict", "idempotency_mismatch", "rate_limited", "not_ready", "unavailable", "internal"], str]
 
 ErrorDetails: TypeAlias = Union[list["FieldProblem"], dict[str, Any]]
+
+FileId: TypeAlias = str
+
+FileWriteHandleId: TypeAlias = str
 
 FlagValue: TypeAlias = Union[bool, str]
 
@@ -2334,6 +2561,8 @@ StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_sta
 
 SupportId: TypeAlias = str
 
+TableId: TypeAlias = str
+
 TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
@@ -2353,6 +2582,8 @@ UsageBasis: TypeAlias = Union[Literal["queries", "hours"], str]
 UsageScope: TypeAlias = Union[Literal["workspace", "own"], str]
 
 VariableKind: TypeAlias = Union["VariableKindText", "VariableKindList", "VariableKindQuery"]
+
+VersionKind: TypeAlias = Union[Literal["save", "outside"], str]
 
 Viz: TypeAlias = Union["VizNumber", "VizLine", "VizBar", "VizTable", "VizText"]
 
@@ -2416,7 +2647,10 @@ __all__ = [
     "ClientRequest",
     "ClosedPage",
     "ClosedReason",
+    "ColumnsOf",
     "CommitItem",
+    "CompleteRequest",
+    "CompletedPart",
     "Compute",
     "ComputeCreate",
     "ComputeLimits",
@@ -2427,6 +2661,9 @@ __all__ = [
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "ContextDocument",
+    "ContextItem",
+    "ContextItemId",
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
@@ -2440,10 +2677,14 @@ __all__ = [
     "Credential",
     "CredentialId",
     "CredentialKind",
+    "CredentialRename",
+    "Credentials",
     "Dashboard",
     "DashboardObject",
     "DashboardVersion",
     "Deactivate",
+    "DeleteAnswer",
+    "DeletedFile",
     "Deprecated",
     "DeviceCode",
     "DeviceRequest",
@@ -2466,6 +2707,13 @@ __all__ = [
     "FailureCount",
     "FieldProblem",
     "Figures",
+    "FileEntry",
+    "FileId",
+    "FileList",
+    "FileRead",
+    "FileVersionEntry",
+    "FileVersionList",
+    "FileWriteHandleId",
     "FirstStep",
     "FirstSteps",
     "FlagList",
@@ -2483,6 +2731,7 @@ __all__ = [
     "GrantWarningCode",
     "GridPos",
     "Group",
+    "HandleRequest",
     "HandoverState",
     "HealthBody",
     "HealthState",
@@ -2515,6 +2764,8 @@ __all__ = [
     "Me",
     "MePatch",
     "Member",
+    "MoveAnswer",
+    "MoveRequest",
     "MuteAnswer",
     "Named",
     "NewAlertRule",
@@ -2551,6 +2802,8 @@ __all__ = [
     "OperationState",
     "OrgId",
     "OrgNamed",
+    "OrgQuotaValues",
+    "OrgQuotas",
     "Organization",
     "OwnedObject",
     "PageToken",
@@ -2565,6 +2818,7 @@ __all__ = [
     "PartReport",
     "PasskeyChallenge",
     "PasskeyResponse",
+    "PasswordChange",
     "PasswordSignIn",
     "Person",
     "PersonId",
@@ -2587,6 +2841,7 @@ __all__ = [
     "RegisteredClient",
     "RenameRequest",
     "ResourceRef",
+    "RestoreRequest",
     "RestoreVersion",
     "ResultColumn",
     "ResultLimits",
@@ -2629,6 +2884,7 @@ __all__ = [
     "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
+    "TableId",
     "TableStats",
     "Team",
     "TeamId",
@@ -2646,6 +2902,11 @@ __all__ = [
     "UndropRequest",
     "UpdateDashboard",
     "UpdateSavedQuery",
+    "UploadAnswer",
+    "UploadPart",
+    "UploadPartUrl",
+    "UploadRequest",
+    "UploadState",
     "UsageBasis",
     "UsageBody",
     "UsageScope",
@@ -2656,6 +2917,7 @@ __all__ = [
     "VariableKindText",
     "VersionFacts",
     "VersionInfo",
+    "VersionKind",
     "Viz",
     "VizBar",
     "VizLine",
@@ -2672,10 +2934,12 @@ __all__ = [
     "WorkspaceNamed",
     "WorkspaceRole",
     "WorkspaceState",
+    "WriteContextItem",
 ]
 
 
 OPERATIONS: dict[str, tuple[str, str]] = {
+    "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
     "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
@@ -2689,6 +2953,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
@@ -2697,6 +2963,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
+    "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
@@ -2718,9 +2985,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_context_item": ("DELETE", "/api/v1/w/{ws}/context/{item}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
+    "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
+    "delete_my_credential": ("DELETE", "/api/v1/me/credentials/{credential}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
@@ -2753,6 +3023,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
+    "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
@@ -2765,7 +3036,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
+    "get_org_setting": ("GET", "/api/v1/org/settings/{key}"),
     "get_organization": ("GET", "/api/v1/org"),
+    "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
@@ -2800,13 +3073,17 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
+    "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
+    "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),
+    "list_files": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files"),
     "list_flags": ("GET", "/api/v1/org/flags"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
     "list_members": ("GET", "/api/v1/w/{ws}/members"),
+    "list_my_credentials": ("GET", "/api/v1/me/credentials"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -2831,6 +3108,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "move_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move"),
     "mute_table_stats": ("PUT", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
@@ -2840,6 +3118,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
+    "read_file": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
@@ -2849,9 +3128,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
+    "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
+    "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
@@ -2863,6 +3144,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
+    "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
+    "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
@@ -2874,6 +3157,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "sign_out": ("POST", "/api/v1/auth/sign-out"),
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
+    "start_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:upload"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
@@ -2888,6 +3172,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_context_item": ("PUT", "/api/v1/w/{ws}/context/{item}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),

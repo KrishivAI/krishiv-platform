@@ -45,6 +45,8 @@ use crate::claims::{KILL_REFUSED, MemberRow, RECENT, STOP_SENT, Snapshot, StartC
 use crate::compute_state::DesiredState;
 use crate::member::{MemberState, StateReason};
 use crate::operations::{OperationEnd, OperationKind, PendingOperation};
+use crate::replace::Step;
+use crate::upgrade;
 
 /// How soon a compute with a member in motion (pending, starting, draining) is due again.
 pub const IN_MOTION: SignedDuration = SignedDuration::from_secs(1);
@@ -85,6 +87,9 @@ pub struct Policy {
     /// lease renewal stay on [`TIMER`], so a longer `timer` only delays the waking; it must be positive (zero
     /// makes the loop spin on `Idle`; the wait takes its absolute value).
     pub timer: SignedDuration,
+    /// Whether the install runs the router: a resize or an engine change then starts the new member beside the
+    /// serving one and switches ([`crate::replace`]); off, the old member stops first (stop, then start).
+    pub router_on: bool,
 }
 
 impl Default for Policy {
@@ -102,6 +107,7 @@ impl Default for Policy {
             user_waits: 3,
             writer_losses: 3,
             timer: TIMER,
+            router_on: false,
         }
     }
 }
@@ -121,6 +127,20 @@ pub enum Action {
         /// The cause the waiting entry is kept with.
         cause: StartCause,
     },
+    /// Start a member beside the serving one of another size or engine version, which takes no new sessions until the
+    /// switch ([`crate::replace::Step::StartBeside`]): its slot, then its row; the old member serves throughout.
+    StartBeside,
+    /// The platform's test of the running member started beside, and on a pass the switch to it
+    /// ([`crate::replace::Step::Test`]); on a failure the member stops and the old one serves on.
+    Test {
+        /// The member started beside.
+        new: Uuid,
+        /// The member that serves until the switch.
+        old: Uuid,
+    },
+    /// The member started beside ended while the old one drains: the old one serves again
+    /// ([`crate::replace::Step::ResumeOld`]).
+    ResumeOld(Uuid),
     /// Create and start the pending member's object.
     Launch(Uuid),
     /// Observe a live member: ready, crashed, ended.
@@ -320,7 +340,11 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     // : a member of another size than the compute's is the old member of a resize. While a `:restart` is
     // asked every live member is an old one (its new member takes the cause when it is inserted).
     let restarting = s.asked == Some(StartCause::Restart);
-    let resized_out = |m: &MemberRow| m.size != s.compute.size || restarting;
+    // Router on: a serving member of another size or engine is replaced beside, so it is not "resized out" (it serves
+    // until the switch, and drains after it).
+    let replace = upgrade::verdict(s, policy.router_on, run && !restarting);
+    let replacing = replace.replacing();
+    let resized_out = |m: &MemberRow| (m.size != s.compute.size && !replacing) || restarting;
     let takes_new = |m: &MemberRow| m.accepts_new && !resized_out(m);
 
     // : a member that takes new sessions whose idle window is older than the compute's timeout. None while a
@@ -445,11 +469,46 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         actions.push(Action::FreeUser(m.id));
     }
 
+    match (replace.step, replace.old) {
+        (Step::StartBeside, _) => actions.push(Action::StartBeside),
+        (Step::Test { member }, Some(old)) => {
+            actions.push(Action::Test { new: member, old });
+            next_due = next_due.min(in_motion);
+        }
+        (Step::ResumeOld { old }, _) => {
+            // A member whose graceful stop is delivered cannot serve again (the claim refuses it): its drain goes on.
+            let signalled = s.members.iter().any(|m| {
+                m.id == old && matches!(m.state_reason.as_deref(), Some(STOP_SENT | KILL_REFUSED))
+            });
+            if !signalled {
+                // It serves again in this pass: no observation of its pre-resume drain may stop it after that.
+                actions.retain(|a| {
+                    !matches!(a, Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) if *id == old)
+                });
+                actions.push(Action::ResumeOld(old));
+                next_due = next_due.min(in_motion);
+            }
+        }
+        (Step::Abandon { member }, _) => {
+            actions.retain(|a| {
+                !matches!(a, Action::Launch(id) | Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) | Action::TimeOut(id) if *id == member)
+            });
+            actions.push(Action::Stop {
+                member,
+                drain: false,
+            });
+            next_due = next_due.min(in_motion);
+        }
+        (Step::AwaitStart | Step::AwaitDrain, _) => next_due = next_due.min(in_motion),
+        _ => {}
+    }
+
     let serving = serving_count > 0;
     let mut ended = None;
     // A resize (and a restart) starts its member only once the old one ended (stop, then start).
     let resizing = !live.is_empty()
-        && (s.asked == Some(StartCause::Resize) || live.iter().any(|m| resized_out(m)));
+        && ((s.asked == Some(StartCause::Resize) && !replacing)
+            || live.iter().any(|m| resized_out(m)));
     let mut queued_due = next_due;
     if let Some(op) = s.operation {
         if s.waits()
@@ -561,8 +620,10 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     {
         queued_due = queued_due.min(in_motion);
     }
-    let keeps_slot =
-        (run && resizing && !serving) || actions.iter().any(|a| matches!(a, Action::Insert { .. }));
+    let keeps_slot = (run && resizing && !serving)
+        || actions
+            .iter()
+            .any(|a| matches!(a, Action::Insert { .. } | Action::StartBeside));
     Plan {
         actions,
         next_due,
@@ -625,6 +686,7 @@ mod tests {
 
     fn compute(desired: DesiredState) -> ComputeRow {
         ComputeRow {
+            owner_principal: Uuid::from_u128(9),
             name: "etl".to_owned(),
             kind: "shared".to_owned(),
             profile: Profile::Sql,
@@ -672,6 +734,7 @@ mod tests {
             compute: compute(desired),
             members,
             asked,
+            wanted_engine: None,
             operation: None,
             start_turn: None,
             queued_cause: None,
@@ -1420,6 +1483,41 @@ mod tests {
     fn with_slot(mut s: Snapshot) -> Snapshot {
         s.start_turn = Some(1);
         s
+    }
+
+    #[test]
+    fn a_replace_keeps_its_slot_and_a_resumed_member_is_not_observed_in_the_same_pass() {
+        let router = Policy {
+            router_on: true,
+            ..Policy::default()
+        };
+        // Router on: the resize starts beside, and the slot it queued for stays held.
+        let serving = member(1, MemberState::Running, StartCause::Start, 0);
+        let p = plan(&resized(vec![serving], None), at(1), &router);
+        assert!(p.actions.contains(&Action::StartBeside), "{:?}", p.actions);
+        assert!(p.keeps_slot);
+        // The new member is gone while the old one drains with no stop delivered: it resumes, and nothing else
+        // of this pass touches it.
+        let mut old = member(1, MemberState::Draining, StartCause::Start, 0);
+        old.accepts_new = false;
+        old.state_reason = Some("replaced".to_owned());
+        let p = plan(&resized(vec![old.clone()], None), at(1), &router);
+        let id = old.id;
+        assert!(
+            p.actions.contains(&Action::ResumeOld(id)),
+            "{:?}",
+            p.actions
+        );
+        assert!(!p.actions.contains(&Action::Observe(id)), "{:?}", p.actions);
+        // With the stop delivered the claim would refuse it: the drain goes on.
+        old.state_reason = Some(STOP_SENT.to_owned());
+        let p = plan(&resized(vec![old], None), at(1), &router);
+        assert!(
+            !p.actions.contains(&Action::ResumeOld(id)),
+            "{:?}",
+            p.actions
+        );
+        assert!(p.actions.contains(&Action::Observe(id)), "{:?}", p.actions);
     }
 
     #[test]

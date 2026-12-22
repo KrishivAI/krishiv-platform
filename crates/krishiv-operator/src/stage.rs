@@ -25,6 +25,9 @@ pub const MAX_FILE_BYTES: u64 = 1 << 20;
 /// stays far inside the half life the token has left when it is rewritten.
 pub const RENEW_EVERY: Duration = Duration::from_secs(10);
 
+/// The resource groups document's file name, in the settings ConfigMap mount and in the `groups` volume.
+pub const GROUPS_FILE: &str = "resource-groups.json";
+
 /// The `(Secret mount, memory volume)` directories of the sidecar.
 pub const RENEW_DIR: (&str, &str) = (paths::MEMBER_TOKEN_SOURCE, paths::MEMBER_TOKEN);
 
@@ -116,6 +119,44 @@ pub fn stage(from: &Path, to: &Path) -> Result<(), StageError> {
     Ok(())
 }
 
+/// Copies the resource groups document from the settings ConfigMap mount `from` into `to`, mode `0600`, when the
+/// ConfigMap has one and `to` has none yet. The engine replaces the file at runtime, so a file that is already there
+/// (a restarted init container) is never overwritten. Returns whether it copied.
+///
+/// # Errors
+/// [`StageError`]: the document cannot be read or written, or is longer than [`MAX_FILE_BYTES`].
+pub fn stage_groups(from: &Path, to: &Path) -> Result<bool, StageError> {
+    let io_at = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| StageError::Io { path, source }
+    };
+    let source = from.join(GROUPS_FILE);
+    let mut bytes = Vec::new();
+    match fs::File::open(&source) {
+        Ok(f) => f
+            .take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io_at(&source))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(io_at(&source)(e)),
+    };
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(StageError::TooLong(source));
+    }
+    let target = to.join(GROUPS_FILE);
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&target)
+    {
+        Ok(mut f) => f.write_all(&bytes).map_err(io_at(&target))?,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(io_at(&target)(e)),
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -143,6 +184,26 @@ mod tests {
             .collect::<Result<Vec<_>, io::Error>>()?;
         names.sort();
         Ok(names)
+    }
+
+    #[test]
+    fn the_groups_document_is_copied_once_at_0600_and_a_replaced_file_stays() -> Res {
+        let from = secret_mount(&[(GROUPS_FILE, "{\"a\":1}")])?;
+        let to = tempfile::tempdir()?;
+        assert!(stage_groups(from.path(), to.path())?);
+        let path = to.path().join(GROUPS_FILE);
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&path)?, "{\"a\":1}");
+        // The engine replaces it; a second run of the init container leaves its file alone.
+        fs::write(&path, "replaced")?;
+        assert!(!stage_groups(from.path(), to.path())?);
+        assert_eq!(fs::read_to_string(&path)?, "replaced");
+        // Without a document nothing is written.
+        let none = secret_mount(&[("engine.conf", "x")])?;
+        let empty = tempfile::tempdir()?;
+        assert!(!stage_groups(none.path(), empty.path())?);
+        assert!(listed(empty.path())?.is_empty());
+        Ok(())
     }
 
     #[test]

@@ -58,9 +58,11 @@ test.describe("the Admin area", () => {
       "People",
       "Teams",
       "Service principals",
+      "Agents",
       "Sign-in",
       "Workspaces",
       "Settings",
+      "Feature flags",
       "Audit",
     ]);
     await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
@@ -111,7 +113,15 @@ test.describe("the Admin area", () => {
     await expect(page.getByRole("banner").getByText("Admin", { exact: true })).toBeVisible();
   });
 
-  for (const path of ["/org", "/org/people", "/org/sign-in", "/org/workspaces", "/org/settings", "/org/audit"]) {
+  for (const path of [
+    "/org",
+    "/org/people",
+    "/org/sign-in",
+    "/org/workspaces",
+    "/org/settings",
+    "/org/flags",
+    "/org/audit",
+  ]) {
     test(`${path} is not found for anyone else, and nothing of the organization is read`, async ({ page }) => {
       const stubs = await stubApi(page, NOT_ADMIN);
       await page.goto(path);
@@ -170,7 +180,7 @@ test.describe("outside a workspace", () => {
 
 test.describe("palette", () => {
   for (const key of ["Control+k", "/"]) {
-    test(`${key} opens it with the recent objects and the commands`, async ({ page }) => {
+    test(`${key} opens it with the commands`, async ({ page }) => {
       const stubs = await stubApi(page);
       await page.goto("/w/acme");
       await stubs.settled();
@@ -178,7 +188,6 @@ test.describe("palette", () => {
       const palette = page.getByRole("dialog", { name: "Search and commands" });
       await expect(palette).toBeVisible();
       await expect(palette.getByRole("combobox")).toBeFocused();
-      await expect(palette.getByRole("option").first()).toHaveAccessibleName("orders main.sales");
       await expect(palette.getByRole("option", { name: "Go to SQL" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(palette).toBeHidden();
@@ -204,15 +213,12 @@ test.describe("palette", () => {
     await expect(palette).toBeVisible();
   });
 
-  test("typed, it searches the workspace and filters the commands", async ({ page }) => {
+  test("typed, it filters the commands", async ({ page }) => {
     const stubs = await stubApi(page);
     await page.goto("/w/acme");
     await stubs.settled();
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search and commands" });
-    await palette.getByRole("combobox").fill("orders");
-    await expect(palette.getByRole("option")).toHaveCount(1);
-    await expect(palette.getByRole("option")).toHaveAccessibleName("orders report Files");
     await palette.getByRole("combobox").fill("theme");
     await expect(palette.getByRole("option")).toHaveText(["Theme: System", "Theme: Light", "Theme: Dark"]);
     await palette.getByRole("combobox").fill("zzz");
@@ -472,7 +478,9 @@ test("organization and /me reads the server does not serve say coming in a later
     "GET /api/v1/org/people": NOT_SERVED,
     "GET /api/v1/org/teams": NOT_SERVED,
     "GET /api/v1/org/service-principals": NOT_SERVED,
+    "GET /api/v1/org/agents": NOT_SERVED,
     "GET /api/v1/org/workspaces": NOT_SERVED,
+    "GET /api/v1/org/flags": NOT_SERVED,
     "GET /api/v1/org/audit": NOT_SERVED,
     "GET /api/v1/org": NOT_SERVED,
     "GET /api/v1/me/credentials": NOT_SERVED,
@@ -483,9 +491,11 @@ test("organization and /me reads the server does not serve say coming in a later
     "/org/people",
     "/org/teams",
     "/org/service-principals",
+    "/org/agents",
     "/org/sign-in",
     "/org/workspaces",
     "/org/settings",
+    "/org/flags",
     "/org/audit",
     "/me",
   ]) {
@@ -495,22 +505,12 @@ test("organization and /me reads the server does not serve say coming in a later
   }
 });
 
-test("an events stream the server does not serve is not retried and shows no Reconnecting strip (rc.1 audit)", async ({
-  page,
-}) => {
-  await stubApi(page);
-  let asked = 0;
-  await page.route(/\/api\/v1\/(w\/[^/]+|org|me)\/events(\?|$)/, (route) => {
-    asked++;
-    return route.fulfill(NOT_SERVED);
-  });
+test("no page asks for an events stream, and none says it is reconnecting", async ({ page }) => {
+  const stubs = await stubApi(page);
   await page.goto("/w/acme/computes");
-  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
-    timeout: 15_000,
-  });
-  await page.waitForTimeout(5_000);
+  await stubs.settled();
+  expect(stubs.sent.filter((s) => s.path.endsWith("/events"))).toEqual([]);
   await expect(page.getByText(/Reconnecting/)).toHaveCount(0);
-  expect(asked).toBe(1);
 });
 
 test("an action that answers 404 keeps its own words, not the later-release text", async ({ page }) => {

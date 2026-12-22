@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 
-//! What the MCP read tools answer from: the query history and the computes of the platform's store.
+//! What the MCP read tools answer from: the query history, the computes and the context items of the
+//! platform's store.
 //!
 //! The call names the person and the workspace of a live MCP token. The answer holds only what that person may see with
 //! the same routes of the API: their rights are read again here, at each call. A person who is no longer in the
@@ -12,6 +13,8 @@ use std::sync::Arc;
 
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_catalog::context::ContextItems;
+use krishiv_platform_catalog::context::reads::Asked;
 use krishiv_platform_computes::compute_api::{Compute, ComputeApi};
 use krishiv_platform_computes::statements::MCP_CALLS_AT_ONCE;
 use krishiv_platform_mcp::internal::{
@@ -29,6 +32,7 @@ use crate::mcp_statements::{principal_row, uuid_of};
 pub struct StoreReads {
     computes: ComputeApi,
     queries: Queries,
+    context: ContextItems,
     holds: Arc<dyn HoldsCheck>,
 }
 
@@ -39,12 +43,18 @@ impl std::fmt::Debug for StoreReads {
 }
 
 impl StoreReads {
-    /// The tools over these two parts of the API, and the role decision their routes have.
+    /// The tools over these three parts of the API, and the role decision their routes have.
     #[must_use]
-    pub fn new(computes: ComputeApi, queries: Queries, holds: Arc<dyn HoldsCheck>) -> Self {
+    pub fn new(
+        computes: ComputeApi,
+        queries: Queries,
+        context: ContextItems,
+        holds: Arc<dyn HoldsCheck>,
+    ) -> Self {
         Self {
             computes,
             queries,
+            context,
             holds,
         }
     }
@@ -107,6 +117,42 @@ impl StoreReads {
                 let mut one = compute(&found);
                 one.insert("limits".into(), limits());
                 Value::Object(one)
+            }
+            Read::GetTableContext { table } => {
+                self.context
+                    .table_context(&caller, workspace, table)
+                    .await?
+            }
+            Read::ListVerifiedQueries {
+                query,
+                table,
+                limit,
+                page_token,
+            } => {
+                let token = page_token.as_deref().map(PageToken::new);
+                let asked = Asked {
+                    query: query.as_deref(),
+                    table: table.as_deref(),
+                    limit: *limit,
+                    page_token: token.as_ref(),
+                };
+                self.context
+                    .verified_queries(&caller, workspace, asked)
+                    .await?
+            }
+            Read::SearchTerms {
+                query,
+                limit,
+                page_token,
+            } => {
+                let token = page_token.as_deref().map(PageToken::new);
+                let asked = Asked {
+                    query: Some(query),
+                    table: None,
+                    limit: *limit,
+                    page_token: token.as_ref(),
+                };
+                self.context.search_terms(&caller, workspace, asked).await?
             }
         };
         match result {

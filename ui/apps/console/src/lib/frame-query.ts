@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The one cache for what the server holds. Keys start with the root (`auth`, `me`, `org`, or `w` and the
 // workspace), then the resource, its id and its parameters, so signing out or changing workspace drops a whole
-// branch, and an event of a subject invalidates `[...root, subject.type]`. A workspace's keys sit under `w` so
+// branch, and a change of a subject invalidates `[...root, subject]`. A workspace's keys sit under `w` so
 // that a workspace named `me`, `org` or `auth` is not one of those roots.
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "./api/client";
@@ -50,7 +50,7 @@ export function makeQueryClient(
   });
 }
 
-/** Events that end more than their subject: the query branches they refresh besides their own. */
+/** Changes that end more than their subject: the query branches they refresh besides their own. */
 const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([
   ["credential.update", ["session", "token"]],
   ["session.revoke_all", ["token"]],
@@ -62,39 +62,50 @@ const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([
   // in that column; a person's name and state show in the member lists.
   ["team.member_add", ["team", "person"]],
   ["team.member_remove", ["team", "person"]],
-  ["team.update", ["person"]],
+  ["team.update", ["person", "agent"]],
   ["team.delete", ["person"]],
-  ["person.update", ["team_member"]],
+  ["person.update", ["team_member", "agent"]],
   ["person.deactivate", ["team_member"]],
   ["person.reactivate", ["team_member"]],
   ["person.accept", ["team_member"]],
+  // Agents: a new owner and a delete end the credentials.
+  ["agent.transfer", ["agent_credential"]],
+  ["agent.delete", ["agent_credential"]],
 ]);
 
-/** The queries a stream's event invalidates: those of its subject type under the stream's root, and of the others it
- * ends. The person's own stream names the caller (`person`), whose query is the root itself. */
+/** The changes whose subject is not what their name starts with. */
+const SUBJECT: ReadonlyMap<string, string> = new Map([
+  ["me.update", "person"],
+  ["workspace.member_add", "workspace_member"],
+  ["workspace.member_remove", "workspace_member"],
+  ["team.member_add", "team_member"],
+  ["team.member_remove", "team_member"],
+]);
+
+/** The queries a change (`team.update`) touches: those of its subject under `keyRoot`, and of the others it ends.
+ * Under the person's own root, `person` is the caller, whose query is the root itself. */
 export function refreshedBy(
-  event: { type: string; subject?: { type: string } },
+  change: string,
   keyRoot: readonly string[],
 ): { queryKey: readonly string[]; exact?: boolean }[] {
-  if (!event.subject) return [];
+  const subject = SUBJECT.get(change) ?? change.split(".", 1)[0]!;
   const own =
-    event.subject.type === "person" && keyRoot.length === 1 && keyRoot[0] === "me"
+    subject === "person" && keyRoot.length === 1 && keyRoot[0] === "me"
       ? { queryKey: keyRoot, exact: true }
-      : { queryKey: [...keyRoot, event.subject.type] };
-  return [own, ...(ALSO_REFRESHES.get(event.type) ?? []).map((type) => ({ queryKey: [...keyRoot, type] }))];
+      : { queryKey: [...keyRoot, subject] };
+  return [own, ...(ALSO_REFRESHES.get(change) ?? []).map((type) => ({ queryKey: [...keyRoot, type] }))];
 }
 
 /** The keys the frame itself reads, which every page loads; a page's own go in `query.ts`. */
 export const frameKeys = {
   version: () => ["version"] as const,
   me: () => ["me"] as const,
-  recent: () => ["me", "recent"] as const,
   org: () => ["org"] as const,
   workspaces: () => ["org", "workspaces"] as const,
   workspace: (ws: string) => ["w", ws] as const,
   capabilities: (ws: string) => ["w", ws, "capabilities"] as const,
-  search: (ws: string, q: string) => ["w", ws, "search", q] as const,
-  onboarding: (ws: string) => ["w", ws, "onboarding"] as const,
+  /** The feature flags' values in a workspace. */
+  workspaceFlags: (ws: string) => ["w", ws, "flags"] as const,
   /** The workspace's id for its plain links: a rename (`workspace.renamed`) reads it again. */
   workspaceId: (ws: string) => ["w", ws, "workspace", "id"] as const,
   operation: (ws: string, op: string) => ["w", ws, "operation", op] as const,
@@ -107,7 +118,6 @@ export const frameKeys = {
   computeSessions: (ws: string, c: string) => ["w", ws, "compute", "one", c, "sessions"] as const,
   computeEvents: (ws: string, c: string) => ["w", ws, "compute", "one", c, "events"] as const,
   computeWorkload: (ws: string, c: string) => ["w", ws, "compute", "one", c, "workload"] as const,
-  computeAdvice: (ws: string, c: string) => ["w", ws, "compute", "one", c, "advice"] as const,
   computeCapabilities: (ws: string, c: string) => ["w", ws, "compute", "one", c, "capabilities"] as const,
   computeSizes: (ws: string) => ["w", ws, "compute-sizes"] as const,
   // `workspace_setting` is the subject type of `workspace_setting.set`; the settings page refreshes it on a save.

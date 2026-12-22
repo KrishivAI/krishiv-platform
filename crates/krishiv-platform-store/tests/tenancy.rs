@@ -340,7 +340,9 @@ const IDENTITY_ORG_ROWS: &str = "\
                SELECT {org}, gen_random_uuid(), id, {ws}, {p}, 'http://127.0.0.1/cb', \
                       'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', sha256('c'), now() + interval '1 minute' \
                FROM c RETURNING id) \
-    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s";
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s; \
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -703,6 +705,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("notebook_presence", "org_id", "generation = 1"),
     ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("webhook_endpoints", "org_id", "version = 2"),
+    ("org_quotas", "org_id", "version = 2"),
     ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
@@ -1417,6 +1420,29 @@ async fn a_fill_as_the_owner_needs_no_force_around_it() -> TestResult {
     .await?;
     assert!(forced);
     owner.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_volume_copy_key_is_drawn_once_and_a_broken_one_is_refused() -> TestResult {
+    use krishiv_platform_store::install::{VOLUME_COPY_KEY, volume_copy_key};
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let key = volume_copy_key(&mut tx).await?;
+    tx.commit().await?;
+    assert_ne!(key, [0; 32]);
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(volume_copy_key(&mut tx).await?, key);
+    sqlx::query("UPDATE install_settings SET value = 'c2hvcnQ' WHERE key = $1")
+        .bind(VOLUME_COPY_KEY)
+        .execute(&mut *tx)
+        .await?;
+    let refused = volume_copy_key(&mut tx).await.err().ok_or("a short key")?;
+    let text = refused.to_string();
+    assert!(
+        text.contains(VOLUME_COPY_KEY) && !text.contains("c2hvcnQ"),
+        "{text}"
+    );
     Ok(())
 }
 

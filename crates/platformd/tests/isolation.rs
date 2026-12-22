@@ -30,6 +30,7 @@ use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
+use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -39,11 +40,15 @@ use krishiv_platform_api::{
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes;
+use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_catalog::volumes::route::{self as volume_routes, Files, mount_files};
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
+use krishiv_platform_ext::storage::checksum;
+use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_identity::agent_routes;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
@@ -56,9 +61,10 @@ use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    BranchId, BudgetId, ComputeId, McpClientId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
+    BranchId, BudgetId, ComputeId, FileWriteHandleId, McpClientId, OidcProviderId, OperationId,
+    OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
+use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -97,6 +103,9 @@ enum Class {
     /// A pending device sign-in request by its user code: the other organization's is absent
     /// ([`the_other_organizations_device_request_is_absent`]).
     Device,
+    /// Files of a volume by its id: the other organization's volume is absent, in either workspace
+    /// ([`the_other_organizations_volume_files_are_absent`], over `serve`'s own access check).
+    VolumeFiles,
     /// What an MCP client asks for: the other organization's client or workspace is absent
     /// ([`the_other_organizations_client_and_workspace_are_absent_to_a_consent`]).
     Consent,
@@ -330,15 +339,16 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/me", Class::Me),
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),
-    (
-        "/api/v1/me/credentials",
-        Class::NotServed("credentials list, ID1-2 follow-up"),
-    ),
+    ("/api/v1/me/credentials", Class::Me),
     ("/api/v1/me/device-requests/{user_code}", Class::Device),
     ("/api/v1/me/client-consent", Class::Consent),
     (
         "/api/v1/org",
         Class::NotServed("organization read, TN1-1 part c"),
+    ),
+    (
+        "/api/v1/org/quotas",
+        Class::NotServed("organization quotas, the tenancy module"),
     ),
     (
         "/api/v1/org/workspaces",
@@ -383,7 +393,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (
         "/api/v1/org/settings/{key}",
-        Class::NotServed("organization settings, TN1-1 part c"),
+        // A key of a closed list, no object id: the path cannot name the other organization. Identity
+        // `tests/org_settings.rs` checks that one organization's write leaves the other's value at its default.
+        Class::NotInSuite("organization settings: a closed list of keys, no organization's object"),
     ),
     (
         "/api/v1/org/system/health",
@@ -406,10 +418,27 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/w/{ws}/principals",
         Class::NotServed("workspace principals, ID1-5"),
     ),
+    ("/api/v1/w/{ws}/volumes/{vol}/files", Class::VolumeFiles),
+    (
+        "/api/v1/w/{ws}/volumes/{vol}/files/{path}",
+        Class::VolumeFiles,
+    ),
+    (
+        "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions",
+        Class::VolumeFiles,
+    ),
+    (
+        "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}",
+        Class::VolumeFiles,
+    ),
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
+    (
+        "/api/v1/w/{ws}/secrets",
+        Class::NotServed("secrets, CR1-T: the store and the handlers of the secrets' routes"),
+    ),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
     ("/api/v1/w/{ws}/budgets", Class::Workspace),
     ("/api/v1/w/{ws}/budgets/{budget}", Class::Budget),
@@ -422,6 +451,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/objects/{id}", Class::Securable),
     ("/api/v1/w/{ws}/lookup", Class::Securable),
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
+    ("/api/v1/w/{ws}/context", Class::Workspace),
     ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
@@ -438,6 +468,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries
 }
 
@@ -460,6 +491,8 @@ struct Side {
     team: Uuid,
     sp: Uuid,
     session: Uuid,
+    /// A password of the admin, so `GET /api/v1/me/credentials` has a row of its own to show.
+    credential: Uuid,
     /// An OIDC provider named `Entra`, so the organization's provider list shows one of its own.
     provider: Uuid,
     /// A live catalog `main`, its schema `sales` and the table `orders` in it, with one commit.
@@ -497,6 +530,7 @@ impl Side {
             self.team,
             self.sp,
             self.session,
+            self.credential,
             self.provider,
             self.client,
             self.catalog,
@@ -694,6 +728,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, session, admin],
     )
     .await?;
+    let credential = Uuid::new_v4();
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ($1, $2, $3, 'password', '\\x00')",
+        &[org, credential, admin],
+    )
+    .await?;
     let provider = Uuid::new_v4();
     exec(
         db,
@@ -756,6 +799,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         team,
         sp,
         session,
+        credential,
         provider,
         catalog,
         schema,
@@ -843,6 +887,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let browse = platformd::trash::browse_routes(db.store.clone(), Arc::new(NoFiles));
     let router = mount_browse(router, &browse)?;
     let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
+    let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -889,6 +934,16 @@ async fn world() -> Result<World, Box<dyn Error>> {
             .send(s, "PUT", "/api/v1/org/cost-tags", Some(keys))
             .await?;
         assert_eq!(status, StatusCode::OK, "PUT cost tags: {answer}");
+        // A context item has no id in its answer but its own, so its source names the workspace it belongs to.
+        let uri = format!("/api/v1/w/{}/context", s.ws_id());
+        let term = json!({
+            "name": "Churn",
+            "source": format!("the handbook of {}", s.ws_id()),
+            "published": true,
+            "document": {"kind": "term", "definition": "Customers who left in the month."},
+        });
+        let (status, answer) = w.send(s, "POST", &uri, Some(term)).await?;
+        assert_eq!(status, StatusCode::CREATED, "POST {uri}: {answer}");
     }
     let budgets = [w.team_budget(&w.a).await?, w.team_budget(&w.b).await?];
     [w.a.budget, w.b.budget] = budgets;
@@ -935,7 +990,8 @@ impl World {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {}", who.token));
+            .header(header::AUTHORIZATION, format!("Bearer {}", who.token))
+            .header("Idempotency-Key", Uuid::new_v4().to_string());
         let body = match body {
             Some(b) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");
@@ -1074,6 +1130,150 @@ async fn the_other_organizations_device_request_is_absent() -> TestResult {
     Ok(())
 }
 
+/// A volume of `side` that its admin owns, holding one file `<org>.csv`; the volume's id.
+async fn volume_with_a_file(db: &TestDb, side: &Side) -> Result<Uuid, Box<dyn Error>> {
+    let (catalog, schema, volume) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for (sql, binds) in [
+        (
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, $3, 'c', 'c', 'managed', $4, $4)",
+            vec![side.org, side.ws, catalog, side.admin],
+        ),
+        (
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+            vec![side.org, side.ws, schema, catalog, side.admin],
+        ),
+        (
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 'volume', 'volume', 'v', 'v', $5, $5)",
+            vec![side.org, side.ws, volume, schema, side.admin],
+        ),
+        (
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', 'w/v/1/', true, $4)",
+            vec![side.org, side.ws, volume, side.admin],
+        ),
+        (
+            "INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token, version_seq, \
+             head_object, head_written_by, size) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $1::text || '.csv', $1, 1, 'w/v/1/f', $4, 1)",
+            vec![side.org, side.ws, volume, side.admin],
+        ),
+        // An open upload of that file by the side's admin; its handle has the volume's id.
+        (
+            "INSERT INTO file_write_handles (org_id, workspace_id, id, file_id, principal_id, created_by, \
+             if_version, principal_kind, staging_key, expires_at, upload_id, upload_size, upload_part_sizes, upload_part_sha256) \
+             SELECT $1, $2, $3, id, $4, $4, version_token, 'person', \
+             concat('o/', $1::text, '/w/', $2::text, '/v/', $3::text, '/.staging/', $3::text), \
+             clock_timestamp() + interval '1 hour', '1-1', 1, ARRAY[1::bigint], ARRAY['x'] \
+             FROM volume_files WHERE volume_id = $3",
+            vec![side.org, side.ws, volume, side.admin],
+        ),
+    ] {
+        exec(db, side.org, Some(side.ws), sql, &binds).await?;
+    }
+    Ok(volume)
+}
+
+/// The files of a volume, over the access check `serve` uses: the other organization's volume answers as an absent
+/// one does, under its own workspace and under the caller's, to a list, a read, a delete, an upload's start, the read
+/// of an open upload and a restore.
+#[tokio::test]
+async fn the_other_organizations_volume_files_are_absent() -> TestResult {
+    let mut w = world().await?;
+    let tested = CLASSES
+        .iter()
+        .filter(|(_, c)| *c == Class::VolumeFiles)
+        .count();
+    assert_eq!(tested, 4, "the volume file GETs served");
+    let api = AuthApi::new(w.db.store.clone(), "krishiv.example.com", "0.1.0");
+    let table = RouteTable::new(volume_routes::entries()).map_err(|p| format!("{p:?}"))?;
+    let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
+        .access(Arc::new(PublicCheck::new(&w.db.store)))
+        .idempotency(Idempotency::new(w.db.store.clone(), Arc::new(SystemClock)))
+        .authenticate(axum::middleware::from_fn_with_state(
+            api.clone(),
+            authenticate,
+        ));
+    // Nothing here reaches the store: a folder gives no URL of a file that is there (`409`).
+    let backend = Arc::new(FolderBackend::new("/nonexistent/krishiv-isolation"));
+    let files = Files::new(w.db.store.clone(), backend);
+    w.app = mount_files(router, &files)?.finish(api, FrameConfig::default())?;
+
+    let volumes = [
+        volume_with_a_file(&w.db, &w.a).await?,
+        volume_with_a_file(&w.db, &w.b).await?,
+    ];
+    for ((me, other), (mine, theirs)) in w
+        .pairs()
+        .into_iter()
+        .zip([(volumes[0], volumes[1]), (volumes[1], volumes[0])])
+    {
+        let files = |ws: &Side, volume: Uuid| {
+            format!(
+                "/api/v1/w/{}/volumes/{}/files",
+                ws.ws_id(),
+                VolumeId::from_uuid(volume)
+            )
+        };
+        let (status, own) = w.send(me, "GET", &files(me, mine), None).await?;
+        assert_eq!(status, StatusCode::OK, "{own}");
+        assert_own_only(&own, me, other, "the caller's files");
+        let name = format!("{}.csv", me.org);
+        let (status, own) = w
+            .send(me, "GET", &format!("{}/{name}", files(me, mine)), None)
+            .await?;
+        assert_eq!(status, StatusCode::CONFLICT, "the file is there: {own}");
+        let upload_of = |volume: Uuid| format!("uploads/{}", FileWriteHandleId::from_uuid(volume));
+        let uri = files(me, mine).replace("/files", &format!("/{}", upload_of(mine)));
+        let (status, own) = w.send(me, "GET", &uri, None).await?;
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "the upload is there, its parts are not: {own}"
+        );
+
+        let name = format!("{}.csv", other.org);
+        let upload = json!({"path": "a.csv", "size": 1,
+            "parts": [{"number": 1, "size": 1, "sha256": checksum::full_sha256(b"1")}]});
+        let restore = json!({"version": "s1", "if_version": other.org});
+        for (method, rest, body) in [
+            ("GET", String::new(), None),
+            ("GET", format!("/{name}"), None),
+            ("GET", format!("/{name}/versions"), None),
+            ("GET", format!("/{name}/versions?deleted=true"), None),
+            ("GET", format!("/../{}", upload_of(theirs)), None),
+            ("DELETE", format!("/{name}?if_version={}", other.org), None),
+            ("POST", ":upload".to_owned(), Some(upload)),
+            ("POST", format!("/{name}:restore"), Some(restore)),
+        ] {
+            let mut shapes = Vec::new();
+            for (ws, volume) in [(other, theirs), (me, theirs), (me, Uuid::new_v4())] {
+                let uri = format!("{}{rest}", files(ws, volume)).replace("/files/../", "/");
+                let (status, answer) = w.send(me, method, &uri, body.clone()).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+                assert!(leaks(&answer, other).is_empty(), "{method} {uri}: {answer}");
+                shapes.push(error_shape(&answer));
+            }
+            assert!(
+                shapes.iter().all(|s| *s == shapes[0]),
+                "{method}: {shapes:?}"
+            );
+        }
+        let mut tx = w.db.store.workspace(other.org, other.ws).await?;
+        let live: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM volume_files WHERE volume_id = $1 AND deleted_at IS NULL",
+        )
+        .bind(theirs)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        assert_eq!(live, 1, "the other side's file is untouched");
+    }
+    Ok(())
+}
+
 /// The consent page's read shows the caller's own client and workspace; with the other organization's client it answers
 /// as with a client that is not registered, and with the other's workspace as with one that does not exist.
 #[tokio::test]
@@ -1193,7 +1393,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 11, "the workspace GETs served");
+    assert_eq!(tested, 12, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1567,7 +1767,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             assert_own_only(&answer, me, other, &format!("GET {uri}"));
         }
     }
-    assert_eq!(tested, 8, "the organization and own GETs served");
+    assert_eq!(tested, 9, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

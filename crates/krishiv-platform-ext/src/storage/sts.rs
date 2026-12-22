@@ -10,9 +10,10 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use super::policy::{PolicyDialect, session_policy_for};
+use super::read_url::{ReadUrl, read_url};
 use super::s3::{Endpoint, S3Store, S3Transport, credentials, error_code};
 use super::sigv4::{self, HttpRequest, Method, Scope};
-use super::upload::{PartSpec, PartUrl, UploadedPart, upload_key};
+use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, upload_key};
 use super::xml;
 use super::{
     AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyGrant, KeyMode, KeyRequest, ObjectEntry,
@@ -368,6 +369,10 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
         self.store.delete(key).await
     }
 
+    async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+        self.store.delete_match(key, etag).await
+    }
+
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
         self.store.copy(request).await
     }
@@ -379,6 +384,16 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
     ) -> Result<String, StorageError> {
         let vended = upload_key(self, request, key).await?;
         self.store.upload_start(&vended, key).await
+    }
+
+    async fn read_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        file_name: &str,
+        expires_secs: u32,
+    ) -> Result<ReadUrl, StorageError> {
+        read_url(self, &self.store, request, key, file_name, expires_secs).await
     }
 
     async fn part_url(
@@ -406,6 +421,16 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
         self.store
             .upload_put_part(&vended, key, upload_id, part, body)
             .await
+    }
+
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store.upload_list_parts(&vended, key, upload_id).await
     }
 
     async fn complete_upload(

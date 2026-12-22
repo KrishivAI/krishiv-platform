@@ -38,6 +38,16 @@ export const keys = {
   servicePrincipals: () => ["org", "service_principal", "list"] as const,
   servicePrincipal: (id: string) => ["org", "service_principal", "one", id] as const,
   serviceTokens: (id: string) => ["org", "token", id] as const,
+  // Agents: the list and each agent sit under the events' subject `agent`, the credentials of one
+  // under `agent_credential`.
+  agentAll: () => ["org", "agent"] as const,
+  agents: () => ["org", "agent", "list"] as const,
+  agent: (id: string) => ["org", "agent", "one", id] as const,
+  agentCredentials: (id: string) => ["org", "agent_credential", id] as const,
+  // Feature flags: `flag` is the subject type of `flag.*`, so a change of one refreshes the list and its page.
+  flagAll: () => ["org", "flag"] as const,
+  flags: () => ["org", "flag", "list"] as const,
+  flag: (key: string) => ["org", "flag", "one", key] as const,
   // `oidc_provider` and `setting`: the subject types of `oidc_provider.*` and `setting.update`.
   providers: () => ["org", "oidc_provider", "list"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
