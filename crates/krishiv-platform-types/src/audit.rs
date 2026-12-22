@@ -347,6 +347,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    starting("compute.resize", &["resize_compute"], "compute.resize"),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
@@ -684,7 +685,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 6);
+        assert_eq!(starts, 7);
     }
 
     #[test]

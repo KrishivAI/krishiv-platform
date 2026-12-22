@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 147;
+const OPERATIONS: usize = 148;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -1218,6 +1218,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     // It ends the start as well as itself.
     run.made("stop_compute", to("etl")).await?;
+    run.made("resize_compute", with("etl", json!({"size": "S"})))
+        .await?;
     // A compute its user stopped does not start for a statement; a new one does.
     let bi = json!({"name": "bi", "size": "XS"});
     run.made("create_compute", with("", bi)).await?;
@@ -1245,6 +1247,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
+    run.fails("resize_compute", with("theirs", json!({"size": "XS"})))
+        .await?;
     run.fails("delete_compute", stale("etl", Value::Null))
         .await?;
     run.made("delete_compute", to("etl")).await?;
