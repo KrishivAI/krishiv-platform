@@ -80,6 +80,8 @@ export const listName = (): string => msg("share", "listName", "Name");
 export const listFrom = (): string => msg("share", "listFrom", "From");
 export const listTo = (): string => msg("share", "listTo", "To");
 export const listAt = (): string => msg("share", "listAt", "Shared");
+export const listThrough = (values: { name: string | number }): string => msg("share", "listThrough", "for {name}", values);
+export const levelSoFar = (values: { level: string | number }): string => msg("share", "levelSoFar", "{level}, or more: this list is not complete", values);
 export const listMore = (): string => msg("share", "listMore", "Show more");
 export const listTruncated = (): string => msg("share", "listTruncated", "There may be more: the server stopped looking before the end. Choose a kind to narrow the list.");
 export const withMeNone = (): string => msg("share", "withMeNone", "Nothing is shared with you");

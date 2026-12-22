@@ -39,7 +39,13 @@
   const parents = createQuery(() => parentsQuery(client, ws, kind, name));
   const refresh = () => client.invalidateQueries({ queryKey: keys.grantAll(ws) });
 
-  const now = $derived(grants.dataUpdatedAt || Date.now());
+  // A grant that ends while the dialog is open leaves the list within half a minute.
+  let clock = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (clock = Date.now()), 30_000);
+    return () => clearInterval(timer);
+  });
+  const now = $derived(Math.max(clock, grants.dataUpdatedAt));
   const owner = $derived(grants.data?.owner);
   const people = $derived(direct(object, grants.data?.items ?? [], owner?.id, now));
   const elsewhere = $derived(inherited(object, grants.data?.items ?? [], now));

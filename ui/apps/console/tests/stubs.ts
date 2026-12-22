@@ -1315,6 +1315,25 @@ export const FILES_PAGE: Overrides = {
     json: { items: [volume("vol_landing", "raw", "landing")] },
   },
 };
+/** What two teams were given on a table, a volume and a secret (the secret has no page to open). */
+export const SHARED_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared": {
+    json: {
+      items: [
+        { id: "g1", object: "table/tbl_order", name: "main.sales.order", verb: "READ" },
+        { id: "g2", object: "table/tbl_order", name: "main.sales.order", verb: "WRITE" },
+        { id: "g3", object: "volume/vol_landing", name: "main.raw.landing", verb: "READ" },
+        { id: "g4", object: "secret/sec_smtp", name: "smtp", verb: "READ", expires_at: "2027-01-31T09:00:00Z" },
+      ].map((x) => ({
+        ...x,
+        kind: "",
+        grantee: { kind: "group", id: "grp_eng", name: "data-eng" },
+        granted_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+        granted_at: "2026-11-20T09:00:00Z",
+      })),
+    },
+  },
+};
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },

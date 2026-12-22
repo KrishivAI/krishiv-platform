@@ -56,13 +56,15 @@
 </svelte:head>
 <div class="k-page">
   <div class="k-page-head"><h1>{f.menuFiles()}</h1></div>
+  {#if listed}
+    <nav class="row places" aria-label={sh.listPlaces()}>
+      <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })}>{sh.withMe()}</a>
+      <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })}>{sh.byMe()}</a>
+    </nav>
+  {/if}
   <div class="fp" class:fp-two={!narrow.current && (chosen || volumes.length > 0)}>
     {#if listed}
       <nav class="fp-places" aria-label={m.filesPlaces()}>
-        <ul>
-          <li><a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })}>{sh.withMe()}</a></li>
-          <li><a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })}>{sh.byMe()}</a></li>
-        </ul>
         {#if places.isPending}
           <Loading stage={m.filesReading()} />
         {:else if places.isError && !places.isFetchNextPageError}
@@ -140,6 +142,13 @@
 </div>
 
 <style>
+  /* Padding, so that the links are large enough to press and stand clear of what follows. */
+  .places {
+    margin-bottom: var(--space-3);
+  }
+  .places a {
+    padding-block: var(--space-1);
+  }
   .fp {
     display: grid;
     gap: var(--space-6);

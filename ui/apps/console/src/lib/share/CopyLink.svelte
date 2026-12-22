@@ -10,6 +10,8 @@
   let copied = $state(false);
   let failed = $state("");
   const id = $props.id();
+  let button: HTMLButtonElement | undefined = $state();
+  export const focus = () => button?.focus();
 
   async function copy() {
     const at = new URL(page.url.href);
@@ -26,7 +28,7 @@
   }
 </script>
 
-<button type="button" class="k-btn" onclick={copy}>
+<button type="button" class="k-btn" bind:this={button} onclick={copy}>
   <Icon name={copied ? "check" : "copy"} small />{m.copyLink()}
 </button>
 <span class="sr-only" role="status">{copied ? m.copied() : ""}</span>

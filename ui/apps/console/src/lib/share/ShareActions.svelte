@@ -5,6 +5,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { untrack } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import { managesQuery } from "#lib/access/manages.ts";
   import * as m from "#lib/i18n/gen/share-button.ts";
@@ -15,6 +16,7 @@
 
   const manages = createQuery(() => ({ ...managesQuery(ws, object), retry: false }));
   const open = $derived(manages.data === true && page.url.searchParams.get("share") === "1");
+  let link: CopyLink | undefined = $state();
   let button: HTMLButtonElement | undefined = $state();
   const dialog = () => import("./ShareDialog.svelte");
 
@@ -24,11 +26,19 @@
     else to.searchParams.delete("share");
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     await goto(to.pathname + to.search, { replace: true, reset: false });
-    if (!on) button?.focus();
+    if (!on) (button ?? link)?.focus();
   }
+
+  // Whoever gives up their own "Can manage" in the dialog loses it with the Share button: the address and the focus
+  // are put right as when it is closed.
+  let was = false;
+  $effect(() => {
+    if (was && manages.data === false) untrack(() => void show(false));
+    was = open;
+  });
 </script>
 
-<CopyLink />
+<CopyLink bind:this={link} />
 {#if manages.data === true}
   <button type="button" class="k-btn" bind:this={button} aria-haspopup="dialog" onclick={() => void show(true)}>
     {m.share()}

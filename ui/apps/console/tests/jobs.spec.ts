@@ -111,7 +111,7 @@ test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page
   ).toBe(true);
 
   await page.getByRole("button", { name: "Run now" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(page.getByRole("status").filter({ hasText: "queued" })).toHaveText("Run run_213 queued.");
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"));
   expect(post?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
 
@@ -209,7 +209,7 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
   await expect(page.getByRole("region", { name: "What failed" })).toHaveCount(0);
   await expect(page.getByText("Took 1 min 0 s")).toBeVisible();
   await page.getByRole("button", { name: "Cancel run" }).click();
-  await expect(page.getByRole("status")).toContainText("Cancel asked");
+  await expect(page.getByRole("status").filter({ hasText: "Cancel asked" })).toBeVisible();
   await expect(page.locator(".k-page-head")).toContainText("Cancelling");
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
   expect(
@@ -841,7 +841,7 @@ test("a job's page keeps its width when Run now asks for parameters", async ({ p
   await expect(form).toBeVisible();
   expect(await width(".k-page")).toBe(1320);
   await form.getByRole("button", { name: "Start the run" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(page.getByRole("status").filter({ hasText: "queued" })).toHaveText("Run run_213 queued.");
   expect(await width("p.k-callout")).toBe(await width(".k-page-head"));
 });
 
@@ -869,7 +869,7 @@ test("a job named with slashes opens by its id; Run now asks for its parameters 
   await expect(form.getByLabel("region")).toHaveValue("eu");
   await form.getByLabel("day").fill("2026-11-27");
   await form.getByRole("button", { name: "Start the run" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(page.getByRole("status").filter({ hasText: "queued" })).toHaveText("Run run_213 queued.");
   await expect(form).toHaveCount(0);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":run"));
   expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27" } });

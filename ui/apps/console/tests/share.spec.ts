@@ -43,17 +43,20 @@ async function open(
     refuse = () => false,
     manages = () => true,
     warnings = () => [],
+    ticking = false,
     overrides = {},
   }: {
     query?: string;
     refuse?: (method: string, change: Change) => boolean;
     manages?: (object: string) => boolean;
     warnings?: () => { code: string; grantee: Ref }[];
+    /** The page's clock can be moved on, with its timers. */
+    ticking?: boolean;
     overrides?: Overrides;
   } = {},
 ) {
   const writes: (Change & { method: string })[] = [];
-  await page.clock.setFixedTime(new Date(NOW));
+  await (ticking ? page.clock.install({ time: new Date(NOW) }) : page.clock.setFixedTime(new Date(NOW)));
   const stubs = await stubApi(page, {
     "GET /api/v1/me": { json: { ...ME, id: ASHA.id } },
     [`GET ${W}/objects/obj_order`]: { json: { ...OBJECT_ORDER, id: "obj_order" } },
@@ -217,6 +220,15 @@ test("a level change whose second call fails leaves the old access or more, and 
   expect(grants[TABLE]?.map((g) => g.verb).sort()).toEqual(["MANAGE", "READ"]);
 });
 
+test("a share that ends while the dialog is open leaves the list", async ({ page }) => {
+  const soon = new Date(Date.parse(NOW) + 5 * 60_000).toISOString();
+  await open(page, { [TABLE]: [...view(ENG, soon), ...view(ANALYTICS)] }, { ticking: true });
+  await expect(level(page, "data-eng")).toBeVisible();
+  await page.clock.fastForward("06:00");
+  await expect(level(page, "data-eng")).toBeHidden();
+  await expect(level(page, "analytics")).toBeVisible();
+});
+
 test("Remove takes all direct access away; what comes from a parent stays, with a link to it", async ({ page }) => {
   const { grants } = await open(page, {
     [TABLE]: [row(ENG, "READ"), row(ENG, "WRITE"), row(ENG, "READ", { inherited_from: SCHEMA })],
@@ -232,7 +244,10 @@ test("Remove takes all direct access away; what comes from a parent stays, with 
 });
 
 test("one's own Can manage goes only after asking", async ({ page }) => {
-  const { writes } = await open(page, { [TABLE]: [row(ASHA, "MANAGE"), row(ENG, "READ")] });
+  const grants: Record<string, Row[]> = { [TABLE]: [row(ASHA, "MANAGE"), row(ENG, "READ")] };
+  const { writes } = await open(page, grants, {
+    manages: (object) => (grants[object] ?? []).some((g) => g.grantee.id === ASHA.id && g.verb === "MANAGE"),
+  });
   await expect(dialog(page).getByText("Asha Rao (you)")).toBeVisible();
   await level(page, "Asha Rao").selectOption("view");
   const ask = page.getByRole("dialog", { name: "Change your own access?" });
@@ -242,8 +257,11 @@ test("one's own Can manage goes only after asking", async ({ page }) => {
   expect(writes).toEqual([]);
   await level(page, "Asha Rao").selectOption("view");
   await ask.getByRole("button", { name: "Change my access" }).click();
-  await expect(level(page, "Asha Rao")).toHaveValue("view");
-  await expect(dialog(page).getByText("Asha Rao: Can view.")).toBeAttached();
+  // Sharing went with it: the dialog and its button leave, and the address and the focus are as after a close.
+  await expect(dialog(page)).toBeHidden();
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeFocused();
   expect(writes.map((w) => w.method)).toEqual(["POST", "DELETE"]);
 });
 
@@ -354,8 +372,10 @@ test("Shared with me lists an object once with its level, and reads on", async (
   ]);
   const rows = page.getByRole("row");
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(1)).toContainText("Can edit");
+  // Not all is loaded, so the level may still go up; the share is a team's, so the team is named.
+  await expect(rows.nth(1)).toContainText("Can edit, or more");
   await expect(rows.nth(1)).toContainText("Meera Kapoor");
+  await expect(rows.nth(1)).toContainText("for data-eng");
   await expect(page.getByRole("link", { name: "main.sales.order" })).toHaveAttribute(
     "href",
     "/w/acme/catalog/main/sales/order?kind=table",
@@ -374,6 +394,7 @@ test("Shared by me filters by kind and names who has it", async ({ page }) => {
     { json: { items: [] } },
   ]);
   await expect(page.getByRole("row").nth(1)).toContainText("data-eng");
+  await expect(page.getByRole("row").nth(1)).not.toContainText("or more");
   await page.getByRole("combobox", { name: "Kind" }).selectOption("volume");
   await expect(page.getByText("Nothing of this kind")).toBeVisible();
   await expect(page).toHaveURL(/shared-by-me\?kind=volume$/);

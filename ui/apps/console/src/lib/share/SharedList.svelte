@@ -6,12 +6,13 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createInfiniteQuery } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { endText } from "#lib/access/ends.ts";
   import { nameOf } from "#lib/access/model.ts";
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
+  import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -49,7 +50,10 @@
       list.dataUpdatedAt,
     ),
   );
+  const me = createQuery(() => meQuery());
   const truncated = $derived(list.data?.pages.at(-1)?.truncated === true);
+  /** A row is one verb, so what is not loaded yet may raise a level that is shown. */
+  const partial = $derived(truncated || list.hasNextPage);
 
   function choose(to: string) {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
@@ -65,7 +69,7 @@
       <p class="muted">{mine ? m.byMeIntro({ ws }) : m.withMeIntro({ ws })}</p>
     </div>
   </div>
-  <nav class="row" aria-label={m.listPlaces()}>
+  <nav class="row places" aria-label={m.listPlaces()}>
     <a href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" })}>{m.listFiles()}</a>
     <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })} aria-current={mine ? undefined : "page"}>
       {m.withMe()}
@@ -74,7 +78,7 @@
       {m.byMe()}
     </a>
   </nav>
-  <div class="row">
+  <div class="row kinds">
     <label for="{id}-k">{m.listKind()}</label>
     <span class="k-select-wrap">
       <select id="{id}-k" class="k-select" value={kind} onchange={(e) => choose(e.currentTarget.value)}>
@@ -89,8 +93,10 @@
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else}
     {#if rows.length > 0}
-      <div class="k-table-wrap">
-        <table class="k-table k-table--cards">
+      <!-- A long name makes the list scroll sideways on a small screen: the keyboard scrolls it too. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={title}>
+        <table class="k-grid k-grid--cards">
           <thead>
             <tr>
               <th scope="col">{m.listName()}</th>
@@ -104,16 +110,27 @@
             {#each rows as s (s.id)}
               {@const href = pageOf(ws, kindOf(s.object), s.name)}
               <tr>
-                <th scope="row">
+                <td class="lead">
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built by addressOf -->
                   {#if href}<a {href}>{s.name}</a>{:else}{s.name}{/if}
-                </th>
+                </td>
                 <td data-label={m.listKind()}>{kindName(kindOf(s.object))}</td>
-                <td data-label={mine ? m.listTo() : m.listFrom()}>{nameOf(mine ? s.who : s.by)}</td>
-                <td data-label={m.level()}>
-                  {s.level ? levelWord(s.level) : s.verbs.join(", ")}
-                  {#if s.creates.length > 0}{m.creates({ kinds: s.creates.map(kindName).join(", ") })}{/if}
-                  {#if s.until}<span class="muted">{m.until({ when: endText(s.until) })}</span>{/if}
+                <td class="wraps" data-label={mine ? m.listTo() : m.listFrom()}>
+                  <span>
+                    {nameOf(mine ? s.who : s.by)}
+                    {#if !mine && me.data && s.who.id !== me.data.id}
+                      <span class="muted">{m.listThrough({ name: nameOf(s.who) })}</span>
+                    {/if}
+                  </span>
+                </td>
+                <td class="wraps" data-label={m.level()}>
+                  <span>
+                    {#if s.level && s.level !== "manage" && partial}
+                      {m.levelSoFar({ level: levelWord(s.level) })}
+                    {:else}{s.level ? levelWord(s.level) : s.verbs.join(", ")}{/if}
+                    {#if s.creates.length > 0}{m.creates({ kinds: s.creates.map(kindName).join(", ") })}{/if}
+                    {#if s.until}<span class="muted">{m.until({ when: endText(s.until) })}</span>{/if}
+                  </span>
                 </td>
                 <td data-label={m.listAt()}><time datetime={s.at}>{endText(s.at)}</time></td>
               </tr>
@@ -141,3 +158,17 @@
     <More {list} label={m.listMore()} />
   {/if}
 </div>
+
+<style>
+  /* Padding, so that the links are large enough to press and stand clear of what follows. */
+  .places a {
+    padding-block: var(--space-1);
+  }
+  .kinds {
+    margin-block: var(--space-2) var(--space-4);
+  }
+  /* A person's name and an access with its end date take a second line before the list has to scroll. */
+  .wraps {
+    white-space: normal;
+  }
+</style>

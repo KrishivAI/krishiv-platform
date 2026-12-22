@@ -73,7 +73,7 @@ describe("people", () => {
   });
 
   it("groups the shared rows by object, grantee and giver", () => {
-    const row = (id: string, object: string, verb: string, at: string): Shared =>
+    const row = (id: string, object: string, verb: string, at: string, more: Partial<Shared> = {}): Shared =>
       ({
         id,
         object,
@@ -83,18 +83,24 @@ describe("people", () => {
         grantee: ref("me"),
         granted_by: ref("ann"),
         granted_at: at,
+        ...more,
       }) as Shared;
     const rows = shares(
       [
         row("1", "table/t", "READ", "2026-11-01T00:00:00Z"),
         row("2", "table/u", "READ", "2026-11-02T00:00:00Z"),
         row("3", "table/t", "WRITE", "2026-11-03T00:00:00Z"),
+        row("4", "table/t", "READ", "2026-11-04T00:00:00Z", { grantee: ref("team") }),
+        row("5", "table/t", "READ", "2026-11-05T00:00:00Z", { granted_by: ref("bob") }),
+        row("6", "table/v", "READ", "2026-11-06T00:00:00Z", { expires_at: "2026-11-30T00:00:00Z" }),
       ],
       now,
     );
     expect(rows.map((r) => [r.id, r.object, r.level, r.at])).toEqual([
       ["1", "table/t", "edit", "2026-11-03T00:00:00Z"],
       ["2", "table/u", "view", "2026-11-02T00:00:00Z"],
+      ["4", "table/t", "view", "2026-11-04T00:00:00Z"],
+      ["5", "table/t", "view", "2026-11-05T00:00:00Z"],
     ]);
   });
 });

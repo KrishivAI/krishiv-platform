@@ -73,6 +73,8 @@
   "listFrom": "[Fröm ·]",
   "listTo": "[Tö ·]",
   "listAt": "[Šháréd ·]",
+  "listThrough": "[för {name} ··]",
+  "levelSoFar": "[{level}, ör möré: thîš lîšt îš ñöt çömplété ················]",
   "listMore": "[Šhöw möré ··]",
   "listTruncated": "[Théré máý bé möré: thé šérvér štöppéd löökîñg béföré thé éñd. Çhööšé á kîñd tö ñárröw thé lîšt. ····································]",
   "withMeNone": "[Ñöthîñg îš šháréd wîth ýöü ·········]",
