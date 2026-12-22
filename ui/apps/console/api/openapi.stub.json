@@ -23669,6 +23669,14 @@
           "masked": {
             "type": "boolean",
             "description": "Masked for the caller (X9)."
+          },
+          "field": {
+            "type": "string",
+            "description": "A metric view's column: the dimension or measure it is, by its name in the definition."
+          },
+          "measure": {
+            "type": "boolean",
+            "description": "A metric view's column is a measure. Left out of every other column."
           }
         }
       },
