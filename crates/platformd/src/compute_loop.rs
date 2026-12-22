@@ -76,7 +76,8 @@ pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS"
 /// `krishiv.platform.accessCheck.*` and the `krishiv.auth.program.*` settings), so every new session of a member is
 /// checked for `RUN`; `false` or unset for an older one, which refuses those keys at start: its members do not ask.
 /// `true` needs the compute-internal listener ([`crate::serve::LISTEN_COMPUTE_INTERNAL`]); without it the start is
-/// refused, so a check that was asked for is never left out.
+/// refused, so a check that was asked for is never left out. A member reads its settings when it starts, so a change
+/// reaches the members started from then on; one that is already running keeps what it started with.
 pub const LOCAL_ENGINE_ACCESS_CHECK: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_ACCESS_CHECK";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
@@ -524,9 +525,9 @@ pub(crate) async fn run(
     log(
         "compute_loop",
         if engine_access_check {
-            "members ask before they open a session"
+            "members started from now on ask before they open a session"
         } else {
-            "members open sessions without asking: no engine with the session-open check"
+            "members started from now on open sessions without asking: no engine with the session-open check"
         },
     );
     match backend {
