@@ -4,6 +4,8 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
+import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -12,7 +14,9 @@ import {
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
   EXTERNAL,
+  FILES_PAGE,
   lookedUp,
+  NO_VOLUMES,
   SCHEMA_PAGE,
   NOW,
   setupLink,
@@ -110,6 +114,11 @@ const PAGES: Screen[] = [
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
+  { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
+  // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
+  ...(COMPUTE_POLICIES_SERVED
+    ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
+    : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
@@ -130,6 +139,8 @@ const PAGES: Screen[] = [
   { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
   { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
   { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "flags", path: "/org/flags", ready: "Feature flags", at: NOW },
+  { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
@@ -157,6 +168,15 @@ const PAGES: Screen[] = [
     overrides: VOLUME_PAGE,
   },
   {
+    name: "files",
+    path: "/w/acme/files/main/raw/landing",
+    ready: "Files",
+    at: NOW,
+    part: ".fp-files input[type=file]",
+    overrides: FILES_PAGE,
+  },
+  { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
+  {
     name: "catalog-deleted",
     path: "/w/acme/catalog/__deleted",
     ready: "Recently deleted",
@@ -177,7 +197,7 @@ const PAGES: Screen[] = [
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     at: NOW,
-    part: "table",
+    part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },

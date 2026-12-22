@@ -8,6 +8,9 @@ MinIO; the `KRISHIV_PLATFORM_TEST_DATABASE_URL` and `KRISHIV_PLATFORM_TEST_S3_*`
 cargo nextest run -p platformd --test journeys --run-ignored all --no-fail-fast   # every skeleton fails: that is the todo list
 ```
 
+Some steps already have their body. One without `#[ignore]` runs with the normal test run. One that stays ignored with
+a reason saying which half runs passes today for that half, and stays ignored until the PR it names brings the rest.
+
 A failing step is an issue for the owner of the PR in its row.
 
 ## J23 Automation (checkpoint Sat 01-02; Sat 01-09 if JB-1 is late)
