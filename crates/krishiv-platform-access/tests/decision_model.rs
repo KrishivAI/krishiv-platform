@@ -10,6 +10,7 @@
 
 use krishiv_platform_access::decision::{
     Decision, GrantRow, How, Kind, Link, Node, Outcome, Role, State, Subject, Verb, decide,
+    folder_nodes,
 };
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -33,7 +34,9 @@ fn verbs_of(kind: Kind) -> &'static [Verb] {
         | Kind::Connection
         | Kind::StorageCredential
         | Kind::ExternalLocation => &[Use],
-        Kind::Table | Kind::StreamingTable | Kind::Volume | Kind::Alert => &[Read, Write],
+        Kind::Table | Kind::StreamingTable | Kind::Volume | Kind::VolumePath | Kind::Alert => {
+            &[Read, Write]
+        }
         Kind::View | Kind::MetricView | Kind::Secret | Kind::Deployment => &[Read],
         Kind::MaterializedView | Kind::App => &[Read, Run],
         Kind::Function | Kind::Compute => &[Run],
@@ -41,6 +44,13 @@ fn verbs_of(kind: Kind) -> &'static [Verb] {
         Kind::Project => &[],
         Kind::Branch => &[],
     }
+}
+
+/// The nodes above the object that are entered with `USE`: a volume and its folders are not.
+fn entered(path: &[Node]) -> Vec<usize> {
+    (0..path.len().saturating_sub(1))
+        .filter(|a| !matches!(path[*a].kind, Kind::Volume | Kind::VolumePath))
+        .collect()
 }
 
 /// Access model section 5, written as (verb, kind) pairs; the admin is `MANAGE` everywhere.
@@ -200,7 +210,9 @@ fn reference(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb) -> Outcome 
     let Some(last) = path.len().checked_sub(1) else {
         return Outcome::Hidden;
     };
-    let above = (0..last).all(|a| ref_holds(s, path, rows, Verb::Use, a));
+    let above = entered(path)
+        .into_iter()
+        .all(|a| ref_holds(s, path, rows, Verb::Use, a));
     if above && ref_holds(s, path, rows, v, last) {
         Outcome::Allowed
     } else if above
@@ -251,8 +263,10 @@ fn check_chain(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: &Decis
     match d.outcome {
         Outcome::Inactive(_) => assert!(d.chain.is_empty()),
         Outcome::Allowed => {
-            assert_eq!(d.chain.len(), path.len(), "{d:?}");
-            for (i, link) in d.chain.iter().enumerate() {
+            let mut on = entered(path);
+            on.push(path.len() - 1);
+            assert_eq!(d.chain.len(), on.len(), "{d:?}");
+            for (link, i) in d.chain.iter().zip(on) {
                 assert_eq!(link.on, i);
                 let wanted = if i + 1 == path.len() { v } else { Verb::Use };
                 assert!(
@@ -270,7 +284,7 @@ fn check_chain(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: &Decis
                 return;
             };
             assert_eq!(last.how, How::Missing);
-            for (i, link) in before.iter().enumerate() {
+            for (link, i) in before.iter().zip(entered(path)) {
                 assert_eq!(link.on, i);
                 assert!(link_is_true(s, path, rows, link), "false link {link:?}");
             }
@@ -330,7 +344,12 @@ fn arb_path() -> impl Strategy<Value = Vec<Node>> {
             kinds
         });
     let resource = prop::sample::select(RESOURCES.to_vec()).prop_map(|k| vec![Kind::Workspace, k]);
-    prop_oneof![data, resource]
+    let folders = (1usize..=3).prop_map(|depth| {
+        let mut kinds = vec![Kind::Workspace, Kind::Catalog, Kind::Schema, Kind::Volume];
+        kinds.extend(std::iter::repeat_n(Kind::VolumePath, depth));
+        kinds
+    });
+    prop_oneof![data, resource, folders]
         .prop_flat_map(move |kinds| {
             let n = kinds.len();
             (Just(kinds), prop::collection::vec(owner.clone(), n))
@@ -858,4 +877,39 @@ fn a_persons_own_role_counts_only_while_it_is_a_member() {
         decide(&service, &path[..1], &[], Verb::Manage).outcome,
         Outcome::Allowed
     );
+}
+
+#[test]
+fn a_path_names_one_node_for_every_folder_on_it() {
+    let ids = |path| folder_nodes("v", path).map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids("a/b/c.csv"), ["v/a/", "v/a/b/"]);
+    assert_eq!(ids("a/b/"), ["v/a/", "v/a/b/"]);
+    assert_eq!(ids("c.csv"), [""; 0]);
+    assert!(folder_nodes("v", "a/b").all(|n| n.kind == Kind::VolumePath && n.owner.is_none()));
+}
+
+#[test]
+fn a_grant_on_a_folder_reaches_under_it_without_use_on_the_volume() {
+    let mut path = data_path(Kind::Catalog);
+    path[3] = node(Kind::Volume, "v");
+    path.extend(folder_nodes("v", "a/b/c.csv"));
+    let row = |at, verb| GrantRow {
+        at,
+        verb,
+        grantee: P,
+        expires_at: None,
+    };
+    let entered = [row(1, Verb::Use), row(2, Verb::Use)];
+    let outcome = |rows: &[GrantRow], path: &[Node], verb| {
+        let mut s = subject();
+        s.member = true;
+        decide(&s, path, rows, verb).outcome
+    };
+    let on_a = [entered[0], entered[1], row(4, Verb::Read)];
+    assert_eq!(outcome(&on_a, &path, Verb::Read), Outcome::Allowed);
+    assert_eq!(outcome(&on_a, &path, Verb::Write), Outcome::Denied);
+    // The folder above and the volume itself are not reached.
+    let on_b = [entered[0], entered[1], row(5, Verb::Read)];
+    assert_eq!(outcome(&on_b, &path[..5], Verb::Read), Outcome::Hidden);
+    assert_eq!(outcome(&on_b, &path[..4], Verb::Read), Outcome::Hidden);
 }

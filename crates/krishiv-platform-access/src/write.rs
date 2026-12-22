@@ -637,7 +637,8 @@ async fn lock_securable(
         | Kind::StreamingTable
         | Kind::Volume
         | Kind::Function
-        | Kind::Secret => "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 FOR SHARE",
+        | Kind::Secret
+        | Kind::VolumePath => "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 FOR SHARE",
         Kind::Workspace
         | Kind::Connection
         | Kind::StorageCredential
@@ -651,7 +652,14 @@ async fn lock_securable(
         | Kind::Project
         | Kind::Branch => return Ok(Securable::NoTrash),
     };
-    let Ok(id) = Uuid::parse_str(object_id) else {
+    // A folder of a volume has no row of its own: its volume's is locked.
+    let row = match kind {
+        Kind::VolumePath => object_id
+            .split_once('/')
+            .map_or(object_id, |(volume, _)| volume),
+        _ => object_id,
+    };
+    let Ok(id) = Uuid::parse_str(row) else {
         return Ok(Securable::NoTrash);
     };
     let dropped: Option<bool> = sqlx::query_scalar(sql)

@@ -75,6 +75,7 @@ fn depth(kind: Kind) -> usize {
         | Kind::StreamingTable
         | Kind::Volume
         | Kind::Function => 3,
+        Kind::VolumePath => 4,
     }
 }
 
@@ -182,6 +183,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
         workspace_node(ws),
         node(Kind::Catalog, c),
         node(Kind::Schema, s),
+        node(Kind::Volume, Uuid::new_v4()),
     ];
     let mut objects = HashMap::new();
     let mut tree = HashMap::new();

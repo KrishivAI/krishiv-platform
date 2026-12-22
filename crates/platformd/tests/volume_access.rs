@@ -8,6 +8,7 @@ use std::error::Error;
 
 use krishiv_platform_api::access::AccessCheck as _;
 use krishiv_platform_api::{Caller, Credential, RouteEntry};
+use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
 use krishiv_platform_catalog::volumes::route::{DELETE_FILE, LIST_FILES, READ_FILE};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
@@ -62,6 +63,10 @@ impl World {
     }
 
     async fn grant(&self, object: &str, id: Uuid, verb: &str, to: Uuid) -> TestResult {
+        self.grant_on(object, &id.to_string(), verb, to).await
+    }
+
+    async fn grant_on(&self, object: &str, id: &str, verb: &str, to: Uuid) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         sqlx::query(
             "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
@@ -70,13 +75,32 @@ impl World {
         .bind(self.org)
         .bind(self.ws)
         .bind(object)
-        .bind(id.to_string())
+        .bind(id)
         .bind(verb)
         .bind(to)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// A grant of `verb` to `to` on the folder `prefix` of the volume.
+    async fn folder_grant(&self, prefix: &str, verb: &str, to: Uuid) -> TestResult {
+        let object = format!("{}/{prefix}", self.volume);
+        self.grant_on("volume_path", &object, verb, to).await
+    }
+
+    /// The answers of read and delete on the file `file` of the volume.
+    async fn ask_file(&self, who: Uuid, file: &str) -> Result<[u16; 2], Box<dyn Error>> {
+        let params = [
+            ("ws", WorkspaceId::from_uuid(self.ws).to_string()),
+            ("vol", VolumeId::from_uuid(self.volume).to_string()),
+            ("path", file.to_owned()),
+        ];
+        Ok([
+            self.ask_with(who, &READ_FILE, &params).await?,
+            self.ask_with(who, &DELETE_FILE, &params).await?,
+        ])
     }
 
     /// `200`, `403` or `404` for `who` on `entry` of the volume `{vol}` in the workspace `ws`.
@@ -86,6 +110,16 @@ impl World {
         entry: &'static RouteEntry,
         ws: Uuid,
         vol: String,
+    ) -> Result<u16, Box<dyn Error>> {
+        let params = [("ws", WorkspaceId::from_uuid(ws).to_string()), ("vol", vol)];
+        self.ask_with(who, entry, &params).await
+    }
+
+    async fn ask_with(
+        &self,
+        who: Uuid,
+        entry: &'static RouteEntry,
+        params: &[(&str, String)],
     ) -> Result<u16, Box<dyn Error>> {
         let caller = Caller {
             org_id: self.org,
@@ -98,10 +132,10 @@ impl World {
         else {
             return Err("the route needs no right".into());
         };
-        let params = [
-            ("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string()),
-            ("vol".to_owned(), vol),
-        ];
+        let params: Vec<(String, String)> = params
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect();
         match self
             .check
             .check(&caller, verb, resource_kind, entry, &params)
@@ -349,6 +383,38 @@ async fn a_volume_that_is_not_there_is_absent_even_to_its_owner() -> TestResult 
         w.ask(w.owner).await?,
         [404, 404, 404],
         "under a dropped schema"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_grant_on_a_folder_reaches_the_files_under_it_and_no_other() -> TestResult {
+    let w = world().await?;
+    let reader = w.entrant().await?;
+    w.folder_grant("in/a/", "READ", reader).await?;
+    for under in ["in/a/x.csv", "in/a/b/x.csv"] {
+        assert_eq!(w.ask_file(reader, under).await?, [200, 403], "{under}");
+    }
+    for outside in ["in/a", "in/a.csv", "in/ab/x.csv", "in/x.csv", "IN/a/x.csv"] {
+        assert_eq!(w.ask_file(reader, outside).await?, [404, 404], "{outside}");
+    }
+    let writer = w.entrant().await?;
+    w.folder_grant("in/", "WRITE", writer).await?;
+    assert_eq!(w.ask_file(writer, "in/a/x.csv").await?[1], 200);
+    // A move's destination is in the body, which no folder decision sees: a move takes the volume's `WRITE`.
+    let params = [
+        ("ws", WorkspaceId::from_uuid(w.ws).to_string()),
+        ("vol", VolumeId::from_uuid(w.volume).to_string()),
+        ("path", "in/a/x.csv".to_owned()),
+    ];
+    assert_eq!(w.ask_with(writer, &MOVE_FILE, &params).await?, 404);
+
+    let stranger = w.principal("service").await?;
+    w.folder_grant("in/", "READ", stranger).await?;
+    assert_eq!(
+        w.ask_file(stranger, "in/x.csv").await?,
+        [404, 404],
+        "a grant without `USE` above the volume"
     );
     Ok(())
 }

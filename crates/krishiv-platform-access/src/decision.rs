@@ -77,6 +77,8 @@ pub enum Kind {
     StreamingTable,
     /// A volume.
     Volume,
+    /// A folder of a volume, by its path (`catalog.md` §5.1a): a child of the volume, or of a folder above it.
+    VolumePath,
     /// A function.
     Function,
     /// A secret.
@@ -107,7 +109,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 23] = [
+    pub const ALL: [Kind; 24] = [
         Kind::Workspace,
         Kind::Catalog,
         Kind::ForeignCatalog,
@@ -118,6 +120,7 @@ impl Kind {
         Kind::MaterializedView,
         Kind::StreamingTable,
         Kind::Volume,
+        Kind::VolumePath,
         Kind::Function,
         Kind::Secret,
         Kind::Connection,
@@ -147,6 +150,7 @@ impl Kind {
             Kind::MaterializedView => "materialized_view",
             Kind::StreamingTable => "streaming_table",
             Kind::Volume => "volume",
+            Kind::VolumePath => "volume_path",
             Kind::Function => "function",
             Kind::Secret => "secret",
             Kind::Connection => "connection",
@@ -194,6 +198,7 @@ impl Kind {
                     | Kind::MaterializedView
                     | Kind::StreamingTable
                     | Kind::Volume
+                    | Kind::VolumePath
                     | Kind::Secret
                     | Kind::Job
                     | Kind::Pipeline
@@ -206,6 +211,7 @@ impl Kind {
                 Kind::Table
                     | Kind::StreamingTable
                     | Kind::Volume
+                    | Kind::VolumePath
                     | Kind::Job
                     | Kind::Pipeline
                     | Kind::Alert
@@ -401,6 +407,17 @@ pub struct Node {
     pub owner: Option<Uuid>,
 }
 
+/// The [`Kind::VolumePath`] nodes of `path` inside the volume `volume` (its id), outermost first: one for every
+/// folder the path goes through, the path's own folder too when it ends with `/`. A grant on a folder is a row on
+/// its node, so it reaches everything below by the same rule as any other parent (`catalog.md` §5.1a).
+pub fn folder_nodes(volume: &str, path: &str) -> impl Iterator<Item = Node> {
+    path.match_indices('/').map(move |(slash, _)| Node {
+        kind: Kind::VolumePath,
+        id: format!("{volume}/{}", &path[..=slash]),
+        owner: None,
+    })
+}
+
 /// A grant row on a node of the path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GrantRow {
@@ -546,7 +563,11 @@ pub fn decide(subject: &Subject, path: &[Node], grants: &[GrantRow], verb: Verb)
     };
     let held = Held::new(subject, path, grants);
     let mut chain = Vec::with_capacity(path.len());
-    for above in 0..object {
+    for (above, node) in path.iter().enumerate().take(object) {
+        // A volume and its folders are not entered with `USE`: a grant on a folder needs none on them.
+        if matches!(node.kind, Kind::Volume | Kind::VolumePath) {
+            continue;
+        }
         match held.source(above, Verb::Use) {
             Some(link) => chain.push(link),
             None => {

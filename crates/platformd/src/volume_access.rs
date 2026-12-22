@@ -12,6 +12,10 @@
 //! the volume (hidden otherwise). A volume that is hidden, in the trash or under a
 //! dropped catalog or schema has no path: the route answers `404`, as it does for a volume the caller does not see.
 //!
+//! **A folder grant** (`volume_path`, object `<volume>/<prefix>/`) reaches the files under the prefix, on the
+//! routes whose URL names the file. A route that names no file is decided on the volume alone, and so is a move: its
+//! destination is in the body.
+//!
 //! **No decision is kept.** A kept decision must be dropped on the outbox event of a revoke or of a team member's
 //! removal, and nothing here reads the outbox for it yet. With a time to live of zero every request reads the grants
 //! as they are, and a removed team member loses a volume with the removal, not seconds later.
@@ -22,10 +26,11 @@ use std::time::Duration;
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::{DecisionCheck, Resolve, ResolveFuture, workspace_node};
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_access::decision::{Kind, Node};
+use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::{Caller, RouteEntry};
 use krishiv_platform_catalog::volumes::files::{VolumeAt, volume_at};
+use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{PlatformId as _, VolumeId};
 use uuid::Uuid;
@@ -62,12 +67,25 @@ impl AccessCheck for PublicCheck {
         entry: &'static RouteEntry,
         params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
-        if resource_kind == VOLUME {
-            self.volumes
-                .check(caller, verb, resource_kind, entry, params)
-        } else {
-            self.roles.check(caller, verb, resource_kind, entry, params)
+        if resource_kind != VOLUME {
+            return self.roles.check(caller, verb, resource_kind, entry, params);
         }
+        // A move's destination is in the body, which no decision here sees, so no folder grant allows a move.
+        if entry.path != MOVE_FILE.path {
+            return self
+                .volumes
+                .check(caller, verb, resource_kind, entry, params);
+        }
+        Box::pin(async move {
+            let volume_only: Vec<_> = params
+                .iter()
+                .filter(|(name, _)| name != "path")
+                .cloned()
+                .collect();
+            self.volumes
+                .check(caller, verb, resource_kind, entry, &volume_only)
+                .await
+        })
     }
 }
 
@@ -96,7 +114,15 @@ impl Resolve for VolumeResolver {
                 .await
                 .map_err(StoreError::Database)?;
             tx.commit().await?;
-            Ok(found.map(|at| path(workspace, &at)))
+            // A file's route also names its folders, so a grant on one of them reaches the file.
+            let file = params.iter().find(|(name, _)| name == "path");
+            Ok(found.map(|at| {
+                let mut nodes = path(workspace, &at);
+                if let Some((_, file)) = file {
+                    nodes.extend(folder_nodes(&at.volume_id.to_string(), file));
+                }
+                nodes
+            }))
         })
     }
 }

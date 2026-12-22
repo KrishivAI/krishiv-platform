@@ -81,6 +81,15 @@ pub type PathFuture<'a> =
 
 /// Names an object of one kind, by its wire id, as a path from its workspace down.
 pub trait ObjectPath: Send + Sync + 'static {
+    /// Refuses an `id` that no object of this kind can have, with the reason, before it is looked up.
+    ///
+    /// # Errors
+    ///
+    /// The refusal. The default takes every id: one that names nothing is absent.
+    fn check_id(&self, _id: &str) -> Result<(), ApiError> {
+        Ok(())
+    }
+
     /// The path of the object `id` (its wire id, the part after `<kind>/`) in `workspace` of `org`, owners
     /// included; `path[0]` is the workspace. `None` when there is no such object or `id` does not parse.
     ///
@@ -290,6 +299,7 @@ impl GrantRoutes {
     ) -> Result<Option<Vec<Named>>, ApiError> {
         let (kind, id) = parse_object(object)?;
         let resolver = self.objects.get(&kind).ok_or_else(ApiError::not_found)?;
+        resolver.check_id(id)?;
         Ok(resolver
             .path(&self.store, org, workspace, id)
             .await
@@ -309,6 +319,7 @@ impl GrantRoutes {
     ) -> Result<Option<Removable>, ApiError> {
         let (kind, id) = parse_object(object)?;
         let resolver = self.objects.get(&kind).ok_or_else(ApiError::not_found)?;
+        resolver.check_id(id)?;
         Ok(resolver
             .removable(&self.store, org, workspace, id)
             .await
@@ -944,8 +955,9 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::App
         | Kind::Project
         | Kind::Branch => matches!(kind, Kind::Workspace),
-        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing.
-        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace => false,
+        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing,
+        // and a folder of a volume is made by writing a file, not by a `CREATE`.
+        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace | Kind::VolumePath => false,
     }
 }
 
