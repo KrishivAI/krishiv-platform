@@ -284,7 +284,7 @@ impl<B: StorageBackend> Files<B> {
         let now = jiff::Timestamp::now();
         // The route's decision admits a reader of one folder too: what it may list is asked here.
         let whole = self
-            .holds_at(&caller, workspace_id, volume_id, &query.prefix)
+            .holds_at(&caller, "read", workspace_id, volume_id, &query.prefix)
             .await?;
         let after = query
             .page_token
@@ -306,7 +306,7 @@ impl<B: StorageBackend> Files<B> {
         let under = if whole {
             None
         } else {
-            let granted = files::granted_folders(&mut tx, volume_id, caller.principal_id)
+            let granted = files::granted_folders(&mut tx, volume_id, caller.principal_id, "read")
                 .await
                 .map_err(failed)?;
             let mut held: Vec<String> = Vec::new();
@@ -315,7 +315,7 @@ impl<B: StorageBackend> Files<B> {
                 if !nested
                     && folder.starts_with(prefix)
                     && self
-                        .holds_at(&caller, workspace_id, volume_id, &folder)
+                        .holds_at(&caller, "read", workspace_id, volume_id, &folder)
                         .await?
                 {
                     held.push(folder);
@@ -355,10 +355,11 @@ impl<B: StorageBackend> Files<B> {
         })
     }
 
-    /// Whether the caller reads what is under `path` in the volume.
-    async fn holds_at(
+    /// Whether the caller holds `verb` on what is under `path` in the volume.
+    pub(crate) async fn holds_at(
         &self,
         caller: &Caller,
+        verb: &'static str,
         workspace_id: Uuid,
         volume_id: Uuid,
         path: &str,
@@ -369,7 +370,7 @@ impl<B: StorageBackend> Files<B> {
             ("path", path.to_owned()),
         ]
         .map(|(name, value)| (name.to_owned(), value));
-        self.holds.holds(caller, "read", "volume", &asked).await
+        self.holds.holds(caller, verb, "volume", &asked).await
     }
 
     /// The file `read` answers, as it is now.

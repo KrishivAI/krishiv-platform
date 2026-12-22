@@ -13,8 +13,8 @@
 //! dropped catalog or schema has no path: the route answers `404`, as it does for a volume the caller does not see.
 //!
 //! **A folder grant** (`volume_path`, object `<volume>/<prefix>/`) reaches the files under the prefix, on the
-//! routes whose URL names the file, and the listing of a prefix inside the folder: the gate admits a reader of any
-//! folder, and the handler asks about the prefix it lists ([`HoldsCheck`]). Another route that names no file is
+//! routes whose URL names the file, the listing of a prefix inside the folder and the uploads under it: the gate
+//! admits a reader (a writer, for uploads) of any folder, and the handler asks about the path ([`HoldsCheck`]). Another route that names no file is
 //! decided on the volume alone, and so is a move: its destination is in the body.
 //!
 //! **No decision is kept.** A kept decision must be dropped on the outbox event of a revoke or of a team member's
@@ -33,6 +33,9 @@ use krishiv_platform_api::{Caller, RouteEntry};
 use krishiv_platform_catalog::volumes::files::{VolumeAt, granted_folders, volume_at};
 use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
 use krishiv_platform_catalog::volumes::route::LIST_FILES;
+use krishiv_platform_catalog::volumes::upload_route::{
+    ABORT_UPLOAD, COMPLETE_UPLOAD, GET_UPLOAD, START_UPLOAD,
+};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use uuid::Uuid;
@@ -76,7 +79,17 @@ impl AccessCheck for PublicCheck {
         }
         if entry.path == LIST_FILES.path && verb == "read" {
             return Box::pin(async move {
-                let params = self.listing_params(caller, params).await?;
+                let params = self.folder_params(caller, verb, params).await?;
+                self.volumes
+                    .check(caller, verb, resource_kind, entry, &params)
+                    .await
+            });
+        }
+        // An upload's path is in the body or behind its handle: the handler asks about it.
+        let uploads = [&START_UPLOAD, &COMPLETE_UPLOAD, &ABORT_UPLOAD, &GET_UPLOAD];
+        if uploads.iter().any(|upload| upload.path == entry.path) {
+            return Box::pin(async move {
+                let params = self.folder_params(caller, verb, params).await?;
                 self.volumes
                     .check(caller, verb, resource_kind, entry, &params)
                     .await
@@ -118,21 +131,22 @@ impl HoldsCheck for PublicCheck {
 }
 
 impl PublicCheck {
-    /// The parameters a listing is decided on. A caller who reads the volume is decided on the volume. Another is
-    /// decided on the first folder of the volume it reads, if it reads one: the handler then asks about the prefix
-    /// it lists. With none, the volume's decision refuses.
-    async fn listing_params(
+    /// The parameters a listing or an upload call is decided on. A caller who holds `verb` on the volume is decided
+    /// on the volume. Another is decided on the first folder of the volume it holds it on, if there is one: the
+    /// handler then asks about the path. With none, the volume's decision refuses.
+    async fn folder_params(
         &self,
         caller: &Caller,
+        verb: &'static str,
         params: &[(String, String)],
     ) -> Result<Vec<(String, String)>, ApiError> {
         let mut decided = params.to_vec();
-        if self.volumes.holds(caller, "read", VOLUME, params).await? {
+        if self.volumes.holds(caller, verb, VOLUME, params).await? {
             return Ok(decided);
         }
-        for folder in folder_grants(&self.store, caller, params).await? {
+        for folder in folder_grants(&self.store, caller, verb, params).await? {
             decided.push(("path".to_owned(), folder));
-            if self.volumes.holds(caller, "read", VOLUME, &decided).await? {
+            if self.volumes.holds(caller, verb, VOLUME, &decided).await? {
                 return Ok(decided);
             }
             decided.pop();
@@ -141,11 +155,12 @@ impl PublicCheck {
     }
 }
 
-/// The folders of the volume `{vol}` on which the caller or a team of the caller has a grant that can read
+/// The folders of the volume `{vol}` on which the caller or a team of the caller has a grant of `verb`
 /// ([`granted_folders`]).
 async fn folder_grants(
     store: &Store,
     caller: &Caller,
+    verb: &str,
     params: &[(String, String)],
 ) -> Result<Vec<String>, ApiError> {
     let param = |wanted: &str| {
@@ -161,7 +176,7 @@ async fn folder_grants(
         .workspace(caller.org_id, workspace.as_uuid())
         .await
         .map_err(unanswered)?;
-    let folders = granted_folders(&mut tx, volume.as_uuid(), caller.principal_id)
+    let folders = granted_folders(&mut tx, volume.as_uuid(), caller.principal_id, verb)
         .await
         .map_err(|e| unanswered(StoreError::Database(e)))?;
     tx.commit().await.map_err(unanswered)?;

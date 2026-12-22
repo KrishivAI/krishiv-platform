@@ -285,8 +285,8 @@ pub async fn level(
     })
 }
 
-/// The folders of a volume on which the principal or a team of it has a grant of a verb that can read, by the bytes
-/// of their paths, each with its closing `/`. A grant is a candidate only: the access decision says what it gives.
+/// The folders of a volume on which the principal or a team of it has a grant of `verb` (`read` or `write`) or of
+/// `MANAGE`, by the bytes of their paths, each with its closing `/`. A grant is a candidate only: the access decision says what it gives.
 ///
 /// # Errors
 /// The database failed.
@@ -294,17 +294,19 @@ pub async fn granted_folders(
     conn: &mut PgConnection,
     volume_id: Uuid,
     principal_id: Uuid,
+    verb: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
     let under = format!("{volume_id}/");
     let objects: Vec<String> = sqlx::query_scalar(
         "SELECT object_id FROM grants \
-         WHERE object_type = 'volume_path' AND starts_with(object_id, $1) AND verb IN ('READ', 'MANAGE') \
+         WHERE object_type = 'volume_path' AND starts_with(object_id, $1) AND verb IN (upper($3), 'MANAGE') \
            AND (grantee_id = $2 \
                 OR grantee_id IN (SELECT team_id FROM team_members WHERE principal_id = $2)) \
          GROUP BY object_id ORDER BY object_id COLLATE \"C\"",
     )
     .bind(&under)
     .bind(principal_id)
+    .bind(verb)
     .fetch_all(conn)
     .await?;
     Ok(objects

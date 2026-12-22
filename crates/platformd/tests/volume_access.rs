@@ -10,6 +10,9 @@ use krishiv_platform_api::access::{AccessCheck as _, HoldsCheck as _};
 use krishiv_platform_api::{Caller, Credential, RouteEntry};
 use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
 use krishiv_platform_catalog::volumes::route::{DELETE_FILE, LIST_FILES, READ_FILE};
+use krishiv_platform_catalog::volumes::upload_route::{
+    ABORT_UPLOAD, COMPLETE_UPLOAD, GET_UPLOAD, START_UPLOAD,
+};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use platformd::volume_access::PublicCheck;
@@ -470,5 +473,23 @@ async fn a_folder_grantee_reaches_the_listing_and_holds_its_folders_alone() -> T
     .await?;
     w.folder_grant("out/", "READ", team).await?;
     assert_eq!(w.ask_with(member, &LIST_FILES, &params).await?, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_writer_reaches_the_upload_routes_and_a_folder_reader_does_not() -> TestResult {
+    let w = world().await?;
+    let params = [
+        ("ws", WorkspaceId::from_uuid(w.ws).to_string()),
+        ("vol", VolumeId::from_uuid(w.volume).to_string()),
+    ];
+    let writer = w.entrant().await?;
+    w.folder_grant("in/", "WRITE", writer).await?;
+    let reader = w.entrant().await?;
+    w.folder_grant("in/", "READ", reader).await?;
+    for entry in [&START_UPLOAD, &COMPLETE_UPLOAD, &ABORT_UPLOAD, &GET_UPLOAD] {
+        assert_eq!(w.ask_with(writer, entry, &params).await?, 200);
+        assert_ne!(w.ask_with(reader, entry, &params).await?, 200);
+    }
     Ok(())
 }

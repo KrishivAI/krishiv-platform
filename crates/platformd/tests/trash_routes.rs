@@ -1412,6 +1412,32 @@ async fn a_folder_of_a_volume_takes_grants_under_its_normalised_prefix() -> Test
         );
     }
 
+    let (status, listed) = w.read(w.owner, &format!("grants?object={folder}")).await?;
+    assert_eq!(status, 200, "{listed}");
+    assert!(
+        listed
+            .to_string()
+            .contains(&PersonId::from_uuid(w.other).to_string()),
+        "{listed}"
+    );
+
+    // Paths are compared byte for byte: a composed and a decomposed `é` are two folders.
+    for accent in ["\u{e9}", "e\u{301}"] {
+        let object = format!("volume_path/{volume}/{accent}");
+        assert_eq!(
+            w.change_grant("POST", w.owner, &object, w.other).await?,
+            200
+        );
+    }
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let folders: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT object_id) FROM grants WHERE object_type = 'volume_path'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(folders, 3);
+
     // In the trash it is absent, but for a revoke.
     w.drop_object(volume, w.owner).await?;
     assert_eq!(

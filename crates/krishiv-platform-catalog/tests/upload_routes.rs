@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use jiff::Timestamp;
-use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_catalog::volumes::api::{FileEntry, FileRead, UploadAnswer, UploadState};
@@ -101,6 +101,15 @@ fn app<B: StorageBackend + 'static>(
     who: Uuid,
     backend: &Arc<B>,
 ) -> Result<Router, Box<dyn Error>> {
+    app_holding(v, who, backend, Arc::new(holds::HoldsAll))
+}
+
+fn app_holding<B: StorageBackend + 'static>(
+    v: &Vol,
+    who: Uuid,
+    backend: &Arc<B>,
+    holds: Arc<dyn HoldsCheck>,
+) -> Result<Router, Box<dyn Error>> {
     let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
     let clock = Arc::new(ManualClock::at(Timestamp::now()));
     let router = ApiRouter::new(table, Listener::Public)
@@ -110,12 +119,28 @@ fn app<B: StorageBackend + 'static>(
             org_id: v.org,
             principal_id: who,
         }));
-    let files = Files::new(
-        v.db.store.clone(),
-        Arc::clone(backend),
-        Arc::new(holds::HoldsAll),
-    );
+    let files = Files::new(v.db.store.clone(), Arc::clone(backend), holds);
     Ok(mount_files(router, &files)?.finish((), FrameConfig::default())?)
+}
+
+/// `write` and `read` under `in/`, `read` alone under `seen/`: a folder grantee's rights.
+struct Folders;
+
+impl HoldsCheck for Folders {
+    fn holds<'a>(
+        &'a self,
+        _: &'a Caller,
+        verb: &'static str,
+        _: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async move {
+            Ok(params.iter().any(|(name, path)| {
+                name == "path"
+                    && (path.starts_with("in/") || (verb == "read" && path.starts_with("seen/")))
+            }))
+        })
+    }
 }
 
 struct Got {
@@ -697,5 +722,72 @@ async fn minio_a_broken_upload_goes_on_from_its_stored_parts() -> TestResult {
     let done = post(&app, &v, "complete", "k2", &complete).await?;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     assert_eq!(done.body["size"], json!((5 << 20) + 4));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_upload_is_started_only_under_a_folder_the_caller_writes() -> TestResult {
+    let v = setup().await?;
+    let folder = Folder::new();
+    let backend = Arc::new(folder.backend.clone());
+    let app = app_holding(&v, v.person, &backend, Arc::new(Folders))?;
+    // A path the caller does not see is absent; one it only reads is refused.
+    for (path, status) in [
+        ("out/a", StatusCode::NOT_FOUND),
+        ("in", StatusCode::NOT_FOUND),
+        ("seen/a", StatusCode::FORBIDDEN),
+    ] {
+        let got = post(&app, &v, "upload", path, &plan(path, &[b"abc"])).await?;
+        assert_eq!(got.status, status, "{path}: {}", got.body);
+    }
+    assert!(handles(&v).await?.is_empty());
+    // Under its folder the upload reaches the store.
+    let got = post(&app, &v, "upload", "k", &plan("in/a", &[b"abc"])).await?;
+    assert_refused(
+        &got,
+        StatusCode::CONFLICT,
+        Some("KRISHIV_UPLOAD_UNAVAILABLE"),
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn minio_an_upload_s_later_calls_need_its_path() -> TestResult {
+    let v = setup().await?;
+    let minio = Minio::new().await.map_err(|e| -> Box<dyn Error> { e })?;
+    let s3 = Arc::new(minio.sts_backend().map_err(|e| -> Box<dyn Error> { e })?);
+    let whole = app(&v, v.person, &s3)?;
+    let folder = app_holding(&v, v.person, &s3, Arc::new(Folders))?;
+    let bodies: [&[u8]; 1] = [b"abc"];
+    let answer = started(&whole, &v, "k1", &plan("out/a", &bodies)).await?;
+    let complete = send(&answer, &bodies).await?;
+    let abort = json!({"handle": answer.handle});
+
+    for (verb, key, body) in [("complete", "k2", &complete), ("abort", "k3", &abort)] {
+        let got = post(&folder, &v, verb, key, body).await?;
+        assert_eq!(got.status, StatusCode::NOT_FOUND, "{verb}: {}", got.body);
+    }
+    let state = format!(
+        "/api/v1/w/{}/volumes/{}/uploads/{}",
+        WorkspaceId::from_uuid(v.ws),
+        VolumeId::from_uuid(v.volume),
+        answer.handle
+    );
+    let response = folder
+        .clone()
+        .oneshot(Request::builder().uri(state).body(Body::empty())?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // The upload is as it was.
+    let done = post(&whole, &v, "complete", "k4", &complete).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+
+    // Under its own folder, an abort takes the new file's row away; its repeat is still decided on the path.
+    let own = started(&folder, &v, "k5", &plan("in/new", &bodies)).await?;
+    let abort = json!({"handle": own.handle});
+    for _ in 0..2 {
+        let got = post(&folder, &v, "abort", "k6", &abort).await?;
+        assert_eq!(got.status, StatusCode::NO_CONTENT, "{}", got.body);
+    }
     Ok(())
 }
