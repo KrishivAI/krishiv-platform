@@ -318,7 +318,7 @@ async fn one_organizations_blocked_writes_hold_up_no_other() -> TestResult {
     let other = records.record(cut(Uuid::new_v4())?);
     tokio::time::timeout(Duration::from_secs(4), other).await??;
     // Past the most one organization has waiting, a caller is answered at once.
-    for _ in 0..3 * krishiv_platform_catalog::vended_keys::FLUSH_ENTRIES {
+    for _ in 0..9 * krishiv_platform_catalog::vended_keys::FLUSH_ENTRIES {
         ask(&mut waiting);
     }
     let first = tokio::time::timeout(Duration::from_secs(4), waiting.join_next()).await?;

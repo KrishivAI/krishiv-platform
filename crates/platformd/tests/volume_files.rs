@@ -457,7 +457,11 @@ async fn first_upload(
         let answer = w
             .call(running, Method::POST, ":upload", Some(upload))
             .await?;
-        if !answer.1.to_string().contains("KRISHIV_STORAGE_KEYS_NOT_READY") {
+        if !answer
+            .1
+            .to_string()
+            .contains("KRISHIV_STORAGE_KEYS_NOT_READY")
+        {
             return Ok(answer);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;

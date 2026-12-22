@@ -167,10 +167,12 @@ async fn a_drop_waits_for_a_hold_that_is_being_placed() -> TestResult {
     // A placement's lock (records/settings.rs), its row not yet written.
     let mut placing = db.connect_admin().await?;
     let mut tx = placing.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('krishiv.legal_hold:' || $1::text, 0))")
-        .bind(org)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('krishiv.legal_hold:' || $1::text, 0))",
+    )
+    .bind(org)
+    .execute(&mut *tx)
+    .await?;
     assert_eq!(
         partitions::drop_key_month(&db.store).await?,
         DropAnswer::Busy

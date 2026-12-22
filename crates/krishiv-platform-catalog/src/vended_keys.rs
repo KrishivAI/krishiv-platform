@@ -36,6 +36,10 @@ pub const RECORD_WAIT: Duration = Duration::from_secs(5);
 /// Records waiting for a group; a caller past them waits for a place, inside [`RECORD_WAIT`].
 const QUEUE: usize = 2 * FLUSH_ENTRIES;
 
+/// The most records of one organization that wait for its transactions; a caller past them is refused at once, so an
+/// organization whose writes are slow takes no more memory and no place in the queue the others use.
+const WAITING: usize = 8 * FLUSH_ENTRIES;
+
 /// Why a key's record is not in the database, so the key is not handed out.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum KeyRecordError {
@@ -108,14 +112,14 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// Adds a record. An organization has at most [`FLUSH_ENTRIES`] callers waiting: one past them is answered at once.
+    /// Adds a record. An organization has at most [`WAITING`] callers waiting: one past them is answered at once.
     fn add(&mut self, entry: Entry) {
         let org_id = entry.org_id;
         let records = self.records.entry(org_id).or_default();
-        if records.len() >= FLUSH_ENTRIES {
+        if records.len() >= WAITING {
             records.retain(|waiting| !waiting.done.is_closed());
         }
-        if records.len() >= FLUSH_ENTRIES {
+        if records.len() >= WAITING {
             let _ = entry.done.send(Err(KeyRecordError::TimedOut));
             return;
         }
@@ -131,9 +135,13 @@ impl Waiting {
             let Some(org_id) = self.ready.pop_front() else {
                 return;
             };
-            let Some(group) = self.records.remove(&org_id) else {
+            let Some(mut group) = self.records.remove(&org_id) else {
                 continue;
             };
+            // What is over one transaction's size waits for this organization's next one.
+            if group.len() > FLUSH_ENTRIES {
+                self.records.insert(org_id, group.split_off(FLUSH_ENTRIES));
+            }
             let store = store.clone();
             let task = flushes.spawn(async move { write_group(&store, org_id, group).await });
             self.writing.insert(task.id(), org_id);

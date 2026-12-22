@@ -275,8 +275,7 @@ fn is_role_arn(arn: &str) -> bool {
 
 /// The address `url` that the variable `name` holds.
 fn address(name: &str, url: &str) -> Result<String, ServeError> {
-    endpoint(url)
-        .ok_or_else(|| ServeError::Config(format!("{name} is not http(s)://host[:port]")))
+    endpoint(url).ok_or_else(|| ServeError::Config(format!("{name} is not http(s)://host[:port]")))
 }
 
 /// The host of `http(s)://host[:port]`, without an IPv6 address's brackets.
