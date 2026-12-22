@@ -10,6 +10,7 @@
 //! The audit row is written with the audit writer `main` has; it moves to the shared writer of OP-1 when that lands.
 
 use krishiv_platform_agent::api::FileProposal;
+use krishiv_platform_catalog::proposals::events;
 use krishiv_platform_catalog::proposals::propose::{Agent, ProposeError, propose};
 use krishiv_platform_catalog::proposals::store::{Filed, ProposalRow};
 use krishiv_platform_mcp::internal::BackendFuture;
@@ -87,6 +88,10 @@ impl StoreProposals {
         };
         let id = ProposalId::from_uuid(row.id).to_string();
         if !repeat {
+            let actor = serde_json::json!({ "principal_id": principal.to_string() });
+            events::emit(&mut tx, workspace, "proposal.created", &row, &actor)
+                .await
+                .map_err(unavailable)?;
             let mut details: Vec<(&str, &str)> = vec![
                 ("client_id", &request.client_id),
                 ("kind", kind_text(&row)),

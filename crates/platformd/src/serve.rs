@@ -861,6 +861,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
 /// # Errors
 /// As [`start`].
 pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
+    // Boxed: the start's future is large enough to overflow a thread's default stack in a caller's future.
+    Box::pin(start_parts(config, ext)).await
+}
+
+async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -1512,6 +1517,9 @@ impl Started {
                 self.store.clone(),
             ))
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
+            .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
+                &self.store,
+            ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(crate::trash::trash_purge(|held| {

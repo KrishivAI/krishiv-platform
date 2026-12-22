@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 137;
+const OPERATIONS: usize = 139;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -490,7 +490,12 @@ impl Run<'_> {
             | AuditRecords::ReadOfOthers
             | AuditRecords::EachObject
             | AuditRecords::AcceptAndEnd { .. } => {
-                vec![(action.to_owned(), outcome.to_owned())]
+                let mut records = vec![(action.to_owned(), outcome.to_owned())];
+                // An accept applies the change in the same call, and says how that went on a record of its own.
+                if action == "proposal.accept" && outcome == "allowed" {
+                    records.push(("proposal.apply".to_owned(), outcome.to_owned()));
+                }
+                records
             }
         };
         if !good || left != expected {
@@ -1425,6 +1430,30 @@ async fn every_operation_leaves_records() -> TestResult {
     let withdraw = ProposalId::from_uuid(proposal).to_string();
     run.made("withdraw_proposal", to(&withdraw)).await?;
     run.fails("withdraw_proposal", to(&withdraw)).await?;
+    // Another two, to decide on. The accepted one names no operation that can be applied, so it ends `failed`.
+    for (operation, body) in [("accept_proposal", "a"), ("reject_proposal", "r")] {
+        let proposal = Uuid::now_v7();
+        let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+        sqlx::query(
+            "INSERT INTO proposals \
+                 (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, object_type, \
+                  object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
+             VALUES ($1, $2, $3, 'api', $4, 'helper', 'mcp', $5, 'start_compute', 'workspace', $6, 'manage', \
+                     '{}', decode(repeat('00', 32), 'hex'), 2, now() + interval '1 day')",
+        )
+        .bind(run.w.org)
+        .bind(run.w.ws)
+        .bind(proposal)
+        .bind(Uuid::now_v7())
+        .bind(body)
+        .bind(WorkspaceId::from_uuid(run.w.ws).to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let id = ProposalId::from_uuid(proposal).to_string();
+        run.made(operation, to(&id)).await?;
+        run.fails(operation, to(&id)).await?;
+    }
     // A webhook, put in as the create would: the server here has no secrets store to make its secret.
     let webhook = Uuid::now_v7();
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;

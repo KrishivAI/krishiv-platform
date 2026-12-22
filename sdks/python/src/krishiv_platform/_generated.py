@@ -2978,6 +2978,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
+    "accept_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:accept"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
     "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
@@ -3162,6 +3163,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "reject_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:reject"),
     "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "remove_agent": ("DELETE", "/api/v1/w/{ws}/agents/{agent}"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),

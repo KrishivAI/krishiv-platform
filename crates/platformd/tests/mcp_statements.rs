@@ -1255,7 +1255,7 @@ async fn an_agent_files_a_proposal_once() -> TestResult {
         "kind": "api",
         "summary": "Delete a stale term",
         "operation": "delete_context_item",
-        "arguments": {"path": {"ws": "w", "item": "i"}},
+        "arguments": {"path": {"ws": WorkspaceId::from_uuid(f.ws).to_string(), "item": "i"}},
     });
     let request = ProposeRequest {
         org_id: OrgId::from_uuid(f.org).to_string(),

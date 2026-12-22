@@ -7,7 +7,8 @@
 //! of this function passes what the token names and never what the request body says.
 
 use krishiv_platform_agent::api::FileProposal;
-use krishiv_platform_agent::prepare::{Refused, prepare};
+use krishiv_platform_agent::prepare::{Prepared, Refused, prepare};
+use krishiv_platform_api::operation_routes::workspace_of;
 use krishiv_platform_types::PrincipalKind;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -15,8 +16,8 @@ use uuid::Uuid;
 use super::operations::Registry;
 use super::store::{self, Filed, Proposer};
 
-/// How long a proposal waits for a decision, in seconds (seven days).
-pub const OPEN_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
+/// How long an open proposal waits in a workspace that sets no time of its own.
+pub const DEFAULT_OPEN_TTL_SECONDS: i64 = 24 * 60 * 60;
 
 /// The token's principal.
 #[derive(Debug, Clone)]
@@ -47,6 +48,17 @@ pub enum ProposeError {
     Store(#[from] sqlx::Error),
 }
 
+/// How long a proposal of the workspace `id` waits for a decision: its agent settings', or a day.
+async fn open_ttl(conn: &mut PgConnection, id: Uuid) -> Result<i64, sqlx::Error> {
+    let set: Option<i64> = sqlx::query_scalar(
+        "SELECT approval_expiry_seconds FROM workspace_agent_settings WHERE workspace_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(set.unwrap_or(DEFAULT_OPEN_TTL_SECONDS))
+}
+
 /// Files `filed` as `agent`, or answers with the open proposal it repeats.
 ///
 /// The caller holds the workspace transaction and writes the audit row in it.
@@ -60,13 +72,15 @@ pub async fn propose(
 ) -> Result<Filed, ProposeError> {
     check_agent(agent)?;
     let prepared = prepare(filed, &Registry)?;
+    check_object(agent, &prepared)?;
     let who = Proposer {
         org_id: agent.org_id,
         workspace_id: agent.workspace_id,
         principal_id: agent.principal_id,
         name: agent.name,
     };
-    Ok(store::file(conn, &who, &prepared, OPEN_TTL_SECONDS).await?)
+    let ttl = open_ttl(conn, agent.workspace_id).await?;
+    Ok(store::file(conn, &who, &prepared, ttl).await?)
 }
 
 fn check_agent(agent: &Agent<'_>) -> Result<(), ProposeError> {
@@ -77,9 +91,20 @@ fn check_agent(agent: &Agent<'_>) -> Result<(), ProposeError> {
     }
 }
 
+/// A workspace object is the token's workspace: the approver's verb is checked on that one.
+fn check_object(agent: &Agent<'_>, prepared: &Prepared) -> Result<(), Refused> {
+    if prepared.object_type == "workspace"
+        && workspace_of(&prepared.object_id).ok() != Some(agent.workspace_id)
+    {
+        return Err(Refused::OtherWorkspace);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krishiv_platform_types::{PlatformId as _, WorkspaceId};
 
     fn principal(kind: PrincipalKind) -> Agent<'static> {
         Agent {
@@ -88,6 +113,23 @@ mod tests {
             workspace_id: Uuid::nil(),
             principal_id: Uuid::nil(),
             name: "a",
+        }
+    }
+
+    #[test]
+    fn a_workspace_object_is_the_tokens_workspace() {
+        let agent = principal(PrincipalKind::Agent);
+        for (ws, refused) in [(Uuid::nil(), false), (Uuid::max(), true)] {
+            let prepared = prepare(
+                FileProposal::Api {
+                    summary: "x".into(),
+                    operation: "delete_context_item".into(),
+                    arguments: serde_json::json!({"path": {"ws": WorkspaceId::from_uuid(ws)}}),
+                },
+                &Registry,
+            );
+            let got = prepared.and_then(|p| check_object(&agent, &p));
+            assert_eq!(got == Err(Refused::OtherWorkspace), refused, "{got:?}");
         }
     }
 

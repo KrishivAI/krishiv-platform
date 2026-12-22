@@ -442,6 +442,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("proposal.accept", &["accept_proposal"]),
+    action("proposal.apply", &[]),
+    action("proposal.expire", &[]),
+    action("proposal.reject", &["reject_proposal"]),
     action("proposal.withdraw", &["withdraw_proposal"]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
