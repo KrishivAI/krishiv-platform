@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AUDIT_FIRST, PRIYA } from "./stubs-audit";
 import { AUDIT_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const LENA = "usr_01jde6x3rgf8xsrbaebxn7q35b";
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -138,6 +139,7 @@ test("one record: its facts, how it was decided, and its object's history", asyn
     .getByRole("button", { name: /^Open the record table\.read/ })
     .click();
   const dialog = page.getByRole("dialog", { name: "table.read" });
+  await fitsEverywhere(page, dialog, { modal: true });
   for (const text of [`Priya Shah · ${PRIYA.id}`, "SELECT", "NO_GRANT", "192.0.2.20", "q_01jf0salaries", "sup_7f3k2"])
     await expect(dialog).toContainText(text);
   await expect(dialog.getByRole("heading", { name: "How it was decided" })).toBeVisible();
