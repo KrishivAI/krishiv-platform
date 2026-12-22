@@ -92,7 +92,7 @@ const PAGES: {
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 25 }]
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
-  { path: "/w/acme/monitoring", ready: "Monitoring", controls: 18, overrides: MONITORING_OVERRIDES },
+  { path: "/w/acme/monitoring", ready: "Monitoring", controls: 19, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 30 },

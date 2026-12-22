@@ -193,6 +193,12 @@ const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/failure-causes",
+        Class::NotServed(
+            "records, the failure causes by week (platformd's `mount_rule_coverage`): this suite does not mount it yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/queries",
         Class::NotServed(
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",

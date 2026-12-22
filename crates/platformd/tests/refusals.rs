@@ -170,6 +170,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_dashboard", [404, 404, 404, 404]),
     ("get_dashboard_version", [404, 404, 404, 404]),
     ("get_device_request", [404, 404, 404, 404]),
+    ("get_failure_causes", [200, 200, 404, 200]),
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
