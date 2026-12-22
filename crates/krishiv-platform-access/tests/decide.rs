@@ -427,7 +427,8 @@ async fn the_workspace_roles_decide_and_a_stranger_sees_nothing() -> TestResult 
     Ok(())
 }
 
-/// The gate counts the roles the full decision counts: a person's only with a membership, an agent's only `viewer`.
+/// The gate counts the roles the full decision counts: a person's only with a membership, an agent's only `viewer`
+/// (never `org_admin`).
 #[tokio::test]
 async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() -> TestResult {
     let w = world().await?;
@@ -468,6 +469,19 @@ async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() 
     assert_eq!(
         w.status(&RUN_COMPUTE, w.ws, person(agent)).await?,
         StatusCode::OK
+    );
+    // An `org_admin` row (no route binds an agent so) gives it nothing either.
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, agent],
+    )
+    .await?;
+    assert_eq!(
+        w.status(&ORG_MANAGE, w.ws, person(agent)).await?,
+        StatusCode::FORBIDDEN
     );
     Ok(())
 }
@@ -814,6 +828,42 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         ),
     ] {
         assert_eq!(send(uri.clone(), who).await?, wanted, "{uri} {who}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_row_makes_an_agent_more_than_a_viewer() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let check = RoleCheck::new(db.store.clone());
+    let at = [("ws".to_owned(), WorkspaceId::from_uuid(w.ws).to_string())];
+    for (kind, held) in [("agent", false), ("service", true)] {
+        let id = Uuid::new_v4();
+        let sql = match kind {
+            "agent" => {
+                "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'agent', $2::text, $2::text)"
+            }
+            _ => {
+                "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'service', $2::text, $2::text)"
+            }
+        };
+        exec(db, w.org, None, sql, &[w.org, id]).await?;
+        let caller = Caller {
+            org_id: w.org,
+            principal_id: id,
+        };
+        role(db, w.org, w.ws, id, "admin").await?;
+        for verb in ["use", "manage"] {
+            let holds = check.holds(&caller, verb, "workspace", &at).await?;
+            assert_eq!(holds, held, "{kind} {verb} as an admin");
+        }
+        role(db, w.org, w.ws, id, "viewer").await?;
+        assert!(check.holds(&caller, "use", "workspace", &at).await?);
+        assert_eq!(
+            check.holds(&caller, "manage", "workspace", &at).await?,
+            held
+        );
     }
     Ok(())
 }
