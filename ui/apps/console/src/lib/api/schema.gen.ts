@@ -3404,6 +3404,23 @@ export interface paths {
     patch: operations["update_compute_policy"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/shared": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What is shared with the caller (`with_me`) or by the caller (`by_me`); objects it cannot see are left out. */
+    get: operations["list_shared"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/service-principals/{service_principal}/trust-rules": {
     parameters: {
       query?: never;
@@ -6161,6 +6178,12 @@ export interface components {
       ended_at?: string | null;
       /** @description The logical fire time of a cron run. */
       fire_time?: string | null;
+      /**
+       * Format: int32
+       * @description The number of the version it started with, which a repair with `original` runs; `job_version` is the version
+       *     of the last repair. `None` once the job is deleted.
+       */
+      first_job_version?: number | null;
       /** @description `run_…`. */
       id: string;
       /** @description `job_…`; the job may since be deleted. */
@@ -8041,6 +8064,33 @@ export interface components {
       profiles_allowed?: string[] | null;
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
+    };
+    /** @description One verb on one object, granted directly to a principal. */
+    Shared: {
+      /**
+       * Format: date-time
+       * @description When the grant ends; absent when it does not.
+       */
+      expires_at?: string;
+      /** Format: date-time */
+      granted_at: string;
+      granted_by: components["schemas"]["PrincipalRef"];
+      grantee: components["schemas"]["PrincipalRef"];
+      id: string;
+      /** @description The kind `CREATE` is for; empty for every other verb. */
+      kind: string;
+      /** @description The object's name. */
+      name: string;
+      /** @description `<kind>/<id>`. */
+      object: string;
+      verb: string;
+    };
+    SharedPage: {
+      /** @description Oldest first. */
+      items: components["schemas"]["Shared"][];
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description True when the scan stopped before the end: there is more than the pages hold. */
+      truncated?: boolean;
     };
     /** @description One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees. */
     TagAssignmentPage: {
@@ -18802,6 +18852,51 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_shared: {
+    parameters: {
+      query: {
+        /** @description `with_me`: the rows granted to the caller or its teams; `by_me`: the rows the caller granted. */
+        direction: "with_me" | "by_me";
+        /** @description Only objects of this kind. */
+        kind?: string;
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SharedPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
         };
       };
     };
