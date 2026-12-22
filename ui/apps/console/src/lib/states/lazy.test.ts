@@ -8,7 +8,9 @@ const sources = import.meta.glob<string>("/src/**/*.svelte", { query: "?raw", im
 
 /** The `{#await}` blocks over an import that show nothing when it fails. */
 function silent(source: string): string[] {
-  const loaders = [...source.matchAll(/const (\w+) = \(\) =>\s*import\(/g)].map((m) => m[1]);
+  const loaders = [...source.matchAll(/(?:const|let) (\w+)\b[^=\n]*= (?:async )?\(\)[^=\n]*=>\s*import\(/g)].map(
+    (m) => m[1],
+  );
   const found: string[] = [];
   const open: { head: string; caught: boolean }[] = [];
   for (const m of source.matchAll(/\{#await (?=([^\n]*))|\{:catch\b|\{\/await\}/g)) {
@@ -18,7 +20,7 @@ function silent(source: string): string[] {
       if (
         block &&
         !block.caught &&
-        (/\bimport\(/.test(block.head) || loaders.some((l) => block.head.includes(`${l}(`)))
+        (/\bimport\(/.test(block.head) || loaders.some((l) => new RegExp(`\\b${l}\\b`).test(block.head)))
       )
         found.push(block.head);
     } else {
@@ -33,6 +35,9 @@ test("the check finds a block with no error branch, and only that", () => {
   expect(silent('{#await import("./A.svelte") then { default: A }}<A />{/await}')).toHaveLength(1);
   expect(
     silent('const a = () => import("./A.svelte");\n{#await a()}\n<Loading />\n{:then A}<A />{/await}'),
+  ).toHaveLength(1);
+  expect(
+    silent('let a: Load = () => import("./A.svelte");\n{#await loadPart(a)}\n{:then A}<A />{/await}'),
   ).toHaveLength(1);
   expect(silent('{#await import("./A.svelte")}\n{:then A}<A />\n{:catch e}<E {e} />{/await}')).toEqual([]);
   expect(silent("{#await saved}\n{:then}ok{/await}")).toEqual([]);

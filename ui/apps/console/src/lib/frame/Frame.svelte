@@ -31,7 +31,6 @@
   import {
     allowed,
     type Area,
-    type Command,
     currentEntry,
     ME_MENU,
     type MenuEntry,
@@ -58,11 +57,20 @@
   let navOpen = $state(false);
   let paletteOpen = $state(false);
   let paletteSeen = $state(false);
-  const palette = () => import("./Palette.svelte");
+  let paletteFailed = $state(false);
+  const palette = () =>
+    import("./Palette.svelte").catch((error: unknown) => {
+      paletteFailed = true;
+      throw error;
+    });
   $effect(() => {
     if (paletteOpen) paletteSeen = true;
   });
-  afterNavigate(() => (navOpen = false));
+  afterNavigate(() => {
+    navOpen = false;
+    // Its message is about the page it was asked for on; the next page is whole.
+    if (paletteFailed) paletteSeen = paletteOpen = paletteFailed = false;
+  });
 
   // The menu's entries and the path they are under.
   const nav = $derived.by((): { root: string; entries: readonly MenuEntry[] } => {
@@ -152,25 +160,6 @@
         return m.themeSystem();
     }
   }
-
-  const commands = $derived<Command[]>([
-    ...nav.entries.map((e) => ({
-      id: `go:${e.id}`,
-      label: m.paletteGo({ page: label(e.id) }),
-      run: () => void openPath(base + e.path, goto),
-    })),
-    ...creatable.map((e) => ({
-      id: `new:${e.create}`,
-      label: newLabel(e.create),
-      run: () => void openPath(base + e.path, goto),
-    })),
-    ...THEMES.map((t) => ({
-      id: `theme:${t}`,
-      label: m.paletteTheme({ theme: themeLabel(t) }),
-      run: () => setTheme(t),
-    })),
-    { id: "sign-out", label: m.signOut(), run: () => signOut(false) },
-  ]);
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape" && navOpen) navOpen = false;
@@ -335,11 +324,27 @@
     {/if}
     {#if !head && paletteSeen}
       <!-- Loaded when first opened, so the frame does not carry it; in the page, where its failure to load is read. -->
-      <Lazy load={palette}>
-        {#snippet children(Palette)}
-          <Palette {commands} {ws} me={me.data?.id} bind:open={paletteOpen} />
-        {/snippet}
-      </Lazy>
+      <div class={{ "k-page": paletteFailed }}>
+        <Lazy load={palette}>
+          {#snippet children(Palette)}
+            <Palette
+              menu={nav.entries}
+              {creatable}
+              {label}
+              {newLabel}
+              {themeLabel}
+              {setTheme}
+              {signOut}
+              {base}
+              {ws}
+              me={me.data?.id}
+              {client}
+              go={(path) => void openPath(path, goto)}
+              bind:open={paletteOpen}
+            />
+          {/snippet}
+        </Lazy>
+      </div>
     {/if}
     {@render children()}
   </main>

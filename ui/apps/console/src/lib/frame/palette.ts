@@ -4,6 +4,7 @@
 // objects this tab has already read (the catalog tree, the lists of dashboards, alerts and computes). The server
 // has no search, so nothing is asked for an object, and only what it already showed the person can be found.
 // `Palette.svelte` loads it when the palette opens.
+import { type QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { api, body } from "#lib/api/client.ts";
 import { readAlert } from "#lib/alerts/document.ts";
 import { catalogKeys } from "#lib/catalog/keys.ts";
@@ -12,6 +13,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys } from "#lib/frame-query.ts";
 import { paletteCommands } from "#lib/i18n/gen/frame.ts";
 import * as m from "#lib/i18n/gen/palette.ts";
+export { consolePath } from "#lib/nav.ts";
 import { firstLine, type QueryRecord } from "#lib/queries/model.ts";
 import { type Command, workspaceBase } from "./menu.ts";
 
@@ -44,6 +46,14 @@ export const recentQuery = (ws: string, me: string) => ({
       }),
     ).items,
 });
+
+/** Tells `set` the person's latest queries, now and at each change, until the returned function is called. */
+export function watchRecent(client: QueryClient, ws: string, me: string, set: (rows: QueryRecord[]) => void) {
+  const observer = new QueryObserver(client, recentQuery(ws, me));
+  const stop = observer.subscribe((result) => set(result.data ?? []));
+  set(observer.getCurrentResult().data ?? []);
+  return stop;
+}
 
 /** The latest queries as entries: newest first, a text once, none without a text. */
 export function recentItems(ws: string, records: readonly QueryRecord[]): Item[] {

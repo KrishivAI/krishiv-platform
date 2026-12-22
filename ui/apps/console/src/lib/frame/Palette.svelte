@@ -5,30 +5,61 @@
      read (`palette.ts`): the server has no search over a workspace, so none is asked for.
      Arrows move, Enter opens, Escape closes. -->
 <script lang="ts">
-  import { goto } from "$app/navigation";
-  import { createQuery, skipToken, useQueryClient } from "@tanstack/svelte-query";
+  // Types only for the query client, and no router: every file this imports is named in the code each page loads.
+  import type { QueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import { consolePath, openPath } from "#lib/nav.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
-  import type { Command } from "./menu";
+  import { type Theme, THEMES } from "#lib/theme.ts";
+  import type { Command, MenuEntry, NewEntry } from "./menu";
   import type { Entry } from "./palette";
+  import type { QueryRecord } from "#lib/queries/model.ts";
 
   let {
-    commands,
+    menu,
+    creatable,
+    label,
+    newLabel,
+    themeLabel,
+    setTheme,
+    signOut,
+    base,
     ws,
     me,
+    client,
+    go,
     open = $bindable(false),
   }: {
-    commands: Command[];
+    /** The menu's entries and what may be created, each with its path under `base`. */
+    menu: readonly MenuEntry[];
+    creatable: readonly NewEntry[];
+    label: (id: string) => string;
+    newLabel: (create: string) => string;
+    themeLabel: (theme: Theme) => string;
+    setTheme: (theme: Theme) => unknown;
+    signOut: (everywhere: boolean) => unknown;
+    base: string;
     /** The workspace, when the frame is one's. */
     ws?: string | undefined;
     /** The person's id, once known. */
     me?: string | undefined;
+    client: QueryClient;
+    /** Goes to a path that has the console's base. */
+    go: (path: string) => void;
     open?: boolean;
   } = $props();
 
-  const client = useQueryClient();
+  const commands = $derived<Command[]>([
+    ...menu.map((e) => ({ id: `go:${e.id}`, label: m.paletteGo({ page: label(e.id) }), run: () => go(base + e.path) })),
+    ...creatable.map((e) => ({ id: `new:${e.create}`, label: newLabel(e.create), run: () => go(base + e.path) })),
+    ...THEMES.map((t) => ({
+      id: `theme:${t}`,
+      label: m.paletteTheme({ theme: themeLabel(t) }),
+      run: () => setTheme(t),
+    })),
+    { id: "sign-out", label: m.signOut(), run: () => signOut(false) },
+  ]);
+
   // Loaded by itself, so its files are not named in the code every page loads. Until it is here, or when it does not
   // load, the palette has its commands.
   let more: typeof import("./palette") | undefined = $state.raw();
@@ -40,17 +71,16 @@
       );
   });
   // Read when the palette opens. A failed read leaves the group out: the Queries page is one entry below.
-  const recent = createQuery(() =>
-    more && ws !== undefined && me !== undefined
-      ? { ...more.recentQuery(ws, me), enabled: open }
-      : { queryKey: ["w", ws ?? "", "query", "palette", me ?? ""] as const, queryFn: skipToken },
-  );
+  let recent: QueryRecord[] = $state.raw([]);
+  $effect(() => {
+    if (more && open && ws !== undefined && me !== undefined)
+      return more.watchRecent(client, ws, me, (rows) => (recent = rows));
+  });
   // The cache as it is when the palette opens.
   const objects = $derived(more && open && ws !== undefined ? more.loadedItems(client, ws) : []);
 
   let dialog: HTMLDialogElement | undefined = $state();
   let q = $state("");
-  let at = $state(0);
   /** The entry an arrow or the mouse chose, kept when rows arrive above it (the recent queries come late). */
   let chosen: string | undefined = $state();
   const listId = $props.id();
@@ -59,18 +89,16 @@
     if (!dialog) return;
     if (open && !dialog.open) {
       q = "";
-      at = 0;
       chosen = undefined;
       dialog.showModal();
     } else if (!open && dialog.open) dialog.close();
   });
 
   const items = $derived.by((): Entry[] => {
-    if (more && ws !== undefined)
-      return more.entriesFor(
-        q,
-        { commands, recent: more.recentItems(ws, recent.data ?? []), objects },
-        (path) => void openPath(consolePath(path), goto),
+    const loaded = more;
+    if (loaded && ws !== undefined)
+      return loaded.entriesFor(q, { commands, recent: loaded.recentItems(ws, recent), objects }, (path) =>
+        go(loaded.consolePath(path)),
       );
     const needle = q.trim().toLowerCase();
     return commands
@@ -84,16 +112,15 @@
   }
 
   function choose(i: number) {
-    at = i;
     chosen = items[i]?.id;
   }
 
-  $effect(() => {
-    at = Math.max(
+  const at = $derived(
+    Math.max(
       0,
       items.findIndex((i) => i.id === chosen),
-    );
-  });
+    ),
+  );
 
   function step(by: 1 | -1) {
     choose(items.length ? (at + by + items.length) % items.length : 0);

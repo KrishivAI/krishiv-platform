@@ -27,5 +27,8 @@
 {:then { default: Part }}
   {@render children(Part)}
 {:catch error}
-  <ErrorState {error} title={m.partNotLoaded()} retryLabel={m.reload()} onRetry={() => location.reload()} />
+  <!-- Its place can be out of view of the button that asked for it. The margin keeps it clear of the top bar. -->
+  <div class="k-not-loaded" {@attach (node) => node.scrollIntoView({ block: "nearest" })}>
+    <ErrorState {error} title={m.partNotLoaded()} retryLabel={m.reload()} onRetry={() => location.reload()} />
+  </div>
 {/await}
