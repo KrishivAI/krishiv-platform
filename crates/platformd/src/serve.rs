@@ -74,6 +74,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::ext::Extensions;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use jiff::Timestamp;
@@ -85,7 +86,6 @@ use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::access::AccessCheck;
-use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
@@ -112,7 +112,6 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
 };
-use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
@@ -139,6 +138,8 @@ use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_projects::room::Limits;
+use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
@@ -147,6 +148,7 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
@@ -154,7 +156,6 @@ use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
-use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
 use crate::agent_sessions::MemberSessions;
@@ -185,6 +186,7 @@ use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
+use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
@@ -678,10 +680,17 @@ impl OpsProbe for Ready {
 /// when the install has no store for them ([`crate::volume_files`]).
 #[must_use]
 pub fn public_entries() -> Vec<&'static RouteEntry> {
+    public_entries_with(&Extensions::open())
+}
+
+/// [`public_entries`] over `ext`: the workspace lifecycle is `ext`'s.
+#[must_use]
+pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::org_setting_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
     entries.extend(krishiv_platform_identity::agent_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
@@ -689,8 +698,9 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
+    entries.extend(krishiv_platform_identity::statement_token::entries());
     entries.extend(krishiv_platform_access::entries());
-    entries.extend(krishiv_platform_tenancy::entries());
+    entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
@@ -708,12 +718,8 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(project_entries());
     entries
-}
-
-/// What the workspace routes ask about a workspace's name: the catalog's answer.
-fn workspace_names() -> Arc<dyn CatalogNames> {
-    Arc::new(WorkspaceNames)
 }
 
 /// The compatibility row, read on the cross-organization pool (the row is granted to it), each statement bounded
@@ -767,7 +773,8 @@ pub(crate) async fn step<T>(
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
-    store: Store,
+    ingest: IngestService,
+    pub(crate) store: Store,
     ops: TcpListener,
     public: TcpListener,
     programs: Option<(UnixListener, Router, PathBuf)>,
@@ -777,7 +784,7 @@ pub struct Started {
     /// process serves.
     keys: PlatformKeys,
     ops_router: Router,
-    public_router: Router,
+    pub(crate) public_router: Router,
     ready: Arc<Ready>,
     extra_work: Vec<Arc<dyn Work>>,
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
@@ -793,6 +800,8 @@ pub struct Started {
     signer: TokenSignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
+    /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
+    job_loops: Option<JobLoops>,
 }
 
 impl fmt::Debug for Started {
@@ -851,6 +860,15 @@ pub fn oidc_client(
 /// # Errors
 /// [`ServeError`] from the first step that fails; nothing is bound then unless the bind itself failed.
 pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
+    // Boxed: the startup future is large enough to overflow a 2 MiB thread stack in a debug build.
+    Box::pin(start_with(config, &Extensions::open())).await
+}
+
+/// [`start`] over `ext`, the extensions this binary links.
+///
+/// # Errors
+/// As [`start`].
+pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -923,7 +941,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         },
     )?;
     let volumes = VolumeStore::from_config(config)?;
-    let mut entries = public_entries();
+    let mut entries = public_entries_with(ext);
     if volumes.is_none() {
         volume_files::leave_out(&mut entries);
     }
@@ -966,6 +984,10 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
         signer.clone(),
     )
+    .with_statement_tokens(
+        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+        signer.clone(),
+    )
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
@@ -975,6 +997,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         krishiv_platform_catalog::OWNED_KINDS
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
+            .chain(krishiv_platform_jobs::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
@@ -1006,7 +1029,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             Denials::new(store.clone(), Arc::clone(&clock)).settings(
                 krishiv_platform_tenancy::settings::KEYS
                     .iter()
-                    .map(|(key, ..)| *key),
+                    .map(|(key, ..)| *key)
+                    .chain(krishiv_platform_identity::org_setting_routes::KEYS),
             ),
         )
         .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
@@ -1015,6 +1039,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
     let router = krishiv_platform_identity::agent_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
@@ -1022,6 +1047,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
+    let router = krishiv_platform_identity::statement_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
     // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
     let grants = GrantRoutes::new(store.clone());
@@ -1032,7 +1058,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
-    let router = krishiv_platform_tenancy::mount(router, &workspace_names())?;
+    let router = ext.tenancy.mount(router, &store)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
     let router = krishiv_platform_computes::compute_api::mount(router)?;
@@ -1088,13 +1114,33 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(&store, signer.clone()))?;
-    // The jobs, their runs and their coming fires. Nothing in this process runs them yet: a run stays queued.
+    // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
+    let job_loops = match (&config.computes, &authority) {
+        (Some(_), Some(authority)) => Some(JobLoops {
+            store: store.clone(),
+            authority: Arc::clone(authority),
+            computes: computes.clone(),
+            clock: Arc::clone(&clock),
+            metrics: Arc::clone(&metrics),
+        }),
+        _ => {
+            log("job_loops", "not started: a run stays queued");
+            None
+        }
+    };
     let jobs = Jobs::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(&metrics),
     );
     let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
+    let projects = Projects::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Limits::default(),
+    );
+    let router = mount_projects(router, &projects)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let mut kept_root = None;
@@ -1263,9 +1309,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         None => public_router,
     };
 
+    // One records ingest for the members that post over HTTP and the collectors this process runs.
+    let ingest = IngestService::new(store.clone(), Arc::default());
     let compute_internal_router = match config.compute_internal {
         Some(_) => Some(compute_internal::router_over(
             iceberg_state,
+            &ingest,
             keys.clone(),
             FrameConfig::default(),
         )?),
@@ -1298,6 +1347,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
         store,
         ops,
@@ -1315,7 +1365,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
+        ingest,
         admission: config.admission,
+        job_loops,
     })
 }
 
@@ -1471,10 +1523,6 @@ impl Started {
         // The records work counts into it; the metrics registry (OB-T1) reads it when it lands.
         let counters = Arc::new(RecordsCounters::default());
         let mut loop_ = Housekeeping::new(self.store.clone(), clock, Uuid::new_v4());
-        // No steps yet: an organization admin's `POST /org/workspaces` makes the workspace `active` on the runner's
-        // first attempt. The catalog and storage steps join when their modules are composed here.
-        let runner =
-            WorkspaceCreate::new(self.store.clone(), Vec::new(), Arc::new(log_step_failure));
         // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
         let diagnoses = Diagnoses::new(
             self.store.clone(),
@@ -1505,7 +1553,6 @@ impl Started {
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
-            .chain([Arc::new(runner) as _])
             .chain([Arc::new(crate::trash::trash_purge(|held| {
                 log("trash_purge_held", held)
             })) as _])
@@ -1645,6 +1692,7 @@ impl Started {
                 keys: Some(self.keys),
             };
             let admission = self.admission;
+            let ingest = self.ingest;
             let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
@@ -1672,11 +1720,23 @@ impl Started {
                         readers,
                         admission,
                         metrics,
+                        ingest,
                         stop,
                     )
                     .await;
                 } else {
                     stop.await;
+                }
+            }
+        });
+        // The job loops stop with the compute loop: a run's compute is asked of that one.
+        let mut job_loops = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let job_loops = self.job_loops;
+            async move {
+                match job_loops {
+                    Some(job_loops) => job_loops.run(stop).await,
+                    None => stop.await,
                 }
             }
         });
@@ -1741,6 +1801,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut job_loops).await {
+            log("job_loops_failed", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
@@ -1839,7 +1902,7 @@ fn browser_origin(endpoint: &str) -> Option<&str> {
         log(
             "console",
             &format!(
-                "{}: the browser cannot upload to `{endpoint}`: a host there is letters, digits, `-` and `.` only",
+                "{}: the browser cannot upload to `{endpoint}`: the policy header cannot name it",
                 crate::object_store::URL
             ),
         );
@@ -1891,21 +1954,6 @@ fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
             *error,
         ),
     }
-}
-
-fn log_step_failure(failure: &StepFailure) {
-    log(
-        "workspace_create_step_failed",
-        &format!(
-            "operation {} workspace {} step {} support_id {}: {} ({})",
-            failure.operation,
-            failure.workspace_id,
-            failure.step,
-            failure.support_id,
-            failure.error.message(),
-            failure.error.cause().map_or("no cause", |c| c.as_str()),
-        ),
-    );
 }
 
 #[cfg(test)]

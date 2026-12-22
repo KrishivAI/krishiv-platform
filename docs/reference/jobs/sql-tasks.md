@@ -4,7 +4,11 @@ description: "How a job's SQL task runs its statements: one session, at most one
 
 # SQL tasks
 
-> **Draft.** The code is in review and `platformd` does not run jobs yet.
+`platformd` runs jobs when computes are configured; without them a run stays `queued`. SQL tasks need engine 0.4.0 or
+later. With an earlier engine every SQL task run fails, and the console does not offer Jobs.
+
+Compute policies do not limit job computes yet: a job can name a size that its run-as principal's policy does not allow.
+Job computes do not count toward the policy's number of computes.
 
 A SQL task runs its statements in order, in one engine session on the task's compute. The session acts as the job's
 run-as principal, so the statements read and write what that principal's grants allow.
@@ -30,7 +34,8 @@ The platform sends each statement of an attempt at most once. When a statement e
 | Failed | It failed, and it certainly wrote nothing | The task's retries, if it has any |
 | Not known | It may or may not have taken effect | The task fails and is **not** retried |
 
-Every error of a query is a certain one, because a query writes nothing. An error of a write is certain only when it
+Once the platform starts a query, every error of that query is certain, because a query writes nothing. If the engine's
+answer that starts a query cannot be confirmed, the outcome is unknown. An error of a write is certain only when it
 comes before the commit, such as a syntax error or a missing column. For any other error of a write the platform does not guess.
 
 ## When the outcome is not known

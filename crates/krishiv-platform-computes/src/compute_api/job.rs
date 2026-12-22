@@ -92,9 +92,15 @@ impl ComputeApi {
         .await
         .map_err(failed)?;
         let key = (run.org_id, run.workspace_id, run.run_id);
-        if let Some(started) =
-            start_made_in(&mut tx, key, &run.outside, &self.rules.admission).await?
-        {
+        let (made, _) = start_made_in(
+            &mut tx,
+            key,
+            run.run_as,
+            &run.outside,
+            &self.rules.admission,
+        )
+        .await?;
+        if let Some(started) = made {
             if started.is_ok() {
                 tx.commit().await.map_err(failed)?;
             }
@@ -186,7 +192,8 @@ impl ComputeApi {
     }
 
     /// Asks the start of the compute already made for `run_id`; `None` when the run has none. What the run's
-    /// size is offered as now does not matter to a compute that exists.
+    /// size is offered as now does not matter to a compute that exists. One made for another identity than
+    /// `run_as` (a repair after the job's run-as identity changed) is removed, and the answer is `None`.
     ///
     /// # Errors
     /// The database.
@@ -195,6 +202,7 @@ impl ComputeApi {
         org_id: Uuid,
         workspace_id: Uuid,
         run_id: Uuid,
+        run_as: Uuid,
         outside: &Outside,
     ) -> Result<Option<Started>, ApiError> {
         let mut tx = self
@@ -202,14 +210,15 @@ impl ComputeApi {
             .workspace(org_id, workspace_id)
             .await
             .map_err(failed)?;
-        let started = start_made_in(
+        let (started, removed) = start_made_in(
             &mut tx,
             (org_id, workspace_id, run_id),
+            run_as,
             outside,
             &self.rules.admission,
         )
         .await?;
-        if matches!(started, Some(Ok(_))) {
+        if removed || matches!(started, Some(Ok(_))) {
             tx.commit().await.map_err(failed)?;
         }
         Ok(started)
@@ -312,24 +321,9 @@ impl ComputeApi {
             .workspace(org_id, workspace_id)
             .await
             .map_err(failed)?;
-        // The claim row first, as every start and stop path locks (`crate::start`).
-        let found = sqlx::query(
-            "SELECT c.id, c.name FROM compute_claims k \
-             JOIN computes c ON c.org_id = k.org_id AND c.workspace_id = k.workspace_id AND c.id = k.compute_id \
-             WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.job_run_id = $3 AND c.deleted_at IS NULL \
-             FOR UPDATE OF k",
-        )
-        .bind(org_id)
-        .bind(workspace_id)
-        .bind(run_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(failed)?;
-        let Some(row) = found else {
+        let Some((id, name, _)) = made(&mut tx, (org_id, workspace_id, run_id)).await? else {
             return Ok(());
         };
-        let id: Uuid = row.try_get("id").map_err(failed)?;
-        let name: String = row.try_get("name").map_err(failed)?;
         let key = ComputeKey {
             org_id,
             workspace_id,
@@ -342,35 +336,52 @@ impl ComputeApi {
 }
 
 /// Asks the start of the live compute of the run `(organization, workspace, run)`, when it has one: a stopped one
-/// is started, or refused as the gate says. The caller commits a start.
+/// is started, or refused as the gate says. One that `run_as` does not own is removed instead, so that a run never
+/// executes on another identity's compute; the second value says so. The caller commits a start or a removal.
 async fn start_made_in(
     tx: &mut krishiv_platform_store::TenantTx,
     (org_id, workspace_id, run_id): (Uuid, Uuid, Uuid),
+    run_as: Uuid,
     outside: &Outside,
     admission: &crate::admission::Admission,
-) -> Result<Option<Started>, ApiError> {
-    let there: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND job_run_id = $3 \
-         AND deleted_at IS NULL",
-    )
-    .bind(org_id)
-    .bind(workspace_id)
-    .bind(run_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(failed)?;
-    let Some(there) = there else {
-        return Ok(None);
+) -> Result<(Option<Started>, bool), ApiError> {
+    let Some((there, name, owner)) = made(tx, (org_id, workspace_id, run_id)).await? else {
+        return Ok((None, false));
     };
     let key = ComputeKey {
         org_id,
         workspace_id,
         compute_id: there,
     };
-    match start::start_in(tx, &key, AskedStart::Statement, outside, admission).await {
-        Ok(_) => Ok(Some(Ok(there))),
-        Err(e) => refused(e).map(Some),
+    if owner != run_as {
+        remove_in(tx, &key).await.map_err(|e| e.0)?;
+        record(tx, "compute.delete", there, &name).await?;
+        return Ok((None, true));
     }
+    match start::start_in(tx, &key, AskedStart::Statement, outside, admission).await {
+        Ok(_) => Ok((Some(Ok(there)), false)),
+        Err(e) => refused(e).map(|answer| (Some(answer), false)),
+    }
+}
+
+/// The id, name and owner of the live compute of a run, its claim row locked first, as every start and stop path
+/// locks (`crate::start`).
+async fn made(
+    tx: &mut krishiv_platform_store::TenantTx,
+    (org_id, workspace_id, run_id): (Uuid, Uuid, Uuid),
+) -> Result<Option<(Uuid, String, Uuid)>, ApiError> {
+    sqlx::query_as(
+        "SELECT c.id, c.name, c.owner_principal FROM compute_claims k \
+         JOIN computes c ON c.org_id = k.org_id AND c.workspace_id = k.workspace_id AND c.id = k.compute_id \
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.job_run_id = $3 AND c.deleted_at IS NULL \
+         FOR UPDATE OF k",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(run_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(failed)
 }
 
 /// The record of a change the platform makes by itself.

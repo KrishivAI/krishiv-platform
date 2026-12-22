@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 140;
+const OPERATIONS: usize = 151;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -566,16 +566,25 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 11] = [
+const WITHOUT_ALLOWED: [&str; 16] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
     "create_compute_token",
+    "create_statement_token",
     // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
     "create_webhook",
     // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
     "delete_flag_rule",
+    // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
+    "delete_my_credential",
+    // Needs a deployment, which no route makes yet; the projects crate's `route/reads.rs` holds its record.
+    "get_project_deployment_bundle",
+    // Needs an uploaded tar, which these calls do not send; the projects crate's `route/plan.rs` holds its records.
+    "plan_project_deployment",
     "regenerate_my_recovery_codes",
+    // Names a passkey or a code app only, which need an authenticator; the identity crate's tests rename one.
+    "rename_my_credential",
     "restart_compute",
     "retry_workspace",
     "set_flag_rule",
@@ -583,7 +592,7 @@ const WITHOUT_ALLOWED: [&str; 11] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 32] = [
+const WITHOUT_FAILED: [&str; 34] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -616,10 +625,13 @@ const WITHOUT_FAILED: [&str; 32] = [
     // A read that fails answered nothing and leaves no record.
     "get_audit_record",
     "get_org_audit_record",
-    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
-    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
+    "get_project_deployment_bundle",
     // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
     "pause_job",
+    // Its records are of the rows it makes, and a plan that fails makes none.
+    "plan_project_deployment",
+    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
+    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
     "purge_object",
     // As `deactivate_service_principal`.
     "reactivate_service_principal",
@@ -964,6 +976,16 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
         .await?;
     run.made(
+        "set_org_setting",
+        with("session.idle_minutes", json!({"value": 60})),
+    )
+    .await?;
+    run.fails(
+        "set_org_setting",
+        stale("session.idle_minutes", json!({"value": 30})),
+    )
+    .await?;
+    run.made(
         "set_organization_quotas",
         with("", json!({"compute_vcpus": 64})),
     )
@@ -1195,6 +1217,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     // It ends the start as well as itself.
     run.made("stop_compute", to("etl")).await?;
+    run.made("resize_compute", with("etl", json!({"size": "S"})))
+        .await?;
     // A compute its user stopped does not start for a statement; a new one does.
     let bi = json!({"name": "bi", "size": "XS"});
     run.made("create_compute", with("", bi)).await?;
@@ -1209,7 +1233,7 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     // Krishiv does not run a registered server. This install makes none, so a compute's row is turned into one.
     let theirs = json!({"name": "theirs", "size": "S"});
-    run.made("create_compute", with("", theirs)).await?;
+    let theirs = run.made("create_compute", with("", theirs)).await?;
     let mut admin = run.w.db.connect_admin().await?;
     sqlx::query(
         "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true', \
@@ -1217,13 +1241,39 @@ async fn every_operation_leaves_records() -> TestResult {
     )
     .execute(&mut admin)
     .await?;
+    // A registered server's statements are its own, so no statement token: `409 KRISHIV_STATEMENTS_UNAVAILABLE`.
+    run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
+        .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
+    run.fails("resize_compute", with("theirs", json!({"size": "XS"})))
+        .await?;
     run.fails("delete_compute", stale("etl", Value::Null))
         .await?;
     run.made("delete_compute", to("etl")).await?;
     notebook_calls::run(&mut run, "bi").await?;
 
+    // A compute policy: one per subject, so a second is refused.
+    let subject = PersonId::from_uuid(run.w.person).to_string();
+    let small = json!({"subject": subject, "max_size": "S"});
+    let policy = run
+        .made("create_compute_policy", with("", small.clone()))
+        .await?;
+    let policy = text(&policy, "id")?;
+    run.fails("create_compute_policy", with("", small)).await?;
+    run.fails(
+        "update_compute_policy",
+        stale(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.made(
+        "update_compute_policy",
+        with(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.fails("delete_compute_policy", stale(&policy, Value::Null))
+        .await?;
+    run.made("delete_compute_policy", to(&policy)).await?;
     // Another catalog has the name of the samples'.
     sqlx::query(
         "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -1388,6 +1438,23 @@ async fn every_operation_leaves_records() -> TestResult {
         with(&person, json!({"roles": ["viewer"]})),
     )
     .await?;
+    // A new admin of the organization needs a credential the sign-in setting accepts.
+    run.fails(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+         VALUES ($1, $2, $3, 'passkey', '\\x00', uuid_send($2))",
+    )
+    .bind(run.w.org)
+    .bind(Uuid::new_v4())
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     run.made(
         "set_org_role_binding",
         with(&person, json!({"roles": ["org_admin"]})),
@@ -1496,6 +1563,51 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("restore_workspace", with(&home, json!({"name": "sales"})))
         .await?;
     run.made("restore_workspace", to(&home)).await?;
+    let (_, credentials) = run
+        .w
+        .send(
+            "GET",
+            "/api/v1/me/credentials",
+            Some(run.who),
+            "",
+            &Value::Null,
+        )
+        .await?;
+    let password = credentials["items"]
+        .as_array()
+        .and_then(|all| all.iter().find(|c| c["kind"] == "password"))
+        .ok_or_else(|| format!("no password: {credentials}"))?;
+    let password = text(password, "id")?;
+    // A password has no name.
+    run.fails(
+        "rename_my_credential",
+        with(&password, json!({"name": "mine"})),
+    )
+    .await?;
+    run.fails(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "not the password at all", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "a long enough password", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "another long enough password", "new": "a long enough password"}),
+        ),
+    )
+    .await?;
     run.w.session().await?;
     let (_, listed) = run
         .w
@@ -1513,6 +1625,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .ok_or_else(|| format!("no other session: {listed}"))?;
     run.made("delete_my_session", to(&text(other, "id")?))
         .await?;
+    // The password is the only way in the organization takes.
+    run.fails("delete_my_credential", to(&password)).await?;
     run.made("revoke_my_sessions", to("")).await?;
 
     assert!(run.wrong.is_empty(), "{}", run.wrong.join("\n"));

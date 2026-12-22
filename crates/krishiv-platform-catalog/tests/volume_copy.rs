@@ -20,6 +20,7 @@ use krishiv_platform_ext::storage::{
 };
 use krishiv_platform_ext_tests::http::TcpTransport;
 use krishiv_platform_ext_tests::minio::{Minio, ROOT};
+use krishiv_platform_types::{FileId, PlatformId, VolumeId};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
@@ -234,6 +235,18 @@ impl Vol {
         .await?)
     }
 
+    /// The `file.written` events of `file`, oldest first: `version_seq` and path.
+    async fn written(&self, file: Uuid) -> Result<Vec<(i64, String)>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(sqlx::query_as(
+            "SELECT (data->>'version_seq')::bigint, data->>'path' FROM outbox \
+             WHERE type = 'file.written' AND subject_id = $1 ORDER BY insert_order",
+        )
+        .bind(file)
+        .fetch_all(&mut *tx)
+        .await?)
+    }
+
     async fn staged_etag(&self, h: &Handle) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         Ok(
@@ -243,6 +256,10 @@ impl Vol {
                 .await?,
         )
     }
+}
+
+fn written(seq: i64, path: &str) -> (i64, String) {
+    (seq, path.to_owned())
 }
 
 fn row(kind: &str, state: &str, versions_key: Option<&str>) -> (String, String, Option<String>) {
@@ -324,6 +341,26 @@ async fn a_replaced_version_is_skipped() -> TestResult {
         v.versions(one.file_id).await?[0],
         row("save", "skipped", None)
     );
+    assert_eq!(v.written(one.file_id).await?, [written(2, PATH)]);
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    let (workspace, actor, data): (Uuid, serde_json::Value, serde_json::Value) =
+        sqlx::query_as("SELECT workspace_id, actor, data FROM outbox WHERE type = 'file.written'")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert_eq!(workspace, v.ws);
+    assert_eq!(
+        actor,
+        serde_json::json!({ "principal_id": v.person.to_string() })
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({
+            "volume_id": VolumeId::from_uuid(v.volume).to_string(),
+            "file_id": FileId::from_uuid(one.file_id).to_string(),
+            "path": PATH,
+            "version_seq": 2,
+        })
+    );
     Ok(())
 }
 
@@ -368,6 +405,7 @@ async fn an_outside_write_is_adopted_and_the_version_goes_to_versions() -> TestR
         ]
     );
     assert_eq!(v.step(&f, file).await?, Step::Idle);
+    assert_eq!(v.written(file).await?, [written(1, PATH), written(3, PATH)]);
     Ok(())
 }
 
@@ -389,6 +427,11 @@ async fn outside_delete<L: Lake>(v: &Vol, f: &L) -> TestResult {
     assert_eq!(f.bytes(&two.staging_key).await?, None);
     let (_, etag, seq, deleted) = v.file(file).await?;
     assert_eq!((etag, seq, deleted), (None, 3, true));
+    assert_eq!(
+        v.written(file).await?,
+        [written(1, PATH)],
+        "none for a delete"
+    );
     let kinds: Vec<_> = v
         .versions(file)
         .await?
@@ -434,6 +477,11 @@ async fn behind_a_later_save_only_the_etag_is_adopted() -> TestResult {
             seq: 2,
             delete: false
         }
+    );
+    assert_eq!(
+        v.written(file).await?,
+        [written(1, PATH)],
+        "the later save announces the path"
     );
     let engine = f
         .backend
@@ -516,6 +564,16 @@ impl StorageBackend for Racing<'_> {
     }
     async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
         self.folder.backend.sha256(key, max).await
+    }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.folder.backend.read_range(key, etag, offset, len).await
     }
     async fn put_new(
         &self,
@@ -700,7 +758,7 @@ async fn rename_to_new(v: &Vol, file: Uuid) -> TestResult {
     sqlx::query(
         "INSERT INTO file_versions \
              (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key, source_key) \
-         SELECT org_id, workspace_id, gen_random_uuid(), id, 2, 'rename', false, 'pending', $3, $2 \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, version_seq + 1, 'rename', false, 'pending', $3, $2 \
          FROM volume_files WHERE id = $1",
     )
     .bind(file)
@@ -708,10 +766,12 @@ async fn rename_to_new(v: &Vol, file: Uuid) -> TestResult {
     .bind(NEW_KEY)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE volume_files SET path = 'new', version_seq = 2 WHERE id = $1")
-        .bind(file)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE volume_files SET path = 'new', version_seq = version_seq + 1 WHERE id = $1",
+    )
+    .bind(file)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -748,9 +808,68 @@ async fn a_rename_recorded_by_another_run_is_left_to_it() -> TestResult {
         };
         assert_eq!(v.step(&lake, file).await?, renamed, "{back}");
         assert_eq!(v.step(&lake, file).await?, Step::Idle, "{back}");
+        assert_eq!(
+            v.written(file).await?,
+            [written(1, PATH), written(2, "new")],
+            "{back}"
+        );
         assert_eq!(lake.bytes(PATH_KEY).await?, None, "{back}");
         assert_eq!(lake.bytes(NEW_KEY).await?.as_deref(), Some(&b"one"[..]));
     }
+    Ok(())
+}
+
+/// The engine's object at a move's new key is adopted: one event, for the adopted row at the new path.
+#[tokio::test]
+async fn an_outside_write_at_a_new_key_is_announced_once() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let file = v.save(&f, b"one", false).await?.file_id;
+    v.step(&f, file).await?;
+    rename_to_new(&v, file).await?;
+    f.put(NEW_KEY, b"engine")?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Adopted {
+            seq: 2,
+            delete: false
+        }
+    );
+    assert_eq!(
+        v.written(file).await?,
+        [written(1, PATH), written(3, "new")]
+    );
+    Ok(())
+}
+
+/// An outside write adopted at the old path while a rename waits gets a later number than the rename, so only the
+/// rename announces, at the path the object ends up at: the events' `seq` never falls.
+#[tokio::test]
+async fn an_outside_write_before_a_waiting_rename_keeps_the_events_in_order() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let file = v.save(&f, b"one", false).await?.file_id;
+    v.step(&f, file).await?;
+    v.save(&f, b"two", false).await?;
+    rename_to_new(&v, file).await?;
+    f.put(PATH_KEY, b"engine")?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Adopted {
+            seq: 2,
+            delete: false
+        }
+    );
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Renamed {
+            seq: 3,
+            own_copy: false
+        }
+    );
+    assert_eq!(f.bytes(NEW_KEY).await?.as_deref(), Some(&b"engine"[..]));
+    assert_eq!(
+        v.written(file).await?,
+        [written(1, PATH), written(3, "new")]
+    );
     Ok(())
 }
 
@@ -1084,6 +1203,19 @@ impl StorageBackend for NoHash<'_> {
         self.s3.backend.stat(key).await
     }
     async fn sha256(&self, key: &Prefix, _max: u64) -> Result<[u8; 32], StorageError> {
+        Err(StorageError::Io {
+            key: key.to_string(),
+            source: std::io::Error::other("this test reads no object's bytes"),
+        })
+    }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        _etag: &str,
+        _offset: u64,
+        _len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
         Err(StorageError::Io {
             key: key.to_string(),
             source: std::io::Error::other("this test reads no object's bytes"),

@@ -24,9 +24,6 @@ pub struct PlacementRequest {
     pub run_as: Uuid,
     /// The job version's choice: `auto`, `shared:<name>` or `job:<size>`.
     pub compute: String,
-    /// What the run page says holds the run now ([`Placement::Wait`]'s `holder`); `None` when it does not wait.
-    /// A refusal already shown is not recorded again.
-    pub waiting_on: Option<String>,
 }
 
 /// Why no compute can take a run now.
@@ -57,6 +54,11 @@ pub enum Placement {
         /// Why.
         reason: PlacementWait,
         /// What holds it, as the run page shows it (a compute's or a team's name).
+        holder: String,
+    },
+    /// The run-as identity may not run it here: the run ends `failed` and the scheduler does not ask again.
+    NotAllowed {
+        /// What refused it, as the run page shows it.
         holder: String,
     },
 }

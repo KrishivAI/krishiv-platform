@@ -18,11 +18,13 @@ pub(crate) const PAGES: &[Page] = &[
         Some(&krishiv_platform_catalog::api::routes::CATALOGS),
     ),
     ("sql", Some(&krishiv_platform_computes::statement_api::RUN)),
-    // The page at `/files`, and the server creating volumes: until then no install has a volume to show. The test below
-    // sees only the page and the file routes, so the change that opens this entry checks the volumes itself.
+    // The server creating volumes: until then no install has a volume to show. The page is written, at
+    // `files/[...volume]`, where the test below does not look, so the change that lets a server create volumes opens
+    // this entry and the console's (`WORKSPACE_PAGES`) itself.
     ("files", None),
-    // `serve` mounts the job routes; the page is written.
-    ("jobs", Some(&krishiv_platform_jobs::jobs::LIST_JOBS)),
+    // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
+    // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
+    ("jobs", None),
     // Neither routes nor a page yet.
     ("pipelines", None),
     (
@@ -60,6 +62,7 @@ mod tests {
     /// What the routes of a page closed by phase begin with, below `/api/v1/w/{ws}`.
     const CLOSED_ROUTES: &[(&str, &str)] = &[
         ("files", "/volumes/{vol}/files"),
+        ("jobs", "/jobs"),
         ("pipelines", "/pipelines"),
         ("monitoring", "/health"),
     ];
@@ -106,8 +109,9 @@ mod tests {
         for (page, under) in CLOSED_ROUTES {
             let mounted = served.iter().any(|e| is_under(e.path, under));
             let written = console.join(page).join("+page.svelte").is_file();
+            // Jobs has both and waits for the engine pin (CN-E1), which removes this exception.
             assert!(
-                !(mounted && written),
+                *page == "jobs" || !(mounted && written),
                 "the routes and the console page of `{page}` are both there: name its list route in PAGES"
             );
         }

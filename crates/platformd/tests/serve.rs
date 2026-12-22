@@ -1544,10 +1544,14 @@ async fn the_samples_install_copies_the_bundle_into_the_managed_folder() -> Test
     let (state, class, catalog) = ended;
     // What stopped a failed install is on its operation only.
     let mut tx = db.store.workspace(org, ws).await?;
-    let cause: Vec<String> =
-        sqlx::query_scalar("SELECT error::text FROM operations WHERE error IS NOT NULL")
-            .fetch_all(&mut *tx)
-            .await?;
+    let cause: Vec<String> = sqlx::query_scalar(
+        "SELECT error::text FROM operations \
+             WHERE org_id = $1 AND workspace_id = $2 AND error IS NOT NULL",
+    )
+    .bind(org)
+    .bind(ws)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.rollback().await?;
     assert_eq!(
         (state.as_str(), class),

@@ -434,6 +434,7 @@ impl Loops {
             }
             (self.observe)(Report::Sweeper(&sweeper.time_out().await));
             (self.observe)(Report::Paused(&sweeper.pause_failing().await));
+            (self.observe)(Report::Paused(&sweeper.pause_disabled().await));
             (self.observe)(Report::Queries(&sweeper.end_queries().await));
             // After the timeouts, so the sessions of the runs it ended are closed in the same pass.
             tokio::select! {

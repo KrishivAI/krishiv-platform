@@ -482,3 +482,46 @@ impl ComputePlacement for Repair {
         })
     }
 }
+
+#[tokio::test]
+async fn the_jobs_of_a_disabled_run_as_principal_are_paused_once() -> TestResult {
+    let (db, w) = scheduled().await?;
+    exec(
+        &db,
+        w,
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, run_as_principal, 'service', 'nightly', 'nightly' FROM jobs",
+    )
+    .await?;
+    let paused = async || {
+        let done = sweeper(&db).pause_disabled().await;
+        match (&done.search_failed, done.failed.is_empty()) {
+            (None, true) => Ok(done.paused.len()),
+            _ => Err(format!("{done:?}")),
+        }
+    };
+    assert_eq!(paused().await?, 0, "active");
+    exec(&db, w, "UPDATE principals SET state = 'deactivated'").await?;
+    assert_eq!(paused().await?, 1);
+    assert_eq!(paused().await?, 0, "already paused");
+    assert_eq!(texts(&db, w, JOB).await?, ["t 2 f"]);
+    assert_eq!(
+        texts(
+            &db,
+            w,
+            "SELECT concat_ws(' ', type, seq, data->>'reason', actor->>'system') FROM outbox"
+        )
+        .await?,
+        ["job.paused 2 run_as_disabled jobs.sweeper"]
+    );
+    assert_eq!(
+        texts(
+            &db,
+            w,
+            "SELECT concat_ws(' ', action, outcome, details->>'reason') FROM audit_records"
+        )
+        .await?,
+        ["job.pause allowed run_as_disabled"]
+    );
+    Ok(())
+}

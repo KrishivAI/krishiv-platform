@@ -1061,6 +1061,142 @@ async fn a_stop_with_a_live_member_waits_and_a_start_cancels_it() -> TestResult 
 }
 
 #[tokio::test]
+async fn a_resize_stores_the_size_and_answers_with_its_mode() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let medium = json!({ "size": "M" });
+
+    // Stopped: the size is written and the operation is done at once.
+    let (status, headers, body) = w.json("POST", &uri, &medium, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(headers.contains_key(header::LOCATION));
+    assert_eq!(body["kind"], "compute.resize");
+    assert_eq!(body["state"], "succeeded");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let (cause, held, desired, generation) = w.claim(id).await?;
+    assert_eq!((cause, held, desired.as_str()), (None, None, "stopped"));
+
+    // Running: the pass is left the cause, and the operation waits for a member of the new size.
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    w.exec(
+        "UPDATE compute_members SET size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "S" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        body["state"], "succeeded",
+        "the member has that size: {body}"
+    );
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let resize = op_id(&body)?;
+    let (cause, held, _, moved) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("resize"));
+    assert!(held.is_some() && moved > generation);
+
+    // The same ask and a `:start` answer the resize in flight.
+    let (_, _, again) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(op_id(&again)?, resize);
+    let (_, _, start) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(op_id(&start)?, resize);
+    assert_eq!(w.claim(id).await?.0.as_deref(), Some("resize"));
+    Ok(())
+}
+
+/// A stop-then-start resize whose new member failed: asking for the stored size again does not say it is done.
+#[tokio::test]
+async fn a_resize_to_the_stored_size_with_no_member_of_it_does_not_succeed() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let large = json!({ "size": "L" });
+    w.json("POST", &uri, &large, None).await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &large, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+
+    // With a start in flight the same ask answers with it, and does not cancel it.
+    let other = w.compute("job", "shared", 'j').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        other,
+    )
+    .await?;
+    let (_, _, start) = w.post(&format!("{}/job:start", w.base())).await?;
+    assert_eq!(start["state"], "running", "{start}");
+    let stored = json!({ "size": "S" });
+    let (_, _, same) = w
+        .json("POST", &format!("{}/job:resize", w.base()), &stored, None)
+        .await?;
+    assert_eq!(op_id(&same)?, op_id(&start)?, "{same}");
+    assert!(w.claim(other).await?.1.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_past_the_owners_policy_is_refused_and_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    a_person_under_a_policy(&w, 5).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET max_size = 'M' WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let before = w.claim(id).await?.3;
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(
+        answer
+            .to_string()
+            .contains("KRISHIV_COMPUTE_POLICY_VIOLATION"),
+        "{answer}"
+    );
+    assert_eq!(w.claim(id).await?.3, before);
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "M" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_refuses_a_bad_body_and_needs_manage() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    for body in [
+        json!({}),
+        json!({ "size": "huge" }),
+        json!({ "size": "M", "x": 1 }),
+    ] {
+        let (status, _, answer) = w.json("POST", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    let (status, _, answer) = w
+        .json("POST", &uri, &json!({ "size": "medium" }), None)
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restart_leaves_its_cause_and_a_stopped_compute_is_a_conflict() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
@@ -3351,6 +3487,218 @@ mod auto_loop {
 }
 
 #[tokio::test]
+async fn a_policy_refuses_a_create_past_it_and_the_compliance_list_names_what_breaks_one()
+-> TestResult {
+    let w = World::new().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(w.org)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind, sizes_allowed, max_computes) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'person', ARRAY['XS'], 1)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    // A size the policy does not list is refused, naming the field and the class; nothing is written.
+    let (status, _, refused) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "big", "size": "S" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(class(&refused), "KRISHIV_COMPUTE_POLICY_VIOLATION");
+    // One that it lists is made; a second is past `max_computes`.
+    let (status, _, made) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "one", "size": "XS" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (status, _, second) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "two", "size": "XS" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{second}");
+    assert_eq!(class(&second), "KRISHIV_COMPUTE_POLICY_VIOLATION");
+
+    // Nobody breaks the policy yet; a policy made stricter afterwards leaves the compute running but listed.
+    let uri = format!(
+        "/api/v1/w/{}/compute-policies/compliance",
+        WorkspaceId::from_uuid(w.ws)
+    );
+    let (status, _, none) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{none}");
+    assert_eq!(none["items"], serde_json::json!([]));
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET sizes_allowed = ARRAY['S'] WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, _, listed) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["items"][0]["name"], "one");
+    // Ids in the answer are the public forms, so a client can open the compute and name its owner.
+    assert_eq!(listed["items"][0]["compute_id"], made["id"]);
+    assert_eq!(
+        listed["items"][0]["owner_principal"],
+        serde_json::json!({
+            "kind": "person",
+            "id": PersonId::from_uuid(w.principal).to_string(),
+            "name": "Asha",
+        })
+    );
+    assert_eq!(
+        listed["items"][0]["violations"],
+        serde_json::json!(["size"])
+    );
+    Ok(())
+}
+
+/// A person with one policy of `max_computes` and `sizes_allowed`, for the tests below.
+async fn a_person_under_a_policy(w: &World, max: i32) -> Result<(), Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(w.org)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind, max_computes) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'person', $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.principal)
+    .bind(max)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_creates_at_once_past_max_computes_make_exactly_one() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let body = |name: &str| serde_json::json!({ "name": name, "size": "XS" });
+    let (a, b) = (body("one"), body("two"));
+    let base = w.base();
+    let (first, second) = tokio::join!(
+        w.json("POST", &base, &a, None),
+        w.json("POST", &base, &b, None)
+    );
+    let mut statuses = [first?.0, second?.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_is_checked_on_create_and_a_null_patch_removes_a_restriction() -> TestResult {
+    let w = World::new().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(w.org)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let uri = format!(
+        "/api/v1/w/{}/compute-policies",
+        WorkspaceId::from_uuid(w.ws)
+    );
+    let who = PersonId::from_uuid(w.principal).to_string();
+    let refused = [
+        (
+            "sizes_allowed",
+            serde_json::json!({ "sizes_allowed": ["nope"] }),
+        ),
+        ("sizes_allowed", serde_json::json!({ "sizes_allowed": [] })),
+        ("max_size", serde_json::json!({ "max_size": "nope" })),
+        (
+            "profiles_allowed",
+            serde_json::json!({ "profiles_allowed": ["nope"] }),
+        ),
+        (
+            "profiles_allowed",
+            serde_json::json!({ "profiles_allowed": [] }),
+        ),
+        ("idle_min", serde_json::json!({ "idle_min": 0 })),
+        (
+            "idle_max",
+            serde_json::json!({ "idle_min": 600, "idle_max": 60 }),
+        ),
+    ];
+    for (field, mut body) in refused {
+        body["subject"] = serde_json::json!(who);
+        let (status, _, answer) = w.json("POST", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}: {answer}");
+        assert!(answer.to_string().contains(field), "{field}: {answer}");
+    }
+    // A subject that is not in the organization.
+    let stranger = PersonId::from_uuid(Uuid::new_v4()).to_string();
+    let (status, _, answer) = w
+        .json(
+            "POST",
+            &uri,
+            &serde_json::json!({ "subject": stranger }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+
+    // A made policy; a merge patch of `null` removes the restriction it names.
+    let (status, headers, made) = w
+        .json(
+            "POST",
+            &uri,
+            &serde_json::json!({ "subject": who, "sizes_allowed": ["XS"], "max_computes": 3 }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let one = format!("{uri}/{}", made["id"].as_str().ok_or("id")?);
+    let tag = headers[header::ETAG].to_str()?.to_owned();
+    let (status, _, patched) = w
+        .json(
+            "PATCH",
+            &one,
+            &serde_json::json!({ "sizes_allowed": null }),
+            Some(("if-match", &tag)),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["sizes_allowed"], Value::Null);
+    assert_eq!(patched["max_computes"], 3);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
     let w = World::new().await?;
     let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
@@ -3413,6 +3761,31 @@ async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
     // A repaired run gets a new compute.
     let next = started(api.make_job_compute(&asked).await)?;
     assert_ne!(next, made);
+
+    // A run repaired under another run-as identity does not take over the first one's compute.
+    let other = NewJobCompute {
+        run_as: Uuid::now_v7(),
+        outside: asked.outside,
+        ..asked
+    };
+    let theirs = started(api.make_job_compute(&other).await)?;
+    assert_ne!(theirs, next);
+    let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        held.iter().map(|c| c.key.compute_id).collect::<Vec<_>>(),
+        vec![theirs]
+    );
+    let gone = api
+        .start_made_job_compute(w.org, w.ws, run_id, asked.run_as, &asked.outside)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(gone.is_none());
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -3438,6 +3811,18 @@ fn job<'a>(w: &World, size: &'a str) -> NewJobCompute<'a> {
             in_operations_workspace: false,
         },
     }
+}
+
+#[tokio::test]
+async fn a_job_compute_does_not_count_toward_max_computes() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    started(api.make_job_compute(&job(&w, "XS")).await)?;
+    let body = serde_json::json!({ "name": "one", "size": "XS" });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    Ok(())
 }
 
 #[tokio::test]

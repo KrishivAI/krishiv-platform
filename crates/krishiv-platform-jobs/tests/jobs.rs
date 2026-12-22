@@ -17,9 +17,11 @@ use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::openapi::{Surface, document_text};
 use krishiv_platform_api::page::encode;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_jobs::OWNED_KINDS;
 use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
+use krishiv_platform_store::owned;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
@@ -1671,7 +1673,7 @@ async fn records(f: &Fixture) -> Result<Vec<Value>, Box<dyn Error>> {
         "SELECT jsonb_build_object('action', action, 'outcome', outcome, 'principal', principal_id, \
                 'object', jsonb_build_array(object_kind, object_id, object_name), 'changes', changes, \
                 'details', details, 'support', support_id)::text \
-         FROM audit_records WHERE workspace_id = $1 ORDER BY at",
+         FROM audit_records WHERE workspace_id = $1 ORDER BY at, insert_order",
     )
     .bind(f.workspace)
     .fetch_all(&mut conn)
@@ -1885,5 +1887,32 @@ async fn a_name_is_looked_up_by_its_normalised_key_and_a_nul_names_no_job()
             answer.body
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_is_an_owned_object_that_can_be_given_to_another_owner() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs, sql_job("nightly")).await?;
+    let (from, to) = (f.owner.principal_id, f.other.principal_id);
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let held = owned::owned(&mut tx, OWNED_KINDS, f.org, f.workspace, from).await?;
+    let moved = owned::reassign(&mut tx, OWNED_KINDS, f.org, f.workspace, from, to).await?;
+    assert_eq!(held, moved);
+    assert_eq!(
+        moved
+            .iter()
+            .map(|o| (&*o.kind, &*o.name))
+            .collect::<Vec<_>>(),
+        [("job", "nightly")]
+    );
+    let kept: (Uuid, Uuid, i64) =
+        sqlx::query_as("SELECT owner_principal, run_as_principal, version FROM jobs")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert_eq!(kept, (to, from, 2), "the run-as identity stays");
     Ok(())
 }

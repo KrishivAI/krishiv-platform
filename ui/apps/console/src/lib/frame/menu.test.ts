@@ -72,16 +72,16 @@ describe("entries without a page in this build", () => {
     expect(NEW_PAGES.has("table")).toBe(false);
   });
 
-  // The one entry that stays hidden although its pages are here: the server does not serve the job routes yet. Row
-  // JB1-5, which mounts them, removes this exception.
-  const HIDDEN_UNTIL_SERVED = "jobs";
+  // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
+  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
+  const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
 
-  it("are exactly the ones whose route is missing, and jobs until the server serves its routes", () => {
+  it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     for (const e of WORKSPACE_MENU) {
       const page = e.path === "" || pages.has(e.path.slice(1));
-      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && e.id !== HIDDEN_UNTIL_SERVED);
+      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
-    expect(pages.has(HIDDEN_UNTIL_SERVED)).toBe(true);
+    expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
     expect(NEW_PAGES.has("job")).toBe(false);
   });
 });

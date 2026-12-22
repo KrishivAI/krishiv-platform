@@ -122,15 +122,16 @@ impl By {
     }
 }
 
-/// Writes the record of the pause of the job `id`, named `name`, after `failures` failed runs in a row.
+/// Writes the record of the pause of the job `id`, named `name`, for `why`: its failed runs in a row, or its disabled
+/// run-as principal.
 pub(crate) async fn auto_paused(
     tx: &mut CrossOrgTx,
     id: Uuid,
     name: &str,
-    failures: &str,
+    why: (&str, &str),
 ) -> Result<(), StoreError> {
     let id = JobId::from_uuid(id).to_string();
-    let details = [("actor", "scheduler"), ("consecutive_failures", failures)];
+    let details = [("actor", "scheduler"), why];
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         RecordTable::Workspace,

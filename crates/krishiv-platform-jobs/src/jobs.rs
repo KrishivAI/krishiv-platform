@@ -76,7 +76,7 @@ pub const KRISHIV_JOB_CYCLE: &str = "KRISHIV_JOB_CYCLE";
 /// `KRISHIV_JOB_LIMIT_EXCEEDED`: 1,000 jobs in the workspace, a definition over 1 MiB,
 /// parameters over 64 KiB, or 50 active runs of the job.
 pub const KRISHIV_JOB_LIMIT_EXCEEDED: &str = "KRISHIV_JOB_LIMIT_EXCEEDED";
-/// `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`: a run-as principal the caller may not name.
+/// `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`: a run-as principal the caller may not name, or one refused the run's compute.
 pub const KRISHIV_JOB_RUN_AS_NOT_ALLOWED: &str = "KRISHIV_JOB_RUN_AS_NOT_ALLOWED";
 /// `KRISHIV_JOB_NAME_TAKEN` *(mine)*: another job of the workspace has the name's lower case.
 pub const KRISHIV_JOB_NAME_TAKEN: &str = "KRISHIV_JOB_NAME_TAKEN";

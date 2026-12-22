@@ -486,7 +486,7 @@ impl EngineClient {
     }
 
     /// Opens the session of `ids`, or finds it, with a call that runs no statement, and answers the engine's own id of
-    /// it ([`Ids::observed`]).
+    /// it (`Ids::observed`).
     ///
     /// # Errors
     /// The engine's refusal, or no answer.
