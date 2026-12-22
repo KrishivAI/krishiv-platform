@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use krishiv_platform_catalog::api::browse;
 use krishiv_platform_catalog::iceberg::address::{CatalogRef, PageToken};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::store::{
@@ -757,5 +758,89 @@ async fn a_managed_catalog_is_made_once_by_name_key_and_never_reserved() -> Test
         );
     }
     tx.rollback().await?;
+    Ok(())
+}
+
+/// The lists of schemas and of a schema's objects, of the Iceberg REST catalog and of the Platform API, read a page
+/// from their index in its order: no list reads and sorts every name of its parent.
+#[tokio::test]
+async fn the_lists_are_served_in_order_by_their_indexes() -> TestResult {
+    const ROWS: i32 = 20_000;
+    let w = workspace().await?;
+    let schema = namespace(&w, "big").await?.id;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         SELECT $1, $2, gen_random_uuid(), $3, 's' || n, 's' || n, $4, $4 FROM generate_series(1, $5) n",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.catalog)
+    .bind(w.owner)
+    .bind(ROWS)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "WITH o AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                         owner_id, created_by) \
+                    SELECT $1, $2, gen_random_uuid(), $3, 'table', 'relation', 't' || n, 't' || n, $4, $4 \
+                    FROM generate_series(1, $5) n RETURNING id) \
+         INSERT INTO tables (org_id, workspace_id, object_id, format, location, metadata_location, managed, created_by) \
+         SELECT $1, $2, id, 'iceberg', 's3://b/' || id, 's3://b/' || id || '/m.json', true, $4 FROM o",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(w.owner)
+    .bind(ROWS)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query("ANALYZE schemas, objects, tables")
+        .execute(&mut admin)
+        .await?;
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    // The first page and one from the middle of the names.
+    for after in [None, Some("5")] {
+        let mut plans = Vec::new();
+        for (sql, parent, prefix, index) in [
+            (store::LIST_SCHEMAS, w.catalog, "s", "schemas_list"),
+            (store::LIST_TABLES, schema, "t", "objects_list"),
+        ] {
+            let explain = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+                .bind(parent)
+                .bind(after.map(|key| format!("{prefix}{key}")))
+                .bind(LIST_ROUND);
+            let explain = if sql == store::LIST_TABLES {
+                explain.bind(None::<Uuid>)
+            } else {
+                explain
+            };
+            let plan: Vec<String> = explain.fetch_all(&mut *tx).await?;
+            plans.push((index, plan.join("\n")));
+        }
+        for (sql, parent, prefix, index) in [
+            (browse::LIST_SCHEMAS, w.catalog, "s", "schemas_list"),
+            (browse::LIST_OBJECTS, schema, "t", "objects_list"),
+        ] {
+            let plan: Vec<String> =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+                    .bind(parent)
+                    .bind(None::<String>)
+                    .bind(after.map(|key| format!("{prefix}{key}")))
+                    .bind(after.map(|_| Uuid::nil()))
+                    .bind(1_001_i64)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            plans.push((index, plan.join("\n")));
+        }
+        for (index, plan) in plans {
+            assert!(
+                plan.contains(index),
+                "{index} is not used after {after:?}:\n{plan}"
+            );
+            assert!(!plan.contains("Sort"), "a sort after {after:?}:\n{plan}");
+        }
+    }
     Ok(())
 }

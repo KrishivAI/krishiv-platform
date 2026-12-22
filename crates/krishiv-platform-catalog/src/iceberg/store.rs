@@ -377,6 +377,17 @@ where
     })
 }
 
+/// One round of a catalog's schemas after a name; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_SCHEMAS: &str = concat!(
+    "SELECT ",
+    schema_columns!(),
+    " FROM schemas \
+     WHERE catalog_id = $1 AND deleted_at IS NULL AND NOT starts_with(name_key, '__') \
+       AND ($2::text IS NULL OR name_key COLLATE \"C\" > $2 COLLATE \"C\") \
+     ORDER BY name_key COLLATE \"C\" LIMIT $3"
+);
+
 /// A page of the catalog's live, unhidden schemas after `after` (a key), filtered by `visible`.
 ///
 /// # Errors
@@ -397,17 +408,12 @@ pub async fn list_schemas(
         |s| s.name_key.as_str(),
         move |conn, position| {
             Box::pin(async move {
-                let rows = sqlx::query(concat!(
-                    "SELECT ", schema_columns!(), " FROM schemas \
-                     WHERE catalog_id = $1 AND deleted_at IS NULL AND NOT starts_with(name_key, '__') \
-                       AND ($2::text IS NULL OR name_key COLLATE \"C\" > $2 COLLATE \"C\") \
-                     ORDER BY name_key COLLATE \"C\" LIMIT $3"
-                ))
-                .bind(catalog_id)
-                .bind(position)
-                .bind(LIST_ROUND)
-                .fetch_all(&mut *conn)
-                .await?;
+                let rows = sqlx::query(LIST_SCHEMAS)
+                    .bind(catalog_id)
+                    .bind(position)
+                    .bind(LIST_ROUND)
+                    .fetch_all(&mut *conn)
+                    .await?;
                 rows.iter().map(schema_row).collect()
             })
         },
@@ -774,6 +780,21 @@ pub async fn committable(
     .transpose()
 }
 
+/// One round of a schema's tables after a name; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_TABLES: &str = concat!(
+    "SELECT ",
+    table_columns!(),
+    " ",
+    table_from!(),
+    " AND o.schema_id = $1 \
+       AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM branch_tables b \
+            WHERE b.org_id = o.org_id AND b.workspace_id = o.workspace_id AND b.branch_id = $4 \
+              AND b.table_id = o.id)) \
+       AND ($2::text IS NULL OR o.name_key COLLATE \"C\" > $2 COLLATE \"C\") \
+     ORDER BY o.name_key COLLATE \"C\" LIMIT $3"
+);
+
 /// A page of a schema's Iceberg tables after `after` (a key), filtered by `visible`; with `branch`, only
 /// those the branch holds.
 ///
@@ -796,24 +817,13 @@ pub async fn list_tables(
         |t| t.name_key.as_str(),
         move |conn, position| {
             Box::pin(async move {
-                let rows = sqlx::query(concat!(
-                    "SELECT ",
-                    table_columns!(),
-                    " ",
-                    table_from!(),
-                    " AND o.schema_id = $1 \
-                       AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM branch_tables b \
-                            WHERE b.org_id = o.org_id AND b.workspace_id = o.workspace_id AND b.branch_id = $4 \
-                              AND b.table_id = o.id)) \
-                       AND ($2::text IS NULL OR o.name_key COLLATE \"C\" > $2 COLLATE \"C\") \
-                     ORDER BY o.name_key COLLATE \"C\" LIMIT $3"
-                ))
-                .bind(schema_id)
-                .bind(position)
-                .bind(LIST_ROUND)
-                .bind(branch)
-                .fetch_all(&mut *conn)
-                .await?;
+                let rows = sqlx::query(LIST_TABLES)
+                    .bind(schema_id)
+                    .bind(position)
+                    .bind(LIST_ROUND)
+                    .bind(branch)
+                    .fetch_all(&mut *conn)
+                    .await?;
                 rows.iter().map(table_row).collect()
             })
         },
