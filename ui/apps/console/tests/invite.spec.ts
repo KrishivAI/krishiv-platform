@@ -30,9 +30,9 @@ test("a short password is refused before any call", async ({ page }) => {
     if (r.url().endsWith(":accept")) accepted = true;
   });
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password").fill("too short");
+  await page.getByLabel("New password").fill("short");
   await page.getByRole("button", { name: "Set password and continue" }).click();
-  await expect(page.getByText("Use 12 characters or more.")).toBeVisible();
+  await expect(page.getByText("Use 8 characters or more.")).toBeVisible();
   expect(accepted).toBe(false);
 });
 

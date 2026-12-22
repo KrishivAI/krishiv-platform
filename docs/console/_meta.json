@@ -1,4 +1,6 @@
 {
+  "sql": "SQL editor and queries",
   "catalog": "Catalog and files",
-  "governance": "Governed tags"
+  "governance": "Governed tags",
+  "jobs": "Jobs"
 }
