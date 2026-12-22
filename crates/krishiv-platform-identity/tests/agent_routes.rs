@@ -27,7 +27,7 @@ use krishiv_platform_identity::agent_sweep::{
     EndSessions, EngineMember, Held, SuspendedSessions, removal_work,
 };
 use krishiv_platform_identity::authn::authenticate;
-use krishiv_platform_identity::routes::AuthApi;
+use krishiv_platform_identity::routes::{self, AuthApi, McpSigner};
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -46,6 +46,8 @@ use uuid::Uuid;
 
 #[path = "agent_routes/limits.rs"]
 mod limits;
+#[path = "agent_routes/sign_in.rs"]
+mod sign_in;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -93,6 +95,8 @@ struct World {
     /// When every MCP token [`World::mcp_token`] writes ends: one fixed time, so a test's
     /// sweep times do not move with how long it ran.
     tokens_end: Timestamp,
+    /// The server's signing key; empty until a test loads one.
+    signer: McpSigner,
 }
 
 struct Answer {
@@ -124,8 +128,10 @@ impl World {
         let (org, asha) = (made.org_id, made.principal_id);
         made.tx.commit().await?;
 
+        let signer = McpSigner::default();
         let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
-            .with_owned_kinds([CATALOGS]);
+            .with_owned_kinds([CATALOGS])
+            .with_mcp_signer(signer.clone());
         let table = RouteTable::new(
             [
                 agent_routes::entries(),
@@ -133,6 +139,7 @@ impl World {
                 service_principal_routes::entries(),
                 team_routes::entries(),
                 people_routes::entries(),
+                routes::entries(),
             ]
             .concat(),
         )
@@ -146,7 +153,7 @@ impl World {
                 authenticate,
             ));
         let router = agent_limits::mount(agent_routes::mount(router)?)?;
-        let router = service_principal_routes::mount(router)?;
+        let router = service_principal_routes::mount(routes::mount(router)?)?;
         let app = people_routes::mount(team_routes::mount(router)?)?.finish(
             api,
             FrameConfig {
@@ -166,6 +173,7 @@ impl World {
             org,
             asha,
             tokens_end,
+            signer,
         })
     }
 

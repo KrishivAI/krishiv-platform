@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The `platform` issuer's token signer, key-file form, and the mints that use it: the compute-internal token of a
-//! compute's member (the internal-token row), the compute token and the two of a sandbox, a person's MCP access token
+//! compute's member (the internal-token row), the compute token and the two of a sandbox, an MCP access token
 //! ([`Signer::mcp_token`]) and the notebook ticket.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
@@ -26,6 +26,7 @@
 //!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -39,7 +40,9 @@ use krishiv_platform_api::internal::{
     Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims, Profile,
 };
 use krishiv_platform_api::workspace_token::{KIND_SANDBOX, SandboxRun, Subject, WorkspaceClaims};
-use krishiv_platform_types::{ComputeId, McpClientId, PlatformId as _, Secret, WorkspaceId};
+use krishiv_platform_types::{
+    AgentCredentialId, ComputeId, McpClientId, PlatformId as _, Secret, WorkspaceId,
+};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
@@ -79,6 +82,38 @@ pub const KIND_COMPUTE: &str = "compute";
 
 const TEMP_PREFIX: &str = ".platform-signer.json.";
 
+/// Who holds an MCP access token: a registered client a person signed in with, or an agent by one of its credentials.
+/// As text and in the token it is the id alone, whose prefix names the kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum McpHolder {
+    /// A registered client.
+    Client(McpClientId),
+    /// An agent's credential.
+    Agent(AgentCredentialId),
+}
+
+impl fmt::Display for McpHolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Client(id) => id.fmt(f),
+            Self::Agent(id) => id.fmt(f),
+        }
+    }
+}
+
+impl From<McpClientId> for McpHolder {
+    fn from(id: McpClientId) -> Self {
+        Self::Client(id)
+    }
+}
+
+impl From<AgentCredentialId> for McpHolder {
+    fn from(id: AgentCredentialId) -> Self {
+        Self::Agent(id)
+    }
+}
+
 /// For whom, where and to which client an MCP access token is issued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpSubject {
@@ -89,7 +124,7 @@ pub struct McpSubject {
     /// The principal it acts as.
     pub principal_id: Uuid,
     /// The client that holds it.
-    pub client_id: McpClientId,
+    pub client_id: McpHolder,
 }
 
 /// The claims of an MCP access token (RFC 9068's, without its `typ`).
@@ -106,7 +141,7 @@ pub struct McpClaims {
     /// The workspace.
     pub workspace_id: Uuid,
     /// The client.
-    pub client_id: McpClientId,
+    pub client_id: McpHolder,
     /// The token's id; the token is good while `mcp_token_ids` holds it.
     pub jti: String,
     /// When it was issued, unix seconds.
@@ -606,7 +641,8 @@ impl Signer {
         ))
     }
 
-    /// The MCP access token `jti` of `subject`, issued at `now` for [`MCP_TOKEN_LIFE`]. The caller writes its live row.
+    /// The MCP access token `jti` of `subject`, issued at `now` for [`MCP_TOKEN_LIFE`], or until `ends_by` when
+    /// that is sooner. The caller writes its live row.
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
@@ -615,8 +651,10 @@ impl Signer {
         subject: &McpSubject,
         jti: Uuid,
         now: SystemTime,
-    ) -> Result<String, AuthorityError> {
+        ends_by: Option<Timestamp>,
+    ) -> Result<Minted, AuthorityError> {
         let iat = unix_secs(now);
+        let exp = iat + capped_life(MCP_TOKEN_LIFE, now, ends_by).as_secs();
         let claims = McpClaims {
             iss: PLATFORM_ISSUER.to_owned(),
             aud: mcp_audience(subject.workspace_id),
@@ -626,9 +664,16 @@ impl Signer {
             client_id: subject.client_id,
             jti: jti.to_string(),
             iat,
-            exp: iat + MCP_TOKEN_LIFE.as_secs(),
+            exp,
         };
-        self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
+        let token = self.sign(&serde_json::to_value(&claims).map_err(build_err)?)?;
+        let expires_at = i64::try_from(exp)
+            .map_err(build_err)
+            .and_then(|s| Timestamp::from_second(s).map_err(build_err))?;
+        Ok(Minted {
+            token: Secret::new(token),
+            expires_at,
+        })
     }
 
     /// The compute-internal token of member `member` of a compute of workspace `workspace` in organisation `org`,

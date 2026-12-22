@@ -5,8 +5,8 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 # Agents
 
 > **Draft.** An organization admin can make, change, suspend, transfer and delete agents, give them credentials and
-> admit them to workspaces. The platform MCP is served, for a [person who signs in](connect-an-agent.md). An agent
-> cannot sign in yet: exchanging a credential for a token follows, and so does holding an agent to its limits.
+> admit them to workspaces. The platform MCP is served, for a [person who signs in](connect-an-agent.md#signing-in)
+> and for an [agent with a credential](connect-an-agent.md#an-agent-signs-in). Holding an agent to its limits follows.
 > Parts marked *(design)* are not served yet.
 
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the
@@ -45,12 +45,16 @@ two live credentials, so a secret can be rotated with no gap; each has an end da
 organization setting). Transferring the agent to another owner ends every credential and token it has: make a new
 credential for the new owner.
 
-## Tokens *(design)*
+## Tokens
 
-The agent exchanges its credential for tokens of at most 15 minutes. A token is good for one surface of one
-workspace, named by its audience: `krishiv:ws:<id>` (its computes), `krishiv:ws:<id>:gateway`, `krishiv:ws:<id>:mcp`
-or `krishiv:ws:<id>:api`. The agent asks for each one separately. The platform MCP accepts only a token whose
-audience is exactly `krishiv:ws:<id>:mcp` for its workspace.
+The agent exchanges its credential for [a token of the platform MCP](connect-an-agent.md#an-agent-signs-in). The token
+lasts at most 15 minutes, never longer than the credential, and there is no refresh token: the agent signs in again.
+The platform MCP accepts only a token whose audience is exactly `krishiv:ws:<id>:mcp` for its workspace.
+
+Deleting a credential ends the tokens it bought. Suspending or deleting the agent ends all of them.
+
+*(design)* A workspace's other surfaces have audiences of their own: `krishiv:ws:<id>` (its computes),
+`krishiv:ws:<id>:gateway` and `krishiv:ws:<id>:api`. The agent asks for each one separately.
 
 ## What an agent can never be granted *(design)*
 

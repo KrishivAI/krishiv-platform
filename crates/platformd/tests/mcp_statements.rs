@@ -214,6 +214,48 @@ impl Fixture {
         Ok(id)
     }
 
+    /// An agent the fixture's person owns, in no workspace.
+    async fn agent(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.organization(self.org).await?;
+        for sql in [
+            "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'agent', $2::text, $3::text)",
+            "INSERT INTO agents (org_id, id, name_key, owner_id, purpose, created_by) \
+             VALUES ($1, $2, $2::text, $3, 'Answers questions.', $3)",
+        ] {
+            sqlx::query(sql)
+                .bind(self.org)
+                .bind(id)
+                .bind(self.person)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// `agent` as a `viewer` of the workspace, as admitting it leaves it.
+    async fn admit(&self, agent: Uuid) -> TestResult {
+        self.exec(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'viewer', $4)",
+            &[self.org, self.ws, agent, self.person],
+        )
+        .await
+    }
+
+    /// [`Self::request`] of `agent` instead of the person.
+    fn agent_request(&self, agent: Uuid, compute: Option<&str>) -> StatementRequest {
+        StatementRequest {
+            principal: PrincipalRef {
+                kind: PrincipalKind::Agent,
+                id: ServicePrincipalId::from_uuid(agent).to_string(),
+                name: None,
+            },
+            ..self.request(compute)
+        }
+    }
+
     /// The fixture's person as a `viewer` of the workspace.
     async fn viewer(&self) -> TestResult {
         self.exec(
@@ -545,9 +587,9 @@ async fn a_missing_run_is_one_record_with_its_chain() -> TestResult {
     Ok(())
 }
 
-/// Until agents and service principals get their own rules, only a person runs, and nobody else learns a compute.
+/// Until service principals get their own rules, only a person or an agent runs, and nobody else learns a compute.
 #[tokio::test]
-async fn only_a_person_runs() -> TestResult {
+async fn a_service_principal_runs_nothing() -> TestResult {
     let f = fixture().await?;
     let mut request = f.request(Some("c1"));
     request.principal = PrincipalRef {
@@ -562,7 +604,46 @@ async fn only_a_person_runs() -> TestResult {
         .err()
         .ok_or("it resolved")?;
     assert_eq!(refused.code(), ErrorCode::PermissionDenied);
-    assert!(refused.message().contains("person only"));
+    assert!(
+        refused.message().contains("a person or an agent only"),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// An agent's own default compute comes before the workspace's, and its role lets it run there.
+#[tokio::test]
+async fn an_agent_runs_on_its_own_default_compute() -> TestResult {
+    let f = fixture().await?;
+    let agent = f.agent().await?;
+    let computes = f.computes();
+    let request = f.agent_request(agent, None);
+    let c1 = ComputeId::from_uuid(f.compute).to_string();
+    f.default_is_c1().await?;
+
+    // Not admitted: it learns nothing of the default.
+    let refused = computes.resolve(&request).await.err();
+    assert!(refused.is_some(), "an agent outside the workspace");
+
+    f.admit(agent).await?;
+    let chosen = computes.resolve(&request).await?;
+    assert_eq!(chosen.id, c1, "the workspace's default");
+    computes.may_run(&request, &chosen).await?;
+
+    let own = f.compute_named("c2").await?;
+    let c2 = ComputeId::from_uuid(own).to_string();
+    f.exec(
+        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, default_compute_id, set_by) \
+         VALUES ($1, $2, $3, $4, $5)",
+        &[f.org, f.ws, agent, own, f.person],
+    )
+    .await?;
+    let chosen = computes.resolve(&request).await?;
+    assert_eq!(chosen.id, c2, "the agent's own default");
+    computes.may_run(&request, &chosen).await?;
+    // The person's default stays the workspace's.
+    let chosen = computes.resolve(&f.request(None)).await?;
+    assert_eq!(chosen.id, c1);
     Ok(())
 }
 
@@ -1033,6 +1114,22 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
         assert!(!answer.to_string().contains("mine"), "{answer}");
     }
 
+    // An agent in the workspace sees the compute as a person with its role does, and no person's statements.
+    let agent = f.agent().await?;
+    let as_agent = f.agent_request(agent, None);
+    let (status, answer) = read_tool(&socket, &as_agent, list.clone()).await?;
+    assert_eq!(status, 404, "{answer}");
+    f.admit(agent).await?;
+    let (status, answer) = read_tool(&socket, &as_agent, list.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(texts(&answer, "computes", "name"), ["C1"], "{answer}");
+    let (status, answer) = read_tool(&socket, &as_agent, history.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        texts(&answer, "queries", "statement").is_empty(),
+        "{answer}"
+    );
+
     // A role with `USE` shows the compute, its limits, and the person's own history: they manage nothing.
     f.viewer().await?;
     let (status, answer) = read_tool(&socket, &live, list.clone()).await?;
@@ -1136,6 +1233,72 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
     Ok(())
 }
 
+/// An agent's token names the agent, and a credential's id for its client.
+#[tokio::test]
+async fn an_agents_mcp_token_names_the_agent() -> TestResult {
+    use std::time::SystemTime;
+
+    use krishiv_platform_identity::signer::{McpSubject, Signer};
+    use krishiv_platform_identity::verifier::PlatformKeys;
+    use krishiv_platform_mcp::token::{TokenRefused, TokenVerifier as _};
+    use krishiv_platform_types::AgentCredentialId;
+    use platformd::mcp_tokens::McpTokens;
+
+    let f = fixture().await?;
+    let agent = f.agent().await?;
+    f.admit(agent).await?;
+    let dir = std::env::temp_dir().join(format!("krishiv-mcp-keys-{}", Uuid::new_v4()));
+    std::fs::create_dir(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let made = Signer::load_or_create(&dir, SystemTime::now());
+    std::fs::remove_dir_all(&dir)?;
+    let (signer, _) = made?;
+    let keys = PlatformKeys::new();
+    keys.replace([(signer.kid().to_owned(), signer.public_key().to_vec())]);
+    let tokens = McpTokens::new(keys, f.db.store.clone(), Arc::new(SystemClock));
+
+    let credential = AgentCredentialId::from_uuid(Uuid::new_v4());
+    let jti = Uuid::new_v4();
+    let subject = McpSubject {
+        org_id: f.org,
+        workspace_id: WorkspaceId::from_uuid(f.ws),
+        principal_id: agent,
+        client_id: credential.into(),
+    };
+    let token = signer
+        .mcp_token(&subject, jti, SystemTime::now(), None)?
+        .token;
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    sqlx::query(
+        "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, now() + interval '15 minutes')",
+    )
+    .bind(f.org)
+    .bind(f.ws)
+    .bind(jti.to_string())
+    .bind(agent)
+    .bind(credential.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let good = tokens.verify(&token).await?;
+    assert_eq!(good.principal.kind, PrincipalKind::Agent);
+    assert_eq!(
+        good.principal.id,
+        ServicePrincipalId::from_uuid(agent).to_string()
+    );
+    assert_eq!(good.client_id, credential.to_string());
+
+    f.exec(
+        "DELETE FROM mcp_token_ids WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3",
+        &[f.org, f.ws, agent],
+    )
+    .await?;
+    assert_eq!(tokens.verify(&token).await, Err(TokenRefused::Invalid));
+    Ok(())
+}
+
 /// An MCP token is good while its signature, its time and its live row are, and only as an MCP token.
 #[tokio::test]
 async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
@@ -1163,9 +1326,11 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
         org_id: f.org,
         workspace_id: WorkspaceId::from_uuid(f.ws),
         principal_id: f.person,
-        client_id: client,
+        client_id: client.into(),
     };
-    let token = signer.mcp_token(&subject, jti, SystemTime::now())?;
+    let token = signer
+        .mcp_token(&subject, jti, SystemTime::now(), None)?
+        .token;
     assert_eq!(
         tokens.verify(&token).await,
         Err(TokenRefused::Invalid),
@@ -1197,11 +1362,20 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
     // The same key's other tokens, another client's claim on the row, and a token past its time.
     let member = signer.compute_internal_token(f.org, f.ws, Uuid::new_v4(), SystemTime::now())?;
     let other = McpSubject {
-        client_id: McpClientId::from_uuid(Uuid::new_v4()),
+        client_id: McpClientId::from_uuid(Uuid::new_v4()).into(),
         ..subject
     };
-    let other = signer.mcp_token(&other, jti, SystemTime::now())?;
-    let old = signer.mcp_token(&subject, jti, SystemTime::now() - Duration::from_secs(3600))?;
+    let other = signer
+        .mcp_token(&other, jti, SystemTime::now(), None)?
+        .token;
+    let old = signer
+        .mcp_token(
+            &subject,
+            jti,
+            SystemTime::now() - Duration::from_secs(3600),
+            None,
+        )?
+        .token;
     for (what, token) in [("member", &member), ("client", &other), ("old", &old)] {
         assert_eq!(
             tokens.verify(token).await,
