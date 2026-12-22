@@ -39,6 +39,8 @@
     "/(app)/w/[ws]/audit": "home-or-list",
     "/(app)/w/[ws]/settings": "home-or-list",
     "/(app)/w/[ws]/settings/secrets": "home-or-list",
+    "/(app)/w/[ws]/settings/compute-policies": "home-or-list",
+    "/(app)/w/[ws]/settings/webhooks": "home-or-list",
     "/(app)/w/[ws]/computes": "home-or-list",
     "/(app)/w/[ws]/computes/new": "home-or-list",
     "/(app)/w/[ws]/computes/[compute]": "home-or-list",
@@ -71,6 +73,7 @@
     "/(app)/w/[ws]/catalog/__connect": "home-or-list",
     "/(app)/w/[ws]/catalog/__connections/[connection]": "home-or-list",
     "/(app)/w/[ws]/catalog/__database/[...path]": "home-or-list",
+    "/(app)/w/[ws]/files/[...volume]": "home-or-list",
     "/(app)/w/[ws]/usage": "home-or-list",
     "/(app)/w/[ws]/usage/budgets": "home-or-list",
     "/(app)/w/[ws]/onboarding": "home-or-list"

@@ -21,8 +21,8 @@
 //! and counts a subject only through an enabled provider; with read-committed transactions, whichever of it and a
 //! change here waits reads the other's commit in its next statement, so a provider delete under the password
 //! setting and a `PUT oidc_only` cannot both go through on stale reads. A new `org_admin` binding
-//! (`/org/role-bindings`) takes no way in away, so rule 1a does not cover it; the people page shows such an admin
-//! as `needs_reset`.
+//! (`/org/role-bindings`) takes it as well ([`krishiv_platform_store::ways_in`]) and is refused for an active person
+//! with no way in.
 //!
 //! **The issuer** is an `https` address without a query, a fragment or user information, as OpenID Connect
 //! Discovery 1.0 section 4 requires of the issuer it compares; one trailing `/` is kept as given, since the

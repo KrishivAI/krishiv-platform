@@ -29,6 +29,8 @@ pub struct Version {
     pub size: Option<i64>,
     /// Who wrote it; `None` for bytes written outside the platform.
     pub written_by: Option<Uuid>,
+    /// Whether no later write brought bytes: it is the file's head.
+    pub head: bool,
 }
 
 /// Versions of one file, newest first.
@@ -87,6 +89,7 @@ fn version(row: &PgRow) -> Result<Version, sqlx::Error> {
         committed_at: time(row, "committed_us")?,
         size: row.try_get("size")?,
         written_by: row.try_get("created_by")?,
+        head: row.try_get("head")?,
     })
 }
 
@@ -164,6 +167,16 @@ macro_rules! held {
     };
 }
 
+/// Whether the row `file_versions n` is its file's head: no later write brought bytes.
+macro_rules! head {
+    () => {
+        "(NOT EXISTS (SELECT 1 FROM file_versions l \
+                      WHERE (l.org_id, l.workspace_id, l.file_id) = (n.org_id, n.workspace_id, n.file_id) \
+                        AND l.kind IN ('save', 'outside') AND l.version_seq > n.version_seq) \
+          AND n.version_seq IS NOT NULL)"
+    };
+}
+
 /// Where the bytes of `file_id`'s version `name` are.
 ///
 /// # Errors
@@ -182,11 +195,9 @@ pub async fn find(
         "SELECT n.state, n.store_key, n.store_version_id, n.versions_key, n.copied_etag, n.size, \
                 h.staging_key, h.staged_etag, coalesce(",
         held!(),
-        ", false) AS held, \
-                NOT EXISTS (SELECT 1 FROM file_versions l \
-                            WHERE (l.org_id, l.workspace_id, l.file_id) = (n.org_id, n.workspace_id, n.file_id) \
-                              AND l.kind IN ('save', 'outside') AND l.version_seq > n.version_seq) \
-                AND n.version_seq IS NOT NULL AS head \
+        ", false) AS held, ",
+        head!(),
+        " AS head \
          FROM file_versions n \
          JOIN volume_files f ON (f.org_id, f.workspace_id, f.id) = (n.org_id, n.workspace_id, n.file_id) \
          LEFT JOIN file_write_handles h ON (h.org_id, h.workspace_id, h.id) \
@@ -257,7 +268,9 @@ async fn with_bytes(
         "SELECT n.* FROM volume_files f CROSS JOIN LATERAL ( \
              SELECT n.file_id, n.id, n.kind, n.size, n.created_by, \
                     coalesce('s' || n.version_seq, 'x' || n.store_version_id) AS name, \
-                    (extract(epoch FROM n.created_at) * 1000000)::bigint AS committed_us \
+                    (extract(epoch FROM n.created_at) * 1000000)::bigint AS committed_us, ",
+        head!(),
+        " AS head \
              FROM file_versions n \
              WHERE (n.org_id, n.workspace_id, n.file_id) = (f.org_id, f.workspace_id, f.id) \
                AND ",

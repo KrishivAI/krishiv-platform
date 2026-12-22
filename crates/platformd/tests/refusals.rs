@@ -82,6 +82,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_compute_token", [404, 503, 404, 503]),
+    // No member of the compute runs, so the admin's answer is `409 STATEMENTS_UNAVAILABLE` (reason `no_member`).
+    ("create_statement_token", [404, 409, 404, 409]),
     ("create_dashboard", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_notebook_session", [400, 400, 404, 400]),
@@ -240,6 +242,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("remove_team_member", [403, 403, 403, 204]),
     ("rename_my_credential", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
+    ("resize_compute", [403, 403, 404, 202]),
     ("restart_compute", [403, 403, 404, 409]),
     ("restore_file", [404, 404, 404, 404]),
     ("resume_agent", [404, 404, 404, 200]),
@@ -622,13 +625,17 @@ impl World {
             )
             .await?;
         self.name("restore_workspace.ws", WorkspaceId::from_uuid(dropped));
-        self.make(
-            boss,
-            "/w/{ws}/computes",
-            json!({"name": "etl", "size": "XS"}),
-        )
-        .await?;
+        let compute = self
+            .make(
+                boss,
+                "/w/{ws}/computes",
+                json!({"name": "etl", "size": "XS"}),
+            )
+            .await?;
         self.name("compute", "etl");
+        // The statement token's path names the compute by its id only.
+        let compute = compute["id"].as_str().ok_or("a compute without an id")?;
+        self.name("create_statement_token.compute", compute);
         let branch = self
             .make(
                 boss,
@@ -823,6 +830,7 @@ impl World {
             "rename_my_credential" => json!({"name": "walked"}),
             "create_compute" => json!({"name": "mine", "size": "XS"}),
             "update_compute" => json!({"idle_timeout": 120}),
+            "resize_compute" => json!({"size": "S"}),
             "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
             "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
             "create_catalog" | "create_schema" => json!({"name": "walked"}),

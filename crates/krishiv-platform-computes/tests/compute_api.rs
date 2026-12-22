@@ -36,7 +36,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -1055,6 +1055,142 @@ async fn a_stop_with_a_live_member_waits_and_a_start_cancels_it() -> TestResult 
     // The member still runs and takes new sessions: the start is there at once.
     assert_eq!(start["state"], "succeeded");
     assert_eq!(w.claim(id).await?.1, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_stores_the_size_and_answers_with_its_mode() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let medium = json!({ "size": "M" });
+
+    // Stopped: the size is written and the operation is done at once.
+    let (status, headers, body) = w.json("POST", &uri, &medium, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(headers.contains_key(header::LOCATION));
+    assert_eq!(body["kind"], "compute.resize");
+    assert_eq!(body["state"], "succeeded");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let (cause, held, desired, generation) = w.claim(id).await?;
+    assert_eq!((cause, held, desired.as_str()), (None, None, "stopped"));
+
+    // Running: the pass is left the cause, and the operation waits for a member of the new size.
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    w.exec(
+        "UPDATE compute_members SET size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "S" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        body["state"], "succeeded",
+        "the member has that size: {body}"
+    );
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let resize = op_id(&body)?;
+    let (cause, held, _, moved) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("resize"));
+    assert!(held.is_some() && moved > generation);
+
+    // The same ask and a `:start` answer the resize in flight.
+    let (_, _, again) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(op_id(&again)?, resize);
+    let (_, _, start) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(op_id(&start)?, resize);
+    assert_eq!(w.claim(id).await?.0.as_deref(), Some("resize"));
+    Ok(())
+}
+
+/// A stop-then-start resize whose new member failed: asking for the stored size again does not say it is done.
+#[tokio::test]
+async fn a_resize_to_the_stored_size_with_no_member_of_it_does_not_succeed() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let large = json!({ "size": "L" });
+    w.json("POST", &uri, &large, None).await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &large, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+
+    // With a start in flight the same ask answers with it, and does not cancel it.
+    let other = w.compute("job", "shared", 'j').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        other,
+    )
+    .await?;
+    let (_, _, start) = w.post(&format!("{}/job:start", w.base())).await?;
+    assert_eq!(start["state"], "running", "{start}");
+    let stored = json!({ "size": "S" });
+    let (_, _, same) = w
+        .json("POST", &format!("{}/job:resize", w.base()), &stored, None)
+        .await?;
+    assert_eq!(op_id(&same)?, op_id(&start)?, "{same}");
+    assert!(w.claim(other).await?.1.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_past_the_owners_policy_is_refused_and_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    a_person_under_a_policy(&w, 5).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET max_size = 'M' WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let before = w.claim(id).await?.3;
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(
+        answer
+            .to_string()
+            .contains("KRISHIV_COMPUTE_POLICY_VIOLATION"),
+        "{answer}"
+    );
+    assert_eq!(w.claim(id).await?.3, before);
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "M" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_refuses_a_bad_body_and_needs_manage() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    for body in [
+        json!({}),
+        json!({ "size": "huge" }),
+        json!({ "size": "M", "x": 1 }),
+    ] {
+        let (status, _, answer) = w.json("POST", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    let (status, _, answer) = w
+        .json("POST", &uri, &json!({ "size": "medium" }), None)
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     Ok(())
 }
 
