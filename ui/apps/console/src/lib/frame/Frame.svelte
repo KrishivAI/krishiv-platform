@@ -337,7 +337,7 @@
       <!-- Loaded when first opened, so the frame does not carry it; in the page, where its failure to load is read. -->
       <Lazy load={palette}>
         {#snippet children(Palette)}
-          <Palette {commands} bind:open={paletteOpen} />
+          <Palette {commands} {ws} me={me.data?.id} bind:open={paletteOpen} />
         {/snippet}
       </Lazy>
     {/if}
