@@ -14,7 +14,7 @@ checked.
 
 ## What Grafana connects to
 
-Grafana connects to an engine's own Flight SQL server, on the Spark Connect port (15002 by default), not to the
+Grafana connects to an engine's own Flight SQL server, on the Apache Spark Connect port (15002 by default), not to the
 platform. The platform does not yet publish an outside address for the computes it starts. So this applies to an
 engine that you run yourself, including one you registered with the platform as a compute.
 
@@ -37,9 +37,12 @@ apply to it.
 | Decimal, date, array, map, struct, binary or untyped null columns, time columns, the table format | An empty panel with no error | Cast a decimal to `double`, and a date to `string` or `timestamp`. |
 | A decimal in a time series, or a table query that mixes types | "An error occurred within the plugin" (HTTP 500) | The same casts. |
 | A query with no rows | No frames | None. |
-| `$__dateBin` | `UNRESOLVED_ROUTINE`: Apache Spark SQL has no `date_bin` | Use `$__timeGroup` or `window()`. |
+| `$__dateBin`, `$__dateBinAlias` | `UNRESOLVED_ROUTINE`: Apache Spark SQL has no `date_bin` | Use `window()`. |
 
 The casts of a date were not tried in Grafana.
+
+For a time series panel, the plugin needs a column named exactly `time`, and rows in ascending time order. It does not
+sort them, so end the query with `ORDER BY time`.
 
 ### Timestamps
 
@@ -47,9 +50,10 @@ Convert only the column you select. Filter and group on the original column, bec
 in the future:
 
 ```sql
-SELECT timestamp_micros(unix_micros(started_at) * 1000) AS time, job
+SELECT timestamp_micros(unix_micros(started_at) * 1000) AS time, job, CAST(cost AS double) AS cost
 FROM runs
 WHERE started_at > timestamp'2026-12-01 00:00:00'
+ORDER BY time
 ```
 
 ### Window buckets and decimals
@@ -59,6 +63,7 @@ SELECT timestamp_micros(unix_micros(window.start) * 1000) AS time,
        sum(CAST(cost AS double)) AS cost
 FROM runs
 GROUP BY window(started_at, '1 hour')
+ORDER BY time
 ```
 
 Grafana is a trademark of Raintank, Inc. dba Grafana Labs. Krishiv is not affiliated with or endorsed by Grafana Labs.
