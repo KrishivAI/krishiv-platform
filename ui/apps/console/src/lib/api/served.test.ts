@@ -46,6 +46,8 @@ const WAITING: Record<string, readonly string[]> = {
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
+  // The setup page. Until the server has these, Home stays Home and the page offers the sample data alone.
+  "AO1 server": ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"],
   // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
   "DB-1": [
     "GET /w/{}/alerts",

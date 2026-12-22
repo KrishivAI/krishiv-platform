@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
-// workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, and
-// the one-reload flag of a missing chunk. Storage may be off (a private window, a policy), so every call survives an
+// workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, the
+// one-reload flag of a missing chunk, and the workspaces whose setup page Home already opened in this tab. Storage may be off (a private window, a policy), so every call survives an
 // exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
@@ -12,6 +12,7 @@ const COMPUTE = "krishiv.compute.";
 const SQL_TABS = "krishiv.sqlTabs.";
 const SQL_SIDE = "krishiv.sqlSide";
 const SHARE_LEVEL = "krishiv.shareLevel.";
+const SETUP_SHOWN = "krishiv.setupShown";
 
 function read(store: () => Storage, key: string): string | null {
   try {
@@ -95,4 +96,26 @@ export function takeChunkReload(url: string): boolean {
 /** `url` loaded: a later failure there may reload once again. */
 export function chunkLoaded(url: string): void {
   if (read(session, CHUNK_RELOADED) === url) write(session, CHUNK_RELOADED, null);
+}
+
+/** The workspaces already redirected in this page load: the answer when storage is off (once per load at worst). */
+const setupShown = new Set<string>();
+
+/**
+ * True the first time in this tab for workspace `ws`, and remembers it: Home then opens the setup page once, and
+ * "Go to Home" does not bounce the person back.
+ */
+export function takeSetupRedirect(ws: string): boolean {
+  if (setupShown.has(ws)) return false;
+  setupShown.add(ws);
+  const shown = (read(session, SETUP_SHOWN) ?? "").split("\n").filter(Boolean);
+  if (shown.includes(ws)) return false;
+  write(session, SETUP_SHOWN, [...shown, ws].join("\n"));
+  return true;
+}
+
+/** Forgets the redirects; the sign-in page calls it, where every session ends, so the next person gets their own. */
+export function forgetSetupRedirects(): void {
+  setupShown.clear();
+  write(session, SETUP_SHOWN, null);
 }

@@ -255,6 +255,9 @@
         <div class="lbl">
           {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
         </div>
+        {#if ws !== undefined}
+          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {/if}
         {#if !head}
           <button
             role="menuitem"

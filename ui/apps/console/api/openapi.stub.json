@@ -10036,6 +10036,107 @@
         }
       }
     },
+    "/api/v1/w/{ws}/onboarding": {
+      "get": {
+        "operationId": "wsOnboarding",
+        "summary": "The caller's onboarding steps in the workspace, each computed on read from the install's records (AO1-2). No route sets a step. Not yet routed (AO1-2): the shape is section 3a's.",
+        "description": "Live: a change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{\"type\": \"onboarding\", \"id\": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Onboarding"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/onboarding:dismiss": {
+      "post": {
+        "operationId": "wsOnboardingDismiss",
+        "summary": "Hides the page for the caller (member preference onboarding.dismissed); sets no step. Not yet routed (AO1-2).",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, no body."
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/onboarding:restore": {
+      "post": {
+        "operationId": "wsOnboardingRestore",
+        "summary": "Undoes :dismiss. Not yet routed (AO1-2).",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, no body."
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/operations/{op}": {
       "get": {
         "operationId": "get_operation",
@@ -11215,7 +11316,7 @@
             }
           },
           {
-            "description": "Runs of one job (`job_\u2026`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
+            "description": "Runs of one job (`job_…`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -11306,7 +11407,7 @@
             }
           }
         },
-        "summary": "The runs the caller may read, newest first; filters `job` (a `job_\u2026` id), `state`, `trigger`.",
+        "summary": "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -24505,6 +24606,62 @@
           }
         }
       },
+      "OnboardingStep": {
+        "type": "object",
+        "required": ["step", "done", "at"],
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": ["installed", "organization", "mcp_connected", "data_connected", "first_query"]
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the step was done; null while it is not."
+          },
+          "from": {
+            "type": "string",
+            "description": "The record the step reads (for people, not parsed)."
+          }
+        }
+      },
+      "Onboarding": {
+        "type": "object",
+        "required": ["workspace_id", "steps", "sample", "dismissed"],
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingStep"
+            },
+            "description": "The five steps in the page's order."
+          },
+          "sample": {
+            "type": "object",
+            "required": ["state", "operation"],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": ["absent", "installing", "installed", "failed"]
+              },
+              "operation": {
+                "type": ["string", "null"],
+                "description": "The install's operation id while one runs or after it failed."
+              }
+            }
+          },
+          "dismissed": {
+            "type": "boolean",
+            "description": "The caller hid the page (:dismiss)."
+          }
+        }
+      },
       "TaskDefinition": {
         "type": "object",
         "description": "One task of a job definition.",
@@ -24972,11 +25129,11 @@
             "type": ["integer", "null"]
           },
           "id": {
-            "description": "`run_\u2026`.",
+            "description": "`run_…`.",
             "type": "string"
           },
           "job_id": {
-            "description": "`job_\u2026`; the job may since be deleted.",
+            "description": "`job_…`; the job may since be deleted.",
             "type": "string"
           },
           "job_name": {
@@ -25026,7 +25183,7 @@
             "type": ["string", "null"]
           },
           "replay_of": {
-            "description": "The run this one replays (`run_\u2026`), which may since be removed; `None` for a run that is no replay.",
+            "description": "The run this one replays (`run_…`), which may since be removed; `None` for a run that is no replay.",
             "type": ["string", "null"]
           }
         },

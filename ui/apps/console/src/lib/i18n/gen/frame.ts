@@ -35,6 +35,7 @@ export const newIngest = (): string => msg("frame", "newIngest", "Ingest data");
 export const newCatalog = (): string => msg("frame", "newCatalog", "Catalog");
 export const newConnection = (): string => msg("frame", "newConnection", "Connection");
 export const help = (): string => msg("frame", "help", "Help");
+export const helpSetup = (): string => msg("frame", "helpSetup", "Set up with your agent");
 export const helpVersions = (values: { platform: string | number; api: string | number }): string => msg("frame", "helpVersions", "Krishiv Platform {platform}, API {api}", values);
 export const theme = (): string => msg("frame", "theme", "Theme");
 export const themeSystem = (): string => msg("frame", "themeSystem", "System");
