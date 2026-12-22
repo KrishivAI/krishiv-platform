@@ -15,7 +15,6 @@
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { objectHistory, searchOf } from "#lib/audit/model.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import {
     carried,
     changes,
@@ -502,35 +501,40 @@
       {/if}
     </section>
 
-    <Confirm
-      bind:open={archiving}
-      title={m.archiveTitle({ flag: f.key })}
-      action={m.archive()}
-      onconfirm={() => act(asked, { kind: "update", update: { state: "archived" } }, m.archived({ flag: f.key }))}
-    >
-      <p>{m.archiveBody({ value: shipped })}</p>
-    </Confirm>
-    <Confirm
-      bind:open={removing}
-      title={m.removeTitle({ flag: f.key })}
-      action={m.remove()}
-      danger
-      onconfirm={() => act(asked, { kind: "remove" }, "")}
-    >
-      <p>{m.removeBody()}</p>
-    </Confirm>
-    {#if cleared}
-      {@const rule = cleared}
-      {@const where = placeOf(rule, names)}
-      <Confirm
-        bind:open={clearing}
-        title={m.clearTitle({ place: where })}
-        action={m.clear()}
-        danger
-        onconfirm={() => act(asked, { kind: "clear", rule }, m.ruleCleared({ place: where }))}
-      >
-        <p>{m.clearBody()}</p>
-      </Confirm>
+    {#if asked}
+      <!-- Loaded when a question is first asked, so the page does not carry the dialog. -->
+      {#await import("#lib/computes/Confirm.svelte") then { default: Confirm }}
+        <Confirm
+          bind:open={archiving}
+          title={m.archiveTitle({ flag: f.key })}
+          action={m.archive()}
+          onconfirm={() => act(asked, { kind: "update", update: { state: "archived" } }, m.archived({ flag: f.key }))}
+        >
+          <p>{m.archiveBody({ value: shipped })}</p>
+        </Confirm>
+        <Confirm
+          bind:open={removing}
+          title={m.removeTitle({ flag: f.key })}
+          action={m.remove()}
+          danger
+          onconfirm={() => act(asked, { kind: "remove" }, "")}
+        >
+          <p>{m.removeBody()}</p>
+        </Confirm>
+        {#if cleared}
+          {@const rule = cleared}
+          {@const where = placeOf(rule, names)}
+          <Confirm
+            bind:open={clearing}
+            title={m.clearTitle({ place: where })}
+            action={m.clear()}
+            danger
+            onconfirm={() => act(asked, { kind: "clear", rule }, m.ruleCleared({ place: where }))}
+          >
+            <p>{m.clearBody()}</p>
+          </Confirm>
+        {/if}
+      {/await}
     {/if}
   {/if}
 </div>

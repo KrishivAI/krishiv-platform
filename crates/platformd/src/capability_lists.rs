@@ -35,8 +35,10 @@ pub(crate) const PAGES: &[Page] = &[
         "queries",
         Some(&krishiv_platform_records::queries::LIST_QUERIES),
     ),
-    // `GET /w/{ws}/health` (pull request 149) and the page (163).
-    ("monitoring", None),
+    (
+        "monitoring",
+        Some(&krishiv_platform_api::health::GET_HEALTH),
+    ),
     ("access", Some(&krishiv_platform_access::roles::BINDINGS)),
     (
         "audit",
@@ -64,7 +66,6 @@ mod tests {
         ("files", "/volumes/{vol}/files"),
         ("jobs", "/jobs"),
         ("pipelines", "/pipelines"),
-        ("monitoring", "/health"),
     ];
 
     /// Whether `path` is `/api/v1/w/{ws}` + `under`, or lies below it.

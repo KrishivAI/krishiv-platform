@@ -30,8 +30,8 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     ComputePolicyId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
-    PersonId, PlatformId as _, ProjectDeploymentId, SavedQueryId, SessionId, TeamId, TokenId,
-    VolumeId, WebhookId, WorkspaceId,
+    PersonId, PlatformId as _, ProjectDeploymentId, SavedQueryId, SessionId, TagId, TeamId,
+    TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -44,6 +44,15 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
+
+/// A trust rule any manager of a service principal may make.
+fn trust_rule() -> Value {
+    json!({
+        "provider": "github",
+        "claims": {"repository_id": "1", "repository_owner_id": "2", "ref": "refs/heads/main"},
+        "scope": "run",
+    })
+}
 
 /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
@@ -64,6 +73,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_team_member", [403, 403, 403, 201]),
     ("admit_agent", [403, 403, 404, 201]),
     ("approve_device_request", [404, 404, 404, 404]),
+    ("assign_tag", [404, 404, 404, 200]),
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
     ("cancel_run", [404, 404, 404, 200]),
@@ -105,7 +115,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_schema", [404, 403, 404, 201]),
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
+    ("create_tag", [403, 403, 404, 201]),
     ("create_team", [403, 403, 403, 201]),
+    ("create_trust_rule", [403, 403, 403, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
@@ -132,7 +144,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_saved_query", [404, 404, 404, 404]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
+    ("delete_tag", [404, 404, 404, 204]),
     ("delete_team", [403, 403, 403, 412]),
+    ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -183,6 +197,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_statement_result", [404, 404, 404, 409]),
     ("get_system_health", [403, 403, 403, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_tag", [404, 404, 404, 200]),
     ("get_team", [403, 403, 403, 200]),
     ("get_usage", [200, 200, 404, 200]),
     ("get_webhook", [403, 403, 404, 404]),
@@ -234,8 +249,11 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_service_tokens", [403, 403, 403, 200]),
     ("list_shared", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
+    ("list_tag_assignments", [404, 404, 404, 200]),
+    ("list_tags", [200, 200, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
+    ("list_trust_rules", [403, 403, 403, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -295,6 +313,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
     ("transfer_agent", [403, 403, 403, 200]),
+    ("unassign_tag", [404, 404, 404, 204]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
@@ -313,6 +332,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_person", [403, 403, 403, 412]),
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
+    ("update_tag", [404, 404, 404, 200]),
     ("update_team", [403, 403, 403, 412]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
@@ -732,6 +752,16 @@ impl World {
             "budget",
             made["id"].as_str().ok_or_else(|| made.to_string())?,
         );
+        // A governed tag of the admin's: the member and the viewer have no `USE` on it.
+        let tag = self
+            .plant(
+                "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'planted', 'planted', $3, $3) RETURNING id",
+            )
+            .await?;
+        self.name("tag", TagId::from_uuid(tag));
+        // The kind word of a tag assignment's path; `{id}` is the table above.
+        self.name("type", "table");
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
         self.name("policy", ComputePolicyId::from_uuid(Uuid::new_v4()));
@@ -802,6 +832,22 @@ impl World {
                 json!({"name": "ci"}),
             )
             .await?;
+        // The second one keeps its rules: the first is deactivated during the walk.
+        self.name("create_trust_rule.service_principal", &service);
+        self.name("delete_trust_rule.service_principal", &service);
+        let rule = self
+            .make(
+                boss,
+                &format!("/org/service-principals/{service}/trust-rules"),
+                trust_rule(),
+            )
+            .await?;
+        self.name(
+            "rule",
+            rule["rule"]["id"]
+                .as_str()
+                .ok_or_else(|| rule.to_string())?,
+        );
         self.name(
             "delete_service_token.token",
             made["id"]
@@ -956,6 +1002,9 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_tag" => json!({"key": "walked", "allowed_values": ["a"]}),
+            "assign_tag" => json!({}),
+            "update_tag" => json!({"description": "changed"}),
             "create_context_item" | "update_context_item" => json!({
                 "name": "Churn", "source": "the data team", "published": true,
                 "document": {"kind": "term", "definition": "Customers who left."},
@@ -1009,6 +1058,7 @@ impl World {
             "set_organization_quotas" => json!({"compute_vcpus": 64}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
+            "create_trust_rule" => trust_rule(),
             "plan_project_deployment" => json!({
                 "bundle": format!("sha256:{}", "11".repeat(32)), "params": {}, "resources": [],
             }),
@@ -1043,7 +1093,9 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.
     all.sort_by_key(|(id, e)| {
-        let removes = e.method.as_str() == "DELETE" || id.starts_with("purge");
+        // A tag is taken off its object while both are there.
+        let removes =
+            (e.method.as_str() == "DELETE" && *id != "unassign_tag") || id.starts_with("purge");
         (*id == "revoke_my_sessions", removes, *id)
     });
     // These three change nothing but what is their own, so they walk at the same time. The admin, who changes and

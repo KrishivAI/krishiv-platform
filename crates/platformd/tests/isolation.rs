@@ -28,6 +28,8 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
+use krishiv_platform_access::tag_routes::{TagRoutes, mount_tags};
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
@@ -67,8 +69,9 @@ use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     BranchId, BudgetId, ComputeId, FileWriteHandleId, JobId, McpClientId, OidcProviderId,
     OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, RunId, ServicePrincipalId,
-    TeamId, TokenId, VolumeId, WorkspaceId,
+    TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
+use platformd::catalog_objects::with_catalog_objects;
 use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -114,6 +117,9 @@ enum Class {
     /// What an MCP client asks for: the other organization's client or workspace is absent
     /// ([`the_other_organizations_client_and_workspace_are_absent_to_a_consent`]).
     Consent,
+    /// A governed tag by id: the other organization's is absent, to a read, a change and a delete
+    /// ([`the_other_organizations_tags_are_absent`]).
+    Tag,
     /// A job or run read: the other organization's workspace, job and run are absent
     /// ([`the_other_organizations_jobs_and_runs_are_absent`]).
     Jobs,
@@ -414,6 +420,10 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/service-principals/{service_principal}/tokens",
         Class::NotServed("service principals, ID1-5"),
     ),
+    (
+        "/api/v1/org/service-principals/{service_principal}/trust-rules",
+        Class::NotServed("service principals, ID1-5"),
+    ),
     ("/api/v1/org/agents", Class::Org),
     ("/api/v1/org/agents/{agent}", Class::Agent),
     ("/api/v1/org/agents/{agent}/credentials", Class::Agent),
@@ -463,6 +473,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
+    ("/api/v1/w/{ws}/tags", Class::Workspace),
+    ("/api/v1/w/{ws}/tags/{tag}", Class::Tag),
+    ("/api/v1/w/{ws}/tags/{tag}/assignments", Class::Tag),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
     (
         "/api/v1/w/{ws}/secrets",
@@ -913,12 +926,17 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_audit_actions()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_routes::mount(router)?;
-    let grants = GrantRoutes::new(db.store.clone());
+    let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
+    let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
+    let router = mount_tag_assignments(
+        router,
+        &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
+    )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
     // No pages: who sees the workspace is asked before any page is.
     let capabilities = Capabilities::new(Arc::new(RoleCheck::new(db.store.clone())), &[], &[]);
@@ -1258,7 +1276,11 @@ async fn the_other_organizations_projects_are_absent() -> TestResult {
 
 /// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
 /// capabilities are kinds, pages and verbs.
-const NAMES_NO_OBJECT: &[&str] = &["/api/v1/w/{ws}/me/capabilities"];
+const NAMES_NO_OBJECT: &[&str] = &[
+    "/api/v1/w/{ws}/me/capabilities",
+    // The world makes no tag: the list is empty.
+    "/api/v1/w/{ws}/tags",
+];
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
@@ -1594,7 +1616,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 12, "the workspace GETs served");
+    assert_eq!(tested, 13, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1609,6 +1631,26 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         assert_eq!(status, StatusCode::NOT_FOUND, "absent object: {none}");
         assert_eq!(error_shape(&answer), error_shape(&none), "GET {theirs}");
         assert!(leaks(&answer, other).is_empty(), "GET {theirs}: {answer}");
+        // So are its catalog, schema and table; the caller's own are found.
+        for (kind, mine, theirs) in [
+            ("catalog", me.catalog, other.catalog),
+            ("schema", me.schema, other.schema),
+            ("table", me.table, other.table),
+        ] {
+            let of = |id: Uuid| format!("{base}?object={kind}/{id}");
+            let (status, own) = w.send(me, "GET", &of(mine), None).await?;
+            assert_eq!(status, StatusCode::OK, "GET {}: {own}", of(mine));
+            let (status, answer) = w.send(me, "GET", &of(theirs), None).await?;
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "GET {}: {answer}",
+                of(theirs)
+            );
+            let (_, none) = w.send(me, "GET", &of(Uuid::new_v4()), None).await?;
+            assert_eq!(error_shape(&answer), error_shape(&none), "{kind}");
+            assert!(leaks(&answer, other).is_empty(), "{kind}: {answer}");
+        }
     }
     Ok(())
 }
@@ -2254,6 +2296,79 @@ async fn the_other_organizations_agents_are_absent() -> TestResult {
                 "GET {uri}: {list}"
             );
         }
+    }
+    Ok(())
+}
+
+/// A governed tag of the other organization, by id: `404` as an absent one, to a read, a change, its assignments'
+/// list, an assignment, an unassignment and a delete, in the caller's own workspace and in the other side's; an assignment names the caller's own table, so the
+/// tag alone makes the `404`. The caller's list holds its own tag and not the other side's, and the other side's tag
+/// stays.
+#[tokio::test]
+async fn the_other_organizations_tags_are_absent() -> TestResult {
+    let w = world().await?;
+    let absent = TagId::from_uuid(Uuid::new_v4()).to_string();
+    let mut tags = Vec::new();
+    for (side, key) in [(&w.a, "tag_of_a"), (&w.b, "tag_of_b")] {
+        let uri = format!("/api/v1/w/{}/tags", side.ws_id());
+        let body = json!({"key": key, "allowed_values": ["x"]});
+        let (status, made) = w.send(side, "POST", &uri, Some(body)).await?;
+        assert_eq!(status, StatusCode::CREATED, "POST {uri}: {made}");
+        tags.push((made["id"].as_str().ok_or("a tag id")?.to_owned(), key));
+    }
+    let [a, b] = [&tags[0], &tags[1]];
+    for (me, other, mine, theirs) in [(&w.a, &w.b, a, b), (&w.b, &w.a, b, a)] {
+        for ws in [me.ws_id(), other.ws_id()] {
+            let calls = |id: &str| {
+                let one = format!("/api/v1/w/{ws}/tags/{id}");
+                let on = format!("/api/v1/w/{ws}/objects/table/{}/tags/{id}", me.table);
+                [
+                    ("GET", one.clone(), None),
+                    ("PATCH", one.clone(), Some(json!({"description": "taken"}))),
+                    ("GET", format!("{one}/assignments"), None),
+                    ("PUT", on.clone(), Some(json!({"value": "x"}))),
+                    ("DELETE", on, None),
+                    ("DELETE", one, None),
+                ]
+            };
+            for ((method, uri, body), (_, none_uri, none_body)) in
+                calls(&theirs.0).into_iter().zip(calls(&absent))
+            {
+                let (status, answer) = w.send(me, method, &uri, body).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+                let (status, none) = w.send(me, method, &none_uri, none_body).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{method} {none_uri}: {none}");
+                assert_eq!(error_shape(&answer), error_shape(&none), "{method} {uri}");
+                assert!(leaks(&answer, other).is_empty(), "{method} {uri}: {answer}");
+            }
+        }
+        // The caller's own tag goes on its own table and not on the other side's.
+        let on = |table: Uuid| {
+            let ws = me.ws_id();
+            format!("/api/v1/w/{ws}/objects/table/{table}/tags/{}", mine.0)
+        };
+        let value = || Some(json!({"value": "x"}));
+        let (status, put) = w.send(me, "PUT", &on(me.table), value()).await?;
+        assert_eq!(status, StatusCode::OK, "{put}");
+        let (status, answer) = w.send(me, "PUT", &on(other.table), value()).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+        assert!(leaks(&answer, other).is_empty(), "{answer}");
+        let uri = format!("/api/v1/w/{}/tags", me.ws_id());
+        let (status, list) = w.send(me, "GET", &uri, None).await?;
+        assert_eq!(status, StatusCode::OK, "GET {uri}: {list}");
+        let text = list.to_string();
+        assert!(text.contains(&mine.0), "GET {uri}: {list}");
+        assert!(
+            !text.contains(&theirs.0) && !text.contains(theirs.1),
+            "GET {uri}: {list}"
+        );
+    }
+    for (side, (id, key)) in [(&w.a, a), (&w.b, b)] {
+        let uri = format!("/api/v1/w/{}/tags/{id}", side.ws_id());
+        let (status, tag) = w.send(side, "GET", &uri, None).await?;
+        assert_eq!(status, StatusCode::OK, "GET {uri}: {tag}");
+        assert_eq!(tag["key"], json!(key), "{tag}");
+        assert!(tag.get("description").is_none_or(Value::is_null), "{tag}");
     }
     Ok(())
 }
