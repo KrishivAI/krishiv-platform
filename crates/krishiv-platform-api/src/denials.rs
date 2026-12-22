@@ -128,19 +128,20 @@ impl Denials {
         self
     }
 
-    /// Commits the record of the refusal `refused` of a call of `entry` with the path's `params`, when it leaves one.
+    /// Commits the record of the refusal `refused` of a call of `entry` with the path's `params`, when it leaves one:
+    /// `audit` is what this call leaves ([`RouteEntry::audit_of`]).
     ///
     /// # Errors
     /// What to answer instead of `refused`: `503`, the record could not be written.
     pub(crate) async fn record(
         &self,
         recorder: &Recorder,
-        entry: &'static RouteEntry,
+        (entry, audit): (&'static RouteEntry, Audit),
         params: &[(String, String)],
         refused: &ApiError,
     ) -> Result<(), ApiError> {
         let (Audit::Action(action) | Audit::AuditedRead(action), Some(caller)) =
-            (entry.audit, recorder.caller())
+            (audit, recorder.caller())
         else {
             return Ok(());
         };

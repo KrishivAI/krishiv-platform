@@ -233,4 +233,37 @@ pub struct ResultQuery {
     /// The page to read: a page's `next_page_token`; absent for the first page.
     #[serde(default)]
     pub page_token: Option<String>,
+    /// The whole result as one file of this format, instead of a page.
+    #[serde(default)]
+    pub download: Option<DownloadFormat>,
+}
+
+/// A download's file format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadFormat {
+    /// RFC 4180 text with a header row.
+    Csv,
+    /// Apache Parquet, with the result's own types.
+    Parquet,
+}
+
+impl DownloadFormat {
+    /// The format's name in the query, the record and the metrics, also the file's extension.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Parquet => "parquet",
+        }
+    }
+
+    /// The answer's `Content-Type`.
+    #[must_use]
+    pub const fn media_type(self) -> &'static str {
+        match self {
+            Self::Csv => "text/csv; charset=utf-8",
+            Self::Parquet => "application/vnd.apache.parquet",
+        }
+    }
 }

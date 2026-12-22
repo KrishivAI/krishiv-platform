@@ -64,6 +64,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use arrow_array::RecordBatch;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
@@ -686,6 +687,7 @@ impl ConnectEngine {
                 next_cursor: next.map(|c| c.token()),
                 oversized_row: filling.oversized_row,
                 types,
+                arrow: filling.arrow,
             }))
         };
         'attach: loop {
@@ -865,6 +867,8 @@ struct Filling {
     rows: Vec<Vec<serde_json::Value>>,
     bytes: u64,
     oversized_row: bool,
+    /// The same rows as record batches ([`Page::arrow`]).
+    arrow: Vec<RecordBatch>,
 }
 
 /// Where [`Filling::take`] stopped inside a batch.
@@ -920,7 +924,25 @@ impl Filling {
         let end = decoded.len();
         self.columns
             .get_or_insert(std::mem::take(&mut decoded.columns));
-        for k in skip..end {
+        let before = self.rows.len();
+        let stop = self.take_rows(&decoded, skip..end, limits)?;
+        let taken = self.rows.len() - before;
+        // An empty batch only where nothing is kept yet: the schema of a result without rows.
+        if taken > 0 || self.arrow.is_empty() {
+            self.arrow.retain(|b| b.num_rows() > 0);
+            self.arrow.extend(decoded.slice(skip, skip + taken));
+        }
+        Ok(stop)
+    }
+
+    /// Converts the `rows` of `decoded` until the page is full, as [`Filling::take`] says.
+    fn take_rows(
+        &mut self,
+        decoded: &rows::Batch,
+        rows: std::ops::Range<usize>,
+        limits: PageLimits,
+    ) -> Result<Option<Stop>, RowError> {
+        for k in rows {
             // Before the conversion: a row the page cannot take is the next page's, and so is its error.
             if self.full(limits) {
                 return Ok(Some(Stop::Full(k)));
@@ -1426,6 +1448,7 @@ mod tests {
         let page = |bytes| Filling {
             columns: Some(vec![column("a"), column("b")]),
             rows: vec![vec![]],
+            arrow: Vec::new(),
             bytes,
             oversized_row: false,
         };

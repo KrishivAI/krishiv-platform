@@ -41,7 +41,10 @@ use krishiv_platform_identity::tenancy::{SETTING, SETTING_PUT};
 use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
-use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
+use krishiv_platform_store::settings::{
+    DEFAULT_DOWNLOAD_MAX_ROWS, DEFAULT_PERSONAL_QUOTA_BYTES, DOWNLOAD_MAX_ROWS_KEY,
+    PERSONAL_QUOTA_KEY,
+};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
 use serde_json::{Value, json};
@@ -91,9 +94,9 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         Initial::Int(DEFAULT_PERSONAL_QUOTA_BYTES),
     ),
     (
-        "results.download_max_rows",
+        DOWNLOAD_MAX_ROWS_KEY,
         Shape::Count,
-        Initial::Int(1_000_000),
+        Initial::Int(DEFAULT_DOWNLOAD_MAX_ROWS),
     ),
     (
         "statement.read_threshold_bytes",

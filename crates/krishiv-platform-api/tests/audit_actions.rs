@@ -99,7 +99,7 @@ async fn only_the_list_itself_is_outside_the_roots() -> TestResult {
 
 /// What is wrong with an entry's action, if anything.
 fn problem(entry: &RouteEntry) -> Option<String> {
-    let (action, audited_read) = match entry.audit {
+    let (action, audited_read) = match entry.makes() {
         Audit::ReadNotRecorded => return None,
         Audit::Action(action) => (action, false),
         Audit::AuditedRead(action) => (action, true),

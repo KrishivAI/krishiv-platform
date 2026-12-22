@@ -470,6 +470,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     },
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
+    AuditAction {
+        audited_read: true,
+        ..action("result.download", &["get_statement_result"])
+    },
     action("retention.apply", &[]),
     changing("retention.delete", &[], RETENTION_DAYS),
     changing("retention.update", &[], RETENTION_DAYS),

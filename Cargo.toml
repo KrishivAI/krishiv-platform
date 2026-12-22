@@ -30,8 +30,8 @@ dbg_macro = "deny"
 todo = "deny"
 
 # Every dependency is declared here, `default-features = false`. The engine
-# comes in as one pinned git revision, added with the first crate that needs
-# it, together with the `engine-pins` check that will refuse a second one.
+# is not a dependency: `engine-version.toml` pins the released binary that the
+# platform starts, and nightly's `real-engine` job tests against that one.
 [workspace.dependencies]
 # Password hashing: argon2id, OWASP minimum read 2026-11-30. Result pages of the statement path: Arrow IPC
 # from the member's Spark Connect, read into JSON rows. At the engine's Arrow major (krishiv-engine's
@@ -39,6 +39,8 @@ todo = "deny"
 arrow-array = { version = "60.2.0", default-features = false }
 arrow-ipc = { version = "60.2.0", default-features = false }
 arrow-schema = { version = "60.2.0", default-features = false }
+# A result downloaded as a file (`GET …/statements/{id}/result?download=parquet`).
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 axum = { version = "0.8.9", default-features = false }
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }

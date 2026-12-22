@@ -28,8 +28,8 @@ pub use respond::{
     answered_error, frame, new_support_id, unmatched_route,
 };
 pub use route::{
-    Audit, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, OwnErrors, PathShape, QueryKind,
-    QueryParam, RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED, STATE_CHANGING_GETS,
-    Stability, Stage, TextParam, VersionField,
+    Audit, AuditedQuery, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, OwnErrors,
+    PathShape, QueryKind, QueryParam, RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED,
+    STATE_CHANGING_GETS, Stability, Stage, TextParam, VersionField,
 };
 pub use trace::{KeptBudget, TraceContext};

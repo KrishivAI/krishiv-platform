@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use axum::extract::Query;
+use axum::http::Uri;
+
 use crate::internal::{CallerKind, Object};
 use crate::openapi::{Doc, SchemaFn};
 use crate::respond::ProtocolErrors;
@@ -116,6 +119,18 @@ pub enum Audit {
     AuditedRead(&'static str),
 }
 
+/// A query parameter that makes a call of an unrecorded read an audited one ([`RouteEntry::audited_with`]): one
+/// route answers a page, which is not recorded, and the same data whole as a file, which is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditedQuery {
+    /// The parameter's name, one of [`RouteEntry::query`]'s.
+    pub name: &'static str,
+    /// The values that ask for the audited read. Any other value is the handler's to refuse, unrecorded.
+    pub values: &'static [&'static str],
+    /// The action of the record.
+    pub action: &'static str,
+}
+
 /// Whether the route is held to the compatibility rules of version 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stability {
@@ -157,6 +172,8 @@ pub struct OwnErrors {
 
 /// One route (`api.md` section 2). Build it with [`RouteEntry::new`] and the `const` setters, as a `static`.
 ///
+/// See [`AuditedQuery`] for a read that is recorded only when its query asks for something more.
+///
 /// An internal route ([`RouteEntry::internal`]) also declares its callers' kinds and the object they may
 /// name; [`RouteTable::new`] refuses an internal entry without them and any other entry with them.
 #[derive(Debug, Clone, Copy)]
@@ -171,6 +188,8 @@ pub struct RouteEntry {
     pub credential: Credential,
     /// What the audit log keeps.
     pub audit: Audit,
+    /// The query parameter that makes a call of this read an audited one ([`RouteEntry::audited_with`]).
+    pub audited_query: Option<AuditedQuery>,
     /// Whether a repeat of the request is harmless without a key (every method but `POST`).
     pub idempotent: bool,
     /// Request points one call costs (PL3). Carried for the limiter of row PL3, which is not this crate's: no
@@ -243,6 +262,7 @@ impl RouteEntry {
             listener: Listener::Public,
             credential,
             audit,
+            audited_query: None,
             idempotent: !matches!(method, Method::Post),
             request_points: 1,
             sql_statements: DEFAULT_SQL_STATEMENTS,
@@ -299,6 +319,52 @@ impl RouteEntry {
     pub const fn records_own_denials(mut self) -> Self {
         self.records_own_denials = true;
         self
+    }
+
+    /// Makes a call of this unrecorded read an audited read of `action` when its query gives `name` one of `values`:
+    /// a result's page is not recorded, the whole result as a file is.
+    #[must_use]
+    pub const fn audited_with(
+        mut self,
+        name: &'static str,
+        values: &'static [&'static str],
+        action: &'static str,
+    ) -> Self {
+        self.audited_query = Some(AuditedQuery {
+            name,
+            values,
+            action,
+        });
+        self
+    }
+
+    /// What a call of the entry can leave in the audit log: its own [`RouteEntry::audit`], or the audited read of
+    /// its [`AuditedQuery`].
+    #[must_use]
+    pub const fn makes(&self) -> Audit {
+        match self.audited_query {
+            Some(query) => Audit::AuditedRead(query.action),
+            None => self.audit,
+        }
+    }
+
+    /// What the call with this `uri` leaves in the audit log. The query is read decoded, as the handler reads it, so
+    /// no spelling of the parameter reaches the handler's audited case and is unrecorded here.
+    #[must_use]
+    pub fn audit_of(&self, uri: &Uri) -> Audit {
+        let Some(audited) = self.audited_query else {
+            return self.audit;
+        };
+        let asks = Query::<Vec<(String, String)>>::try_from_uri(uri).is_ok_and(|Query(pairs)| {
+            pairs.iter().any(|(name, value)| {
+                name == audited.name && audited.values.contains(&value.as_str())
+            })
+        });
+        if asks {
+            Audit::AuditedRead(audited.action)
+        } else {
+            self.audit
+        }
     }
 
     /// Marks the request body optional: a request without one is valid, and the documents say so. The handler
@@ -516,6 +582,21 @@ impl QueryParam {
             name,
             description,
             required: true,
+            kind: QueryKind::Text { values },
+        }
+    }
+
+    /// An optional parameter, one of `values` when given.
+    #[must_use]
+    pub const fn optional_one_of(
+        name: &'static str,
+        description: &'static str,
+        values: &'static [&'static str],
+    ) -> Self {
+        Self {
+            name,
+            description,
+            required: false,
             kind: QueryKind::Text { values },
         }
     }
@@ -869,6 +950,19 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
             "a `GET` changes no state: only the OIDC callback has an audit action".to_owned(),
         );
     }
+    if let Some(audited) = entry.audited_query {
+        if entry.method != Method::Get || entry.audit != Audit::ReadNotRecorded {
+            rules.push(
+                "an audited query belongs to a `GET` that is not recorded without it".to_owned(),
+            );
+        }
+        if !entry.query.iter().any(|q| q.name == audited.name) {
+            rules.push(format!(
+                "the audited query `{}` is not one of the entry's parameters",
+                audited.name
+            ));
+        }
+    }
     // The resource is the literal before the last parameter: `.../computes/{compute}`, not a path that only
     // passes through `computes` on its way to another resource.
     let resource = segments
@@ -1020,6 +1114,39 @@ mod tests {
             ),
         ];
         assert!(RouteTable::new(ENTRIES.iter().collect()).is_ok());
+    }
+
+    /// The spelling of the query does not decide whether a download is recorded.
+    #[test]
+    fn a_read_is_audited_for_the_values_it_declares() {
+        let entry = RouteEntry::new(Method::Get, "/api/v1/me", READ, Audit::ReadNotRecorded)
+            .audited_with("download", &["csv"], "result.download");
+        let recorded = Audit::AuditedRead("result.download");
+        for query in [
+            "/api/v1/me?download=csv",
+            "/api/v1/me?a=1&download=csv",
+            "/api/v1/me?%64ownload=c%73v",
+            "/api/v1/me?download=x&download=csv",
+        ] {
+            assert_eq!(
+                entry.audit_of(&Uri::from_static(query)),
+                recorded,
+                "{query}"
+            );
+        }
+        for query in [
+            "/api/v1/me",
+            "/api/v1/me?download=",
+            "/api/v1/me?download=xml",
+            "/api/v1/me?other=csv",
+        ] {
+            assert_eq!(
+                entry.audit_of(&Uri::from_static(query)),
+                Audit::ReadNotRecorded,
+                "{query}"
+            );
+        }
+        assert_eq!(entry.makes(), recorded);
     }
 
     #[test]

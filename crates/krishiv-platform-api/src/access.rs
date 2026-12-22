@@ -32,7 +32,7 @@ use crate::audited::Recorder;
 use crate::caller::{Caller, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
 use crate::denials::Denials;
 use crate::respond::{HttpError, answered_error};
-use crate::route::{Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
+use crate::route::{Audit, Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
 
 /// The future an [`AccessCheck`] answers with.
 pub type CheckFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
@@ -109,8 +109,16 @@ pub(crate) async fn stage(
                 .with_class(SECOND_FACTOR_REQUIRED, None)
                 .with_hint("Finish setting up a second sign-in step, then try again.");
                 let recorder = Recorder::of(request.extensions(), request.headers());
+                let audit = entry.audit_of(request.uri());
                 let params = params.map(|p| pairs(&p)).unwrap_or_default();
-                return refuse(denials.as_ref(), &recorder, entry, &params, refused).await;
+                return refuse(
+                    denials.as_ref(),
+                    &recorder,
+                    (entry, audit),
+                    &params,
+                    refused,
+                )
+                .await;
             }
             (Credential::Needs { .. }, Stage::Enrol) => {}
             _ => {
@@ -133,7 +141,7 @@ fn pairs(params: &RawPathParams) -> Vec<(String, String)> {
 async fn refuse(
     denials: Option<&Denials>,
     recorder: &Recorder,
-    entry: &'static RouteEntry,
+    entry: (&'static RouteEntry, Audit),
     params: &[(String, String)],
     refused: ApiError,
 ) -> Response {
@@ -188,18 +196,19 @@ pub(crate) async fn gate(
         }
     };
     let recorder = Recorder::of(request.extensions(), request.headers());
+    let recorded = (gate.entry, gate.entry.audit_of(request.uri()));
     let denials = gate.denials.as_ref();
     if let Some(cap) = request.extensions().get::<TokenCap>()
         && let Some(refused) = capped(cap, gate.entry, verb, resource_kind, &params)
     {
-        return refuse(denials, &recorder, gate.entry, &params, refused).await;
+        return refuse(denials, &recorder, recorded, &params, refused).await;
     }
     let decided = gate
         .check
         .check(&caller, verb, resource_kind, gate.entry, &params)
         .await;
     if let Err(refused) = decided {
-        return refuse(denials, &recorder, gate.entry, &params, refused).await;
+        return refuse(denials, &recorder, recorded, &params, refused).await;
     }
     let response = next.run(request).await;
     let recorded_by_handler =
@@ -211,10 +220,7 @@ pub(crate) async fn gate(
         return response;
     };
     // The handler's own response goes out, with the headers that were put on it.
-    match denials
-        .record(&recorder, gate.entry, &params, &refused)
-        .await
-    {
+    match denials.record(&recorder, recorded, &params, &refused).await {
         Ok(()) => response,
         Err(unrecorded) => HttpError(unrecorded).into_response(),
     }
