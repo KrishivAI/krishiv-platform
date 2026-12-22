@@ -248,12 +248,14 @@ async fn issue(
     ApiJson(body): ApiJson<TokenRequest>,
 ) -> Result<Response, HttpError> {
     let from = From::of(&headers, peer);
-    if let Err(refused) = api.limits().peer(auth::TOKEN.path, from.address) {
-        return Ok(refused.into_response());
-    }
+    let counted = match api.limits().peer(auth::TOKEN.path, from.address) {
+        Ok(counted) => counted,
+        Err(refused) => return Ok(refused.into_response()),
+    };
     if body.grant_type == GrantType::TokenExchange {
         let support = support.map(|Extension(id)| id.to_string());
-        return crate::token_exchange::exchange(&api, support.as_deref(), &from, &body).await;
+        return crate::token_exchange::exchange(&api, support.as_deref(), &from, counted, &body)
+            .await;
     }
     if body.grant_type == GrantType::AuthorizationCode {
         return Err(grant_error(
@@ -297,7 +299,7 @@ async fn issue(
     // ended, unknown or used code and a malformed body stay counted (section 6); the CLI stops at the first
     // terminal answer.
     if matches!(polled, Poll::Issued { .. } | Poll::Pending) {
-        api.limits().peer_refund(auth::TOKEN.path, from.address);
+        api.limits().peer_refund(counted);
     }
     let refusal = match polled {
         Poll::Issued {

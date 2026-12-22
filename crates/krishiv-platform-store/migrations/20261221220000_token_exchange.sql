@@ -47,7 +47,10 @@ CREATE INDEX trust_rules_principal ON trust_rules (org_id, principal_id);
 SELECT tenancy_apply('trust_rules', 'organization');
 
 -- An exchange token is a row of `api_tokens` with its rule; deleting the rule deletes its tokens. It always ends (the
--- existing check: only a service token may have no end).
+-- existing check: only a service token may have no end). The previous release knows no such kind: during a rollout its
+-- `GET /me/tokens` fails for a service principal that holds one, until the token has ended (60 minutes at most). Only
+-- this release makes trust rules, and no token is exchanged without one, so the upgrade note says to add the first
+-- rule after every server runs this release.
 ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_kind_check;
 ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_kind_check
     CHECK (kind IN ('personal', 'service', 'cli', 'exchange')) NOT VALID;

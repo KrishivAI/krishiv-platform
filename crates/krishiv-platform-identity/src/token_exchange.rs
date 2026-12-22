@@ -54,6 +54,7 @@ use crate::exchange_claims;
 use crate::jose::{self, ExchangeExpected, JoseError, Jwk};
 use crate::own::open;
 use crate::routes::{AuthApi, Caller as From, commit, internal, store_failure};
+use crate::throttle::PeerTry;
 use crate::token;
 use crate::trust_rule::{self, TrustProvider};
 
@@ -471,7 +472,8 @@ async fn record_refusal(
     commit(tx).await
 }
 
-/// The token exchange grant of `POST /api/v1/auth/token`, after the peer's limit.
+/// The token exchange grant of `POST /api/v1/auth/token`, after the peer's limit: `peer_try` is what that counted, and
+/// a token issued takes it back.
 ///
 /// # Errors
 /// The section's `400`s, `409 not_ready` before `init`, `503` as the module says, a database failure.
@@ -479,6 +481,7 @@ pub(crate) async fn exchange(
     api: &AuthApi,
     support: Option<&str>,
     from: &From,
+    peer_try: PeerTry,
     body: &TokenRequest,
 ) -> Result<Response, HttpError> {
     let shape = shape(body)?;
@@ -703,7 +706,7 @@ pub(crate) async fn exchange(
         .map_err(|e| store_failure(&e))?;
     commit(tx).await?;
     counted.keep();
-    api.limits().peer_refund(auth::TOKEN.path, from.address);
+    api.limits().peer_refund(peer_try);
     Ok(ApiJson(IssuedToken {
         access_token: made.made.text,
         token_type: "Bearer".to_owned(),

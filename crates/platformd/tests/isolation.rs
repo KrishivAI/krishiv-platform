@@ -2118,8 +2118,9 @@ async fn the_other_organizations_agents_are_absent() -> TestResult {
 }
 
 /// A governed tag of the other organization, by id: `404` as an absent one, to a read, a change, its assignments'
-/// list, an assignment, an unassignment and a delete, in the caller's own workspace and in the other side's; the caller's list holds its own tag and not the other side's, and
-/// the other side's tag stays.
+/// list, an assignment, an unassignment and a delete, in the caller's own workspace and in the other side's; an assignment names the caller's own table, so the
+/// tag alone makes the `404`. The caller's list holds its own tag and not the other side's, and the other side's tag
+/// stays.
 #[tokio::test]
 async fn the_other_organizations_tags_are_absent() -> TestResult {
     let w = world().await?;
@@ -2137,7 +2138,7 @@ async fn the_other_organizations_tags_are_absent() -> TestResult {
         for ws in [me.ws_id(), other.ws_id()] {
             let calls = |id: &str| {
                 let one = format!("/api/v1/w/{ws}/tags/{id}");
-                let on = format!("/api/v1/w/{ws}/objects/table/{}/tags/{id}", Uuid::new_v4());
+                let on = format!("/api/v1/w/{ws}/objects/table/{}/tags/{id}", me.table);
                 [
                     ("GET", one.clone(), None),
                     ("PATCH", one.clone(), Some(json!({"description": "taken"}))),

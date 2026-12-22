@@ -18,7 +18,9 @@
 //!    access back with the `UNDROP`. The securable's row is share-locked by an add and by a remove, so no drop and no
 //!    purge commits between this check and the write; a row that is gone refuses both ([`WriteError::Gone`]), or
 //!    the write would leave a `grant_versions` row of nothing behind the purge. Locks go in one order: the
-//!    workspace's permission lock (the caller's), the securable's row, its `grant_versions` row.
+//!    workspace's permission lock (the caller's), the securable's row, its `grant_versions` row. A tag's row is
+//!    locked the same way: a tag deleted since the caller resolved it refuses both, and a value it no longer takes
+//!    refuses an add only.
 //! 3. **The object's lock**: `INSERT … ON CONFLICT DO UPDATE … RETURNING version` on `grant_versions`, which
 //!    makes the version-0 row of a never-granted object and locks the row either way; only then the read of the
 //!    object's direct rows, so two writers of one object never both write from a stale read.
@@ -247,13 +249,19 @@ pub async fn grant_write(
                 object_id: call.object_id.to_owned(),
             });
         }
+        Securable::ValueGone if !adds.is_empty() => {
+            return Err(WriteError::Gone {
+                kind: call.kind,
+                object_id: call.object_id.to_owned(),
+            });
+        }
         Securable::InTrash if !adds.is_empty() => {
             return Err(WriteError::InTrash {
                 kind: call.kind,
                 object_id: call.object_id.to_owned(),
             });
         }
-        Securable::InTrash | Securable::Live | Securable::NoTrash => {}
+        Securable::ValueGone | Securable::InTrash | Securable::Live | Securable::NoTrash => {}
     }
 
     let on = On {
@@ -606,26 +614,31 @@ pub(crate) const EXPIRY_ACTOR: &str = r#"{"system":"access.expired_grants"}"#;
 
 /// What [`lock_securable`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Securable {
+pub(crate) enum Securable {
     /// A kind without a trash, or the id of a path, which has no row of its own.
     NoTrash,
     /// A live row, locked.
     Live,
     /// A row in the trash, locked.
     InTrash,
+    /// A tag's row, locked, that no longer takes the value named (`<uuid>=<value>`): a grant on it can go, and none
+    /// is made.
+    ValueGone,
     /// No row has the id.
     Gone,
 }
 
 /// Step 2: the catalog securable `object_id`, its row share-locked to the caller's commit against a drop and the
 /// purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its grants, so it is
-/// locked as the others are.
-async fn lock_securable(
+/// locked as the others are. A tag has no trash either; its row is locked against its `DELETE` and against a `PATCH`
+/// that takes the named value away.
+pub(crate) async fn lock_securable(
     tx: &mut TenantTx,
     kind: Kind,
     object_id: &str,
-) -> Result<Securable, WriteError> {
+) -> Result<Securable, StoreError> {
     let sql = match kind {
+        Kind::Tag => return lock_tag(tx, object_id).await,
         Kind::Catalog | Kind::ForeignCatalog => {
             "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE"
         }
@@ -649,8 +662,7 @@ async fn lock_securable(
         | Kind::Alert
         | Kind::App
         | Kind::Project
-        | Kind::Branch
-        | Kind::Tag => return Ok(Securable::NoTrash),
+        | Kind::Branch => return Ok(Securable::NoTrash),
     };
     let Ok(id) = Uuid::parse_str(object_id) else {
         return Ok(Securable::NoTrash);
@@ -663,6 +675,27 @@ async fn lock_securable(
         None => Securable::Gone,
         Some(true) => Securable::InTrash,
         Some(false) => Securable::Live,
+    })
+}
+
+/// [`lock_securable`] of a tag (`<uuid>`) or of one of its values (`<uuid>=<value>`).
+async fn lock_tag(tx: &mut TenantTx, object_id: &str) -> Result<Securable, StoreError> {
+    let (tag, value) = match object_id.split_once('=') {
+        Some((tag, value)) => (tag, Some(value)),
+        None => (object_id, None),
+    };
+    let Ok(id) = Uuid::parse_str(tag) else {
+        return Ok(Securable::NoTrash);
+    };
+    let values: Option<Vec<String>> =
+        sqlx::query_scalar("SELECT allowed_values FROM tags WHERE id = $1 FOR SHARE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    Ok(match (values, value) {
+        (None, _) => Securable::Gone,
+        (Some(values), Some(value)) if !values.iter().any(|v| v == value) => Securable::ValueGone,
+        (Some(_), _) => Securable::Live,
     })
 }
 

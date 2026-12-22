@@ -269,6 +269,11 @@ impl<K: Eq + Hash + Copy> Table<K> {
 /// one.
 type AddressKey = [u8; 32];
 
+/// One request counted by [`SignInLimits::peer`]: its key and when it was counted, or nothing when the listener gave
+/// no address.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PeerTry(Option<((&'static str, Peer), Instant)>);
+
 /// The sign-in routes' limits; one per `AuthApi`, shared by its clones.
 #[derive(Debug)]
 pub struct SignInLimits {
@@ -292,11 +297,12 @@ impl SignInLimits {
         }
     }
 
-    /// Counts a request of `route` from `peer` (nothing when the listener gave no address).
+    /// Counts a request of `route` from `peer` (nothing when the listener gave no address). The answer is the try
+    /// counted, for [`SignInLimits::peer_refund`]; a caller that takes none back drops it.
     ///
     /// # Errors
     /// [`Refused`] when the peer has used the route's window.
-    pub fn peer(&self, route: &'static str, peer: Option<IpAddr>) -> Result<(), Refused> {
+    pub fn peer(&self, route: &'static str, peer: Option<IpAddr>) -> Result<PeerTry, Refused> {
         self.peer_at(route, peer, Instant::now())
     }
 
@@ -317,14 +323,14 @@ impl SignInLimits {
             .clear(&key);
     }
 
-    /// The request of `route` counted by [`SignInLimits::peer`] is taken back (a device poll that found its
-    /// request: the request's own interval bounds those, section 6).
-    pub fn peer_refund(&self, route: &'static str, peer: Option<IpAddr>) {
-        if let Some(address) = peer {
+    /// The request counted as `counted` is taken back, and no other request's of the same address (a device poll that
+    /// found its request: the request's own interval bounds those, section 6).
+    pub fn peer_refund(&self, counted: PeerTry) {
+        if let Some((key, at)) = counted.0 {
             self.peers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .refund(&(route, Peer::of(address)));
+                .refund_at(&key, at);
         }
     }
 
@@ -333,14 +339,16 @@ impl SignInLimits {
         route: &'static str,
         peer: Option<IpAddr>,
         now: Instant,
-    ) -> Result<(), Refused> {
+    ) -> Result<PeerTry, Refused> {
         let Some(address) = peer else {
-            return Ok(());
+            return Ok(PeerTry(None));
         };
+        let key = (route, Peer::of(address));
         self.peers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take((route, Peer::of(address)), now)
+            .take(key, now)
+            .map(|()| PeerTry(Some((key, now))))
             .map_err(|retry_after| Refused {
                 reason: Reason::PeerAddress,
                 retry_after,
@@ -836,6 +844,28 @@ mod tests {
         assert_eq!(kept(&limits, me, now), Ok(()), "a drop gives one back");
         assert_eq!(kept(&limits, me, now), Err(Reason::Exchanged), "only one");
         assert_eq!(kept(&limits, me, now + MINUTE), Ok(()), "the window passed");
+    }
+
+    #[test]
+    fn a_refunded_request_takes_back_only_its_own_try() -> TestResult {
+        let limits = SignInLimits::new(
+            Limit {
+                tries: 2,
+                window: MINUTE,
+            },
+            PER_ADDRESS,
+        );
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        // A is counted, then B, then A is taken back: B's try stays, so the window holds B and C only.
+        let a = limits.peer_at(ROUTE, v4(1), start)?;
+        limits.peer_at(ROUTE, v4(1), start + second)?;
+        limits.peer_refund(a);
+        limits.peer_at(ROUTE, v4(1), start + 2 * second)?;
+        // A minute after A, B and C are still in the window: D must wait.
+        assert!(limits.peer_at(ROUTE, v4(1), start + MINUTE).is_err(), "D");
+        limits.peer_at(ROUTE, v4(1), start + second + MINUTE)?;
+        Ok(())
     }
 
     #[test]

@@ -5,4 +5,5 @@
   itself comes in a later change.
 - Changed: the expired sign-in sweep also deletes API tokens whose end has passed.
 - Upgrade: a migration adds the empty table `trust_rules` and the columns `api_tokens.rule_id` and
-  `principals.reactivated_at`; nothing to do.
+  `principals.reactivated_at`. Add the first trust rule after every server runs this release: a server of the previous
+  release cannot list the tokens of a service principal that holds an exchange token.

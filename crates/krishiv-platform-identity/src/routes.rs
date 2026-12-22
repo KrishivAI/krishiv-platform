@@ -428,7 +428,7 @@ async fn setup(
     if let Err(refused) = api
         .limits
         .peer(auth::SETUP.path, from.address)
-        .and_then(|()| api.limits.address(auth::SETUP.path, &body.email))
+        .and_then(|_| api.limits.address(auth::SETUP.path, &body.email))
     {
         return Ok(refused.into_response());
     }
@@ -525,7 +525,7 @@ async fn password(
     if let Err(refused) = api
         .limits
         .peer(auth::PASSWORD.path, from.address)
-        .and_then(|()| api.limits.address(auth::PASSWORD.path, &body.email))
+        .and_then(|_| api.limits.address(auth::PASSWORD.path, &body.email))
     {
         return Ok(refused.into_response());
     }

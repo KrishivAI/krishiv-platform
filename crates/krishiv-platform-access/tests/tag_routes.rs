@@ -10,6 +10,7 @@
 
 use std::error::Error;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
@@ -1293,5 +1294,89 @@ async fn a_purged_table_loses_its_tags_and_the_tag_stays() -> TestResult {
     let left = w.assigned(w.admin, &tag, 10).await?;
     let objects: Vec<&str> = left.iter().map(|a| a.0.as_str()).collect();
     assert_eq!(objects, [format!("table/{}", w.table(1))]);
+    Ok(())
+}
+
+/// Waits until a connection of this database waits for a lock.
+async fn blocked_writer(w: &World) -> TestResult {
+    let mut admin = w.db.connect_admin().await?;
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut admin)
+        .await?;
+        if waiting > 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err("no writer waited for a lock".into())
+}
+
+/// The table was resolved, then a purge holding its row commits: the assignment waits for it and writes nothing.
+#[tokio::test]
+async fn an_assignment_waits_for_a_purge_of_its_table_and_is_then_404() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let mut purging = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("SELECT id FROM objects WHERE id = $1 FOR UPDATE")
+        .bind(w.tables[0])
+        .execute(&mut *purging)
+        .await?;
+    let purge = async {
+        blocked_writer(&w).await?;
+        purge_grants(&mut purging, w.org, w.ws, w.tables[0]).await?;
+        sqlx::query("DELETE FROM objects WHERE id = $1")
+            .bind(w.tables[0])
+            .execute(&mut *purging)
+            .await?;
+        purging.commit().await?;
+        TestResult::Ok(())
+    };
+    let (put, purged) = tokio::join!(w.put(w.admin, 0, &tag, json!({})), purge);
+    purged?;
+    let (status, answer) = put?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let rows = w
+        .count(
+            "SELECT count(*) FROM tag_assignments WHERE tag_id = $1",
+            uuid_of(&tag)?,
+        )
+        .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+/// A table in the trash since it was resolved takes no tag.
+#[tokio::test]
+async fn an_assignment_on_a_dropped_table_is_404() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1")
+        .bind(w.tables[0])
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, answer) = w.put(w.admin, 0, &tag, json!({})).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    Ok(())
+}
+
+/// A value is counted as it is stored: composed.
+#[tokio::test]
+async fn a_values_length_is_counted_composed() -> TestResult {
+    let w = world().await?;
+    let stored = "\u{e9}".repeat(200);
+    let tag = w.made("class", &[&stored]).await?;
+    let sent = "e\u{301}".repeat(200);
+    let (status, answer) = w.put(w.admin, 0, &tag, json!({"value": sent})).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["value"], json!(stored));
+    let long = "\u{e9}".repeat(256);
+    let (status, _) = w.put(w.admin, 0, &tag, json!({"value": long})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     Ok(())
 }

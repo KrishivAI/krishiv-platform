@@ -7,8 +7,10 @@
 //! **Putting a tag on an object** (or one of its columns), changing its value there, or taking it off needs
 //! `WRITE` on the tag and `MANAGE` on the object, both decided in the write's own transaction after the
 //! workspace's permission lock and the caller's principal lock (as [`GrantRoutes::manage_in`] does), so a right
-//! lost since the route's gate read it writes nothing. The tag's row is then read `FOR SHARE`, which orders the
-//! write against a tag `PATCH` that removes the value it names ([`crate::tag_routes`]).
+//! lost since the route's gate read it writes nothing. The object's row is then locked `FOR SHARE`, as a grant's is
+//! ([`crate::write`]), so an object dropped or purged since it was resolved is the hidden `404` and a purge leaves no
+//! assignment behind. Last, the tag's row is read `FOR SHARE`, which orders the write against a tag `PATCH` that
+//! removes the value it names ([`crate::tag_routes`]).
 //!
 //! The answers, in this order: a tag the caller cannot see, or no tag, is the hidden `404` of the tag; an object
 //! the caller cannot see, or no object, the hidden `404` of the object; a tag seen without `WRITE` is `403`, as is
@@ -61,7 +63,7 @@ use crate::read::{decide_many_in, lock_permissions, lock_principal};
 use crate::shared::{ROUND, ROUNDS};
 use crate::tag_routes::{MAX_WORD, Refusal, TagRoutes, db, denied, has_control, tag_nodes, tag_of};
 use crate::tags::{self, TagAssignment, TagAssignmentBody, TagAssignmentPage};
-use crate::write::tag_event;
+use crate::write::{Securable, lock_securable, tag_event};
 
 /// The kinds a tag goes on.
 const TAGGABLE: [Kind; 8] = [
@@ -208,8 +210,8 @@ fn target_of<'a>(kind: &str, id: &'a str, column: Option<&str>) -> Result<Target
     })
 }
 
-/// The value an assignment of `tag` stores (`""` for none), or the field's problem.
-fn value_of(tag: &TagRow, value: Option<&str>) -> Result<String, ApiError> {
+/// The value an assignment of `tag` stores (`""` for none; `value` is composed), or the field's problem.
+fn value_of(tag: &TagRow, value: Option<String>) -> Result<String, ApiError> {
     let bad = |why: &str| {
         ApiError::invalid_fields("The value is not valid.", vec![problem("value", why)])
     };
@@ -218,7 +220,6 @@ fn value_of(tag: &TagRow, value: Option<&str>) -> Result<String, ApiError> {
         (true, Some(_)) => Err(bad("the tag takes no value")),
         (false, None) => Err(bad("the tag takes one of its allowed values")),
         (false, Some(value)) => {
-            let value = nfc(value);
             if tag.2.contains(&value) {
                 Ok(value)
             } else {
@@ -250,8 +251,8 @@ impl TagAssignmentRoutes {
     }
 
     /// Takes the locks of a write on `target` and decides `WRITE` on the tag and `MANAGE` on the object (module
-    /// doc): the tag's row, `FOR SHARE`, and the object's path when the caller may write. A refusal is recorded
-    /// here.
+    /// doc): the tag's row and the object's path when the caller may write, both rows locked `FOR SHARE`. A refusal is
+    /// recorded here.
     async fn allowed(
         &self,
         caller: Caller,
@@ -307,6 +308,17 @@ impl TagAssignmentRoutes {
                 .await?;
             return Err(denied());
         }
+        // The object was resolved before this transaction: a drop or a purge may have committed since.
+        let node = path.last().map_or("", |n| n.node.id.as_str());
+        match lock_securable(&mut tx, target.kind, node)
+            .await
+            .map_err(|e| failure(&e))?
+        {
+            Securable::Live | Securable::NoTrash => {}
+            Securable::Gone | Securable::InTrash | Securable::ValueGone => {
+                return Err(hidden(target.kind, target.id));
+            }
+        }
         // The row as it is under the share lock: a `PATCH` that ran while this one waited is seen.
         let tag = read_tag(&mut tx, tag, true)
             .await?
@@ -323,7 +335,9 @@ impl TagAssignmentRoutes {
         body: TagAssignmentBody,
     ) -> Result<Response, ApiError> {
         let target = target_of(kind, id, body.column.as_deref())?;
-        if let Some(value) = &body.value
+        // Counted as it is stored and as a tag's own values are: composed.
+        let value = body.value.as_deref().map(nfc);
+        if let Some(value) = &value
             && value.chars().count() > MAX_WORD
         {
             return Err(ApiError::invalid_fields(
@@ -340,7 +354,7 @@ impl TagAssignmentRoutes {
                 &tags::TAG_ASSIGN,
             )
             .await?;
-        let value = value_of(&allowed.tag, body.value.as_deref())?;
+        let value = value_of(&allowed.tag, value)?;
         let object = object_of(&allowed.path, &target);
         let node_id = allowed
             .path
