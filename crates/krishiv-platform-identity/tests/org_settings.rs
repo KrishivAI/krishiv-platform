@@ -520,8 +520,10 @@ impl World {
             .await?;
         let mut tx = self.db.store.organization(self.a.id).await?;
         let passkey = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM credentials WHERE principal_id = $1 AND kind = 'passkey')",
+            "SELECT EXISTS (SELECT 1 FROM credentials \
+             WHERE org_id = $1 AND principal_id = $2 AND kind = 'passkey')",
         )
+        .bind(self.a.id)
         .bind(self.a.asha)
         .fetch_one(&mut *tx)
         .await?;
@@ -596,9 +598,12 @@ async fn a_credential_delete_waits_for_a_sign_in_change_and_is_refused() -> Test
     // The change stops at the setting's row, which comes after its check: this transaction holds it.
     let mut row = world.db.store.organization(world.a.id).await?;
     let row_holder = pid(&mut row).await?;
-    sqlx::query("SELECT 1 FROM org_settings WHERE key = 'sign_in.methods' FOR UPDATE")
-        .execute(&mut *row)
-        .await?;
+    sqlx::query(
+        "SELECT 1 FROM org_settings WHERE org_id = $1 AND key = 'sign_in.methods' FOR UPDATE",
+    )
+    .bind(world.a.id)
+    .execute(&mut *row)
+    .await?;
     let mut tx = world.db.store.organization(world.a.id).await?;
     let deleter = pid(&mut tx).await?;
     let (checked, wait_for_check) = tokio::sync::oneshot::channel();
