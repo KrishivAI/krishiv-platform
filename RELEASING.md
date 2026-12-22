@@ -134,7 +134,8 @@ Not yet isolated (finding 3 and the owner note):
 
 ## The release's images
 
-The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag):
+The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
+also builds two it does not name, compute and the egress proxy:
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
@@ -163,6 +164,11 @@ The compose form names three images, every one by digest (`cargo xtask install-b
   `<version>-arm64` and the index `<version>`, and `sign` signs and attests the index digest as it does platformd's
   (a new, private GHCR package, made public by the owner with platformd's). The draft's notes name it and the engine
   image it was made from. Engine users get the same fixes in the engine's own image with its next release.
+- **egress proxy** `ghcr.io/krishivai/egress-proxy`, not named by compose.yml: the two release archives'
+  `krishiv-egress-proxy` on platformd's base with the same fixes (`deploy/images/egress-proxy-image.sh`). It is the image
+  of a Docker sandbox's proxy container (`KRISHIV_SANDBOXES_DOCKER_PROXY_IMAGE`, the program at
+  `/usr/local/bin/krishiv-egress-proxy`), scanned, signed and attested as platformd's is (a new, private GHCR package,
+  made public by the owner with platformd's).
 - **postgres**: our own image, `ghcr.io/krishivai/postgres:<postgres version>-<version>`, amd64 and arm64
   (`deploy/images/postgres-image.sh`): the official image cut down to the packages of
   `deploy/images/postgres-packages.txt`, with the updates of `postgres-fixes.txt` when its base lacks any. The server's
@@ -178,7 +184,7 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
 
-**Image scans.** The `images` job scans the images we build (platformd, compute, postgres) strictly, for amd64 and arm64: any
+**Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, postgres) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
 references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has
