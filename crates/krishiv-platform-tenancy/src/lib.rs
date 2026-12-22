@@ -10,6 +10,7 @@ mod common;
 pub mod label;
 pub mod names;
 pub mod org;
+pub mod purge;
 mod quotas;
 pub mod runner;
 pub mod settings;

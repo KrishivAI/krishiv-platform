@@ -75,5 +75,12 @@ Its computes drain and its schedules stop. Only an organization admin can still 
 *(design)*. The name was free while the workspace was deleted. If another workspace took it, restore answers
 `409 conflict`. Send the request again with a `name` that passes the naming rules.
 
-**Purge.** The removal of a deleted workspace's files and rows is not built yet. When the grace period ends
-the workspace can no longer be restored, but its files and rows are kept.
+**Purge.** When the grace period ends the workspace can no longer be restored, and the platform removes most of
+its rows. The job runs every hour.
+
+- A legal hold keeps the whole workspace until it is lifted. A compute or sandbox that still runs keeps it until
+  that stops.
+- The removal of files is not built yet. Tables, volumes and other objects with files are kept, together with
+  their schemas and catalogs.
+- Audit and usage records are kept, and so is the workspace's own entry, which only an organization admin can
+  see.
