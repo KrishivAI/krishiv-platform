@@ -855,7 +855,7 @@ mod tests {
             ("**.csv", "in/a.csv", true),
             ("**/*.csv", "a.csv", true),
             ("**/*.csv", "in/day/a.csv", true),
-            ("**/a.csv", "ba.csv", false),
+            ("**/a.csv", "xa.csv", false),
             ("in/**", "in/x/y", true),
             ("in/*", "in/x/y", false),
             ("day-?.csv", "day-1.csv", true),
