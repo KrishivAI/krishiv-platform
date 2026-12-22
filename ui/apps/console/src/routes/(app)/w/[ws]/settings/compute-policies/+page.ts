@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Until this release's server answers the compute policy routes (`COMPUTE_POLICIES_SERVED`), a direct visit is the
-// console's not-found page: the page never mounts, so nothing asks for the unserved policies.
+// A server without the compute policy routes (`COMPUTE_POLICIES_SERVED` false) has no such page: a direct visit is the
+// console's not-found page, and nothing asks for the policies.
 import { error } from "@sveltejs/kit";
 import { COMPUTE_POLICIES_SERVED } from "#lib/compute-policies/served.ts";
 

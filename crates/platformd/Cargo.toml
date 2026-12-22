@@ -12,6 +12,8 @@ build = "build.rs"
 [features]
 # The console's built files inside the binary; see build.rs. Every released binary and image has it.
 console = []
+# The suite every edition's `Extensions` must pass (`platformd::ext::tenancy_suite`); tests only.
+ext-suite = []
 
 [dependencies]
 axum = { workspace = true }
@@ -71,3 +73,7 @@ tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "ext_open"
+required-features = ["ext-suite"]
