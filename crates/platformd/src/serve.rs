@@ -98,6 +98,7 @@ use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
+use krishiv_platform_api::limits::{Limits, RequestLimits, mount_limits};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
@@ -440,6 +441,8 @@ pub struct ServeConfig {
     pub samples_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
+    /// `[limits]` of the settings file: the request points.
+    pub limits: RequestLimits,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
     /// private hosts); empty: globally routable addresses only.
     pub egress: Egress,
@@ -464,6 +467,7 @@ impl fmt::Debug for ServeConfig {
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
             .field("admission", &self.admission)
+            .field("limits", &self.limits)
             .finish_non_exhaustive()
     }
 }
@@ -500,6 +504,7 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let settings = Settings::from_vars(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
@@ -531,7 +536,8 @@ impl ServeConfig {
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
-            admission: Settings::from_vars(&var)?.admission,
+            admission: settings.admission,
+            limits: settings.limits,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
         })
@@ -1030,9 +1036,14 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
                     .chain(krishiv_platform_identity::org_setting_routes::KEYS),
             ),
         )
-        .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
-        .mount_version()?
-        .mount_audit_actions()?;
+        .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)));
+    // The request points (PL3), when the admin turned them on; set before the first mount, so every route has them.
+    let router = if config.limits.enabled {
+        router.limits(Limits::new(store.clone(), config.limits))
+    } else {
+        router
+    };
+    let router = mount_limits(router.mount_version()?.mount_audit_actions()?)?;
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;

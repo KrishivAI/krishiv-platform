@@ -16,6 +16,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::Credential;
 use krishiv_platform_api::console::{MISSING_PAGE, is_reserved};
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_catalog::iceberg::ENDPOINTS as ICEBERG_ENDPOINTS;
 use krishiv_platform_catalog::iceberg::routes::ROOT as ICEBERG_ROOT;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
@@ -76,6 +77,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        limits: RequestLimits::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

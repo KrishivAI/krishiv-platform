@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `platformd.toml`: the admin's settings that are not addresses, paths or secrets (those are variables). Read once,
-//! at start. It has one section today, `[admission]`.
+//! at start. Its sections are `[admission]` and `[limits]`.
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use serde::Deserialize;
 
@@ -18,6 +19,8 @@ pub const SETTINGS_FILE: &str = "KRISHIV_PLATFORMD_CONFIG";
 pub struct Settings {
     /// The queue of compute starts.
     pub admission: Admission,
+    /// How fast one principal and one organization may call the API; off unless it is turned on.
+    pub limits: RequestLimits,
 }
 
 impl Settings {
@@ -37,6 +40,10 @@ impl Settings {
             .admission
             .check()
             .map_err(|e| wrong(format!("[admission] {e}")))?;
+        settings
+            .limits
+            .check()
+            .map_err(|e| wrong(format!("[limits] {e}")))?;
         Ok(settings)
     }
 }
@@ -78,11 +85,27 @@ mod tests {
     }
 
     #[test]
+    fn the_limits_section_is_read_and_is_off_by_default() -> TestResult {
+        assert!(!read("[limits]\nprincipal_burst = 90\n")??.limits.enabled);
+        let got = read("[limits]\nenabled = true\nprincipal_per_minute = 1200\n")??.limits;
+        assert!(got.enabled);
+        assert_eq!(got.principal_per_minute, 1200);
+        assert_eq!(got.principal_burst, 60);
+        assert_eq!(got.organization_per_minute, 3000);
+        Ok(())
+    }
+
+    #[test]
     fn a_file_that_is_wrong_stops_the_start_and_says_where() -> TestResult {
         for (text, part) in [
             ("[admissions]\nqueue_max = 8", "admissions"),
             ("[admission]\nretry_cap = 3", "retry_cap"),
             ("[admission]\nqueue_max = 0", "[admission] queue_max is 0"),
+            (
+                "[limits]\nprincipal_burst = 4",
+                "[limits] principal_burst is 4",
+            ),
+            ("[limits]\nburst = 4", "burst"),
             ("[admission", "TOML parse error"),
         ] {
             let refused = read(text)?.err().unwrap_or_default();

@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO request_budgets AS b (org_id, holder_id, full_at) SELECT $1, h.id, now() + h.cost * interval '1 microsecond' FROM unnest($2::uuid[], $3::bigint[]) WITH ORDINALITY AS h (id, cost, place) ORDER BY h.place ON CONFLICT (org_id, holder_id) DO UPDATE SET full_at = greatest(b.full_at, clock_timestamp()) + (excluded.full_at - now()) RETURNING b.holder_id, (extract(epoch FROM b.full_at - clock_timestamp()) * 1000000)::bigint AS \"full_in_us!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "holder_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "request_budgets",
+            "name": "holder_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_in_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "c062b76d391d1a701894fff92f2de1ef360d662e01a923bbf882529dc92dfcde"
+}

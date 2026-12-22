@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::{Audit, Credential, RouteEntry};
 use krishiv_platform_catalog::Level;
 use krishiv_platform_catalog::trash::STOP_OBJECTS;
@@ -142,6 +143,7 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            limits: RequestLimits::default(),
         };
         let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;

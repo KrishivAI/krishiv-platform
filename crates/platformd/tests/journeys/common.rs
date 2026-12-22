@@ -9,6 +9,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
@@ -145,6 +146,7 @@ impl Install {
             storage_root: None,
             samples_dir: None,
             admission: Admission::default(),
+            limits: RequestLimits::default(),
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
         })

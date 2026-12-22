@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use krishiv_platform_api::CSRF_HEADER;
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_computes::local::LocalConfig;
@@ -108,6 +109,7 @@ fn config(
         compute_internal: None,
         authority_dir: Some(base.join("authority")),
         admission: Admission::default(),
+        limits: RequestLimits::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {
                 artifact: EngineArtifact::Binary(engine.into()),

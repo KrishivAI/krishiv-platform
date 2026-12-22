@@ -17,6 +17,7 @@ use axum::http::{HeaderValue, Request, StatusCode, header};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
+use krishiv_platform_api::limits::mount_limits;
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
@@ -96,6 +97,7 @@ fn mount_frame(router: ApiRouter<()>) -> Result<ApiRouter<()>, Box<dyn Error>> {
     )?;
     let router = mount_home(router, &Home::new(lazy_store()))?;
     let router = mount_health(router, &Health::new(lazy_store()))?;
+    let router = mount_limits(router)?;
     Ok(mount_usage(
         router,
         &Usage::new(

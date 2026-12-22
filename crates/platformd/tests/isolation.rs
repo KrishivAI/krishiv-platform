@@ -31,6 +31,7 @@ use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::limits::mount_limits;
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -81,7 +82,8 @@ enum Class {
     WorkspaceFigures,
     /// Under `/api/v1/org/`: the caller's organization; the answer holds nothing of the other one.
     Org,
-    /// `/api/v1/me` and under it: the caller's own; the answer holds nothing of the other organization.
+    /// `/api/v1/me` and under it, and the caller's request limits: the caller's own; the answer holds nothing of the
+    /// other organization.
     Me,
     /// Before sign-in: names no organization (an install serves one; `tenancy.md` section 1), or the install's
     /// own (`/api/v1/version`).
@@ -354,6 +356,8 @@ const CLASSES: &[(&str, Class)] = &[
     ),
     // The install's verification keys: the same public set for every organization.
     ("/api/v1/auth/keys", Class::PreAuth),
+    // Figures of the caller and of their organization; the answer names no id.
+    ("/api/v1/limits", Class::Me),
     ("/api/v1/me", Class::Me),
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),
@@ -869,6 +873,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
     // The health page with no part: `unavailable`, `200` for the caller's own workspace.
     let router = mount_health(router, &Health::new(db.store.clone()))?;
+    let router = mount_limits(router)?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?;
@@ -1782,10 +1787,15 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             };
             let (status, answer) = w.send(me, "GET", &uri, None).await?;
             assert_eq!(status, StatusCode::OK, "GET {uri}: {answer}");
-            assert_own_only(&answer, me, other, &format!("GET {uri}"));
+            if entry.path == "/api/v1/limits" {
+                // It names nobody: figures only.
+                assert!(leaks(&answer, other).is_empty(), "GET {uri}: {answer}");
+            } else {
+                assert_own_only(&answer, me, other, &format!("GET {uri}"));
+            }
         }
     }
-    assert_eq!(tested, 9, "the organization and own GETs served");
+    assert_eq!(tested, 10, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(
