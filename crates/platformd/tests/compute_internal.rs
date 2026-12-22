@@ -240,7 +240,7 @@ async fn records_ingest_takes_a_collectors_batch_and_no_compute_token() -> TestR
     .await?;
     tx.commit().await?;
     let batch = json!({
-        "records": [], "through": {"generation": 1, "line": 0}, "final_batch": false,
+        "records": [], "through": {"generation": 1, "line": 0}, "final": false,
     });
     for (kind, expected) in [
         ("collector", StatusCode::OK),

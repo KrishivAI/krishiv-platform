@@ -103,7 +103,7 @@ impl World {
         let line = format!(
             r#"{{"schema":"krishiv.event.v1","minor":1,"seq":1,"emitted_at_ms":{ms},"query":{{"query_id":"q1","session_id":"s1","principal":"p@x","delegated_by":null,"compute_id":"{compute}","trace_id":"t1","tags":{{}},"stage_id":null,"task_id":null,"attempt":null,"worker_id":null}},"kind":"submitted","statement_class":"query","text":"SELECT 1"}}"#
         );
-        fs::write(dir.join("events").join("ev.1.jsonl"), line + "\n")?;
+        fs::write(dir.join("events").join("ev.000001.jsonl"), line + "\n")?;
         Ok(dir)
     }
 

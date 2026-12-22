@@ -193,7 +193,7 @@ impl EventCollectors {
             .cross_organization()
             .await
             .map_err(|e| error_text(&e))?;
-        let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+        let row: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(
             "SELECT org_id, workspace_id, compute_id FROM compute_members WHERE id = $1",
         )
         .bind(member.0)
@@ -204,7 +204,7 @@ impl EventCollectors {
         Ok(row.map(|(org_id, workspace_id, compute_id)| Member {
             org_id,
             workspace_id,
-            compute_id,
+            compute_id: compute_id.to_string(),
             member_id: member.to_string(),
         }))
     }
