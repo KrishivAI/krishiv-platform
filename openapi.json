@@ -1487,8 +1487,16 @@
               "null"
             ]
           },
+          "field": {
+            "description": "A metric view's column: the dimension or measure it is, by its name in the definition.",
+            "type": "string"
+          },
           "masked": {
             "description": "A column mask applies for the caller.",
+            "type": "boolean"
+          },
+          "measure": {
+            "description": "A metric view's column is a measure. Left out of every other column.",
             "type": "boolean"
           },
           "name": {
