@@ -154,6 +154,8 @@ impl Copy {
                 Report::Reaper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 Report::Queries(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 Report::Sweeper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
+                Report::Paused(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
+                Report::Released(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 _ => true,
             };
             if bad {

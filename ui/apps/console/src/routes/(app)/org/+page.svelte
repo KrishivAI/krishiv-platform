@@ -78,7 +78,11 @@
                   <Icon name="warn" />
                   <div>
                     <span>{line.text}</span>
-                    {#if line.kind !== "system"}<a href={resolve("/(app)/org/people")}>{m.openPeople()}</a>{/if}
+                    {#if line.kind === "system"}
+                      <a href={resolve("/(app)/org/system")}>{m.openSystem()}</a>
+                    {:else}
+                      <a href={resolve("/(app)/org/people")}>{m.openPeople()}</a>
+                    {/if}
                   </div>
                 </li>
               {/each}

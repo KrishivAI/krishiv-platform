@@ -142,5 +142,22 @@
     "other": "{count} credits"
   },
   "sampleEmpty": "No rows",
-  "tabFiles": "Files"
+  "tabFiles": "Files",
+  "tabDefinition": "Definition",
+  "mvMeasures": "Measures",
+  "mvDimensions": "Dimensions",
+  "mvNoMeasures": "No measures",
+  "mvNoDimensions": "No dimensions",
+  "mvExpr": "Expression",
+  "mvColumn": "column {name}",
+  "mvSource": "Source",
+  "mvReadsFrom": "Reads from",
+  "mvSourceAccess": "To query this metric view, you also need access to read its source.",
+  "mvFilter": "Filter",
+  "mvYaml": "Definition as YAML",
+  "mvWhereUsed": "Where used",
+  "mvWhereUsedNone": "Not tracked yet",
+  "mvDimensionCount": { "one": "{count} dimension", "other": "{count} dimensions" },
+  "mvMeasureCount": { "one": "{count} measure", "other": "{count} measures" },
+  "mvNeedsRead": "You need READ on this metric view to see its definition."
 }

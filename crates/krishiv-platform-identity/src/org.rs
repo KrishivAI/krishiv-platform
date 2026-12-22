@@ -14,6 +14,7 @@ use crate::common::{
     CreatedToken, NewToken, ORG_ADMIN, PrincipalRef, SERVICE_PRINCIPAL_MANAGE, Setting,
     SettingValue, TEAM_MANAGE, Token,
 };
+use crate::trust_rule::{CreatedTrustRule, NewTrustRule, TrustRule};
 
 /// The edition of an install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -721,6 +722,34 @@ entry!(
     Audit::Action("token.delete"),
     doc("delete_service_token", "Ends a service token.", None, DELETED)
 );
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `GET /api/v1/org/service-principals/{service_principal}/trust-rules`.
+    TRUST_RULES, Get, "/api/v1/org/service-principals/{service_principal}/trust-rules", Audit::ReadNotRecorded,
+    doc("list_trust_rules",
+        "A service principal's trust rules, oldest first, with who made them and when an exchange last used them.",
+        None, &[Answer::json(200, "One page.", page_of::<TrustRule>)]),
+    lists BY_AGE
+);
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `POST /api/v1/org/service-principals/{service_principal}/trust-rules`.
+    TRUST_RULE_CREATE, Post, "/api/v1/org/service-principals/{service_principal}/trust-rules",
+    Audit::Action("trust_rule.create"),
+    doc("create_trust_rule",
+        "Makes a trust rule: what a GitHub Actions, GitLab CI or Kubernetes token must show to be exchanged for a \
+         token of this service principal. A console session only; another issuer than github.com's or \
+         gitlab.com's, a Kubernetes rule and a rule without an end need an organization admin. At most 20 per \
+         service principal.",
+        Some(schema::<NewTrustRule>), &[Answer::json(201, "The rule.", schema::<CreatedTrustRule>)])
+);
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `DELETE /api/v1/org/service-principals/{service_principal}/trust-rules/{rule}`.
+    TRUST_RULE_DELETE, Delete, "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}",
+    Audit::Action("trust_rule.delete"),
+    doc("delete_trust_rule", "Deletes a trust rule and the tokens it issued.", None, DELETED)
+);
 
 entry!(
     /// `GET /api/v1/org/oidc-providers`.
@@ -782,7 +811,7 @@ entry!(
 );
 
 /// The organization admin's entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 37] {
+pub(crate) fn entries() -> [&'static RouteEntry; 40] {
     [
         &OVERVIEW,
         &PEOPLE,
@@ -813,6 +842,9 @@ pub(crate) fn entries() -> [&'static RouteEntry; 37] {
         &SERVICE_TOKENS,
         &SERVICE_TOKEN_CREATE,
         &SERVICE_TOKEN_DELETE,
+        &TRUST_RULES,
+        &TRUST_RULE_CREATE,
+        &TRUST_RULE_DELETE,
         &OIDC_PROVIDERS,
         &OIDC_PROVIDER_CREATE,
         &OIDC_PROVIDER,

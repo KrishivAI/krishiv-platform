@@ -31,6 +31,7 @@ test("says what needs attention, with a link to where it is put right", async ({
   const lines = page.getByRole("region", { name: "Needs attention" }).getByRole("listitem");
   await expect(lines).toHaveCount(5);
   await expect(lines.nth(0)).toContainText("A part of the system needs a look.");
+  await expect(lines.nth(0).getByRole("link", { name: "Open System health" })).toHaveAttribute("href", "/org/system");
   await expect(lines.nth(2)).toContainText("2 active people have no way to sign in.");
   await expect(lines.nth(2).getByRole("link", { name: "Open People" })).toHaveAttribute("href", "/org/people");
 });

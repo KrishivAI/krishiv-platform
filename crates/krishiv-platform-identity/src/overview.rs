@@ -7,10 +7,10 @@
 //!
 //! **One read.** The counts come from one statement of one organization transaction, so they agree with each
 //! other; the lists (workspaces, administrators, providers) are read after it in the same transaction, each with
-//! its total and at most [`LISTED`] rows. The install's health is read after the transaction ended, so a slow part
+//! its total and at most 20 rows. The install's health is read after the transaction ended, so a slow part
 //! holds no connection; it is absent where the install gives none ([`Install::health`]).
 //!
-//! **Attention** ([`attention`]) is computed from the answer's own numbers, so a line never disagrees with the
+//! **Attention** is computed from the answer's own numbers, so a line never disagrees with the
 //! section it points at.
 
 use axum::Extension;

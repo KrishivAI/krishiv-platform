@@ -20,6 +20,7 @@ export const attentionNeedsReset = (values: { count: number }): string => plural
 export const attentionExpired = (values: { count: number }): string => plural("overview", "attentionExpired", {"one":"{count} invitation ended before it was accepted. Send a new one.","other":"{count} invitations ended before they were accepted. Send new ones."} as { other: string }, values);
 export const attentionExpiring = (values: { count: number }): string => plural("overview", "attentionExpiring", {"one":"{count} invitation ends within two days.","other":"{count} invitations end within two days."} as { other: string }, values);
 export const openPeople = (): string => msg("overview", "openPeople", "Open People");
+export const openSystem = (): string => msg("overview", "openSystem", "Open System health");
 export const organization = (): string => msg("overview", "organization", "Organization");
 export const name = (): string => msg("overview", "name", "Name");
 export const edition = (): string => msg("overview", "edition", "Edition");

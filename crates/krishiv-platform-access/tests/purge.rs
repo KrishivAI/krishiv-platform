@@ -52,6 +52,7 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
         ("volume", volume.to_string()),
         ("volume_path", format!("{volume}/raw/")),
         ("volume_path", format!("{volume}/raw/2026/")),
+        ("tag", format!("{volume}=email")),
         // Not under the volume: another one's, and an id that only begins with the same text.
         ("volume", kept.to_string()),
         ("volume_path", format!("{kept}/{volume}/")),
@@ -90,7 +91,7 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
     purge_grants(&mut tx, org, ws, volume).await?;
     tx.commit().await?;
 
-    let mut left: Vec<String> = rows[3..].iter().map(|(_, id)| id.clone()).collect();
+    let mut left: Vec<String> = rows[4..].iter().map(|(_, id)| id.clone()).collect();
     left.sort();
     let mut all: Vec<String> = rows.iter().map(|(_, id)| id.clone()).collect();
     all.sort();

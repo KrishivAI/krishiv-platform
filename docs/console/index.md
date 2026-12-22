@@ -61,7 +61,7 @@ Open **My profile** from the profile menu.
 
 **You.** Change the name others see. Only an admin can change your email address.
 
-**Sign-in.** Change your password and manage your second step. A password has at least 12 characters.
+**Sign-in.** Change your password and manage your second step. A password has at least 8 characters.
 
 - Changing the password signs out your other browsers and command-line sign-ins. The browser you are in stays signed
   in.

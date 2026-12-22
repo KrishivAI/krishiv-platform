@@ -72,6 +72,7 @@ async fn negotiated(provider: CryptoProvider) -> Result<Option<String>, Box<dyn 
         user_id: "u",
         groups: &[],
         mode: krishiv_platform_engine_client::SessionMode::Read,
+        observed: None,
     };
     // The server closes after the handshake, so the call itself fails.
     let call = tokio::time::timeout(Duration::from_secs(10), client.status(ids));

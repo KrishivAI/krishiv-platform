@@ -14,8 +14,9 @@ new value and save again.
 ## Overview
 
 **Needs attention** lists what an admin should act on: a part of the platform that is not healthy, an organization
-with only one admin, people who have no way to sign in, and invitations that have ended or end within two days. The
-rest of the page counts people, teams, service principals, tokens and workspaces, and shows how people sign in.
+with only one admin, people who have no way to sign in, and invitations that have ended or end within two days. Each
+line links to the page where you put it right: **System health** for a part of the platform, **People** for the rest.
+The rest of the page counts people, teams, service principals, tokens and workspaces, and shows how people sign in.
 
 Have at least two admins, so that one can help the other back in.
 

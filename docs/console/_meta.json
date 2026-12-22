@@ -1,5 +1,7 @@
 {
   "index": "The console",
+  "sql": "SQL editor and queries",
   "catalog": "Catalog and files",
+  "jobs": "Jobs",
   "admin": "Administration"
 }
