@@ -157,7 +157,8 @@ impl Fixture {
     }
 }
 
-/// A catalog and a schema of `ws` with a view, two saved queries, and a table when `table` is true.
+/// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog, and a table when `table` is
+/// true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -210,6 +211,18 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
         .execute(&mut *tx)
         .await?;
     }
+    sqlx::query(
+        "WITH t AS (INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'k', 'k', $3, $3) RETURNING id) \
+         INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+         SELECT $1, $2, gen_random_uuid(), t.id, 'catalog', $4, $3 FROM t",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .bind(catalog.to_string())
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -249,7 +262,14 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     fill(&f, young, false).await?;
     let (job, held) = job();
     f.run(&job).await?;
-    for table in ["saved_queries", "objects", "schemas", "catalogs"] {
+    for table in [
+        "saved_queries",
+        "tag_assignments",
+        "tags",
+        "objects",
+        "schemas",
+        "catalogs",
+    ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
     }
