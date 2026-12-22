@@ -14,7 +14,6 @@ import {
   withPages,
   workspaceBase,
 } from "./menu";
-import { APPROVALS_SERVED } from "#lib/approvals/served.ts";
 import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
@@ -63,7 +62,7 @@ describe("entries without a page in this build", () => {
       "computes",
       "queries",
       "access",
-      ...(APPROVALS_SERVED ? ["approvals"] : []),
+      "approvals",
       "audit",
       "usage",
       "settings",
@@ -75,8 +74,8 @@ describe("entries without a page in this build", () => {
   });
 
   // The entries that stay hidden although their pages are here: the server does not serve the job routes yet (row
-  // JB1-5, which mounts them, removes that exception), nor the decisions on a proposal (`approvals/served.ts`).
-  const HIDDEN_UNTIL_SERVED = ["jobs", ...(APPROVALS_SERVED ? [] : ["approvals"])];
+  // JB1-5, which mounts them, removes that exception).
+  const HIDDEN_UNTIL_SERVED = ["jobs"];
 
   it("are exactly the ones whose route is missing, and those whose routes the server does not serve yet", () => {
     for (const e of WORKSPACE_MENU) {

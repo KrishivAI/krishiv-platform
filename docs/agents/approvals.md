@@ -4,8 +4,10 @@ description: "Proposals in the Krishiv Platform: an agent never changes anything
 
 # Approvals
 
-> **Draft.** Proposals are the design: no part is on `main` or in review yet. For now proposals are
-> approved from the `krishiv` CLI; the console's Approvals page comes later.
+> **Draft.** Only part of this page is served. An agent can propose an update or a delete of a workspace context
+> item, and a person decides in the console, see [Approvals](../console/approvals-and-flags.md#approvals), or through
+> the routes below. Still *(design)*: `diff` proposals, telling the owner and other approvers, and the
+> `krishiv approvals` commands.
 
 An agent does not change things. A tool of class `write`, such as `propose_change`, files a proposal, and a person
 decides on it.

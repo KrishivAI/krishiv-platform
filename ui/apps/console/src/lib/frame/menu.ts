@@ -3,7 +3,6 @@
 // The menus of the frame: the workspace menu in the page map's order, each entry shown only when the capability report
 // names it (hidden means absent, X8), paths under `/w/{ws}`; the Admin area's menu, shown whole, as only an organization
 // administrator gets that area (`routes/(app)/org/+layout.svelte`), paths under `/org` (its entries are in `admin.ts`).
-import { APPROVALS_SERVED } from "#lib/approvals/served.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
@@ -68,8 +67,7 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "computes",
   "queries",
   "access",
-  // Its pages are not found until the server can decide on a proposal (`approvals/served.ts`).
-  ...(APPROVALS_SERVED ? ["approvals"] : []),
+  "approvals",
   "audit",
   "usage",
   "settings",

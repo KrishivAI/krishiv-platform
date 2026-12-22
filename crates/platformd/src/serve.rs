@@ -696,6 +696,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
+    entries.extend(krishiv_platform_identity::statement_token::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -769,7 +770,7 @@ pub(crate) async fn step<T>(
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
-    store: Store,
+    pub(crate) store: Store,
     ops: TcpListener,
     public: TcpListener,
     programs: Option<(UnixListener, Router, PathBuf)>,
@@ -779,7 +780,7 @@ pub struct Started {
     /// process serves.
     keys: PlatformKeys,
     ops_router: Router,
-    public_router: Router,
+    pub(crate) public_router: Router,
     ready: Arc<Ready>,
     extra_work: Vec<Arc<dyn Work>>,
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
@@ -861,6 +862,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
 /// # Errors
 /// As [`start`].
 pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
+    // Boxed: the start's future is large enough to overflow a thread's default stack in a caller's future.
+    Box::pin(start_parts(config, ext)).await
+}
+
+async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -976,6 +982,10 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
         signer.clone(),
     )
+    .with_statement_tokens(
+        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+        signer.clone(),
+    )
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
@@ -1034,6 +1044,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
+    let router = krishiv_platform_identity::statement_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
     // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
     let grants = GrantRoutes::new(store.clone());
@@ -1380,7 +1391,10 @@ async fn programs_router(
             .finish(
                 mcp_statements::backends(store, engine)
                     .with_reads(reads)
-                    .with_proposals(Arc::new(StoreProposals::new(store.clone()))),
+                    .with_proposals(Arc::new(StoreProposals::new(
+                        store.clone(),
+                        Arc::new(SystemClock),
+                    ))),
                 FrameConfig {
                     metrics,
                     ..FrameConfig::default()
@@ -1512,6 +1526,9 @@ impl Started {
                 self.store.clone(),
             ))
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
+            .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
+                &self.store,
+            ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(crate::trash::trash_purge(|held| {

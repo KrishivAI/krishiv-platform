@@ -223,6 +223,17 @@ const FLAG: &[AuditField] = &[
     plain("expires_at"),
 ];
 
+/// What a compute policy allows.
+const COMPUTE_POLICY: &[AuditField] = &[
+    plain("sizes_allowed"),
+    plain("max_size"),
+    plain("idle_min"),
+    plain("idle_max"),
+    plain("never_allowed"),
+    plain("max_computes"),
+    plain("profiles_allowed"),
+];
+
 /// A field that is no secret.
 const fn plain(name: &'static str) -> AuditField {
     AuditField {
@@ -343,6 +354,21 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    changing(
+        "compute_policy.create",
+        &["create_compute_policy"],
+        COMPUTE_POLICY,
+    ),
+    changing(
+        "compute_policy.delete",
+        &["delete_compute_policy"],
+        COMPUTE_POLICY,
+    ),
+    changing(
+        "compute_policy.update",
+        &["update_compute_policy"],
+        COMPUTE_POLICY,
+    ),
     action("context_item.create", &["create_context_item"]),
     action("context_item.delete", &["delete_context_item"]),
     changing(
@@ -442,6 +468,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("proposal.accept", &["accept_proposal"]),
+    action("proposal.apply", &[]),
+    action("proposal.expire", &[]),
+    action("proposal.reject", &["reject_proposal"]),
     action("proposal.withdraw", &["withdraw_proposal"]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),

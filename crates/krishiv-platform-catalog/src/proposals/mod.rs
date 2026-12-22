@@ -5,6 +5,9 @@
 //! [`store`] reads and writes the rows in the caller's workspace transaction. [`operations`] lists the API operations
 //! that take proposals.
 
+pub mod apply;
+pub mod events;
+pub mod expiry;
 pub mod operations;
 pub mod propose;
 pub mod routes;

@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 137;
+const OPERATIONS: usize = 143;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -490,7 +490,12 @@ impl Run<'_> {
             | AuditRecords::ReadOfOthers
             | AuditRecords::EachObject
             | AuditRecords::AcceptAndEnd { .. } => {
-                vec![(action.to_owned(), outcome.to_owned())]
+                let mut records = vec![(action.to_owned(), outcome.to_owned())];
+                // An accept applies the change in the same call, and says how that went on a record of its own.
+                if action == "proposal.accept" && outcome == "allowed" {
+                    records.push(("proposal.apply".to_owned(), outcome.to_owned()));
+                }
+                records
             }
         };
         if !good || left != expected {
@@ -566,11 +571,12 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 13] = [
+const WITHOUT_ALLOWED: [&str; 14] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
     "create_compute_token",
+    "create_statement_token",
     // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
     "create_webhook",
     // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
@@ -1192,7 +1198,7 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     // Krishiv does not run a registered server. This install makes none, so a compute's row is turned into one.
     let theirs = json!({"name": "theirs", "size": "S"});
-    run.made("create_compute", with("", theirs)).await?;
+    let theirs = run.made("create_compute", with("", theirs)).await?;
     let mut admin = run.w.db.connect_admin().await?;
     sqlx::query(
         "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true', \
@@ -1200,6 +1206,9 @@ async fn every_operation_leaves_records() -> TestResult {
     )
     .execute(&mut admin)
     .await?;
+    // A registered server's statements are its own, so no statement token: `409 KRISHIV_STATEMENTS_UNAVAILABLE`.
+    run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
+        .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
     run.fails("delete_compute", stale("etl", Value::Null))
@@ -1207,6 +1216,27 @@ async fn every_operation_leaves_records() -> TestResult {
     run.made("delete_compute", to("etl")).await?;
     notebook_calls::run(&mut run, "bi").await?;
 
+    // A compute policy: one per subject, so a second is refused.
+    let subject = PersonId::from_uuid(run.w.person).to_string();
+    let small = json!({"subject": subject, "max_size": "S"});
+    let policy = run
+        .made("create_compute_policy", with("", small.clone()))
+        .await?;
+    let policy = text(&policy, "id")?;
+    run.fails("create_compute_policy", with("", small)).await?;
+    run.fails(
+        "update_compute_policy",
+        stale(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.made(
+        "update_compute_policy",
+        with(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.fails("delete_compute_policy", stale(&policy, Value::Null))
+        .await?;
+    run.made("delete_compute_policy", to(&policy)).await?;
     // Another catalog has the name of the samples'.
     sqlx::query(
         "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -1371,6 +1401,23 @@ async fn every_operation_leaves_records() -> TestResult {
         with(&person, json!({"roles": ["viewer"]})),
     )
     .await?;
+    // A new admin of the organization needs a credential the sign-in setting accepts.
+    run.fails(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+         VALUES ($1, $2, $3, 'passkey', '\\x00', uuid_send($2))",
+    )
+    .bind(run.w.org)
+    .bind(Uuid::new_v4())
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     run.made(
         "set_org_role_binding",
         with(&person, json!({"roles": ["org_admin"]})),
@@ -1425,6 +1472,30 @@ async fn every_operation_leaves_records() -> TestResult {
     let withdraw = ProposalId::from_uuid(proposal).to_string();
     run.made("withdraw_proposal", to(&withdraw)).await?;
     run.fails("withdraw_proposal", to(&withdraw)).await?;
+    // Another two, to decide on. The accepted one names no operation that can be applied, so it ends `failed`.
+    for (operation, body) in [("accept_proposal", "a"), ("reject_proposal", "r")] {
+        let proposal = Uuid::now_v7();
+        let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+        sqlx::query(
+            "INSERT INTO proposals \
+                 (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, object_type, \
+                  object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
+             VALUES ($1, $2, $3, 'api', $4, 'helper', 'mcp', $5, 'start_compute', 'workspace', $6, 'manage', \
+                     '{}', decode(repeat('00', 32), 'hex'), 2, now() + interval '1 day')",
+        )
+        .bind(run.w.org)
+        .bind(run.w.ws)
+        .bind(proposal)
+        .bind(Uuid::now_v7())
+        .bind(body)
+        .bind(WorkspaceId::from_uuid(run.w.ws).to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let id = ProposalId::from_uuid(proposal).to_string();
+        run.made(operation, to(&id)).await?;
+        run.fails(operation, to(&id)).await?;
+    }
     // A webhook, put in as the create would: the server here has no secrets store to make its secret.
     let webhook = Uuid::now_v7();
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;

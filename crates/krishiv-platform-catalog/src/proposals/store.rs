@@ -3,7 +3,9 @@
 //! The `proposals` rows, read and written in the caller's workspace transaction.
 
 use krishiv_platform_agent::prepare::{Prepared, PreparedPayload};
-use krishiv_platform_agent::proposal::{ProposalKind, ProposalState, REPEAT_WINDOW_SECONDS};
+use krishiv_platform_agent::proposal::{
+    APPLY_WITHIN_SECONDS, ProposalKind, ProposalState, REPEAT_WINDOW_SECONDS,
+};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -139,7 +141,7 @@ pub async fn file(
         " FROM proposals \
          WHERE proposer_id = $1 AND kind = $2 AND target = $3 AND payload_sha256 = $4 AND state = 'open' \
            AND base_version IS NOT DISTINCT FROM $5 \
-           AND created_at > now() - make_interval(secs => $6) \
+           AND created_at > now() - make_interval(secs => $6) AND expires_at > statement_timestamp() \
          ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(who.principal_id)
@@ -265,6 +267,99 @@ pub async fn withdraw(
     .fetch_optional(&mut *conn)
     .await?;
     row.as_ref().map(proposal).transpose()
+}
+
+/// Approves an open proposal that has not lapsed, as `decided_by`: the one check-and-set that a decision is.
+///
+/// Answers `None` when the proposal is absent, not open or past its time.
+///
+/// # Errors
+/// The store failed.
+pub async fn approve(
+    conn: &mut PgConnection,
+    id: Uuid,
+    decided_by: Uuid,
+) -> Result<Option<ProposalRow>, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "UPDATE proposals SET state = 'approved', decided_by = $2, decided_at = now(), \
+                apply_by = now() + make_interval(secs => $3), version = version + 1 \
+         WHERE id = $1 AND state = 'open' AND expires_at > clock_timestamp() RETURNING ",
+        columns!()
+    ))
+    .bind(id)
+    .bind(decided_by)
+    // Seconds as a double: the interval takes no integer.
+    .bind(f64::from(
+        u32::try_from(APPLY_WITHIN_SECONDS).unwrap_or(3600),
+    ))
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_ref().map(proposal).transpose()
+}
+
+/// Rejects an open proposal that has not lapsed, as `decided_by`.
+///
+/// Answers `None` when the proposal is absent, not open or past its time.
+///
+/// # Errors
+/// The store failed.
+pub async fn reject(
+    conn: &mut PgConnection,
+    id: Uuid,
+    decided_by: Uuid,
+) -> Result<Option<ProposalRow>, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "UPDATE proposals SET state = 'rejected', decided_by = $2, decided_at = now(), version = version + 1 \
+         WHERE id = $1 AND state = 'open' AND expires_at > clock_timestamp() RETURNING ",
+        columns!()
+    ))
+    .bind(id)
+    .bind(decided_by)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_ref().map(proposal).transpose()
+}
+
+/// Writes how an approved proposal's change ended: applied, or failed with its error's class. The transaction that
+/// approved it applies it, so nobody sees it in between.
+///
+/// # Errors
+/// The store failed, or the proposal is not approved.
+pub async fn finish(
+    conn: &mut PgConnection,
+    id: Uuid,
+    error_class: Option<&str>,
+) -> Result<ProposalRow, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "UPDATE proposals SET state = CASE WHEN $2::text IS NULL THEN 'applied' ELSE 'failed' END, \
+                applied_at = CASE WHEN $2::text IS NULL THEN now() END, error_class = $2, \
+                version = version + 1 \
+         WHERE id = $1 AND state = 'approved' RETURNING ",
+        columns!()
+    ))
+    .bind(id)
+    .bind(error_class)
+    .fetch_one(&mut *conn)
+    .await?;
+    proposal(&row)
+}
+
+/// Expires up to `limit` open proposals of the workspace whose time has passed, and answers them.
+///
+/// # Errors
+/// The store failed.
+pub async fn expire(conn: &mut PgConnection, limit: i64) -> Result<Vec<ProposalRow>, sqlx::Error> {
+    let rows = sqlx::query(concat!(
+        "UPDATE proposals SET state = 'expired', version = version + 1 \
+         WHERE state = 'open' AND id IN ( \
+             SELECT id FROM proposals WHERE state = 'open' AND expires_at <= statement_timestamp() \
+             ORDER BY expires_at, id LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING ",
+        columns!()
+    ))
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(proposal).collect()
 }
 
 /// Where a proposal's payload is held.

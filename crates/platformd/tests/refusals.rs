@@ -28,9 +28,9 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId,
-    PlatformId as _, ProposalId, SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId,
-    WorkspaceId,
+    ComputePolicyId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
+    PersonId, PlatformId as _, ProposalId, SavedQueryId, SessionId, TeamId, TokenId, VolumeId,
+    WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -70,12 +70,20 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_alert_rule", [403, 403, 404, 201]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
+    ("create_compute_policy", [403, 403, 404, 201]),
+    ("delete_compute_policy", [403, 403, 404, 404]),
+    ("get_compute_policy", [403, 403, 404, 404]),
+    ("list_compute_policies", [403, 403, 404, 200]),
+    ("list_compute_policy_compliance", [403, 403, 404, 200]),
+    ("update_compute_policy", [403, 403, 404, 404]),
     ("create_catalog", [403, 403, 404, 201]),
     ("change_my_password", [400, 400, 400, 400]),
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_compute_token", [404, 503, 404, 503]),
+    // No member of the compute runs, so the admin's answer is `409 STATEMENTS_UNAVAILABLE` (reason `no_member`).
+    ("create_statement_token", [404, 409, 404, 409]),
     ("create_dashboard", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_notebook_session", [400, 400, 404, 400]),
@@ -281,6 +289,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_team", [403, 403, 403, 412]),
     ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
+    ("accept_proposal", [403, 403, 404, 200]),
+    ("reject_proposal", [403, 403, 404, 200]),
     ("withdraw_proposal", [404, 404, 404, 200]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
@@ -619,13 +629,17 @@ impl World {
             )
             .await?;
         self.name("restore_workspace.ws", WorkspaceId::from_uuid(dropped));
-        self.make(
-            boss,
-            "/w/{ws}/computes",
-            json!({"name": "etl", "size": "XS"}),
-        )
-        .await?;
+        let compute = self
+            .make(
+                boss,
+                "/w/{ws}/computes",
+                json!({"name": "etl", "size": "XS"}),
+            )
+            .await?;
         self.name("compute", "etl");
+        // The statement token's path names the compute by its id only.
+        let compute = compute["id"].as_str().ok_or("a compute without an id")?;
+        self.name("create_statement_token.compute", compute);
         let branch = self
             .make(
                 boss,
@@ -679,6 +693,7 @@ impl World {
         );
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        self.name("policy", ComputePolicyId::from_uuid(Uuid::new_v4()));
         // As a webhook: a context item that is not there.
         self.name("item", Uuid::new_v4());
         // The same for a dashboard, a saved query and the number of one of their versions.
@@ -697,17 +712,26 @@ impl World {
             self.name(id, OperationId::from_uuid(operation));
         }
 
-        // The admin's own proposal: nobody else sees it, as it is not one that needs `manage` on the workspace.
-        let proposal = self
-            .plant(
-                "INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, \
-                 target, object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
-                 VALUES ($1, $2, gen_random_uuid(), 'api', $3, 'Asha Rao', 'mcp', 'Start etl', 'start_compute', \
-                 'workspace', 'w', 'use', '{}', decode(repeat('00', 32), 'hex'), 2, now() + interval '1 day') \
-                 RETURNING id",
-            )
-            .await?;
-        self.name("proposal", ProposalId::from_uuid(proposal));
+        // The admin's own proposals, one for each call that ends one: nobody else sees them, as they are not ones
+        // that need `manage` on the workspace.
+        for key in [
+            "proposal",
+            "accept_proposal.proposal",
+            "reject_proposal.proposal",
+            "withdraw_proposal.proposal",
+        ] {
+            let proposal = self
+                .plant(&format!(
+                    "INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, \
+                     summary, target, object_type, object_id, verb, payload, payload_sha256, payload_bytes, \
+                     expires_at) \
+                     VALUES ($1, $2, gen_random_uuid(), 'api', $3, 'Asha Rao', 'mcp', '{key}', 'start_compute', \
+                     'workspace', '{ws}', 'use', '{{}}', decode(repeat('00', 32), 'hex'), 2, \
+                     now() + interval '1 day') RETURNING id"
+                ))
+                .await?;
+            self.name(key, ProposalId::from_uuid(proposal));
+        }
         let person = PersonId::from_uuid(self.member("target", None).await?);
         self.name("person", person);
         self.name("principal", person);
@@ -852,6 +876,8 @@ impl World {
             }
             "create_agent_credential" | "suspend_agent" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
+            "create_compute_policy" => json!({"subject": self.named["person"], "max_size": "S"}),
+            "update_compute_policy" => json!({"max_size": "XS"}),
             "create_budget" => json!({
                 "name": "walked", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100,
             }),

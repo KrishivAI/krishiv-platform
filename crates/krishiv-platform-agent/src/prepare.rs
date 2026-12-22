@@ -66,7 +66,8 @@ pub struct Prepared {
     pub verb: String,
     /// What it would do.
     pub payload: PreparedPayload,
-    /// The SHA-256 of the payload as it will be applied.
+    /// The SHA-256 of the payload's bytes as filed. It only finds repeats of a filing: the stored `jsonb` does not
+    /// keep those bytes, so it cannot be used to check what is applied.
     pub payload_sha256: [u8; 32],
     /// Its size in bytes.
     pub payload_bytes: u64,
@@ -88,7 +89,7 @@ impl Prepared {
 /// Why a filing is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
-    /// The summary is empty, has a line break or is too long.
+    /// The summary is empty, is too long, or has a line break, a control or a bidirectional control character.
     #[error("the summary must be one line of 1 to {SUMMARY_MAX_CHARS} characters")]
     Summary,
     /// The operation does not take proposals.
@@ -97,6 +98,9 @@ pub enum Refused {
     /// The arguments are not an object, or do not name the object by the operation's path parameter.
     #[error("the arguments must name the object in `path.{0}`")]
     Object(&'static str),
+    /// The arguments name another workspace than the token's.
+    #[error("`path.ws` must be the workspace of the token")]
+    OtherWorkspace,
     /// The diff is empty or the file or version is not named.
     #[error("a diff needs a file, the version read and a non-empty diff")]
     Diff,
@@ -111,10 +115,20 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 
 fn summary(text: &str) -> Result<String, Refused> {
     let text = text.trim();
-    if text.is_empty() || text.chars().count() > SUMMARY_MAX_CHARS || text.contains(['\n', '\r']) {
+    if text.is_empty() || text.chars().count() > SUMMARY_MAX_CHARS || text.chars().any(hides) {
         return Err(Refused::Summary);
     }
     Ok(text.to_owned())
+}
+
+/// Whether `c` can make a line read as something else: a control character, a line or paragraph separator, or a
+/// bidirectional control.
+fn hides(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 fn sized(bytes: usize) -> Result<u64, Refused> {
@@ -261,7 +275,17 @@ mod tests {
 
     #[test]
     fn a_summary_is_one_line() {
-        for bad in ["", "  ", "a\nb", &"x".repeat(SUMMARY_MAX_CHARS + 1)] {
+        for bad in [
+            "",
+            "  ",
+            "a\nb",
+            "a\tb",
+            "a\u{1b}[2Kb",
+            "a\u{2028}b",
+            "a\u{202e}b",
+            "a\u{2066}b",
+            &"x".repeat(SUMMARY_MAX_CHARS + 1),
+        ] {
             let filed = FileProposal::Api {
                 summary: bad.into(),
                 operation: "job.pause".into(),

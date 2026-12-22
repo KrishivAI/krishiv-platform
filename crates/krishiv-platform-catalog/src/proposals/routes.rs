@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 
 //! The inbox of a workspace: the proposals that agents filed, as a list, one with its payload, and the proposer taking
-//! one back. A person sees a proposal that they filed themselves, or one whose verb they hold on its object; accepting
-//! and rejecting come with the appliers.
+//! one back, and a person accepting or rejecting it ([`super::apply`]). A person sees a proposal that they filed
+//! themselves, or one whose verb they hold on its object.
 
 use std::sync::Arc;
 
@@ -32,6 +32,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::apply::{self, Decision};
+use super::events;
 use super::store::{self, Filter, ProposalRow, StoredPayload};
 
 const WS_USER: Credential = Credential::Needs {
@@ -87,10 +89,53 @@ pub static WITHDRAW_PROPOSAL: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The proposal.", schema::<Proposal>)],
 });
 
+/// Who decides: the only operations that take proposals need `manage` on the workspace.
+const WS_ADMIN: Credential = Credential::Needs {
+    verb: "manage",
+    resource_kind: "workspace",
+};
+
+/// Accepts a proposal and applies it.
+pub static ACCEPT_PROPOSAL: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/proposals/{proposal}:accept",
+    WS_ADMIN,
+    Audit::Action("proposal.accept"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "accept_proposal",
+    summary: "Accepts an open proposal and applies its change as the caller, who must be a person. The answer is \
+              `applied`, or `failed` with the error's class.",
+    request: None,
+    answers: &[Answer::json(200, "The proposal.", schema::<Proposal>)],
+});
+
+/// Rejects a proposal.
+pub static REJECT_PROPOSAL: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/proposals/{proposal}:reject",
+    WS_ADMIN,
+    Audit::Action("proposal.reject"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "reject_proposal",
+    summary: "Rejects an open proposal. The caller must be a person.",
+    request: None,
+    answers: &[Answer::json(200, "The proposal.", schema::<Proposal>)],
+});
+
 /// The entries of this module.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&LIST_PROPOSALS, &GET_PROPOSAL, &WITHDRAW_PROPOSAL]
+    vec![
+        &LIST_PROPOSALS,
+        &GET_PROPOSAL,
+        &WITHDRAW_PROPOSAL,
+        &ACCEPT_PROPOSAL,
+        &REJECT_PROPOSAL,
+    ]
 }
 
 /// The inbox of the workspaces.
@@ -188,7 +233,7 @@ fn payload_of(stored: StoredPayload) -> ProposalPayload {
     }
 }
 
-fn on_proposal(id: &str) -> Changed<'_> {
+pub(super) fn on_proposal(id: &str) -> Changed<'_> {
     Changed {
         table: RecordTable::Workspace,
         object: Object {
@@ -312,6 +357,7 @@ impl Proposals {
                 rows.push(row);
             }
             if last {
+                next = None;
                 break;
             }
             filter.after = scanned;
@@ -351,6 +397,37 @@ impl Proposals {
         }
     }
 
+    async fn decide(
+        &self,
+        caller: &Caller,
+        ws: &str,
+        id: Uuid,
+        accepted: bool,
+        recorder: &Recorder,
+    ) -> Result<Response, HttpError> {
+        let workspace_id = workspace_of(ws).map_err(HttpError)?;
+        let tx = self.begin(caller, workspace_id).await.map_err(HttpError)?;
+        let mut attempt = Attempt::begin(tx).await?;
+        let decision = Decision {
+            workspace: workspace_id,
+            id,
+            approver: caller.principal_id,
+            recorder,
+        };
+        let (entry, made): (&'static RouteEntry, _) = if accepted {
+            let made = apply::accept(attempt.tx(), &decision, &ACCEPT_PROPOSAL).await;
+            (&ACCEPT_PROPOSAL, made)
+        } else {
+            let made = apply::reject(attempt.tx(), &decision, &REJECT_PROPOSAL).await;
+            (&REJECT_PROPOSAL, made)
+        };
+        let text = ProposalId::from_uuid(id).to_string();
+        let row = attempt
+            .end(recorder, entry, &on_proposal(&text), made)
+            .await?;
+        Ok(ApiJson(answered(&row).map_err(HttpError)?).into_response())
+    }
+
     async fn withdraw(
         &self,
         caller: &Caller,
@@ -362,7 +439,7 @@ impl Proposals {
         let admin = self.admin(caller, ws).await.map_err(HttpError)?;
         let tx = self.begin(caller, workspace_id).await.map_err(HttpError)?;
         let mut attempt = Attempt::begin(tx).await?;
-        let made = withdraw_in(attempt.tx(), caller, admin, id, recorder).await;
+        let made = withdraw_in(attempt.tx(), workspace_id, caller, admin, id, recorder).await;
         let text = ProposalId::from_uuid(id).to_string();
         let row = attempt
             .end(recorder, &WITHDRAW_PROPOSAL, &on_proposal(&text), made)
@@ -373,6 +450,7 @@ impl Proposals {
 
 async fn withdraw_in(
     tx: &mut TenantTx,
+    workspace: Uuid,
     caller: &Caller,
     admin: bool,
     id: Uuid,
@@ -386,6 +464,15 @@ async fn withdraw_in(
         recorder
             .record(tx, &WITHDRAW_PROPOSAL, &on_proposal(&text))
             .await?;
+        let actor = serde_json::json!({ "principal_id": caller.principal_id.to_string() });
+        events::emit(tx, workspace, "proposal.withdrawn", &row, &actor)
+            .await
+            .map_err(|e| {
+                HttpError(
+                    ApiError::new(ErrorCode::Internal, "The server failed to answer.")
+                        .with_cause(krishiv_platform_api::store_cause(&e)),
+                )
+            })?;
         return Ok(row);
     }
     // Not withdrawn: say why to a caller who sees it, and nothing to one who does not.
@@ -406,7 +493,7 @@ async fn withdraw_in(
     )))
 }
 
-/// Mounts the three routes.
+/// Mounts the five routes.
 ///
 /// # Errors
 /// [`MountError`] when a route cannot be mounted.
@@ -418,6 +505,7 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let (list, get, withdraw) = (inbox.clone(), inbox.clone(), inbox.clone());
+    let (accept, reject) = (inbox.clone(), inbox.clone());
     router
         .mount(
             &LIST_PROPOSALS,
@@ -455,6 +543,30 @@ where
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let id = proposal_of(&id).map_err(HttpError)?;
                 withdraw.withdraw(&caller, &ws, id, &recorder).await
+            },
+        )?
+        .mount(
+            &ACCEPT_PROPOSAL,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, id)): Path<(String, String)>,
+                  recorder: Recorder,
+                  body: Bytes| async move {
+                no_fields(&body).map_err(HttpError)?;
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let id = proposal_of(&id).map_err(HttpError)?;
+                accept.decide(&caller, &ws, id, true, &recorder).await
+            },
+        )?
+        .mount(
+            &REJECT_PROPOSAL,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, id)): Path<(String, String)>,
+                  recorder: Recorder,
+                  body: Bytes| async move {
+                no_fields(&body).map_err(HttpError)?;
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let id = proposal_of(&id).map_err(HttpError)?;
+                reject.decide(&caller, &ws, id, false, &recorder).await
             },
         )
 }

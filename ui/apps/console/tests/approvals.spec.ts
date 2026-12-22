@@ -4,7 +4,6 @@
 // whole payload; Approve and Reject with what each sends and how each answer is said; no Approve for a payload that is
 // not shown whole, or past its time; both pages and both dialogs at every screen size, light and dark.
 import { expect, test, type Page } from "@playwright/test";
-import { APPROVALS_SERVED } from "../src/lib/approvals/served";
 import { ERROR } from "./auth-helpers";
 import { CAPABILITIES, nextPoll, runningClock, stubApi, type Overrides } from "./stubs";
 import { APPLIED, FAILED, LATE, PAYLOAD, PROPOSALS, WAITING_DELETE, WAITING_UPDATE } from "./stubs-proposals";
@@ -14,10 +13,6 @@ const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const LIST = "/w/acme/approvals";
 const ONE = `${W}/proposals/${WAITING_UPDATE}`;
 const waiting = PROPOSALS[0];
-
-// The pages' own tests run once the decisions are served; until then their addresses are not found
-// (`approvals-unserved.spec.ts`).
-test.skip(!APPROVALS_SERVED, "AM-T7b: the decisions on a proposal are not served yet");
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await runningClock(page);

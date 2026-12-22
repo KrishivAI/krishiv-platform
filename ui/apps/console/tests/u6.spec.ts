@@ -8,7 +8,7 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { APPROVALS_SERVED } from "../src/lib/approvals/served";
+import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -78,20 +78,20 @@ const PAGES: {
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: 18 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
-  // Not found until its routes are served (`approvals-unserved.spec.ts`).
-  ...(APPROVALS_SERVED
-    ? [
-        { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
-        {
-          path: `/w/acme/approvals/${WAITING_UPDATE}`,
-          ready: "update_context_item",
-          longReady: "update_context_item",
-          controls: 19,
-        },
-      ]
+  { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
+  {
+    path: `/w/acme/approvals/${WAITING_UPDATE}`,
+    ready: "update_context_item",
+    longReady: "update_context_item",
+    controls: 19,
+  },
+  { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 30 },
+  // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
+  ...(COMPUTE_POLICIES_SERVED
+    ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 25 }]
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },

@@ -8,6 +8,7 @@ These pages ship with the features they describe. A page about a part that the `
 serve yet starts with a **Draft** note. A Draft page may describe code that is merged but not served, code still
 in review, or the design; its note says which, and values that are only design are marked *(design)*.
 
+- [Approvals and feature flags](console/approvals-and-flags.md): deciding on what an agent asks to change, and turning features on or off.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.

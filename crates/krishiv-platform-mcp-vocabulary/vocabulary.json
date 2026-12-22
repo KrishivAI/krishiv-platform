@@ -389,11 +389,10 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`api` for one API operation, `diff` for a change to one file.",
+            "description": "`api` for one API operation.",
             "x-since": "0.2",
             "enum": [
-              "api",
-              "diff"
+              "api"
             ]
           },
           "summary": {
@@ -410,22 +409,6 @@
           "arguments": {
             "type": "object",
             "description": "For `api`: its path parameters and its body.",
-            "x-since": "0.2",
-            "x-content": true
-          },
-          "file": {
-            "type": "string",
-            "description": "For `diff`: the file's id.",
-            "x-since": "0.2"
-          },
-          "base_version": {
-            "type": "string",
-            "description": "For `diff`: the version you read.",
-            "x-since": "0.2"
-          },
-          "diff": {
-            "type": "string",
-            "description": "For `diff`: a unified diff.",
             "x-since": "0.2",
             "x-content": true
           }
