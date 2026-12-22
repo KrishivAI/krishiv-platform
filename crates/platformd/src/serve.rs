@@ -19,7 +19,8 @@
 //! accepting and drains its open requests; the ops listener stops only after that, so `/readyz` answers `503`
 //! for the whole drain; the housekeeping loop ends after its current pass. A listener that ends early stops the
 //! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
-//! first stage; a copy it was in the middle of is finished by the next run.
+//! first stage; a copy it was in the middle of is finished by the next run. The MCP's spooled tool calls are
+//! sent once more after the listeners drained.
 //!
 //! **Caller address:** the public listener gives each request its TCP peer as `ConnectInfo<SocketAddr>` (the
 //! sign-in records' `client_ip` and the per-peer sign-in limit read it). Behind reverse proxies,
@@ -132,8 +133,10 @@ use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_mcp::activity::{ACTIVITY, write_activity};
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
+use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
@@ -243,6 +246,8 @@ pub const AUTHORITY_DIR: &str = "KRISHIV_AUTHORITY_DIR";
 /// must open ([`DirBundle::open`]) and needs [`STORAGE_ROOT`], or the start stops; unset or empty, the console's
 /// "Load sample data" ends `failed` (no files) and nothing else changes.
 pub const SAMPLES_DIR: &str = "KRISHIV_SAMPLES_DIR";
+/// The folder where MCP tool calls wait to be written to the activity table; unset, none is recorded.
+pub const MCP_SPOOL_DIR: &str = "KRISHIV_MCP_SPOOL_DIR";
 /// The program-internal socket's mode: `platformd`'s user and group only.
 const PROGRAMS_SOCKET_MODE: u32 = 0o660;
 
@@ -431,6 +436,8 @@ pub struct ServeConfig {
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
+    /// The MCP's activity spool ([`MCP_SPOOL_DIR`]); `None`: tool calls are not recorded.
+    pub mcp_spool_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
@@ -456,6 +463,7 @@ impl fmt::Debug for ServeConfig {
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
+            .field("mcp_spool_dir", &self.mcp_spool_dir)
             .field("admission", &self.admission)
             .finish_non_exhaustive()
     }
@@ -523,6 +531,9 @@ impl ServeConfig {
                 .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from),
+            mcp_spool_dir: var(MCP_SPOOL_DIR)
+                .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             admission: Settings::from_vars(&var)?.admission,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
@@ -787,6 +798,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// The MCP's spooled tool calls and the router their delivery goes through.
+    activity: Option<(Arc<Spool>, Router)>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
@@ -1240,6 +1253,20 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         )?;
     let keys = PlatformKeys::new();
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
+    let spool = match &config.mcp_spool_dir {
+        Some(dir) => {
+            Some(Arc::new(Spool::open(dir, DEFAULT_SHARE).map_err(|e| {
+                ServeError::Config(format!("{MCP_SPOOL_DIR}: {e}"))
+            })?))
+        }
+        None => {
+            log(
+                "mcp",
+                &format!("tool calls are not recorded ({MCP_SPOOL_DIR} unset)"),
+            );
+            None
+        }
+    };
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
@@ -1247,6 +1274,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         clock,
         programs_router.clone(),
         frame,
+        spool.clone(),
     ) {
         Some(mcp) => public_router.merge(mcp),
         None => public_router,
@@ -1298,7 +1326,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, programs_router, path.clone()))
+            Some((listener, programs_router.clone(), path.clone()))
         }
         None => None,
     };
@@ -1321,6 +1349,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         authority,
         engine,
         computes: config.computes.clone(),
+        activity: spool.map(|spool| (spool, programs_router)),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
         admission: config.admission,
@@ -1349,7 +1378,7 @@ fn rp_id(console_url: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// The program-internal router: the MCP statement and read routes over the store, their callers proven by their socket peer's
+/// The program-internal router: the MCP statement, read and activity routes over the store, their callers proven by their socket peer's
 /// user id, of which only this process's own is a program (`Platformd`, role `platform-mcp`).
 async fn programs_router(
     store: &Store,
@@ -1369,11 +1398,13 @@ async fn programs_router(
         install_id,
         [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
     );
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS]).map_err(ServeError::Table)?;
+    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS, &ACTIVITY])
+        .map_err(ServeError::Table)?;
     Ok(
         ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
             .mount(&STATEMENTS, run_statement)?
             .mount(&READS, run_read)?
+            .mount(&ACTIVITY, write_activity)?
             .finish(
                 mcp_statements::backends(store, engine).with_reads(reads),
                 FrameConfig {
@@ -1683,6 +1714,19 @@ impl Started {
                 }
             }
         });
+        // Stops after the public listener drained, so the last calls are in its last turn.
+        let mut activity = tokio::spawn({
+            let stop = at(staged.clone(), 2);
+            let activity = self.activity;
+            async move {
+                match activity {
+                    Some((spool, programs)) => {
+                        mcp_mount::deliver_activity(spool, programs, stop).await;
+                    }
+                    None => stop.await,
+                }
+            }
+        });
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1744,6 +1788,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut activity).await {
+            log("mcp_activity_failed", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

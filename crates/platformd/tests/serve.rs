@@ -73,6 +73,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),

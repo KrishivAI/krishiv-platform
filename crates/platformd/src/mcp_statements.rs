@@ -31,7 +31,6 @@ use krishiv_platform_computes::statement_api::{
     run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE};
-use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::{
     compute_starting, read_only_unavailable, statement_not_allowed,
 };
@@ -39,7 +38,9 @@ use krishiv_platform_mcp::internal::{
     AUDIT_ACTION, BackendFuture, ComputeRef, McpTokenRows, StatementAudit, StatementBackends,
     StatementCaps, StatementComputes, StatementOutcome, StatementRecord, StatementRows, no_compute,
 };
+use krishiv_platform_mcp::{ActivityRequest, ActivityWritten, McpActivity, StatementRequest};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::records::activity::write_activity;
 use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Client, Object, Outcome, Party, PrincipalKind as AuditKind,
     RecordTable, write_record,
@@ -50,6 +51,7 @@ use krishiv_platform_types::{
     ApiError, ErrorCode, OrgId, PersonId, PlatformId, PrincipalKind, PrincipalRef,
     ServicePrincipalId, WorkspaceId,
 };
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::statement_access::DecisionStatements;
@@ -62,6 +64,32 @@ pub fn backends(store: &Store, engine: Arc<dyn StatementEngine>) -> StatementBac
         Arc::new(StoreComputes::new(store.clone(), engine)),
         Arc::new(StoreAudit::new(store.clone(), Arc::new(SystemClock))),
     )
+    .with_activity(Arc::new(StoreActivity(store.clone())))
+}
+
+/// [`McpActivity`] over `agent_activity`.
+struct StoreActivity(Store);
+
+impl McpActivity for StoreActivity {
+    fn write<'a>(&'a self, request: &'a ActivityRequest) -> BackendFuture<'a, ActivityWritten> {
+        Box::pin(async move {
+            let (Some(org), Some(ws)) = (
+                uuid_of::<OrgId>(&request.org_id),
+                uuid_of::<WorkspaceId>(&request.workspace_id),
+            ) else {
+                return Err(ApiError::unprocessable(
+                    "`org_id` or `workspace_id` is not an id.",
+                ));
+            };
+            let rows = Value::Array(request.rows.clone());
+            let mut tx = self.0.workspace(org, ws).await.map_err(store_failed)?;
+            let written = write_activity(&mut tx, org, ws, &rows)
+                .await
+                .map_err(store_failed)?;
+            tx.commit().await.map_err(store_failed)?;
+            Ok(ActivityWritten { written })
+        })
+    }
 }
 
 /// An organization or workspace id as the role names it: prefixed (`org_…`, `ws_…`) or a bare UUID.
