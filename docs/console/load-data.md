@@ -66,7 +66,8 @@ The value in brackets is used when you leave the option out.
 
 ## Create a table from the file
 
-Name the table and list the columns to load. Columns are matched to the file by name.
+Name the table and list the columns to load. Columns are matched to the file by name. A column of the file that you do
+not list is left out.
 
 ```json
 {
@@ -85,6 +86,8 @@ Name the table and list the columns to load. Columns are matched to the file by 
 - The types are `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` and `decimal(precision, scale)`.
 - `misfit` says what happens to a value that does not fit the type. With `fail`, the default, the load fails and no
   row is written. With `empty`, the value becomes null.
+- A `double` or `decimal` value loaded as `int` or `bigint` loses its fraction, without an error. Use `double` or
+  `decimal` to keep it.
 - A load takes at most 2,000 columns, from a file of at most 5 GB.
 
 The new table is a managed Apache Iceberg table. If the load fails, the table is removed, unless someone else wrote to
