@@ -28,9 +28,9 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId,
-    PlatformId as _, SavedQueryId, SessionId, TagId, TeamId, TokenId, VolumeId, WebhookId,
-    WorkspaceId,
+    ComputePolicyId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
+    PersonId, PlatformId as _, SavedQueryId, SessionId, TagId, TeamId, TokenId, VolumeId,
+    WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -80,6 +80,12 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_alert_rule", [403, 403, 404, 201]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
+    ("create_compute_policy", [403, 403, 404, 201]),
+    ("delete_compute_policy", [403, 403, 404, 404]),
+    ("get_compute_policy", [403, 403, 404, 404]),
+    ("list_compute_policies", [403, 403, 404, 200]),
+    ("list_compute_policy_compliance", [403, 403, 404, 200]),
+    ("update_compute_policy", [403, 403, 404, 404]),
     ("create_catalog", [403, 403, 404, 201]),
     ("change_my_password", [400, 400, 400, 400]),
     ("create_agent", [403, 403, 403, 201]),
@@ -706,6 +712,7 @@ impl World {
         self.name("type", "table");
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        self.name("policy", ComputePolicyId::from_uuid(Uuid::new_v4()));
         // As a webhook: a context item that is not there.
         self.name("item", Uuid::new_v4());
         // The same for a dashboard, a saved query and the number of one of their versions.
@@ -887,6 +894,8 @@ impl World {
             }
             "create_agent_credential" | "suspend_agent" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
+            "create_compute_policy" => json!({"subject": self.named["person"], "max_size": "S"}),
+            "update_compute_policy" => json!({"max_size": "XS"}),
             "create_budget" => json!({
                 "name": "walked", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100,
             }),

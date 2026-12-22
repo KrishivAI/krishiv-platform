@@ -359,6 +359,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('member_preferences', 'org_id', 'workspace',
          'INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value) VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000000c1'', ''other'', ''1'')',
          'set_at = now()', false, NULL, false, NULL),
+        -- One row per subject and workspace, which the fixture already holds.
+        ('compute_policies', 'org_id', 'workspace',
+         'INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''person'') '
+         'ON CONFLICT (org_id, workspace_id, subject_id) DO UPDATE SET version = compute_policies.version + 1',
+         'never_allowed = true', false, NULL, false, NULL),
         ('credentials', 'org_id', 'organization',
          'INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''totp'', ''\x00'')',
          'name = ''renamed''', false, NULL, false, NULL),
@@ -1000,6 +1005,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), 'onboarding.dismissed', 'true'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), 'person'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute',

@@ -347,6 +347,8 @@ ids! {
     TagId => "tag", "tag";
     /// An assignment of a governed tag to an object or one of its columns (ID2-3; the prefix is ours).
     TagAssignmentId => "tga", "tag assignment";
+    /// A compute policy of a workspace. The prefix is ours.
+    ComputePolicyId => "cpl", "compute policy";
 }
 
 #[cfg(test)]
