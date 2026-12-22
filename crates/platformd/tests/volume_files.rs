@@ -306,7 +306,10 @@ impl World {
 }
 
 async fn run(config: &ServeConfig) -> Result<Running, Box<dyn Error>> {
-    let started = start(config).await?;
+    // A task of its own: a debug build polls `start` in about 1 MiB of stack, which does not fit under a test's
+    // frames on its 2 MiB thread.
+    let config = config.clone();
+    let started = tokio::spawn(async move { start(&config).await }).await??;
     let public = started.public_addr()?;
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(started.run(async move {
