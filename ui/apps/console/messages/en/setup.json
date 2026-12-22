@@ -11,7 +11,7 @@
   "longName": "Use a name of 255 characters or fewer.",
   "refusedEmail": "Enter an email address, such as you@example.com.",
   "missingEmail": "Enter your email address.",
-  "refusedPassword": "Use a password of 12 characters or more.",
+  "refusedPassword": "Use a password of 8 characters or more.",
   "submit": "Continue",
   "ssoLater": "You can add single sign-on later, in Organization settings.",
   "expiredTitle": "This link was used or has expired",

@@ -1166,7 +1166,7 @@ pub async fn start_for_statement(
 }
 
 /// The newest member of the compute that takes sessions, with its in-cell address.
-async fn serving_member(
+pub(crate) async fn serving_member(
     tx: &mut sqlx::PgConnection,
     key: &ComputeKey,
 ) -> Result<Option<(Uuid, String)>, StoreError> {

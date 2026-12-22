@@ -3800,7 +3800,9 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "platformd"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
+ "base64 0.22.1",
  "bytes",
  "http",
  "http-body",
@@ -3821,9 +3823,11 @@ dependencies = [
  "krishiv-platform-ext-tests",
  "krishiv-platform-http",
  "krishiv-platform-identity",
+ "krishiv-platform-jobs",
  "krishiv-platform-mcp",
  "krishiv-platform-notebooks",
  "krishiv-platform-outbound",
+ "krishiv-platform-projects",
  "krishiv-platform-records",
  "krishiv-platform-store",
  "krishiv-platform-telemetry",
@@ -3842,6 +3846,7 @@ dependencies = [
  "toml",
  "tonic",
  "tower",
+ "url",
  "utoipa",
  "uuid",
 ]

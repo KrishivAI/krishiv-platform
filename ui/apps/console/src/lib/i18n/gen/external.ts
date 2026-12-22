@@ -8,6 +8,7 @@ register("external", { "en-XA": () => import("./external.en-XA.json") });
 
 export const connectTitle = (): string => msg("external", "connectTitle", "Register a database");
 export const connectIntro1 = (): string => msg("external", "connectIntro1", "Step 1 of 2: how Krishiv signs in to your Postgres database.");
+export const connectIntroAlone = (): string => msg("external", "connectIntroAlone", "How Krishiv signs in to your Postgres database.");
 export const connectIntro2 = (): string => msg("external", "connectIntro2", "Step 2 of 2: test the connection, then choose the name the database has in the catalog.");
 export const connectIntro2NoTest = (): string => msg("external", "connectIntro2NoTest", "Step 2 of 2: choose the name the database has in the catalog.");
 export const connectPick = (): string => msg("external", "connectPick", "Connection");

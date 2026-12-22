@@ -69,6 +69,9 @@ pub struct Signed {
     pub scope: Option<TokenScope>,
     /// The workspaces a token is limited to; empty for a session and for a token of every workspace.
     pub workspaces: Vec<Uuid>,
+    /// A token's end ([`token::Live::expires_at`]); `None` for a session and a token without end. A signed token made
+    /// for this caller ends no later (token exchange note [R 6]).
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 impl Signed {
@@ -81,11 +84,11 @@ impl Signed {
         }
     }
 
-    /// Whether the caller is a service principal (a service token's) rather than a person (a session's, a personal
-    /// or CLI token's).
+    /// Whether the caller is a service principal (a service or exchange token's) rather than a person (a session's,
+    /// a personal or CLI token's).
     #[must_use]
     pub fn is_service(&self) -> bool {
-        self.token_kind == Some(TokenKind::Service)
+        self.token_kind.is_some_and(TokenKind::is_service)
     }
 
     /// The request's token; `None` for a session.
@@ -119,7 +122,9 @@ pub async fn authenticate(
         request.extensions_mut().insert(match signed.token_kind {
             None => CallerClient::Console,
             Some(TokenKind::Cli) => CallerClient::Cli,
-            Some(TokenKind::Personal | TokenKind::Service) => CallerClient::Api,
+            Some(TokenKind::Personal | TokenKind::Service | TokenKind::Exchange) => {
+                CallerClient::Api
+            }
         });
         if let Some(token) = signed.token() {
             request.extensions_mut().insert(CallerToken(token));
@@ -186,6 +191,7 @@ async fn find(store: &Store, headers: &HeaderMap) -> Result<Option<Signed>, Fail
             token_kind: Some(t.kind),
             scope: Some(t.scope),
             workspaces: t.workspaces,
+            expires_at: t.expires_at,
         }));
     }
     let Some(text) = cookie(headers, session::COOKIE) else {
@@ -207,6 +213,7 @@ async fn find(store: &Store, headers: &HeaderMap) -> Result<Option<Signed>, Fail
         token_kind: None,
         scope: None,
         workspaces: Vec::new(),
+        expires_at: None,
     }))
 }
 
