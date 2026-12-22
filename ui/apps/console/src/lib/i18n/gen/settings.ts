@@ -14,9 +14,9 @@ export const openWebhooks = (): string => msg("settings", "openWebhooks", "Webho
 export const formLabel = (): string => msg("settings", "formLabel", "Workspace settings");
 export const general = (): string => msg("settings", "general", "General");
 export const name = (): string => msg("settings", "name", "Workspace name");
-export const nameHelp = (): string => msg("settings", "nameHelp", "Part of this console's address: a new name changes the links people have kept.");
+export const nameHelp = (): string => msg("settings", "nameHelp", "The name is part of the workspace's links. A new name breaks links people have saved.");
 export const nameRequired = (): string => msg("settings", "nameRequired", "Enter a name.");
-export const nameTaken = (values: { name: string | number }): string => msg("settings", "nameTaken", "Another workspace is called {name}.", values);
+export const nameTaken = (values: { name: string | number }): string => msg("settings", "nameTaken", "Another workspace is called {name}. Choose another name.", values);
 export const compute = (): string => msg("settings", "compute", "Default compute");
 export const computeHelp = (): string => msg("settings", "computeHelp", "Used when a person has not chosen a compute.");
 export const computeNone = (): string => msg("settings", "computeNone", "None");

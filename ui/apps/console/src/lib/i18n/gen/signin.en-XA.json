@@ -47,9 +47,9 @@
   "clientId": "[Çlîéñt îd ··]",
   "clientIdHelp": "[Fröm thé prövîdér'š ápplîçátîöñ. Ît çáññöt bé çháñgéd látér. ······················]",
   "secretRef": "[Çlîéñt šéçrét référéñçé ········]",
-  "secretRefHelp": "[Whéré thé šéçrétš štöré kéépš thé çlîéñt šéçrét; ñévér thé šéçrét îtšélf. ····························]",
-  "ownsDomains": "[Thîš prövîdér öwñš îtš é-máîl dömáîñš ·············]",
-  "ownsDomainsHelp": "[Öñlý för á çömpáñý téñáñt šüçh áš Éñtrá ör Öktá: á šîgñ-îñ wîthöüt á vérîfîéd é-máîl çláîm štîll jöîñš thé îñvîtéd péršöñ wîth thát áddréšš. Ñévér för á prövîdér áñýöñé çáñ régîštér wîth. ·········································································]",
+  "secretRefHelp": "[Thé ñámé thé çlîéñt šéçrét îš štöréd üñdér: éñv:ÑÅMÉ ör fîlé:ÑÅMÉ, för éxámplé éñv:ÖKTÅ. Ñévér thé šéçrét îtšélf. ············································]",
+  "ownsDomains": "[Thîš prövîdér öwñš îtš émáîl dömáîñš ·············]",
+  "ownsDomainsHelp": "[Öñlý för ýöür çömpáñý'š öwñ dîréçtörý (Éñtrá, Öktá). Péöplé îñvîtéd wîth áñ áddréšš át îtš dömáîñš jöîñ évéñ îf thé prövîdér döéš ñöt çöñfîrm thé áddréšš. Ñévér för á prövîdér áñýöñé çáñ šîgñ üp wîth. ··············································································]",
   "owned": "[Yéš ·]",
   "notOwned": "[Ñö ·]",
   "required": "[Fîll îñ thîš fîéld. ······]",
@@ -70,8 +70,20 @@
   "methodSso": "[Šîñglé šîgñ-öñ öñlý ······]",
   "methodSsoHelp": "[Ñö páššwörd ör pášškéý. Évérý örgáñîzátîöñ ádmîñ müšt hávé šîgñéd îñ wîth á prövîdér fîršt. ···································]",
   "limits": "[Šéššîöñš áñd tökéñš ······]",
-  "idle": "[Å çöñšölé šéššîöñ éñdš áftér îdlé (mîñütéš) ················]",
-  "idleHelp": "[15 tö 43,200 (30 dáýš). 720 îš 12 höürš. Å šéššîöñ éñdš áftér 7 dáýš évéñ îñ üšé. ·······························]",
+  "idle": "[Å çöñšölé šéššîöñ éñdš whéñ ñöt üšéd för ··············]",
+  "idleHelp": "[Å šéššîöñ éñdš áftér 7 dáýš évéñ îñ üšé. ··············]",
+  "days": {
+    "one": "[{count} dáý ···]",
+    "other": "[{count} dáýš ···]"
+  },
+  "hours": {
+    "one": "[{count} höür ···]",
+    "other": "[{count} höürš ····]"
+  },
+  "minutes": {
+    "one": "[{count} mîñüté ····]",
+    "other": "[{count} mîñütéš ····]"
+  },
   "token": "[Löñgéšt tökéñ lîfétîmé (dáýš) ··········]",
   "tokenHelp": "[1 tö 365. För péršöñál tökéñš áñd šérvîçé prîñçîpálš. ····················]",
   "numberInvalid": "[Éñtér á whölé ñümbér fröm {least} tö {most}. ················]",

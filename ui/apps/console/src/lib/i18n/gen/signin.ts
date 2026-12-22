@@ -54,9 +54,9 @@ export const issuerHelp = (): string => msg("signin", "issuerHelp", "The provide
 export const clientId = (): string => msg("signin", "clientId", "Client id");
 export const clientIdHelp = (): string => msg("signin", "clientIdHelp", "From the provider's application. It cannot be changed later.");
 export const secretRef = (): string => msg("signin", "secretRef", "Client secret reference");
-export const secretRefHelp = (): string => msg("signin", "secretRefHelp", "Where the secrets store keeps the client secret; never the secret itself.");
-export const ownsDomains = (): string => msg("signin", "ownsDomains", "This provider owns its e-mail domains");
-export const ownsDomainsHelp = (): string => msg("signin", "ownsDomainsHelp", "Only for a company tenant such as Entra or Okta: a sign-in without a verified e-mail claim still joins the invited person with that address. Never for a provider anyone can register with.");
+export const secretRefHelp = (): string => msg("signin", "secretRefHelp", "The name the client secret is stored under: env:NAME or file:NAME, for example env:OKTA. Never the secret itself.");
+export const ownsDomains = (): string => msg("signin", "ownsDomains", "This provider owns its email domains");
+export const ownsDomainsHelp = (): string => msg("signin", "ownsDomainsHelp", "Only for your company's own directory (Entra, Okta). People invited with an address at its domains join even if the provider does not confirm the address. Never for a provider anyone can sign up with.");
 export const owned = (): string => msg("signin", "owned", "Yes");
 export const notOwned = (): string => msg("signin", "notOwned", "No");
 export const required = (): string => msg("signin", "required", "Fill in this field.");
@@ -77,8 +77,11 @@ export const methodPasskeyHelp = (): string => msg("signin", "methodPasskeyHelp"
 export const methodSso = (): string => msg("signin", "methodSso", "Single sign-on only");
 export const methodSsoHelp = (): string => msg("signin", "methodSsoHelp", "No password or passkey. Every organization admin must have signed in with a provider first.");
 export const limits = (): string => msg("signin", "limits", "Sessions and tokens");
-export const idle = (): string => msg("signin", "idle", "A console session ends after idle (minutes)");
-export const idleHelp = (): string => msg("signin", "idleHelp", "15 to 43,200 (30 days). 720 is 12 hours. A session ends after 7 days even in use.");
+export const idle = (): string => msg("signin", "idle", "A console session ends when not used for");
+export const idleHelp = (): string => msg("signin", "idleHelp", "A session ends after 7 days even in use.");
+export const days = (values: { count: number }): string => plural("signin", "days", {"one":"{count} day","other":"{count} days"} as { other: string }, values);
+export const hours = (values: { count: number }): string => plural("signin", "hours", {"one":"{count} hour","other":"{count} hours"} as { other: string }, values);
+export const minutes = (values: { count: number }): string => plural("signin", "minutes", {"one":"{count} minute","other":"{count} minutes"} as { other: string }, values);
 export const token = (): string => msg("signin", "token", "Longest token lifetime (days)");
 export const tokenHelp = (): string => msg("signin", "tokenHelp", "1 to 365. For personal tokens and service principals.");
 export const numberInvalid = (values: { least: string | number; most: string | number }): string => msg("signin", "numberInvalid", "Enter a whole number from {least} to {most}.", values);

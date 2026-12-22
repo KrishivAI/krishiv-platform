@@ -26,10 +26,10 @@ export const stateDeleted = (): string => msg("workspaces", "stateDeleted", "Del
 export const open = (): string => msg("workspaces", "open", "Open workspace");
 export const rename = (): string => msg("workspaces", "rename", "Rename");
 export const nameLabel = (): string => msg("workspaces", "nameLabel", "Name");
-export const nameHelp = (): string => msg("workspaces", "nameHelp", "Part of this console's address: a new name changes the links people have kept. Letters, digits, - and _; it begins with a letter and has at most 63 characters.");
+export const nameHelp = (): string => msg("workspaces", "nameHelp", "The name is part of the workspace's links. A new name breaks links people have saved. Letters, digits, - and _; it begins with a letter and has at most 63 characters.");
 export const nameRequired = (): string => msg("workspaces", "nameRequired", "Enter a name.");
 export const nameInvalid = (): string => msg("workspaces", "nameInvalid", "Use letters, digits, - and _, begin with a letter, and keep it to 63 characters.");
-export const nameTaken = (values: { name: string | number }): string => msg("workspaces", "nameTaken", "Another workspace is called {name}.", values);
+export const nameTaken = (values: { name: string | number }): string => msg("workspaces", "nameTaken", "Another workspace is called {name}. Choose another name.", values);
 export const save = (): string => msg("workspaces", "save", "Save name");
 export const saving = (): string => msg("workspaces", "saving", "Saving…");
 export const cancel = (): string => msg("workspaces", "cancel", "Cancel");

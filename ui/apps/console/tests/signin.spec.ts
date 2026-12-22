@@ -11,7 +11,7 @@ const SETTINGS_PATH = "/api/v1/org/settings/";
 const PROVIDERS_PATH = "/api/v1/org/oidc-providers";
 const OKTA = PROVIDERS.items[0];
 const OKTA_PATH = `${PROVIDERS_PATH}/${OKTA?.id}`;
-const IDLE = "A console session ends after idle (minutes)";
+const IDLE = "A console session ends when not used for";
 const TOKEN = "Longest token lifetime (days)";
 
 async function open(page: Page, overrides: Overrides = {}) {
@@ -23,6 +23,7 @@ async function open(page: Page, overrides: Overrides = {}) {
 }
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path.startsWith(path));
+const idle = (page: Page) => page.getByRole("combobox", { name: IDLE });
 const field = (page: Page, name: string) => page.getByRole("textbox", { name });
 const save = (page: Page) => page.getByRole("button", { name: "Save changes" }).click();
 
@@ -30,7 +31,7 @@ test("the settings and providers read as they are, and nothing is to save", asyn
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign-in");
   await expect(page.getByRole("radio", { name: "Password and a second step" })).toBeChecked();
-  await expect(field(page, IDLE)).toHaveValue("720");
+  await expect(idle(page)).toHaveValue("720");
   await expect(field(page, TOKEN)).toHaveValue("90");
   await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
   const rows = page.getByRole("region", { name: "Identity providers" }).getByRole("row");
@@ -43,7 +44,7 @@ test("the settings and providers read as they are, and nothing is to save", asyn
 
 test("an admin changes the idle time: only that is sent, on its version", async ({ page }) => {
   const stubs = await open(page);
-  await field(page, IDLE).fill("60");
+  await idle(page).selectOption({ label: "1 hour" });
   await save(page);
   await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
@@ -56,15 +57,28 @@ test("an admin changes the idle time: only that is sent, on its version", async 
 
 test("a number outside its range is said at its field, and nothing is sent", async ({ page }) => {
   const stubs = await open(page);
-  await field(page, IDLE).fill("14");
   await field(page, TOKEN).fill("366");
   await save(page);
-  await expect(page.getByText("Enter a whole number from 15 to 43,200.")).toBeVisible();
   await expect(page.getByText("Enter a whole number from 1 to 365.")).toBeVisible();
-  await expect(field(page, IDLE)).toBeFocused();
+  await expect(field(page, TOKEN)).toBeFocused();
   expect(sentTo(stubs, "PUT", SETTINGS_PATH)).toHaveLength(0);
   await page.getByRole("button", { name: "Discard" }).click();
-  await expect(field(page, IDLE)).toHaveValue("720");
+  await expect(field(page, TOKEN)).toHaveValue("90");
+});
+
+test("an idle time set elsewhere stays among the choices, in words", async ({ page }) => {
+  await open(page, {
+    [`GET ${SETTINGS_PATH}session.idle_minutes`]: { json: { ...ORG_SETTINGS["session.idle_minutes"], value: 45 } },
+  });
+  await expect(idle(page)).toHaveValue("45");
+  await expect(idle(page).getByRole("option")).toHaveText([
+    "45 minutes",
+    "1 hour",
+    "8 hours",
+    "12 hours",
+    "1 day",
+    "7 days",
+  ]);
 });
 
 test("a way to sign in that would lock an admin out is refused and said, and the other change is kept", async ({
@@ -154,8 +168,8 @@ test("Add provider checks its fields, sends them once, and never asks for the se
   expect(sentTo(stubs, "POST", PROVIDERS_PATH)).toHaveLength(0);
   await form.getByRole("textbox", { name: "Issuer" }).fill("https://login.example.com");
   await form.getByRole("textbox", { name: "Client secret reference" }).fill("org/entra");
-  await expect(form.getByRole("checkbox", { name: "This provider owns its e-mail domains" })).not.toBeChecked();
-  await form.getByRole("checkbox", { name: "This provider owns its e-mail domains" }).check();
+  await expect(form.getByRole("checkbox", { name: "This provider owns its email domains" })).not.toBeChecked();
+  await form.getByRole("checkbox", { name: "This provider owns its email domains" }).check();
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Entra is added. Test it before people use it.")).toBeVisible();
   const posts = sentTo(stubs, "POST", PROVIDERS_PATH);
@@ -177,7 +191,7 @@ test("Edit keeps what was typed over a 412 and sends on the new version", async 
   await page.getByRole("button", { name: "Edit Okta" }).click();
   const form = page.getByRole("form", { name: "Edit Okta" });
   await expect(form.getByRole("textbox", { name: "Issuer" })).toHaveAttribute("readonly", "");
-  const owns = form.getByRole("checkbox", { name: "This provider owns its e-mail domains" });
+  const owns = form.getByRole("checkbox", { name: "This provider owns its email domains" });
   await expect(owns).toBeChecked();
   await form.getByRole("textbox", { name: "Name" }).fill("Okta SSO");
   await owns.uncheck();

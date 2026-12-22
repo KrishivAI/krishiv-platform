@@ -154,7 +154,7 @@ test("a name changed elsewhere meanwhile is said, the profile read again and the
   const dialog = page.getByRole("dialog", { name: "Change your name" });
   await dialog.getByLabel("Name").fill("Asha Two");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(/changed since this page read it/);
+  await expect(dialog.getByRole("alert")).toHaveText(/was changed elsewhere and is shown as it is now/);
   await expect(dialog.getByLabel("Name")).toHaveValue("Asha Two");
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me").length).toBeGreaterThan(reads);
 });
@@ -185,7 +185,7 @@ test("a password change checks the new one twice, says a wrong current one, then
   await expect(dialog.getByRole("alert")).toHaveText("At least 12 characters.");
   await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("The two new passwords differ.");
+  await expect(dialog.getByRole("alert")).toHaveText("The new passwords do not match.");
   await dialog.getByLabel("New password again").fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("That is not your current password.");
@@ -200,7 +200,9 @@ test("a password change checks the new one twice, says a wrong current one, then
   ]);
   // Never keyed: the server would keep a fast hash of a body that holds passwords.
   for (const p of posts) expect(p.request.headers()["idempotency-key"]).toBeUndefined();
-  await expect(page.getByText("Your password is changed; your other sessions are signed out.")).toBeVisible();
+  await expect(
+    page.getByText("Your password is changed. Your other browsers and “krishiv login” are signed out."),
+  ).toBeVisible();
   // Closing emptied the fields: opened again, the dialog asks afresh.
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(dialog.getByLabel("Current password")).toHaveValue("");
@@ -235,7 +237,7 @@ test("Sign out everywhere asks once, then lands on the sign-in page", async ({ p
     .getByRole("button", { name: "Sign out everywhere" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Sign out everywhere?" });
-  await expect(dialog).toContainText("Your personal tokens keep working.");
+  await expect(dialog).toContainText("The tokens under My tokens keep working.");
   expect(sent(stubs, "POST", "/api/v1/me/sessions:revoke-all")).toHaveLength(0);
   await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
   await page.waitForURL("**/login");
