@@ -2431,6 +2431,7 @@ async fn a_stamped_event_wakes_the_trigger_loop_and_one_not_read_is_its_lag()
             sweeper: hour,
         },
         ..Loops::new(
+            Uuid::new_v4(),
             f.db.store.clone(),
             Arc::new(NoCompute),
             Vec::new(),
@@ -2727,7 +2728,7 @@ async fn a_file_behind_more_than_one_batch_of_events_is_read_by_one_pass()
 -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let volumes = OneVolume::new();
-    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     let mut relay = relay(&f);
     created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
@@ -2743,7 +2744,7 @@ async fn a_file_behind_more_than_one_batch_of_events_is_read_by_one_pass()
 async fn a_lost_right_is_written_down_once() -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let volumes = OneVolume::new();
-    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     let mut relay = relay(&f);
     created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
@@ -2769,7 +2770,7 @@ async fn files_removed_unread_leave_one_run_and_an_idle_trigger_none() -> Result
 {
     let f = fixture().await?;
     let volumes = OneVolume::new();
-    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     let mut relay = relay(&f);
     created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
@@ -2803,7 +2804,7 @@ async fn files_removed_unread_leave_one_run_and_an_idle_trigger_none() -> Result
 async fn only_who_may_read_the_volume_sees_the_paths_of_a_run() -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let volumes = OneVolume::new();
-    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     let mut relay = relay(&f);
     created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
@@ -2855,7 +2856,7 @@ async fn two_triggers_on_one_folder_keep_their_own_place_when_reordered()
 -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let volumes = OneVolume::new();
-    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     let csv = json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": "*.csv"});
     let parquet = json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": "*.parquet"});
@@ -2894,7 +2895,7 @@ async fn waiting_files_stay_with_their_trigger_when_the_list_changes() -> Result
     ] {
         let f = fixture().await?;
         let volumes = OneVolume::new();
-        let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+        let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
         let jobs = format!("/api/v1/w/{}/jobs", f.ws);
         let mut relay = relay(&f);
         let mut job = sql_job("load");
@@ -2928,7 +2929,7 @@ async fn waiting_files_stay_with_their_trigger_when_the_list_changes() -> Result
 async fn the_longest_file_interval_leaves_a_stop_time_to_read() -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let volumes = OneVolume::new();
-    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     let mut job = on_files("load", "/Volumes/c/s/v");
     job["definition"]["triggers"][0]["min_interval_seconds"] = json!(43_201);
