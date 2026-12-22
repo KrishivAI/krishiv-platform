@@ -1,0 +1,2 @@
+- Changed: The open edition keeps audit records for 90 days by default, not 365. A period set for an organization or a workspace, and a legal hold, apply as before.
+- Upgrade: Audit records older than 90 days are removed after the upgrade unless a longer period is set or a legal hold applies. To keep them, set the period before upgrading.
