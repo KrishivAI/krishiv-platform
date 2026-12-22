@@ -2,29 +2,38 @@
 // Copyright 2026 Krishiv AI
 //! The organization's settings over HTTP: the
 //! defaults at version 0, a write and its `ETag`, `If-Match`, an unknown key, a value out of range, the `409` that
-//! names each admin a `sign_in.methods` change would leave without a way in, the audit records, a `read` token's
+//! names each admin a `sign_in.methods` change would leave without a way in (also beside a credential delete that
+//! runs at the same time, in both orders), the audit records, a `read` token's
 //! refusal, and another organization left at its default; through the frame against a migrated database. The access
 //! decision is the access crate's (here a check that lets the organization's first person through and refuses anyone
 //! else). Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_identity::Presented;
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::credential::{self, DeleteRefused};
+use krishiv_platform_identity::me::CredentialKind;
 use krishiv_platform_identity::org_setting_routes::{self, ADMINS_WOULD_LOSE_ACCESS};
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_store::ways_in;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _};
+use krishiv_platform_types::{
+    ApiError, CredentialId, ErrorCode, PersonId, PlatformId as _, SessionId,
+};
 use serde_json::{Value, json};
+use sqlx::PgConnection;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -447,6 +456,280 @@ async fn a_sign_in_change_that_leaves_an_admin_no_way_in_is_409_naming_them() ->
         .await?;
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     assert_eq!(set.etag.as_deref(), Some("\"1\""));
+    Ok(())
+}
+
+impl World {
+    /// Adds a one-time code and a passkey to `of`'s first person, who has a password; the passkey's id.
+    async fn code_and_passkey(&self, of: &Org) -> Result<Uuid, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let passkey = Uuid::new_v4();
+        for (id, kind) in [(Uuid::new_v4(), "totp"), (passkey, "passkey")] {
+            sqlx::query(
+                "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+                 VALUES ($1, $2, $3, $4, '\\x00', CASE WHEN $4 = 'passkey' THEN uuid_send($2) END)",
+            )
+            .bind(of.id)
+            .bind(id)
+            .bind(of.asha)
+            .bind(kind)
+            .execute(&mut admin)
+            .await?;
+        }
+        Ok(passkey)
+    }
+
+    /// Waits until a backend waits on a lock that the backend `holder` holds.
+    async fn someone_waits_on(&self, holder: i32) -> TestResult {
+        self.until(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))",
+            holder,
+        )
+        .await
+    }
+
+    /// Waits until the backend `pid` waits on a lock.
+    async fn waits(&self, pid: i32) -> TestResult {
+        self.until("SELECT cardinality(pg_blocking_pids($1)) > 0", pid)
+            .await
+    }
+
+    /// Asks `question` about the backend `pid` until it is true, for at most 10 s: the proof that a transaction is
+    /// blocked, where a sleep only hopes it is.
+    async fn until(&self, question: &'static str, pid: i32) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let waiting: bool = sqlx::query_scalar(question)
+                .bind(pid)
+                .fetch_one(&mut admin)
+                .await?;
+            if waiting {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() > deadline {
+                return Err(format!("no lock wait at backend {pid} within 10 s").into());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// `(sign_in.methods, whether Asha has a passkey)` as committed.
+    async fn methods_and_passkey(&self, token: &str) -> Result<(Value, bool), Box<dyn Error>> {
+        let read = self
+            .call(token, "GET", "sign_in.methods", None, None)
+            .await?;
+        let mut tx = self.db.store.organization(self.a.id).await?;
+        let passkey = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM credentials \
+             WHERE org_id = $1 AND principal_id = $2 AND kind = 'passkey')",
+        )
+        .bind(self.a.id)
+        .bind(self.a.asha)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok((read.body["value"].clone(), passkey))
+    }
+}
+
+async fn pid(conn: &mut PgConnection) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(conn)
+        .await
+}
+
+fn console() -> Presented {
+    Presented::Session(SessionId::from_uuid(Uuid::new_v4()))
+}
+
+/// The delete of an admin's only passkey is not committed yet when `passkey_only` is asked for: the change waits
+/// for it, sees the passkey gone and is refused.
+#[tokio::test]
+async fn a_sign_in_change_waits_for_a_credential_delete_and_is_refused() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    let passkey = CredentialId::from_uuid(world.code_and_passkey(&world.a).await?);
+
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    let holder = pid(&mut tx).await?;
+    let deleted = credential::delete(&mut tx, world.a.id, world.a.asha, console(), passkey).await?;
+    assert_eq!(deleted, Ok(CredentialKind::Passkey));
+    let (change, ()) = tokio::try_join!(
+        world.call(
+            &token,
+            "PUT",
+            "sign_in.methods",
+            None,
+            Some(json!({"value": "passkey_only"})),
+        ),
+        async {
+            world.someone_waits_on(holder).await?;
+            tx.commit().await?;
+            Ok(())
+        }
+    )?;
+    assert_eq!(change.status, StatusCode::CONFLICT, "{}", change.body);
+    assert_eq!(class(&change.body), Some(ADMINS_WOULD_LOSE_ACCESS));
+    assert_eq!(
+        world.methods_and_passkey(&token).await?,
+        (json!("password_and_second_step"), false)
+    );
+    Ok(())
+}
+
+/// An admin who has a password alone, and no enrolment window (`enrol_until` is null), has no way in under
+/// `password_and_second_step`.
+#[tokio::test]
+async fn an_admin_with_a_password_alone_has_no_way_in() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    world.code_and_passkey(&world.a).await?;
+    let ravi = Uuid::new_v4();
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    for sql in [
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com')",
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         VALUES ($1, gen_random_uuid(), $2, 'password', 'x')",
+    ] {
+        sqlx::query(sql)
+            .bind(world.a.id)
+            .bind(ravi)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    let value = json!({"value": "password_and_second_step"});
+    let refused = world
+        .call(&token, "PUT", "sign_in.methods", None, Some(value))
+        .await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(ADMINS_WOULD_LOSE_ACCESS));
+    assert_eq!(
+        refused.body.pointer("/error/details/admins"),
+        Some(&json!([{"id": PersonId::from_uuid(ravi).to_string(), "name": "Ravi"}])),
+        "{}",
+        refused.body
+    );
+    Ok(())
+}
+
+/// A new organization admin without a passkey is not committed yet when `passkey_only` is asked for: the change
+/// waits for the grant, counts the new admin and is refused.
+#[tokio::test]
+async fn a_sign_in_change_waits_for_a_new_admin_and_is_refused() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    world.code_and_passkey(&world.a).await?;
+    let ravi = Uuid::new_v4();
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com')",
+    )
+    .bind(world.a.id)
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    let holder = pid(&mut tx).await?;
+    let state = ways_in::lock_person(&mut tx, world.a.id, ravi).await?;
+    assert_eq!(state.as_deref(), Some("active"));
+    sqlx::query(
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
+    )
+    .bind(world.a.id)
+    .bind(ravi)
+    .bind(world.a.asha)
+    .execute(&mut *tx)
+    .await?;
+    let (change, ()) = tokio::try_join!(
+        world.call(
+            &token,
+            "PUT",
+            "sign_in.methods",
+            None,
+            Some(json!({"value": "passkey_only"})),
+        ),
+        async {
+            world.someone_waits_on(holder).await?;
+            tx.commit().await?;
+            Ok(())
+        }
+    )?;
+    assert_eq!(change.status, StatusCode::CONFLICT, "{}", change.body);
+    assert_eq!(class(&change.body), Some(ADMINS_WOULD_LOSE_ACCESS));
+    assert_eq!(
+        change.body["error"]["details"]["admins"][0]["name"], "Ravi",
+        "{}",
+        change.body
+    );
+    Ok(())
+}
+
+/// The other order: `passkey_only` has passed its check and is not committed yet when the admin deletes their only
+/// passkey. The delete waits for the change, reads the new setting and is refused.
+#[tokio::test]
+async fn a_credential_delete_waits_for_a_sign_in_change_and_is_refused() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    let passkey = CredentialId::from_uuid(world.code_and_passkey(&world.a).await?);
+    let first = world
+        .call(
+            &token,
+            "PUT",
+            "sign_in.methods",
+            None,
+            Some(json!({"value": "password_and_second_step"})),
+        )
+        .await?;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+
+    // The change stops at the setting's row, which comes after its check: this transaction holds it.
+    let mut row = world.db.store.organization(world.a.id).await?;
+    let row_holder = pid(&mut row).await?;
+    sqlx::query(
+        "SELECT 1 FROM org_settings WHERE org_id = $1 AND key = 'sign_in.methods' FOR UPDATE",
+    )
+    .bind(world.a.id)
+    .execute(&mut *row)
+    .await?;
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    let deleter = pid(&mut tx).await?;
+    let (checked, wait_for_check) = tokio::sync::oneshot::channel();
+    let (change, deleted, ()) = tokio::try_join!(
+        world.call(
+            &token,
+            "PUT",
+            "sign_in.methods",
+            None,
+            Some(json!({"value": "passkey_only"})),
+        ),
+        async {
+            wait_for_check.await?;
+            let done =
+                credential::delete(&mut tx, world.a.id, world.a.asha, console(), passkey).await?;
+            tx.commit().await?;
+            Ok(done)
+        },
+        async {
+            world.someone_waits_on(row_holder).await?;
+            checked.send(()).map_err(|()| "the delete is gone")?;
+            world.waits(deleter).await?;
+            row.rollback().await?;
+            Ok(())
+        }
+    )?;
+    assert_eq!(change.status, StatusCode::OK, "{}", change.body);
+    assert_eq!(deleted, Err(DeleteRefused::LastSecondStep));
+    assert_eq!(
+        world.methods_and_passkey(&token).await?,
+        (json!("passkey_only"), true)
+    );
     Ok(())
 }
 

@@ -221,6 +221,39 @@ test("a place that got a value while the form was open is changed on the next sa
   expect(await versionOf(stubs, "PUT", rule)).toBe('"8"');
 });
 
+test("a value removed while its form was open is set anew on the next save", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, "/org/flags/new_editor", overrides);
+  const rule = `${LIST}/new_editor/rules/workspace/${ACME}`;
+  await page.getByRole("button", { name: "Change the value for acme" }).click();
+  await page.getByRole("combobox", { name: "Value" }).selectOption("Off");
+  overrides[`PUT ${rule}`] = { status: 412, json: ERROR("version_conflict") };
+  const rules = EDITOR.rules.filter((r) => r.scope_id !== ACME);
+  overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, rules } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed new_editor in the meantime.");
+  await expect(page.getByRole("heading", { name: "Set a value" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Where" })).toHaveValue(ACME);
+  await expect(page.getByRole("combobox", { name: "Value" })).toHaveValue("false");
+  delete overrides[`PUT ${rule}`];
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("new_editor is Off for acme.");
+  expect(bodies(stubs, "PUT", rule).at(-1)).toEqual({ value: false, expires_at: null });
+  expect(await versionOf(stubs, "PUT", rule)).toBe('"8"');
+});
+
+test("a value removed with its workspace closes its form", async ({ page }) => {
+  const gone = { scope: "workspace", scope_id: "ws_gone", value: true, expires_at: null };
+  const overrides: Overrides = { [`GET ${LIST}/new_editor`]: { json: { ...EDITOR, rules: [gone] } } };
+  await open(page, "/org/flags/new_editor", overrides);
+  await page.getByRole("button", { name: /^Change the value for/ }).click();
+  overrides[`PUT ${LIST}/new_editor/rules/workspace/ws_gone`] = { status: 412, json: ERROR("version_conflict") };
+  overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, rules: [] } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed new_editor in the meantime.");
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+});
+
 test("a removal is on the flag as it was when it was asked, not as read again since", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, "/org/flags/new_editor", overrides);

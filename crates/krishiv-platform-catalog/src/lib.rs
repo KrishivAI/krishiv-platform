@@ -40,17 +40,20 @@ pub const OWNED_KINDS: &[OwnedKind] = &[
         kind: "'catalog'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
     OwnedKind {
         table: "schemas",
         kind: "'schema'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
     OwnedKind {
         table: "objects",
         kind: "kind",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
 ];

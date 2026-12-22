@@ -272,10 +272,11 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
     assert_eq!(
         before,
         [
-            (3, "running".to_owned(), None, 1),
-            (4, "running".to_owned(), None, 1)
+            (4, "running".to_owned(), None, 1),
+            (5, "running".to_owned(), None, 1),
+            (6, "running".to_owned(), None, 1)
         ],
-        "the commit published both names, one version each, after the pending member's two"
+        "the commit published all three names, one version each, after the pending member's three"
     );
 
     let stop = later(5)?;
@@ -304,10 +305,11 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
     assert_eq!(
         after,
         [
-            (5, "running".to_owned(), Some("crash_loop".to_owned()), 1),
-            (6, "running".to_owned(), Some("crash_loop".to_owned()), 1)
+            (7, "running".to_owned(), Some("crash_loop".to_owned()), 1),
+            (8, "running".to_owned(), Some("crash_loop".to_owned()), 1),
+            (9, "running".to_owned(), Some("crash_loop".to_owned()), 1)
         ],
-        "the member still serves; the refusal moved both rows"
+        "the member still serves; the refusal moved all three rows"
     );
 
     let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;

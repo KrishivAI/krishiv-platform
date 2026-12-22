@@ -144,7 +144,7 @@ impl<B: StorageBackend> Files<B> {
                 })
             });
         Ok(FileVersionList {
-            versions: shown(live.versions, &writers),
+            versions: shown(live.versions, true, &writers),
             deleted: deleted
                 .files
                 .into_iter()
@@ -153,7 +153,7 @@ impl<B: StorageBackend> Files<B> {
                     version: f.version_token,
                     deleted_at: f.deleted_at.to_string(),
                     more_versions: f.versions.more,
-                    versions: shown(f.versions.versions, &writers),
+                    versions: shown(f.versions.versions, false, &writers),
                 })
                 .collect(),
             next_page_token: next.map(|key| page::encode(key, &filters, now)),
@@ -161,12 +161,18 @@ impl<B: StorageBackend> Files<B> {
     }
 }
 
-fn shown(versions: Vec<Version>, writers: &BTreeMap<Uuid, PrincipalRef>) -> Vec<FileVersionEntry> {
+/// `live`: they are the versions of a file that is there.
+fn shown(
+    versions: Vec<Version>,
+    live: bool,
+    writers: &BTreeMap<Uuid, PrincipalRef>,
+) -> Vec<FileVersionEntry> {
     versions
         .into_iter()
         .map(|v| FileVersionEntry {
             version: v.name,
             kind: v.kind,
+            current: live && v.head,
             committed_at: v.committed_at.to_string(),
             size: v.size.and_then(|s| u64::try_from(s).ok()),
             written_by: v.written_by.and_then(|id| writers.get(&id).cloned()),

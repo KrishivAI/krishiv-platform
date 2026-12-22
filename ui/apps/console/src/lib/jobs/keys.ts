@@ -10,11 +10,18 @@ export const jobKeys = {
   jobFires: (ws: string, job?: string) => ["w", ws, "run", "job", "list", "fires", job ?? ""] as const,
   job: (ws: string, job: string) => ["w", ws, "run", "job", "one", job] as const,
   jobVersions: (ws: string, job: string) => ["w", ws, "run", "job", "versions", job] as const,
+  jobVersion: (ws: string, job: string, n: number) => ["w", ws, "run", "job", "version", job, n] as const,
   // The next fires of a schedule being typed (`GET …/jobs/fires/preview`): no event changes them, time does.
   firePreview: (ws: string, expression: string, zone: string) =>
     ["w", ws, "fires", "preview", zone, expression] as const,
   // A job's runs (`GET …/runs?job=`), a page at a time.
   jobRuns: (ws: string, job: string) => ["w", ws, "run", "list", job] as const,
+  // A job's backfills (`GET …/jobs/{job}/backfills`) and one backfill's runs (`GET …/runs?backfill=`): a run's change
+  // of state moves their counts.
+  backfills: (ws: string, job: string) => ["w", ws, "run", "backfills", job] as const,
+  backfillRuns: (ws: string, backfill: string) => ["w", ws, "run", "list", "backfill", backfill] as const,
+  // What a backfill being typed would start (`dry_run`): asked again for every change, never kept.
+  backfillPlan: (ws: string, job: string, ask: unknown) => ["w", ws, "backfill-plan", job, ask] as const,
   // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
   // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.

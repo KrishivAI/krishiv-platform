@@ -39,9 +39,30 @@ pub(super) fn of_schema(schema: &Value) -> Option<Vec<CatalogColumn>> {
                 nullable: field.get("required").and_then(Value::as_bool) != Some(true),
                 comment: field.get("doc").and_then(Value::as_str).map(str::to_owned),
                 masked: false,
+                field: None,
+                measure: None,
             })
         })
         .collect()
+}
+
+/// Says of each column which of a metric view's fields it is: the columns are its dimensions, then its measures, in
+/// the order of `details`, whatever names the view gave them.
+pub(super) fn name_fields(columns: &mut [CatalogColumn], details: &Value) {
+    let of = |key: &str| {
+        details
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    let fields = of("dimensions")
+        .map(|f| (f, false))
+        .chain(of("measures").map(|f| (f, true)));
+    for (column, (field, measure)) in columns.iter_mut().zip(fields) {
+        column.field = field.get("name").and_then(Value::as_str).map(str::to_owned);
+        column.measure = measure.then_some(true);
+    }
 }
 
 /// The type as Spark's Iceberg connector reads it (`TypeToSparkType`); a type it does not read keeps Iceberg's word.

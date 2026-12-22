@@ -736,6 +736,62 @@ async fn a_hash_refuses_a_first_range_with_no_etag_and_a_later_416() {
     );
 }
 
+/// A range asks once, with the caller's `ETag`, and takes only the exact bytes asked for.
+#[tokio::test]
+async fn a_range_read_is_exact_and_conditional() {
+    let transport = ranged(10, usize::MAX);
+    let got = ranged_store(&transport)
+        .read_range(&file(), "\"v1\"", 3, 4)
+        .await;
+    assert_eq!(got.unwrap(), [3, 4, 5, 6]);
+    assert_eq!(
+        *transport.if_match.lock().unwrap(),
+        [Some("\"v1\"".to_owned())]
+    );
+
+    let gone = "<Error><Code>NoSuchKey</Code></Error>";
+    let denied = "<Error><Code>AccessDenied</Code></Error>";
+    let whole = |body| answer(200, &[], body);
+    let part = |range, body| answer(206, &[("Content-Range", range)], body);
+    for (offset, reply, want) in [
+        (0, whole("abcd"), "ok"),
+        (0, whole("abcde"), "whole object"),
+        (1, whole("abcd"), "whole object"),
+        (1, answer(206, &[], "abcd"), "does not say its range"),
+        (1, part("bytes 0-3/9", "abcd"), "not the range"),
+        (1, part("bytes 1-3/4", "abc"), "not the range"),
+        (1, part("bytes 1-4/9", "abc"), "not the range"),
+        (1, part("bytes 1-4/4", "abcd"), "not the range"),
+        (1, answer(412, &[], ""), "changed"),
+        (1, answer(416, &[], ""), "changed"),
+        (1, answer(404, &[], gone), "NotFound"),
+        (1, answer(403, &[], denied), "AccessDenied"),
+    ] {
+        let script = script(vec![reply]);
+        let got = StaticBackend::new(store(&script))
+            .read_range(&file(), "\"v1\"", offset, 4)
+            .await;
+        let text = got.map_or_else(
+            |e| format!("{e:?}"),
+            |body| {
+                assert_eq!(body, b"abcd");
+                "ok".to_owned()
+            },
+        );
+        assert!(text.contains(want), "{want}: {text}");
+    }
+
+    // Nothing asked for costs no request; a range past the largest object is refused before one.
+    let script = script(vec![]);
+    let backend = StaticBackend::new(store(&script));
+    assert_eq!(backend.read_range(&file(), "e", 5, 0).await.unwrap(), b"");
+    let past = backend.read_range(&file(), "e", u64::MAX, 2).await;
+    assert!(
+        matches!(past, Err(StorageError::BadResponse { .. })),
+        "{past:?}"
+    );
+}
+
 const PART_KEY: &str = "o/o1/w/w1/v/v1/.staging/h1";
 
 fn part_of(number: &str, etag: &str) -> String {
