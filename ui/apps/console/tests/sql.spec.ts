@@ -5,7 +5,7 @@
 // without a compute cannot run; the grid reads the next page near the end; UI1-5b: a finished run
 // shows its cost; a truncated result says so; a statement whose compute failed says why it waits.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, NOW, OBJECT_ORDER, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 type Json = Record<string, unknown>;
@@ -205,7 +205,7 @@ test("a statement whose compute restarts after a failure says so and keeps its p
   await expect(part.getByRole("progressbar")).toBeVisible();
 });
 
-test("a failed catalog read shows its text, Retry and the whole support id", async ({ page }) => {
+test("a failed catalog read shows its text, Try again and the whole support id", async ({ page }) => {
   test.setTimeout(90_000);
   const id = "4bf92f3577b34da6a3ce929d0e0e4736";
   await open(
@@ -221,6 +221,8 @@ test("a failed catalog read shows its text, Retry and the whole support id", asy
   // A tree without rows is announced as a group, never as an empty tree.
   await expect(page.getByRole("tree")).toHaveCount(0);
   const row = page.locator(".k-tree-note.err");
+  await expect(row).toContainText("This list did not load.");
+  await expect(row.getByRole("button").first()).toHaveText("Try again");
   const text = row.getByText(id);
   await expect(text).toBeVisible();
   await fitsEverywhere(page, row);
@@ -231,6 +233,65 @@ test("a failed catalog read shows its text, Retry and the whole support id", asy
   if (!pane || !retry || !code) throw new Error("the row is not on the page");
   expect(code.y).toBeGreaterThanOrEqual(retry.y + retry.height);
   expect(code.x + code.width).toBeLessThanOrEqual(pane.x + pane.width);
+});
+
+test("without a catalog the tree says who to ask", async ({ page }) => {
+  await open(page, {}, { [`GET ${WS}/catalogs`]: { json: { items: [] } } });
+  const note = page.locator(".k-tree-note");
+  await expect(note).toHaveText("No catalogs are shared with you. Ask your admin for access.");
+  await fitsEverywhere(page, note);
+});
+
+test("the tree names kinds in words, explains a masked column, and Insert puts a name in the query", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await open(
+    page,
+    {},
+    {
+      [`GET ${WS}/schemas/sch_sales/objects`]: {
+        json: {
+          items: [
+            { ...OBJECT_ORDER, columns: undefined },
+            { ...OBJECT_ORDER, id: "mv_daily", name: "daily", kind: "materialized_view", columns: undefined },
+          ],
+        },
+      },
+      [`GET ${WS}/objects/tbl_order`]: {
+        json: { ...OBJECT_ORDER, columns: OBJECT_ORDER.columns.map((c) => ({ ...c, masked: c.name === "amount" })) },
+      },
+      [`GET ${WS}/schemas/sch_ops/objects`]: { json: { items: [] } },
+    },
+  );
+  const tree = page.getByRole("tree");
+  const row = (name: string) => tree.locator(".k-tree-item").filter({ has: page.getByText(name, { exact: true }) });
+  await row("main").click();
+  await row("ops").click();
+  await expect(tree.getByText("Empty, or nothing you can see.")).toBeVisible();
+  await row("ops").click();
+  await row("sales").click();
+  await expect(row("daily")).toContainText("materialized view");
+  await expect(tree.getByText("materialized_view")).toHaveCount(0);
+  await row("order").click();
+  await expect(row("amount").getByText("masked", { exact: true })).toHaveAttribute(
+    "title",
+    "You see this column masked.",
+  );
+  // The chosen row has the button; the others do not.
+  await row("daily").click();
+  const insert = tree.getByRole("button", { name: "Insert daily" });
+  await expect(tree.getByRole("button", { name: /^Insert / })).toHaveCount(1);
+  await fitsEverywhere(page, row("daily"));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const editor = page.getByRole("textbox", { name: "SQL statement" });
+  await typeSql(page, "SELECT * FROM ");
+  await insert.click();
+  await expect(editor).toHaveText("SELECT * FROM main.sales.daily");
+  // A double click on the button is two presses of it, not a third insert from the row below it.
+  await typeSql(page, "x ");
+  await insert.dblclick();
+  await expect(editor).toHaveText("x main.sales.dailymain.sales.daily");
 });
 
 test("an engine error names its class, SQLSTATE and line, and marks the line", async ({ page }) => {

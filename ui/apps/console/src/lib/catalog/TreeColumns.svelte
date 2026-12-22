@@ -27,7 +27,7 @@
     {#if supportId}<SupportId id={supportId} />{/if}
   </li>
 {:else if columns.length === 0}
-  <li class="k-tree-note" role="none">{m.treeEmpty()}</li>
+  <li class="k-tree-note" role="none">{m.treeNoColumns()}</li>
 {:else}
   {#each columns as col (col.name)}
     <TreeRow
@@ -37,6 +37,7 @@
       insert={quotePart(col.name)}
       type={col.type}
       note={col.masked ? m.columnMasked() : undefined}
+      noteTitle={m.columnMaskedTitle()}
       {onInsert}
     />
   {/each}

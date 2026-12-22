@@ -14,12 +14,15 @@
   let {
     query,
     item,
+    empty = m.treeEmpty(),
   }: {
     /** The level's infinite-query options (queries.ts), read only once this level is shown. */
     query: Parameters<
       typeof createInfiniteQuery<Page, Error, InfiniteData<Page>, readonly unknown[], string | undefined>
     >[0];
     item: Snippet<[T]>;
+    /** What an empty level says, when it is not one inside a catalog. */
+    empty?: string;
   } = $props();
 
   // Read through the prop each time, so a parent that passes new options (another workspace) is followed.
@@ -39,7 +42,7 @@
   </li>
 {:else if items.length === 0 && !level.hasNextPage && !level.isFetchNextPageError}
   <!-- A page may hold no rows the caller can see while a later one does: Empty only once no page is left. -->
-  <li class="k-tree-note" role="none">{m.treeEmpty()}</li>
+  <li class="k-tree-note" role="none">{empty}</li>
 {:else}
   <!-- Keyed by id: a refetch that puts another row at a position mounts a new row, so the tree's roving tabindex
        (CatalogTree, re-run on tree.rows) never points at a row that is gone. Ids are unique within a level across

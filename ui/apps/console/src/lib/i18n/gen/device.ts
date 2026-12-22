@@ -22,4 +22,6 @@ export const deniedTitle = (): string => msg("device", "deniedTitle", "Denied");
 export const deniedBody = (): string => msg("device", "deniedBody", "The terminal was not signed in. Your admin can see the request in the audit log.");
 export const expiredTitle = (): string => msg("device", "expiredTitle", "This code has expired or was already used");
 export const expiredBody = (): string => msg("device", "expiredBody", "Run “krishiv login” again in your terminal for a new code.");
+export const unknownCode = (): string => msg("device", "unknownCode", "No sign-in request has this code. Check the code in your terminal and type it again.");
+export const anotherCode = (): string => msg("device", "anotherCode", "Use another code");
 export const loading = (): string => msg("device", "loading", "Looking up the request…");

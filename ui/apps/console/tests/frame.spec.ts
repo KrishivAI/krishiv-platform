@@ -6,7 +6,8 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
-import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
+import { ME, nextPoll, type Overrides, runningClock, stubApi, WORKSPACE, WORKSPACES, WS_MEMBERS } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
   const stubs = await stubApi(page);
@@ -37,6 +38,65 @@ test("/ opens the workspace used last", async ({ page }) => {
   await expect
     .poll(() => stubs.sent.map((s) => s.path))
     .toContain("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities");
+});
+
+test.describe("/ and workspaces that cannot be opened yet", () => {
+  const LIST = "GET /api/v1/org/workspaces";
+  const RETRY = `/api/v1/org/workspaces/${WORKSPACE.id}:retry`;
+  const [acme, beta] = WORKSPACES.items;
+  const CREATING = { json: { items: [{ ...acme, state: "creating" }] } };
+  const MEMBER: Overrides = { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } };
+
+  test("a workspace that is ready is opened, not the one used last that is still being created", async ({ page }) => {
+    await stubApi(page, { [LIST]: { json: { items: [{ ...acme, state: "creating" }, beta] } } });
+    await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "acme"));
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/w\/beta$/);
+  });
+
+  test("the only one is waited for and opened once it is ready", async ({ page }) => {
+    await runningClock(page);
+    const overrides: Overrides = { ...MEMBER, [LIST]: CREATING };
+    await stubApi(page, overrides);
+    await page.goto("/");
+    await expect(page.getByText("acme is still being created")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start again" })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+    overrides[LIST] = { json: { items: [acme] } };
+    await nextPoll(page);
+    await expect(page).toHaveURL(/\/w\/acme$/);
+  });
+
+  test("an organization admin starts the creation again, and is told when it is still running", async ({ page }) => {
+    const overrides: Overrides = {
+      [LIST]: CREATING,
+      [`POST ${RETRY}`]: {
+        status: 409,
+        json: { error: { code: "not_ready", message: "The workspace is still being created.", request_id: "r" } },
+      },
+    };
+    const stubs = await stubApi(page, overrides);
+    await page.goto("/");
+    const again = page.getByRole("button", { name: "Start again" });
+    await again.click();
+    await expect(page.getByRole("status")).toHaveText("The creation is still running. Wait a little longer.");
+    overrides[`POST ${RETRY}`] = { status: 202, json: { operation_id: "op_01jde6x3rgf8xsrbaebxn7q37z" } };
+    await again.click();
+    await expect(page.getByRole("status")).toHaveText("Started again.");
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path === RETRY)).toHaveLength(2);
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+
+  test("with none, an organization admin is sent to Workspaces and a member to their admin", async ({ page }) => {
+    const overrides: Overrides = { [LIST]: { json: { items: [] } } };
+    await stubApi(page, overrides);
+    await page.goto("/");
+    await expect(page.getByRole("link", { name: "Open Workspaces" })).toHaveAttribute("href", "/org/workspaces");
+    Object.assign(overrides, MEMBER);
+    await page.reload();
+    await expect(page.getByText("Ask your Krishiv admin to add you to one.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open Workspaces" })).toHaveCount(0);
+  });
 });
 
 test("a workspace the person cannot see is not found", async ({ page }) => {

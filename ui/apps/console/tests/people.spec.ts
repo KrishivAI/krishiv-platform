@@ -71,6 +71,14 @@ test("the list shows each person's state as a word, their teams, workspaces and 
   await expect(page.getByText("Nobody matches")).toBeVisible();
 });
 
+test("on a phone, a person with nothing to do has no Actions line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const rows = page.getByRole("region", { name: "People" }).locator("tbody tr");
+  await expect(rows.filter({ hasText: "Asha Rao" }).locator("td").last()).toBeHidden();
+  await expect(rows.filter({ hasText: "Lena Fischer" }).locator("td").last()).toBeVisible();
+});
+
 test("Today and Yesterday move on past midnight while the list is open", async ({ page }) => {
   await page.clock.install({ time: new Date(NOW) });
   const stubs = await stubApi(page);

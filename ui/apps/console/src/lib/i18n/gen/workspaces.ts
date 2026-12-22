@@ -16,7 +16,7 @@ export const emptyTitle = (): string => msg("workspaces", "emptyTitle", "No work
 export const emptyBody = (): string => msg("workspaces", "emptyBody", "The organization's first workspace is made when the platform is set up.");
 export const forbiddenTitle = (): string => msg("workspaces", "forbiddenTitle", "Only organization admins manage workspaces");
 export const forbiddenBody = (): string => msg("workspaces", "forbiddenBody", "Ask an organization admin to make you one.");
-export const crumbs = (): string => msg("workspaces", "crumbs", "Breadcrumbs");
+export const crumbs = (): string => msg("workspaces", "crumbs", "Breadcrumb");
 export const facts = (): string => msg("workspaces", "facts", "Details");
 export const id = (): string => msg("workspaces", "id", "ID");
 export const label = (): string => msg("workspaces", "label", "Host name label");

@@ -15,5 +15,7 @@
   "deniedBody": "[Thé térmîñál wáš ñöt šîgñéd îñ. Yöür ádmîñ çáñ šéé thé réqüéšt îñ thé áüdît lög. ······························]",
   "expiredTitle": "[Thîš çödé háš éxpîréd ör wáš álréádý üšéd ···············]",
   "expiredBody": "[Rüñ “krîšhîv lögîñ” ágáîñ îñ ýöür térmîñál för á ñéw çödé. ······················]",
+  "unknownCode": "[Ñö šîgñ-îñ réqüéšt háš thîš çödé. Çhéçk thé çödé îñ ýöür térmîñál áñd týpé ît ágáîñ. ································]",
+  "anotherCode": "[Üšé áñöthér çödé ·····]",
   "loading": "[Löökîñg üp thé réqüéšt… ········]"
 }

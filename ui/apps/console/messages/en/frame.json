@@ -60,8 +60,5 @@
   "paletteEmpty": "Nothing you can see matches “{q}”.",
   "paletteHint": "↑ ↓ to move, Enter to open, Esc to close",
   "paletteGo": "Go to {page}",
-  "paletteTheme": "Theme: {theme}",
-  "openingWorkspace": "opening your workspace",
-  "noWorkspaceTitle": "No workspace yet",
-  "noWorkspaceBody": "You are not a member of any workspace. Ask your Krishiv admin to add you to one."
+  "paletteTheme": "Theme: {theme}"
 }

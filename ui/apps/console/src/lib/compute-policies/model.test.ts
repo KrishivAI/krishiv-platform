@@ -2,19 +2,8 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import {
-  breakWord,
-  type Draft,
-  draftOf,
-  limitsOf,
-  notDone,
-  type Policy,
-  problems,
-  profilesOffered,
-  refusal,
-  rules,
-  sizesLeft,
-} from "./model.ts";
+import { type Draft, draftOf, limitsOf, problems, refusal } from "./draft.ts";
+import { breakWord, notDone, type Policy, profilesOffered, rules, sizesLeft } from "./model.ts";
 
 const ORDER = ["XS", "S", "M", "L"];
 const POLICY: Policy = {

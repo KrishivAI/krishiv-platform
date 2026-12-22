@@ -60,8 +60,5 @@
   "paletteEmpty": "[Ñöthîñg ýöü çáñ šéé mátçhéš “{q}”. ············]",
   "paletteHint": "[↑ ↓ tö mövé, Éñtér tö öpéñ, Éšç tö çlöšé ··············]",
   "paletteGo": "[Gö tö {page} ···]",
-  "paletteTheme": "[Thémé: {theme} ····]",
-  "openingWorkspace": "[öpéñîñg ýöür wörkšpáçé ·······]",
-  "noWorkspaceTitle": "[Ñö wörkšpáçé ýét ·····]",
-  "noWorkspaceBody": "[Yöü áré ñöt á mémbér öf áñý wörkšpáçé. Åšk ýöür Krîšhîv ádmîñ tö ádd ýöü tö öñé. ······························]"
+  "paletteTheme": "[Thémé: {theme} ····]"
 }

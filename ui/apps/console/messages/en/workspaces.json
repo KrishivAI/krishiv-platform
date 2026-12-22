@@ -9,7 +9,7 @@
   "emptyBody": "The organization's first workspace is made when the platform is set up.",
   "forbiddenTitle": "Only organization admins manage workspaces",
   "forbiddenBody": "Ask an organization admin to make you one.",
-  "crumbs": "Breadcrumbs",
+  "crumbs": "Breadcrumb",
   "facts": "Details",
   "id": "ID",
   "label": "Host name label",

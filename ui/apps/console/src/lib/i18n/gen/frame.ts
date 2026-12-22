@@ -68,6 +68,3 @@ export const paletteEmpty = (values: { q: string | number }): string => msg("fra
 export const paletteHint = (): string => msg("frame", "paletteHint", "↑ ↓ to move, Enter to open, Esc to close");
 export const paletteGo = (values: { page: string | number }): string => msg("frame", "paletteGo", "Go to {page}", values);
 export const paletteTheme = (values: { theme: string | number }): string => msg("frame", "paletteTheme", "Theme: {theme}", values);
-export const openingWorkspace = (): string => msg("frame", "openingWorkspace", "opening your workspace");
-export const noWorkspaceTitle = (): string => msg("frame", "noWorkspaceTitle", "No workspace yet");
-export const noWorkspaceBody = (): string => msg("frame", "noWorkspaceBody", "You are not a member of any workspace. Ask your Krishiv admin to add you to one.");

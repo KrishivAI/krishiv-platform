@@ -18,6 +18,7 @@
     type CatalogSummary,
     type SchemaSummary,
   } from "./queries.ts";
+  import { kindWord } from "./kinds.ts";
   import TreeColumns from "./TreeColumns.svelte";
   import TreeLevel from "./TreeLevel.svelte";
   import TreeRow from "./TreeRow.svelte";
@@ -48,7 +49,7 @@
   });
 
   async function onkeydown(e: KeyboardEvent): Promise<void> {
-    // A button inside a row ("Show more", "Retry") keeps its own Enter and Space.
+    // A button inside a row ("Insert", "Show more", "Try again") keeps its own Enter and Space.
     if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest("button")) return;
     const items = visible();
     const at = items.findIndex((li) => li === (e.target as Element).closest('[role="treeitem"]'));
@@ -78,7 +79,7 @@
       name={o.name}
       icon={objectIcon(o.kind)}
       insert={qualified(cat.name, sch.name, o.name)}
-      type={o.kind}
+      kind={kindWord(o.kind)}
       {onInsert}
     >
       <TreeColumns {ws} id={o.id} {onInsert} />
@@ -90,7 +91,7 @@
       name={o.name}
       icon={objectIcon(o.kind)}
       insert={qualified(cat.name, sch.name, o.name)}
-      type={o.kind}
+      kind={kindWord(o.kind)}
       {onInsert}
     />
   {/if}
@@ -129,7 +130,7 @@
           name={t.name}
           icon="table"
           insert={qualified(cat.name, sch.name, t.name)}
-          type={t.kind}
+          kind={kindWord(t.kind)}
           {onInsert}
         />
       {/snippet}
@@ -146,7 +147,7 @@
   bind:this={root}
   {onkeydown}
 >
-  <TreeLevel query={() => catalogsQuery(ws)}>
+  <TreeLevel query={() => catalogsQuery(ws)} empty={m.treeNoCatalogs()}>
     {#snippet item(cat: CatalogSummary)}
       <TreeRow key={`k:${cat.id}`} level={1} name={cat.name} icon="db" insert={qualified(cat.name)} {onInsert}>
         {#if cat.kind === "foreign"}

@@ -6,3 +6,10 @@
 - Added: Access offers the missing USE grant on the schema or catalog above an object, ready to give; objects read as
   "table main.ops.readings", and a name of three parts is taken as a table.
 - Changed: the idle time of a console session is chosen from a list in words instead of typed in minutes.
+- Changed: the SQL page's catalog tree names each kind in words, says what an empty or failed list means, and has an
+  Insert button on the chosen row, so a name reaches the query without a double click.
+- Changed: a mistyped code on the CLI sign-in page stays in the field with what to do, and an expired one offers to type
+  another.
+- Fixed: the console's start page opens a workspace that is ready. When the only one is still being created it says so
+  and opens it once it is ready, and an organization admin can start the creation again there.
+- Fixed: on a phone, a person with nothing to do no longer shows an empty Actions line in People.
