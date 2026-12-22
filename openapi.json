@@ -2222,6 +2222,22 @@
         ],
         "type": "object"
       },
+      "ComputeComplianceList": {
+        "description": "The computes that break their owner's policy.",
+        "properties": {
+          "items": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeNonCompliance"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ComputeCreate": {
         "additionalProperties": false,
         "description": "The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields).",
@@ -2446,6 +2462,37 @@
         "description": "`mode`.",
         "x-krishiv-open": true
       },
+      "ComputeNonCompliance": {
+        "description": "A compute that breaks its owner's policy.",
+        "properties": {
+          "compute_id": {
+            "description": "The compute's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "owner_principal": {
+            "$ref": "#/components/schemas/ComputePrincipal",
+            "description": "Its owner."
+          },
+          "violations": {
+            "description": "What it breaks: `size`, `profile`, `idle_too_short`, `idle_too_long` or `never_stops`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "compute_id",
+          "name",
+          "owner_principal",
+          "violations"
+        ],
+        "type": "object"
+      },
       "ComputePatch": {
         "additionalProperties": false,
         "description": "A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left\nout keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes\nevery limit; `null` is refused for the others. `limits` entries are merged; `{}` changes nothing. Any other\nfield is refused.",
@@ -2525,6 +2572,252 @@
           "url": {
             "description": "A registered compute's Spark Connect address.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ComputePolicy": {
+        "description": "A compute policy.",
+        "properties": {
+          "id": {
+            "description": "`cpl_…`.",
+            "type": "string"
+          },
+          "idle_max": {
+            "description": "The longest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_min": {
+            "description": "The shortest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_computes": {
+            "description": "How many computes the subject may own at once; `null` for any number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_size": {
+            "description": "The largest size, by the order of `GET .../compute-sizes`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "never_allowed": {
+            "description": "Whether a compute may be left always on.",
+            "type": "boolean"
+          },
+          "profiles_allowed": {
+            "description": "The only workload profiles that may be chosen; `null` for any.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sizes_allowed": {
+            "description": "The only sizes that may be chosen; `null` for any.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "subject": {
+            "description": "The team (`team_…`), person (`usr_…`) or service principal (`sp_…`) it is for.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "never_allowed",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ComputePolicyCreate": {
+        "additionalProperties": false,
+        "description": "The body of `POST /compute-policies`.",
+        "properties": {
+          "idle_max": {
+            "description": "The longest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_min": {
+            "description": "The shortest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_computes": {
+            "description": "How many computes the subject may own at once.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_size": {
+            "description": "The largest size.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "never_allowed": {
+            "description": "Whether a compute may be left always on.",
+            "type": "boolean"
+          },
+          "profiles_allowed": {
+            "description": "The only workload profiles that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sizes_allowed": {
+            "description": "The only sizes that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "subject": {
+            "description": "`team_…`, `usr_…` or `sp_…`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
+      "ComputePolicyList": {
+        "description": "A page of policies.",
+        "properties": {
+          "items": {
+            "description": "The policies, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ComputePolicy"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "description": "Present when there are more.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ComputePolicyPatch": {
+        "additionalProperties": false,
+        "description": "The body of `PATCH /compute-policies/{policy}`: a merge patch. `null` removes a restriction.",
+        "properties": {
+          "idle_max": {
+            "description": "The longest idle timeout.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_min": {
+            "description": "The shortest idle timeout.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_computes": {
+            "description": "How many computes the subject may own at once.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_size": {
+            "description": "The largest size.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "never_allowed": {
+            "description": "Whether a compute may be left always on.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "profiles_allowed": {
+            "description": "The only workload profiles that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sizes_allowed": {
+            "description": "The only sizes that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -8289,7 +8582,8 @@
                   "notebook session",
                   "kernel",
                   "project plan",
-                  "branch"
+                  "branch",
+                  "compute policy"
                 ],
                 "type": "string"
               },
@@ -22828,6 +23122,497 @@
         }
       }
     },
+    "/api/v1/w/{ws}/compute-policies": {
+      "get": {
+        "operationId": "list_compute_policies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicyList"
+                }
+              }
+            },
+            "description": "A page of policies.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputePolicyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes the policy of a team or a principal; `409` when it has one.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/compute-policies/compliance": {
+      "get": {
+        "operationId": "list_compute_policy_compliance",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeComplianceList"
+                }
+              }
+            },
+            "description": "The computes that break a policy, with what each breaks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's computes that do not meet their owner's compute policies.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/compute-policies/{policy}": {
+      "delete": {
+        "operationId": "delete_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "policy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a compute policy; `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "policy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One compute policy.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "patch": {
+        "operationId": "update_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "policy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputePolicyPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A merge patch of a policy (`null` removes a restriction); `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/compute-sizes": {
       "get": {
         "operationId": "list_compute_sizes",
@@ -23637,7 +24422,7 @@
             }
           }
         },
-        "summary": "Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at once on a stopped compute.",
+        "summary": "Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at once on a stopped compute. `400` when the owner's compute policy does not allow the size.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

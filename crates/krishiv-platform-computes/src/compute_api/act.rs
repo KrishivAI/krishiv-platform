@@ -323,13 +323,18 @@ async fn ask_in(
     outside: &start::Outside,
     (recorder, reservation): (&Recorder, Option<&Reservation>),
 ) -> Result<(StoredAnswer, start::Asked), ApiError> {
+    // The handler reads `size` for a resize.
+    if act == Act::Resize {
+        super::enforce::check_resize(tx, api, key, size.unwrap_or_default())
+            .await
+            .map_err(|e| e.0)?;
+    }
     let asked = match act {
         Act::Start => {
             start::start_in(tx, key, AskedStart::Start, outside, &api.rules.admission).await
         }
         Act::Stop => start::ask_stop_in(tx, key, outside).await,
         Act::Restart => start::ask_restart_in(tx, key, outside).await,
-        // The handler reads `size` for a resize.
         Act::Resize => start::ask_resize_in(tx, key, size.unwrap_or_default(), outside).await,
     };
     let asked = asked.map_err(|e| {

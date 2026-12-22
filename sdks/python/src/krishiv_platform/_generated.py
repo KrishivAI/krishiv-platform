@@ -485,6 +485,12 @@ class Compute(TypedDict):
     workload: NotRequired[Union[str, None]]
 
 
+class ComputeComplianceList(TypedDict):
+    """The computes that break their owner's policy."""
+
+    items: Required[list["ComputeNonCompliance"]]
+
+
 class ComputeCreate(TypedDict):
     """The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields)."""
 
@@ -523,6 +529,15 @@ class ComputeList(TypedDict):
     next_page_token: NotRequired[Union[str, None]]
 
 
+class ComputeNonCompliance(TypedDict):
+    """A compute that breaks its owner's policy."""
+
+    compute_id: Required[str]
+    name: Required[str]
+    owner_principal: Required["ComputePrincipal"]
+    violations: Required[list[str]]
+
+
 class ComputePatch(TypedDict):
     """A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left
     out keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes
@@ -539,6 +554,53 @@ class ComputePatch(TypedDict):
     profile: NotRequired[str]
     trusts_install_root: NotRequired[bool]
     url: NotRequired[str]
+
+
+class ComputePolicy(TypedDict):
+    """A compute policy."""
+
+    id: Required[str]
+    idle_max: NotRequired[Union[int, None]]
+    idle_min: NotRequired[Union[int, None]]
+    max_computes: NotRequired[Union[int, None]]
+    max_size: NotRequired[Union[str, None]]
+    never_allowed: Required[bool]
+    profiles_allowed: NotRequired[Union[list[str], None]]
+    sizes_allowed: NotRequired[Union[list[str], None]]
+    subject: Required[str]
+    version: Required[int]
+
+
+class ComputePolicyCreate(TypedDict):
+    """The body of `POST /compute-policies`."""
+
+    idle_max: NotRequired[Union[int, None]]
+    idle_min: NotRequired[Union[int, None]]
+    max_computes: NotRequired[Union[int, None]]
+    max_size: NotRequired[Union[str, None]]
+    never_allowed: NotRequired[bool]
+    profiles_allowed: NotRequired[Union[list[str], None]]
+    sizes_allowed: NotRequired[Union[list[str], None]]
+    subject: Required[str]
+
+
+class ComputePolicyList(TypedDict):
+    """A page of policies."""
+
+    items: Required[list["ComputePolicy"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class ComputePolicyPatch(TypedDict):
+    """The body of `PATCH /compute-policies/{policy}`: a merge patch. `null` removes a restriction."""
+
+    idle_max: NotRequired[Union[int, None]]
+    idle_min: NotRequired[Union[int, None]]
+    max_computes: NotRequired[Union[int, None]]
+    max_size: NotRequired[Union[str, None]]
+    never_allowed: NotRequired[Union[bool, None]]
+    profiles_allowed: NotRequired[Union[list[str], None]]
+    sizes_allowed: NotRequired[Union[list[str], None]]
 
 
 class ComputePrincipal(TypedDict):
@@ -1835,7 +1897,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "compute policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2658,11 +2720,17 @@ __all__ = [
     "CompleteRequest",
     "CompletedPart",
     "Compute",
+    "ComputeComplianceList",
     "ComputeCreate",
     "ComputeLimits",
     "ComputeList",
     "ComputeMode",
+    "ComputeNonCompliance",
     "ComputePatch",
+    "ComputePolicy",
+    "ComputePolicyCreate",
+    "ComputePolicyList",
+    "ComputePolicyPatch",
     "ComputePrincipal",
     "ComputeResize",
     "ComputeSize",
@@ -2969,6 +3037,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_compute_policy": ("POST", "/api/v1/w/{ws}/compute-policies"),
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
@@ -2992,6 +3061,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_compute_policy": ("DELETE", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "delete_context_item": ("DELETE", "/api/v1/w/{ws}/context/{item}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
@@ -3026,6 +3096,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_compute_policy": ("GET", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -3078,6 +3149,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
+    "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
+    "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
@@ -3180,6 +3253,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_compute_policy": ("PATCH", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "update_context_item": ("PUT", "/api/v1/w/{ws}/context/{item}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),

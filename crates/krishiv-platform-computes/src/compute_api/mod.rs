@@ -38,6 +38,8 @@ mod audit;
 mod create;
 mod decisions;
 mod edit;
+mod enforce;
+mod policies;
 mod read;
 mod setup;
 mod sizes;
@@ -72,6 +74,8 @@ pub use create::{
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
 pub use decisions::{AutoDecision, AutoDecisionList};
+pub use enforce::{ComputeComplianceList, ComputeNonCompliance};
+pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
@@ -371,7 +375,7 @@ pub static RESIZE: RouteEntry = RouteEntry::new(
     operation_id: "resize_compute",
     summary: "Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` \
               (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at \
-              once on a stopped compute.",
+              once on a stopped compute. `400` when the owner's compute policy does not allow the size.",
     request: Some(schema::<act::ComputeResize>),
     answers: &[Answer::json(
         202,
@@ -401,11 +405,135 @@ pub static DECISIONS: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// What the policy routes need: `manage` on the path's workspace.
+const WORKSPACE_MANAGE: Credential = Credential::Needs {
+    verb: "manage",
+    resource_kind: "workspace",
+};
+
+/// `GET /api/v1/w/{ws}/compute-policies`.
+pub static POLICY_LIST: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/compute-policies",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["id"])
+.doc(Doc {
+    operation_id: "list_compute_policies",
+    summary: "The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of policies.",
+        schema::<ComputePolicyList>,
+    )],
+});
+
+/// `GET /api/v1/w/{ws}/compute-policies/compliance`.
+pub static POLICY_COMPLIANCE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/compute-policies/compliance",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "list_compute_policy_compliance",
+    summary: "The workspace's computes that do not meet their owner's compute policies.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The computes that break a policy, with what each breaks.",
+        schema::<enforce::ComputeComplianceList>,
+    )],
+});
+
+/// `POST /api/v1/w/{ws}/compute-policies`.
+pub static POLICY_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/compute-policies",
+    WORKSPACE_MANAGE,
+    Audit::Action("compute_policy.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_compute_policy",
+    summary: "Makes the policy of a team or a principal; `409` when it has one.",
+    request: Some(schema::<ComputePolicyCreate>),
+    answers: &[Answer::json(201, "The policy.", schema::<ComputePolicy>)],
+});
+
+/// `GET /api/v1/w/{ws}/compute-policies/{policy}`.
+pub static POLICY_GET: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/compute-policies/{policy}",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "get_compute_policy",
+    summary: "One compute policy.",
+    request: None,
+    answers: &[Answer::json(200, "The policy.", schema::<ComputePolicy>)],
+});
+
+/// `PATCH /api/v1/w/{ws}/compute-policies/{policy}`.
+pub static POLICY_PATCH: RouteEntry = RouteEntry::new(
+    Method::Patch,
+    "/api/v1/w/{ws}/compute-policies/{policy}",
+    WORKSPACE_MANAGE,
+    Audit::Action("compute_policy.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "update_compute_policy",
+    summary: "A merge patch of a policy (`null` removes a restriction); `If-Match` takes the `version`.",
+    request: Some(schema::<ComputePolicyPatch>),
+    answers: &[Answer::json(200, "The policy.", schema::<ComputePolicy>)],
+});
+
+/// `DELETE /api/v1/w/{ws}/compute-policies/{policy}`.
+pub static POLICY_DELETE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/compute-policies/{policy}",
+    WORKSPACE_MANAGE,
+    Audit::Action("compute_policy.delete"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "delete_compute_policy",
+    summary: "Deletes a compute policy; `If-Match` takes the `version`.",
+    request: None,
+    answers: &[Answer::empty(204, "Deleted.")],
+});
+
 /// The routes' entries, for the route table `platformd` assembles.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
-        &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &RESIZE, &SIZES, &DECISIONS,
+        &LIST,
+        &CREATE,
+        &GET,
+        &PATCH,
+        &DELETE,
+        &START,
+        &STOP,
+        &RESTART,
+        &RESIZE,
+        &SIZES,
+        &DECISIONS,
+        &POLICY_LIST,
+        &POLICY_COMPLIANCE,
+        &POLICY_CREATE,
+        &POLICY_GET,
+        &POLICY_PATCH,
+        &POLICY_DELETE,
     ]
 }
 
@@ -429,7 +557,13 @@ where
         .mount(&RESTART, act::restart)?
         .mount(&RESIZE, act::resize)?
         .mount(&SIZES, sizes::list)?
-        .mount(&DECISIONS, decisions::list)
+        .mount(&DECISIONS, decisions::list)?
+        .mount(&POLICY_LIST, policies::list)?
+        .mount(&POLICY_COMPLIANCE, enforce::compliance)?
+        .mount(&POLICY_CREATE, policies::create)?
+        .mount(&POLICY_GET, policies::get)?
+        .mount(&POLICY_PATCH, policies::patch)?
+        .mount(&POLICY_DELETE, policies::delete)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {

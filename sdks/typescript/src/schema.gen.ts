@@ -1734,6 +1734,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/compute-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none. */
+        get: operations["list_compute_policies"];
+        put?: never;
+        /** Makes the policy of a team or a principal; `409` when it has one. */
+        post: operations["create_compute_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/compute-policies/compliance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's computes that do not meet their owner's compute policies. */
+        get: operations["list_compute_policy_compliance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/compute-policies/{policy}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One compute policy. */
+        get: operations["get_compute_policy"];
+        put?: never;
+        post?: never;
+        /** Deletes a compute policy; `If-Match` takes the `version`. */
+        delete: operations["delete_compute_policy"];
+        options?: never;
+        head?: never;
+        /** A merge patch of a policy (`null` removes a restriction); `If-Match` takes the `version`. */
+        patch: operations["update_compute_policy"];
+        trace?: never;
+    };
     "/api/v1/w/{ws}/compute-sizes": {
         parameters: {
             query?: never;
@@ -1831,7 +1885,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at once on a stopped compute. */
+        /** Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at once on a stopped compute. `400` when the owner's compute policy does not allow the size. */
         post: operations["resize_compute"];
         delete?: never;
         options?: never;
@@ -3893,6 +3947,11 @@ export interface components {
             /** @description The workload class a module set, or null. */
             workload?: string | null;
         };
+        /** @description The computes that break their owner's policy. */
+        ComputeComplianceList: {
+            /** @description Oldest first. */
+            items: components["schemas"]["ComputeNonCompliance"][];
+        };
         /** @description The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields). */
         ComputeCreate: {
             auto?: components["schemas"]["AutoBounds"] | null;
@@ -3972,6 +4031,17 @@ export interface components {
         };
         /** @description `mode`. */
         ComputeMode: ("auto" | "fixed") | string;
+        /** @description A compute that breaks its owner's policy. */
+        ComputeNonCompliance: {
+            /** @description The compute's id. */
+            compute_id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description Its owner. */
+            owner_principal: components["schemas"]["ComputePrincipal"];
+            /** @description What it breaks: `size`, `profile`, `idle_too_short`, `idle_too_long` or `never_stops`. */
+            violations: string[];
+        };
         /**
          * @description A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left
          *     out keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes
@@ -4006,6 +4076,102 @@ export interface components {
             trusts_install_root?: boolean;
             /** @description A registered compute's Spark Connect address. */
             url?: string;
+        };
+        /** @description A compute policy. */
+        ComputePolicy: {
+            /** @description `cpl_…`. */
+            id: string;
+            /**
+             * Format: int32
+             * @description The longest idle timeout, in seconds.
+             */
+            idle_max?: number | null;
+            /**
+             * Format: int32
+             * @description The shortest idle timeout, in seconds.
+             */
+            idle_min?: number | null;
+            /**
+             * Format: int32
+             * @description How many computes the subject may own at once; `null` for any number.
+             */
+            max_computes?: number | null;
+            /** @description The largest size, by the order of `GET .../compute-sizes`. */
+            max_size?: string | null;
+            /** @description Whether a compute may be left always on. */
+            never_allowed: boolean;
+            /** @description The only workload profiles that may be chosen; `null` for any. */
+            profiles_allowed?: string[] | null;
+            /** @description The only sizes that may be chosen; `null` for any. */
+            sizes_allowed?: string[] | null;
+            /** @description The team (`team_…`), person (`usr_…`) or service principal (`sp_…`) it is for. */
+            subject: string;
+            /**
+             * Format: int64
+             * @description The `ETag`.
+             */
+            version: number;
+        };
+        /** @description The body of `POST /compute-policies`. */
+        ComputePolicyCreate: {
+            /**
+             * Format: int32
+             * @description The longest idle timeout, in seconds.
+             */
+            idle_max?: number | null;
+            /**
+             * Format: int32
+             * @description The shortest idle timeout, in seconds.
+             */
+            idle_min?: number | null;
+            /**
+             * Format: int32
+             * @description How many computes the subject may own at once.
+             */
+            max_computes?: number | null;
+            /** @description The largest size. */
+            max_size?: string | null;
+            /** @description Whether a compute may be left always on. */
+            never_allowed?: boolean;
+            /** @description The only workload profiles that may be chosen. */
+            profiles_allowed?: string[] | null;
+            /** @description The only sizes that may be chosen. */
+            sizes_allowed?: string[] | null;
+            /** @description `team_…`, `usr_…` or `sp_…`. */
+            subject: string;
+        };
+        /** @description A page of policies. */
+        ComputePolicyList: {
+            /** @description The policies, oldest first. */
+            items: components["schemas"]["ComputePolicy"][];
+            /** @description Present when there are more. */
+            next_page_token?: string | null;
+        };
+        /** @description The body of `PATCH /compute-policies/{policy}`: a merge patch. `null` removes a restriction. */
+        ComputePolicyPatch: {
+            /**
+             * Format: int32
+             * @description The longest idle timeout.
+             */
+            idle_max?: number | null;
+            /**
+             * Format: int32
+             * @description The shortest idle timeout.
+             */
+            idle_min?: number | null;
+            /**
+             * Format: int32
+             * @description How many computes the subject may own at once.
+             */
+            max_computes?: number | null;
+            /** @description The largest size. */
+            max_size?: string | null;
+            /** @description Whether a compute may be left always on. */
+            never_allowed?: boolean | null;
+            /** @description The only workload profiles that may be chosen. */
+            profiles_allowed?: string[] | null;
+            /** @description The only sizes that may be chosen. */
+            sizes_allowed?: string[] | null;
         };
         /** @description A principal with its name (the console's `NamedPrincipal`). */
         ComputePrincipal: {
@@ -6154,7 +6320,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "compute policy") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
@@ -13464,6 +13630,258 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_compute_policies: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of policies. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputePolicyList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_compute_policy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputePolicyCreate"];
+            };
+        };
+        responses: {
+            /** @description The policy. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputePolicy"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_compute_policy_compliance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computes that break a policy, with what each breaks. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeComplianceList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_compute_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                policy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The policy. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputePolicy"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_compute_policy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                policy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_compute_policy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                policy: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputePolicyPatch"];
+            };
+        };
+        responses: {
+            /** @description The policy. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputePolicy"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

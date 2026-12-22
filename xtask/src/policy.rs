@@ -225,6 +225,139 @@ pub(crate) fn frozen_migrations(paths: &[&str]) -> Result<(), Vec<String>> {
     }
 }
 
+/// The migration rules for the migrations a PR adds (`base`: the file names of the migrations on the base branch;
+/// `added`: the PR's new files with their text). A new migration has a name of the form sqlx reads, `<14-digit
+/// version>_<words>.sql`, a version later than the newest on the base, a version no other migration has, and a
+/// finite `lock_timeout` as its first statement (Postgres waits for ever by default). "Later", because sqlx applies
+/// what is missing in version order, an older version too: a fresh database would run it before the newer ones and
+/// an upgraded database after them. A `-- no-transaction` file (sqlx's marker, which must be its first line:
+/// `CREATE INDEX CONCURRENTLY`) holds one statement that cannot set a lock wait, and `migrate` sets the session's
+/// before it runs.
+pub(crate) fn new_migrations(base: &[&str], added: &[(&str, &str)]) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+    let name_of = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+    let on_base: Vec<u64> = base
+        .iter()
+        .filter_map(|n| migration_version(&name_of(n)))
+        .collect();
+    let newest = on_base.iter().max().copied();
+    let mut seen: BTreeSet<u64> = on_base.into_iter().collect();
+    for (path, text) in added {
+        let name = name_of(path);
+        let Some(version) = migration_version(&name) else {
+            errors.push(format!(
+                "{path}: a migration is named <14-digit version>_<lower case words>.sql"
+            ));
+            continue;
+        };
+        if newest.is_some_and(|newest| version <= newest) {
+            errors.push(format!(
+                "{path}: its version is not later than the newest migration on the base branch ({}): merge the base \
+                 branch in and give it a later version",
+                newest.unwrap_or_default()
+            ));
+        }
+        if !seen.insert(version) {
+            errors.push(format!(
+                "{path}: another migration has the version {version}: every version is used once"
+            ));
+        }
+        if let Err(why) = lock_timeout_first(text) {
+            errors.push(format!("{path}: {why}"));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// The version of a migration file name (`<14 digits>_<lower case words>.sql`).
+fn migration_version(name: &str) -> Option<u64> {
+    let (version, rest) = name.split_once('_')?;
+    let words = rest.strip_suffix(".sql")?;
+    let plain = !words.is_empty()
+        && words
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if version.len() == 14 && version.bytes().all(|b| b.is_ascii_digit()) && plain {
+        version.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// What follows the block comment `text` starts with. PostgreSQL's block comments nest; an unclosed one runs to the end.
+fn after_block_comment(text: &str) -> &str {
+    let mut depth = 0_usize;
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix("/*") {
+            depth += 1;
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix("*/") {
+            depth = depth.saturating_sub(1);
+            rest = tail;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            let mut chars = rest.chars();
+            chars.next();
+            rest = chars.as_str();
+        }
+    }
+    rest
+}
+
+/// Whether the first statement of a migration is `SET lock_timeout = '<n>ms|s|min'` with `n` above 0, or the file is
+/// a `-- no-transaction` one.
+fn lock_timeout_first(text: &str) -> Result<(), String> {
+    if text
+        .lines()
+        .next()
+        .is_some_and(|l| l.trim_end() == "-- no-transaction")
+    {
+        return Ok(());
+    }
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after.split_once('\n').map_or("", |(_, tail)| tail);
+        } else if rest.starts_with("/*") {
+            rest = after_block_comment(rest);
+        } else {
+            break;
+        }
+    }
+    let statement = rest.split(';').next().unwrap_or_default();
+    let words: Vec<String> = statement
+        .split(|c: char| c.is_whitespace() || c == '=')
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let [set, name, value] = &words[..] else {
+        return Err(
+            "its first statement is not `SET lock_timeout = '5s';` (the finite lock wait of a migration)"
+                .to_owned(),
+        );
+    };
+    let quoted = value.trim_matches('\'');
+    let digits = quoted.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let unit = &quoted[digits.len()..];
+    let positive = digits.parse::<u64>().is_ok_and(|n| n > 0);
+    if set == "set" && name == "lock_timeout" && positive && ["ms", "s", "min"].contains(&unit) {
+        Ok(())
+    } else {
+        Err(
+            "its first statement is not `SET lock_timeout = '5s';` (the finite lock wait of a migration)"
+                .to_owned(),
+        )
+    }
+}
+
 /// Triggers a fork or anyone with an account can start: never on `vps2`.
 const STRANGER_TRIGGERS: &[&str] = &[
     "pull_request_target",

@@ -339,6 +339,8 @@ ids! {
     ProjectPlanId => "pln", "project plan";
     /// A zero-copy branch (the catalog's `branches`; the prefix is ours, C2).
     BranchId => "br", "branch";
+    /// A compute policy of a workspace. The prefix is ours.
+    ComputePolicyId => "cpl", "compute policy";
 }
 
 #[cfg(test)]
