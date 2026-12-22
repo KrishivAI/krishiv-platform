@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { CAPABILITIES, ME, NIGHTLY, NOW, PEOPLE, stubApi, TEAMS, WS_MEMBERS, type Overrides, GRANTS } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const OBJECT = "table/main.ops.readings";
 /** The same object as the page says it. */
@@ -446,6 +447,7 @@ test("Check access says why a viewer cannot write a table, and hands the grant t
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
   await page.getByRole("button", { name: "Check access" }).click();
   await expect(page.getByText(`No: Meera Kapoor lacks WRITE on ${NAMED}.`)).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
   await expect(page.getByRole("list", { name: "How it was decided" }).getByRole("listitem")).toHaveText([
     "READ on schema main.ops, through team analytics",
     `WRITE on ${NAMED} is missing`,
@@ -465,6 +467,7 @@ test("a grant that needs USE above it offers that grant, ready to give", async (
   await open(page, `?tab=grants&object=${OBJECT}`, overrides);
   const offer = page.getByRole("button", { name: "Grant USE on schema main.ops" });
   await expect(offer).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
   overrides[`GET ${GRANTS_API}`] = { json: { ...GRANTS, items: [], warnings: [] } };
   await offer.click();
   await expect(page).toHaveURL(/object=schema(\/|%2F)main\.ops/);

@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, NOW, runningClock, SERVICE_PRINCIPALS, stubApi, WS_ROLES, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const LIST = "/api/v1/org/service-principals";
 const CI = SERVICE_PRINCIPALS.items[0]!.id;
@@ -227,6 +228,7 @@ test("Suspend asks once, then says so, and its tokens are read again", async ({ 
   await page.getByRole("button", { name: "Suspend" }).click();
   const dialog = page.getByRole("dialog", { name: "Suspend the service principal ci-deploy?" });
   await expect(dialog).toContainText("Its tokens are deleted and what uses them stops. Its roles and grants are kept.");
+  await fitsEverywhere(page, dialog, { modal: true });
   const post = `${LIST}/${CI}:deactivate`;
   expect(sentTo(stubs, "POST", post)).toHaveLength(0);
   const reads = sentTo(stubs, "GET", `${LIST}/${CI}/tokens`).length;
@@ -234,6 +236,7 @@ test("Suspend asks once, then says so, and its tokens are read again", async ({ 
   await expect(dialog).toBeHidden();
   await expect(page.getByText("ci-deploy is suspended. Its tokens are deleted.")).toBeVisible();
   await expect(page.getByText("This service principal is suspended. It cannot sign in or use anything.")).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
   await expect(page.getByRole("button", { name: "Reactivate" })).toBeVisible();
   const sent = sentTo(stubs, "POST", post);
   expect(sent).toHaveLength(1);

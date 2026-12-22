@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 import { ONE_TIME_CODES_SERVED } from "../src/lib/auth/served";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
 import { AUTH_METHODS, INVITATION, stubApi } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const IDP = "https://idp.example.test/authorize?state=inv";
 const NO_PASSWORD = { ...AUTH_METHODS, password: false };
@@ -31,6 +32,7 @@ test("a reset of someone's sign-in is worded as a reset, never as an addition", 
   ).toBeVisible();
   await expect(page.getByText(/You were added|invited you/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Set password and continue" })).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
 });
 
 test("an email that already has an account says so, and to sign in instead", async ({ page }) => {
@@ -42,6 +44,7 @@ test("an email that already has an account says so, and to sign in instead", asy
   await page.getByLabel("New password").fill("a long enough password");
   await page.getByRole("button", { name: "Set password and continue" }).click();
   await expect(page.getByRole("alert")).toContainText("An account with this email already exists. Sign in instead.");
+  await fitsEverywhere(page, page.getByRole("main"));
 });
 
 test("a short password is refused before any call", async ({ page }) => {
