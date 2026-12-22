@@ -565,6 +565,24 @@ async fn insert_in(
 ) -> Result<StoredAnswer, HttpError> {
     let id = Uuid::now_v7();
     let label = (api.rules.label)();
+    let idle = if c.backend == "registered" {
+        crate::policy::Idle::NotApplicable
+    } else {
+        super::enforce::idle_of(c.profile, c.idle_timeout)
+    };
+    super::enforce::check(
+        tx,
+        api,
+        workspace_id,
+        caller.principal_id,
+        true,
+        crate::policy::Facts {
+            size: &c.size,
+            profile: c.profile,
+            idle,
+        },
+    )
+    .await?;
     let row = sqlx::query_as!(
         Row,
         "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \

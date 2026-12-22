@@ -768,7 +768,7 @@ pub(crate) async fn step<T>(
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
-    store: Store,
+    pub(crate) store: Store,
     ops: TcpListener,
     public: TcpListener,
     programs: Option<(UnixListener, Router, PathBuf)>,
@@ -778,7 +778,7 @@ pub struct Started {
     /// process serves.
     keys: PlatformKeys,
     ops_router: Router,
-    public_router: Router,
+    pub(crate) public_router: Router,
     ready: Arc<Ready>,
     extra_work: Vec<Arc<dyn Work>>,
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
@@ -852,7 +852,8 @@ pub fn oidc_client(
 /// # Errors
 /// [`ServeError`] from the first step that fails; nothing is bound then unless the bind itself failed.
 pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
-    start_with(config, &Extensions::open()).await
+    // Boxed: the start's state is large, and a caller that starts more than once would hold each on its stack.
+    Box::pin(start_with(config, &Extensions::open())).await
 }
 
 /// [`start`] over `ext`, the extensions this binary links.
