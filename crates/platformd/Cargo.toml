@@ -40,6 +40,7 @@ krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-sandbox-docker = { workspace = true }
 krishiv-platform-sandbox-local = { workspace = true }
 krishiv-platform-sandboxes = { workspace = true }
 krishiv-platform-store = { workspace = true }
@@ -62,6 +63,7 @@ utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
+zeroize = { workspace = true }
 axum = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
