@@ -206,6 +206,8 @@ fn class_of(error: &ApiError) -> String {
 
 /// The `proposal.apply` record: the approver as the principal, the agent as the actor. The changed operation is the
 /// `target` detail: `operation` names a long-running operation.
+/// Its outcome is `allowed` whether or not the change was made, for the approver was let decide; a refused change is
+/// told apart by the `error_class` detail.
 async fn record_apply(
     tx: &mut TenantTx,
     row: &ProposalRow,
