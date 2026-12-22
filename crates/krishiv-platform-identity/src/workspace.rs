@@ -304,6 +304,7 @@ pub static COMPUTE_TOKEN: RouteEntry = RouteEntry::new(
 /// rule 4a's order. An empty body needs `RUN` on the compute; a body with `statement` and `space` needs `USE` on the
 /// space in place of `RUN`, and its three refusals (no `USE`, a space of another compute, another person's handle)
 /// answer one `404`. A `RUN` check here would refuse the second case before the handler, and before its one answer.
+/// A refusal of `RUN` is the decision's own record, `compute.run`, so the route writes none of its own.
 pub static STATEMENT_TOKEN: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/computes/{compute}/statement-tokens",
@@ -311,6 +312,7 @@ pub static STATEMENT_TOKEN: RouteEntry = RouteEntry::new(
     Audit::Action("token.statement"),
 )
 .phase(1)
+.records_own_denials()
 .doc(Doc {
     operation_id: "create_statement_token",
     summary: "The page's statement token (`RUN` on the compute), or with `statement` and `space` a handle-bound one (`USE` on the space instead); the handler checks which.",

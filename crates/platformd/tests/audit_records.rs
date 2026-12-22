@@ -1201,7 +1201,7 @@ async fn every_operation_leaves_records() -> TestResult {
     )
     .execute(&mut admin)
     .await?;
-    // A registered server's statements are its own, so no statement token: `409 STATEMENTS_UNAVAILABLE`.
+    // A registered server's statements are its own, so no statement token: `409 KRISHIV_STATEMENTS_UNAVAILABLE`.
     run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
         .await?;
     run.fails("start_compute", to("theirs")).await?;
