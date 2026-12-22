@@ -22525,15 +22525,10 @@
             "description": "The vCPUs running at once; `null` removes the limit.",
             "format": "int64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           }
         },
-        "required": [
-          "compute_vcpus"
-        ],
+        "required": ["compute_vcpus"],
         "type": "object"
       },
       "OrgQuotas": {
@@ -22542,10 +22537,7 @@
           "compute_vcpus": {
             "description": "The vCPUs running at once, over every workspace.",
             "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           },
           "version": {
             "description": "Raised by every change, `0` while nothing is set; the `ETag`.",
@@ -22553,10 +22545,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "compute_vcpus",
-          "version"
-        ],
+        "required": ["compute_vcpus", "version"],
         "type": "object"
       },
       "Organization": {
