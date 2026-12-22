@@ -2243,6 +2243,7 @@ class Run(TypedDict):
     actor: NotRequired[Union["JobPrincipal", None]]
     ended_at: NotRequired[Union[str, None]]
     fire_time: NotRequired[Union[str, None]]
+    first_job_version: NotRequired[Union[int, None]]
     id: Required[str]
     job_id: Required[str]
     job_name: Required[str]

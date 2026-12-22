@@ -1750,6 +1750,7 @@ export const fullRun = (i: number, state: string, extra: Record<string, unknown>
   job_id: "job_daily_device_stats",
   job_name: "daily_device_stats",
   job_version: 3,
+  first_job_version: 3,
   parameters: {},
   state,
   trigger_kind: "cron",
