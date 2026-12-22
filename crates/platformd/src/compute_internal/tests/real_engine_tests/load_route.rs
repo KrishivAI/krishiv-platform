@@ -15,15 +15,15 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_catalog::table_loads::route::{TableLoads, entries, mount_table_loads};
-use krishiv_platform_catalog::table_loads::runner::{Answer, LoadSource, SourceFiles};
-use krishiv_platform_catalog::volumes::load_copy::{LoadAt, LoadCopyError};
+use krishiv_platform_catalog::table_loads::runner::{Answer, SourceFiles};
+use krishiv_platform_catalog::volumes::load_copy::{LoadAt, LoadCopyError, LoadSource};
 use krishiv_platform_computes::statement_api::{ConnectEngine, StatementApi};
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_ext::storage::StorageError;
 use krishiv_platform_identity::authority::ROLE_STATEMENTS;
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::ids::{TypedId as _, VolumeId, WorkspaceId};
+use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -129,7 +129,8 @@ fn route(lab: &Lab, text: &'static str) -> Result<(Router, TableLoads), Box<dyn 
         org_id: lab.org,
         principal_id: lab.asha,
     };
-    let router = ApiRouter::new(RouteTable::new(entries())?, Listener::Public)
+    let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
+    let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Open))
         .idempotency(Idempotency::new(store, clock))
         .authenticate(Extension(caller));

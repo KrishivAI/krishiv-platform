@@ -36,9 +36,7 @@ use krishiv_platform_ext::storage::StorageError;
 use krishiv_platform_store::clock::SystemClock;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{
-    ApiError, ErrorCode, PlatformId as _, VolumeId, WorkspaceId,
-};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tower::ServiceExt;
@@ -181,6 +179,8 @@ enum Writes {
     Load,
     /// Somebody else's snapshot.
     Other,
+    /// Nothing: the workspace is deleted first, and the commit is refused.
+    Refused,
 }
 
 /// How the engine ends.
@@ -257,7 +257,19 @@ impl LoadSeat for Engine {
                 (&load.step, writes != Writes::Nothing)
             {
                 let key = (writes == Writes::Load).then_some(load.operation_id);
-                if let Err(e) = self.at.commit(&table[2], key).await {
+                let committed = if writes == Writes::Refused {
+                    let (org, ws) = (self.at.caller.org_id, self.at.ws);
+                    match delete_workspace(&self.at.store, org, ws).await {
+                        Ok(()) => match self.at.commit(&table[2], key).await {
+                            Ok(()) => Err("a deleted workspace took a commit".into()),
+                            Err(_) => Ok(()),
+                        },
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    self.at.commit(&table[2], key).await
+                };
+                if let Err(e) = committed {
                     return EngineEnd::NotRun(ApiError::new(
                         ErrorCode::Internal,
                         format!("the test's commit: {e}"),
@@ -278,10 +290,32 @@ impl LoadSeat for Engine {
                     cause: Cause::new("the engine went away"),
                 },
                 Ends::Never => std::future::pending().await,
+                #[expect(clippy::panic, reason = "the test checks a load whose engine panics")]
                 Ends::Panics => panic!("the test's engine panics"),
             }
         })
     }
+}
+
+/// What the workspace's delete route writes.
+async fn delete_workspace(
+    store: &Store,
+    org: Uuid,
+    ws: Uuid,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let mut tx = store.organization(org).await?;
+    let done = sqlx::query(
+        "UPDATE workspaces SET state = 'deleting', deleted_at = now(), \
+         purge_after = now() + interval '7 days', version = version + 1 WHERE id = $1",
+    )
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() != 1 {
+        return Err("no workspace to delete".into());
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The source files: every copy is there at once, never comes, or was replaced.
@@ -289,14 +323,16 @@ impl LoadSeat for Engine {
 struct Sources {
     stalls: bool,
     changed: bool,
+    /// The workspace is deleted while the file is copied.
+    deletes: bool,
     removed: Arc<Mutex<Vec<Uuid>>>,
 }
 
 impl SourceFiles for Sources {
     fn bring<'a>(
         &'a self,
-        _: &'a Store,
-        _: LoadAt,
+        store: &'a Store,
+        at: LoadAt,
         _: LoadSource<'a>,
     ) -> Answer<'a, Result<String, LoadCopyError>> {
         Box::pin(async move {
@@ -304,6 +340,13 @@ impl SourceFiles for Sources {
                 std::future::pending::<()>().await;
             }
             if self.changed {
+                return Err(LoadCopyError::Changed);
+            }
+            if self.deletes
+                && delete_workspace(store, at.org_id, at.workspace_id)
+                    .await
+                    .is_err()
+            {
                 return Err(LoadCopyError::Changed);
             }
             Ok("/scratch/file.csv".to_owned())
@@ -812,6 +855,48 @@ async fn a_file_that_changed_fails_the_load_before_the_engine() -> TestResult {
     assert_eq!(ended.state, "failed");
     assert!(b.engine.asked.lock().map_err(|e| e.to_string())?.is_empty());
     assert_eq!(b.count("tables").await?, 0);
+    Ok(())
+}
+
+/// A workspace deleted during a load: the load ends as failed, adds no row and leaves neither a table it made nor
+/// its copy of the file.
+#[tokio::test]
+async fn a_load_ends_when_its_workspace_is_deleted() -> TestResult {
+    let copying = || Setup {
+        files: Sources {
+            deletes: true,
+            ..Sources::default()
+        },
+        ..Setup::of(Writes::Load, Ends::Succeeded)
+    };
+    let b = Bench::new(copying()).await?;
+    let ended = b.load("create", "t").await?;
+    assert_eq!(ended.state, "failed", "{ended:?}");
+    assert_ne!(
+        ended.class.as_deref(),
+        Some("KRISHIV_FILE_CHANGED"),
+        "the delete failed: {ended:?}"
+    );
+    assert_eq!(b.count("tables").await?, 0);
+    assert!(b.engine.asked.lock().map_err(|e| e.to_string())?.is_empty());
+
+    for (ends, class) in [
+        (Ends::Failed, CAST),
+        (Ends::Unknown(true), Some("KRISHIV_LOAD_FAILED")),
+    ] {
+        let b = Bench::new(Setup::of(Writes::Refused, ends)).await?;
+        let ended = b.load("create", "t").await?;
+        ended.is("failed", class);
+        assert_eq!(b.count("tables").await?, 0, "{ends:?}");
+        assert_eq!(
+            *b.files.removed.lock().map_err(|e| e.to_string())?,
+            [ended.id]
+        );
+
+        let b = with_table(Setup::of(Writes::Refused, ends)).await?;
+        b.load("append", "t").await?.is("failed", class);
+        assert_eq!(b.count("tables").await?, 1);
+    }
     Ok(())
 }
 

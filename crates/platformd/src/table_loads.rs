@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use axum::extract::FromRef;
 use krishiv_platform_api::audited::Recorder;
-use krishiv_platform_api::{ApiRouter, Caller, HttpError, RouteEntry};
+use krishiv_platform_api::{ApiRouter, Caller, HttpError, RouteEntry, store_cause};
 use krishiv_platform_catalog::table_loads::request::{
     Column, ColumnType, FileFormat, LoadEncoding, LoadMisfit,
 };
@@ -28,8 +28,8 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_engine_client::load::{self, LoadPlan};
 use krishiv_platform_store::Store;
-use krishiv_platform_types::error::{ApiError, ErrorCode};
 use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 use crate::serve::{START_STEP_TIMEOUT, ServeError, log};
@@ -107,7 +107,7 @@ impl LoadRunner for StatementLoads {
                         ErrorCode::Internal,
                         "The load's statement could not be read.",
                     )
-                    .with_cause(Cause::new("the load's statement").cause(&Cause::from(&e)))
+                    .with_cause(Cause::new("the load's statement: ").cause(&store_cause(&e)))
                 })
         })
     }
