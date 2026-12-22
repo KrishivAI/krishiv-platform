@@ -356,6 +356,7 @@ class ChainLink(TypedDict):
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
+    tag: NotRequired[str]
     through: NotRequired[str]
     verb: Required[str]
 
@@ -739,6 +740,13 @@ class CreatedToken(TypedDict):
 
     secret: Required["Secret"]
     token: Required["Token"]
+
+
+class CreatedTrustRule(TypedDict):
+    """A trust rule just made."""
+
+    rule: Required["TrustRule"]
+    warning: NotRequired[str]
 
 
 class Webhook(TypedDict):
@@ -1259,6 +1267,8 @@ class IssuedToken(TypedDict):
 
     access_token: Required["Secret"]
     expires_in: Required[int]
+    issued_token_type: NotRequired[str]
+    scope: NotRequired[str]
     token_type: Required[str]
 
 
@@ -1528,12 +1538,34 @@ class NewPerson(TypedDict):
     name: Required[str]
 
 
+class NewTag(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/tags`."""
+
+    allowed_values: NotRequired[list[str]]
+    description: NotRequired[str]
+    key: Required[str]
+
+
 class NewToken(TypedDict):
     """The body that makes a token."""
 
     expires_at: NotRequired[str]
     name: Required[str]
     scope: NotRequired[Literal["read", "run", "write"]]
+    workspaces: NotRequired[list["WorkspaceId"]]
+
+
+class NewTrustRule(TypedDict):
+    """The body that makes a trust rule."""
+
+    claims: Required[dict[str, str]]
+    expires_at: NotRequired[str]
+    issuer: NotRequired[str]
+    keys: NotRequired[dict[str, Any]]
+    never_expires: NotRequired[bool]
+    provider: Required[Literal["github", "gitlab", "kubernetes"]]
+    scope: NotRequired[Literal["read", "run", "write"]]
+    token_minutes: NotRequired[int]
     workspaces: NotRequired[list["WorkspaceId"]]
 
 
@@ -2145,7 +2177,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "compute policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2507,6 +2539,55 @@ class TableStats(TypedDict):
     next_page_token: NotRequired[Union["PageToken", None]]
 
 
+class Tag(TypedDict):
+    """A governed tag."""
+
+    allowed_values: Required[list[str]]
+    created_at: Required[str]
+    created_by: Required["PrincipalRef"]
+    description: NotRequired[str]
+    id: Required[str]
+    key: Required[str]
+    owner: Required["PrincipalRef"]
+    updated_at: Required[str]
+
+
+class TagAssignment(TypedDict):
+    """A tag on an object or one of its columns."""
+
+    assigned_at: Required[str]
+    assigned_by: Required["PrincipalRef"]
+    column: NotRequired[str]
+    id: Required["TagAssignmentId"]
+    key: Required[str]
+    name: NotRequired[str]
+    object: Required[str]
+    tag: Required[str]
+    value: NotRequired[str]
+
+
+class TagAssignmentBody(TypedDict):
+    """The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`."""
+
+    column: NotRequired[str]
+    value: NotRequired[str]
+
+
+class TagAssignmentPage(TypedDict):
+    """One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees."""
+
+    items: Required[list["TagAssignment"]]
+    next_page_token: NotRequired["PageToken"]
+    truncated: NotRequired[bool]
+
+
+class TagPatch(TypedDict):
+    """The body of `PATCH /api/v1/w/{ws}/tags/{tag}`: the fields to change; an absent one is kept."""
+
+    allowed_values: NotRequired[list[str]]
+    description: NotRequired[str]
+
+
 class Team(TypedDict):
     """A team."""
 
@@ -2541,19 +2622,44 @@ class Token(TypedDict):
 
 
 class TokenRequest(TypedDict):
-    """`POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code."""
+    """`POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code, or a pipeline exchanges an
+    outside token for a service principal's token (RFC 8693)."""
 
+    actor_token: NotRequired["Secret"]
+    audience: NotRequired[str]
+    client_id: NotRequired[str]
     code: NotRequired["Secret"]
     code_verifier: NotRequired["Secret"]
     device_code: NotRequired["Secret"]
     grant_type: Required["GrantType"]
     redirect_uri: NotRequired[str]
+    requested_token_type: NotRequired[str]
+    scope: NotRequired[str]
+    subject_token: NotRequired["Secret"]
+    subject_token_type: NotRequired[str]
 
 
 class TransferAgent(TypedDict):
     """`POST /org/agents/{agent}:transfer`."""
 
     owner: Required["AgentOwner"]
+
+
+class TrustRule(TypedDict):
+    """A trust rule as a list shows it."""
+
+    claims: Required[dict[str, str]]
+    created_at: Required[str]
+    created_by: Required["PrincipalRef"]
+    expires_at: NotRequired[str]
+    id: Required["TrustRuleId"]
+    issuer: Required[str]
+    keys_pasted: Required[bool]
+    last_used_at: NotRequired[str]
+    provider: Required["TrustProvider"]
+    scope: Required["TokenScope"]
+    token_minutes: Required[int]
+    workspaces: Required[list["WorkspaceId"]]
 
 
 class UndropAnswer(TypedDict):
@@ -2855,7 +2961,7 @@ GrantId: TypeAlias = str
 
 GrantSource: TypeAlias = Union[Union[Literal["direct"], str], dict[str, Any]]
 
-GrantType: TypeAlias = Literal["device_code", "authorization_code"]
+GrantType: TypeAlias = Literal["device_code", "authorization_code", "urn:ietf:params:oauth:grant-type:token-exchange"]
 
 GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inherited"], str]
 
@@ -2943,6 +3049,8 @@ SupportId: TypeAlias = str
 
 TableId: TypeAlias = str
 
+TagAssignmentId: TypeAlias = str
+
 TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
@@ -2953,9 +3061,13 @@ TlsRoot: TypeAlias = Union[Literal["public", "platform", "admin"], str]
 
 TokenId: TypeAlias = str
 
-TokenKind: TypeAlias = Union[Literal["personal", "service", "cli"], str]
+TokenKind: TypeAlias = Union[Literal["personal", "service", "cli", "exchange"], str]
 
 TokenScope: TypeAlias = Union[Literal["read", "run", "write"], str]
+
+TrustProvider: TypeAlias = Union[Literal["github", "gitlab", "kubernetes"], str]
+
+TrustRuleId: TypeAlias = str
 
 UsageBasis: TypeAlias = Union[Literal["queries", "hours"], str]
 
@@ -3062,6 +3174,7 @@ __all__ = [
     "CreateNotebookSession",
     "CreateSavedQuery",
     "CreatedToken",
+    "CreatedTrustRule",
     "CreatedWebhook",
     "Credential",
     "CredentialId",
@@ -3171,7 +3284,9 @@ __all__ = [
     "NewOidcProvider",
     "NewPasskey",
     "NewPerson",
+    "NewTag",
     "NewToken",
+    "NewTrustRule",
     "NewWebhook",
     "NotMetered",
     "NotebookHandover",
@@ -3305,6 +3420,12 @@ __all__ = [
     "SystemHealthBody",
     "TableId",
     "TableStats",
+    "Tag",
+    "TagAssignment",
+    "TagAssignmentBody",
+    "TagAssignmentId",
+    "TagAssignmentPage",
+    "TagPatch",
     "Team",
     "TeamId",
     "TeamRef",
@@ -3317,6 +3438,9 @@ __all__ = [
     "TokenRequest",
     "TokenScope",
     "TransferAgent",
+    "TrustProvider",
+    "TrustRule",
+    "TrustRuleId",
     "UndropAnswer",
     "UndropRequest",
     "UpdateDashboard",
@@ -3368,6 +3492,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
+    "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
@@ -3396,7 +3521,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_statement_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/statement-tokens"),
+    "create_tag": ("POST", "/api/v1/w/{ws}/tags"),
     "create_team": ("POST", "/api/v1/org/teams"),
+    "create_trust_rule": ("POST", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
     "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
@@ -3424,7 +3551,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_saved_query": ("DELETE", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
+    "delete_tag": ("DELETE", "/api/v1/w/{ws}/tags/{tag}"),
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
+    "delete_trust_rule": ("DELETE", "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}"),
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
@@ -3483,6 +3612,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
+    "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
@@ -3542,8 +3672,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "list_shared": ("GET", "/api/v1/w/{ws}/shared"),
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
+    "list_tag_assignments": ("GET", "/api/v1/w/{ws}/tags/{tag}/assignments"),
+    "list_tags": ("GET", "/api/v1/w/{ws}/tags"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
+    "list_trust_rules": ("GET", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
     "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
@@ -3614,6 +3747,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
+    "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
@@ -3633,6 +3767,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
     "update_saved_query": ("PATCH", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
+    "update_tag": ("PATCH", "/api/v1/w/{ws}/tags/{tag}"),
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
