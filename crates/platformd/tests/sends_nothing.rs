@@ -101,6 +101,32 @@ async fn call(
     Ok((status, body.to_owned()))
 }
 
+/// `strace` with the program it started. Dropped before the program ended, it kills both: the end of `strace`
+/// alone leaves the program running.
+struct Traced(Child);
+
+impl Traced {
+    /// The process id of the program; none once `strace` ended.
+    fn program(&self) -> Option<String> {
+        let strace = self.0.id()?;
+        let children =
+            std::fs::read_to_string(format!("/proc/{strace}/task/{strace}/children")).ok()?;
+        children.split_whitespace().next().map(str::to_owned)
+    }
+}
+
+impl Drop for Traced {
+    fn drop(&mut self) {
+        if let Some(program) = self.program() {
+            drop(
+                std::process::Command::new("kill")
+                    .args(["-KILL", &program])
+                    .status(),
+            );
+        }
+    }
+}
+
 /// Waits until the program answers on its ops listener.
 async fn ready(child: &mut Child, ops: SocketAddr) -> TestResult {
     for _ in 0..300 {
@@ -186,15 +212,18 @@ async fn a_default_platformd_connects_to_its_database_only() -> TestResult {
         std::fs::write(&file, url)?;
         command.env(var, file);
     }
-    let mut child = command.spawn()?;
-    ready(&mut child, ops).await?;
+    let mut traced = Traced(command.spawn()?);
+    ready(&mut traced.0, ops).await?;
     set_up(&db, public).await?;
     tokio::time::sleep(WATCHED).await;
-    // strace passes the signal on to the program it started and ends with it.
-    let pid = child.id().ok_or("platformd ended while it was watched")?;
-    let stopped = Command::new("kill").arg(pid.to_string()).status().await?;
+    // The signal goes to the program: strace blocks it while it writes a record to a file, and ends with the program,
+    // so the shutdown is in the record too.
+    let program = traced
+        .program()
+        .ok_or("platformd ended while it was watched")?;
+    let stopped = Command::new("kill").arg(program).status().await?;
     assert!(stopped.success());
-    tokio::time::timeout(Duration::from_secs(60), child.wait()).await??;
+    tokio::time::timeout(Duration::from_secs(60), traced.0.wait()).await??;
 
     let database: Vec<String> = tokio::net::lookup_host((admin.get_host(), admin.get_port()))
         .await?

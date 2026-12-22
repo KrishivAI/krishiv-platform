@@ -914,7 +914,17 @@ async fn parameters_are_bound_as_values() -> TestResult {
     let shown = format!("{rows:?}");
     assert!(shown.contains("\"a\"") && shown.contains("true"), "{shown}");
 
-    // The session that may write binds them the same way.
+    let unbound = submission(&server, "SELECT :missing");
+    let outcome = run(&engine, &unbound).await?;
+    assert_eq!(outcome.class(), "UNBOUND_SQL_PARAMETER", "{outcome:?}");
+    Ok(())
+}
+
+/// The session that may write binds them the same way.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn parameters_are_bound_as_values_in_a_session_that_writes() -> TestResult {
+    let (server, engine) = start().await?;
     let writing = Submission {
         parameters: Parameters::Positional(vec![ParamValue::String("DROP TABLE t".to_owned())]),
         ..submission_in(&server, SessionMode::Write, "SELECT ? AS s")
@@ -924,9 +934,5 @@ async fn parameters_are_bound_as_values() -> TestResult {
     };
     let shown = format!("{rows:?}");
     assert!(shown.contains("DROP TABLE t"), "{shown}");
-
-    let unbound = submission(&server, "SELECT :missing");
-    let outcome = run(&engine, &unbound).await?;
-    assert_eq!(outcome.class(), "UNBOUND_SQL_PARAMETER", "{outcome:?}");
     Ok(())
 }
