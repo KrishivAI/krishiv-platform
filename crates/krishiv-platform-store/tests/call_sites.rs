@@ -189,6 +189,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
+    // The query event collectors find a local member's organization and workspace from its id, install-wide, before
+    // they write its events under that holder (OP1-e).
+    (
+        "crates/platformd/src/event_collectors.rs",
+        ".cross_organization()",
+    ),
 ];
 
 // The three entry points take no argument, so the empty parentheses of the method form tell `store.position()` from

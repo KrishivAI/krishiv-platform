@@ -15,6 +15,7 @@ pub mod compute_specs;
 mod computes_mount;
 pub mod config;
 pub mod connection_access;
+mod event_collectors;
 pub mod flag_routes;
 mod grant_gate;
 pub mod init;
