@@ -989,6 +989,82 @@ export const SCHEMAS: Record<string, unknown> = {
   cat_samples: { items: [] },
 };
 
+/** The workspace's compute policies: a team's, a service principal's, and one for someone who is no member. */
+export const COMPUTE_POLICIES = {
+  items: [
+    {
+      id: "cpl_01jde6x3rgf8xsrbaebxn7q3b1",
+      subject: "team_01jde6x3rgf8xsrbaebxn7q36c",
+      sizes_allowed: ["XS", "S"],
+      idle_min: 300,
+      idle_max: 3600,
+      never_allowed: false,
+      max_computes: 5,
+      profiles_allowed: ["sql", "notebook"],
+      version: 3,
+    },
+    {
+      id: "cpl_01jde6x3rgf8xsrbaebxn7q3b2",
+      subject: "sp_01jde6x3rgf8xsrbaebxn7q3aa",
+      max_size: "S",
+      never_allowed: true,
+      max_computes: 1,
+      version: 1,
+    },
+    // Not a member of the workspace: the page has only its id.
+    { id: "cpl_01jde6x3rgf8xsrbaebxn7q3b3", subject: NIGHTLY.id, idle_max: 900, never_allowed: false, version: 1 },
+  ],
+};
+/** The computes outside their owner's policy (`ComputeComplianceList`); the ids are plain UUIDs. */
+export const COMPUTE_BREAKS = {
+  items: [
+    {
+      compute_id: "0193c4d1-7a10-7c3e-9b1f-2f3a4b5c6d7e",
+      name: "analytics-wh",
+      owner_principal: "0193c4d1-7a10-7c3e-9b1f-2f3a4b5c6d80",
+      violations: ["size", "never_stops"],
+    },
+  ],
+};
+
+/** The workspace's webhooks: one that sends, one the retries stopped, one paused because its owner left. */
+const webhookRow = { owner: "usr_asha", created_at: "2026-11-02T09:00:00Z", updated_at: "2026-11-20T09:00:00Z" };
+export const WEBHOOKS = {
+  items: [
+    {
+      id: "whk_deploys",
+      name: "deploys",
+      url: "https://hooks.acme.example/krishiv",
+      events: ["run.state", "table.committed"],
+      state: "active",
+      state_reason: null,
+      version: 3,
+      ...webhookRow,
+    },
+    {
+      id: "whk_pager",
+      name: "pager",
+      url: "https://pager.acme.example/in/etl",
+      events: ["run.state", "beta.signal"],
+      state: "failing",
+      state_reason: "retries_exhausted",
+      version: 7,
+      ...webhookRow,
+    },
+    {
+      id: "whk_audit",
+      name: "audit_feed",
+      url: "https://audit.acme.example/events",
+      events: ["grant.changed", "grant.revoked", "role.changed"],
+      state: "paused",
+      state_reason: "owner_gone",
+      version: 2,
+      ...webhookRow,
+      owner: "usr_left",
+    },
+  ],
+};
+
 /** The secrets Asha owns or may use (`GET /api/v1/w/{ws}/secrets`): no answer holds a value. */
 export const SECRETS = {
   items: [
@@ -1865,6 +1941,12 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies":
+        return COMPUTE_POLICIES;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies/compliance":
+        return COMPUTE_BREAKS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/webhooks":
+        return WEBHOOKS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
