@@ -222,9 +222,16 @@ test.describe("palette", () => {
     await page.goto("/w/acme");
     await stubs.settled();
     chunks.failing = true;
+    // On a page scrolled down, the message still comes into view, clear of the top bar.
+    await page.getByRole("main").evaluate((main) => (main.style.minHeight = "3000px"));
+    await page.evaluate(() => scrollTo(0, 2000));
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(1000);
     await page.keyboard.press("Control+k");
     const main = page.getByRole("main");
-    await expect(main.getByRole("heading", NOT_LOADED)).toBeVisible();
+    await expect(main.getByRole("heading", NOT_LOADED)).toBeInViewport({ ratio: 1 });
+    const top = await page.getByRole("banner").boundingBox();
+    const said = await main.getByRole("heading", NOT_LOADED).boundingBox();
+    expect(said?.y ?? 0).toBeGreaterThanOrEqual((top?.y ?? 0) + (top?.height ?? Infinity));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
     expect(chunks.refused).toBeGreaterThan(0);
     chunks.failing = false;
@@ -235,6 +242,21 @@ test.describe("palette", () => {
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search and commands" });
     await expect(palette.getByRole("combobox")).toBeFocused();
+  });
+
+  test("its code does not load: the message goes with the next page", async ({ page }) => {
+    const chunks = await refuseNewChunks(page);
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme/computes");
+    await stubs.settled();
+    await page.goto("/w/acme");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    chunks.failing = true;
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+    await page.getByRole("navigation").getByRole("link", { name: "Computes" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
+    await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
   });
 
   test("typed, it filters the commands", async ({ page }) => {

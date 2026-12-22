@@ -58,11 +58,20 @@
   let navOpen = $state(false);
   let paletteOpen = $state(false);
   let paletteSeen = $state(false);
-  const palette = () => import("./Palette.svelte");
+  let paletteFailed = $state(false);
+  const palette = () =>
+    import("./Palette.svelte").catch((error: unknown) => {
+      paletteFailed = true;
+      throw error;
+    });
   $effect(() => {
     if (paletteOpen) paletteSeen = true;
   });
-  afterNavigate(() => (navOpen = false));
+  afterNavigate(() => {
+    navOpen = false;
+    // Its message is about the page it was asked for on; the next page is whole.
+    if (paletteFailed) paletteSeen = paletteOpen = paletteFailed = false;
+  });
 
   // The menu's entries and the path they are under.
   const nav = $derived.by((): { root: string; entries: readonly MenuEntry[] } => {
@@ -335,11 +344,13 @@
     {/if}
     {#if !head && paletteSeen}
       <!-- Loaded when first opened, so the frame does not carry it; in the page, where its failure to load is read. -->
-      <Lazy load={palette}>
-        {#snippet children(Palette)}
-          <Palette {commands} bind:open={paletteOpen} />
-        {/snippet}
-      </Lazy>
+      <div class={{ "k-page": paletteFailed }}>
+        <Lazy load={palette}>
+          {#snippet children(Palette)}
+            <Palette {commands} bind:open={paletteOpen} />
+          {/snippet}
+        </Lazy>
+      </div>
     {/if}
     {@render children()}
   </main>

@@ -297,8 +297,10 @@ test("a question whose code does not load says so, changes nothing, and offers a
   const chunks = await refuseNewChunks(page);
   const stubs = await open(page, "/org/flags/new_editor");
   chunks.failing = true;
+  // The message is at the end of the page, below a window this low.
+  await page.setViewportSize({ width: 1280, height: 400 });
   await page.getByRole("button", { name: "Archive" }).click();
-  await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("new_editor");
   expect(chunks.refused).toBeGreaterThan(0);
   expect(sentTo(stubs, "PATCH", `${LIST}/new_editor`)).toHaveLength(0);
