@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Catalogs, schemas, objects, volumes and their files, branches, context items and the trash.
 
+use std::error::Error;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -22,7 +23,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Class, Side, assert_own_only, classes, error_shape, exec, leaks, public_gets, side, world,
+    Class, Side, TestResult, assert_own_only, classes, error_shape, exec, leaks, public_gets, side,
+    world,
 };
 
 /// The public `GET`s of the area, classified.

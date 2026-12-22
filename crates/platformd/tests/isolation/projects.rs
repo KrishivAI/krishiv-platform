@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! Projects, their bundles and deployments.
 
+use std::error::Error;
+
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_identity::own;
@@ -12,7 +14,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::{Class, Side, classes, leaks, public_gets, world};
+use super::{Class, Side, TestResult, classes, leaks, public_gets, world};
 
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[

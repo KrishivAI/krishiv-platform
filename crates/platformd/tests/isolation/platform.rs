@@ -7,7 +7,7 @@ use krishiv_platform_identity::own;
 use krishiv_platform_types::{OperationId, PlatformId, WorkspaceId};
 use uuid::Uuid;
 
-use super::{Class, classes, error_shape, leaks, public_gets, world};
+use super::{Class, TestResult, classes, error_shape, leaks, public_gets, world};
 
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[

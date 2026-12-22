@@ -16,6 +16,7 @@
 //! Each area of the platform has a file here with the classes of its routes and its own tests, so a new route changes
 //! the file of its area only. The tests over the routes of several areas are here.
 
+use std::error::Error;
 use std::sync::Arc;
 
 use axum::Router;
@@ -84,6 +85,8 @@ mod organization;
 mod platform;
 mod projects;
 mod records;
+
+type TestResult = Result<(), Box<dyn Error>>;
 
 /// What a public `GET` of the table reads, and so what isolation means for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

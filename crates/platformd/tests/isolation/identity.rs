@@ -8,7 +8,7 @@ use krishiv_platform_types::{McpClientId, OidcProviderId, PlatformId, WorkspaceI
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Class, classes, error_shape, exec, leaks, public_gets, side, world};
+use super::{Class, TestResult, classes, error_shape, exec, leaks, public_gets, side, world};
 
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[

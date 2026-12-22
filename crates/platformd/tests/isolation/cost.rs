@@ -9,7 +9,9 @@ use krishiv_platform_types::{BudgetId, ComputeId, PlatformId};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Class, assert_own_only, classes, error_shape, exec, leaks, public_gets, world};
+use super::{
+    Class, TestResult, assert_own_only, classes, error_shape, exec, leaks, public_gets, world,
+};
 
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[

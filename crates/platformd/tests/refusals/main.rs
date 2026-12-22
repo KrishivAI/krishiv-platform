@@ -388,19 +388,31 @@ impl World {
 
     /// The query a call needs.
     fn query(&self, operation: &str) -> String {
-        AREAS
-            .iter()
-            .find_map(|area| (area.query)(self, operation))
-            .unwrap_or_default()
+        only_one(
+            operation,
+            AREAS
+                .iter()
+                .filter_map(|area| (area.query)(self, operation)),
+        )
     }
 
     /// The body of a call, as the route accepts it.
     fn body(&self, operation: &str) -> Value {
-        AREAS
-            .iter()
-            .find_map(|area| (area.body)(self, operation))
-            .unwrap_or_default()
+        only_one(
+            operation,
+            AREAS.iter().filter_map(|area| (area.body)(self, operation)),
+        )
     }
+}
+
+/// What one area gives `operation`, or the default. Two areas that each give something would hide one of them.
+fn only_one<T: Default>(operation: &str, mut given: impl Iterator<Item = T>) -> T {
+    let first = given.next();
+    assert!(
+        given.next().is_none(),
+        "{operation}: a query or a body in two areas"
+    );
+    first.unwrap_or_default()
 }
 
 #[tokio::test]
