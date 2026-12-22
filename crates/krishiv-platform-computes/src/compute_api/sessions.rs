@@ -33,7 +33,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::act::answer;
+use super::act::{answer, find};
 use super::audit::{attempted, record};
 use super::engine_views::{AdminMember, Ready, asked, client, ready};
 use super::read::{no_store, workspace};
@@ -281,18 +281,16 @@ pub(super) async fn close(
     no_fields(&body).map_err(HttpError)?;
     let Path((ws, name, session)) = path.map_err(|r| invalid(r.body_text()))?;
     let workspace_id = workspace(&ws)?;
-    let compute = ready(&api, &caller, workspace_id, &name, "sessions", true).await?;
-    let member = open(&api, &caller, &compute, Timestamp::now())
-        .await?
-        .into_iter()
-        .find(|o| o.session.session_id == session)
-        .and_then(|o| compute.members.get(o.member).cloned())
-        // Another's session, for a caller without `MANAGE`, answers as one that is not there.
-        .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    let (compute_id, member) = match holder(&api, &caller, workspace_id, &name, &session).await {
+        Ok(found) => found,
+        Err(error) => {
+            return Err(unmade(&api, &caller, (workspace_id, &name), &recorder, error).await);
+        }
+    };
     let key = ComputeKey {
         org_id: caller.org_id,
         workspace_id,
-        compute_id: compute.compute_id,
+        compute_id,
     };
     // In a task of its own, so that a dropped request does not end the session without its record.
     tokio::spawn(async move {
@@ -301,6 +299,62 @@ pub(super) async fn close(
     })
     .await
     .map_err(|e| internal(during("the close's handler: ", &e)))?
+}
+
+/// The compute `name` and its member that has the open session `session`, when the caller may close it.
+async fn holder(
+    api: &ComputeApi,
+    caller: &Caller,
+    workspace_id: Uuid,
+    name: &str,
+    session: &str,
+) -> Result<(Uuid, AdminMember), HttpError> {
+    let compute = ready(api, caller, workspace_id, name, "sessions", true).await?;
+    let member = open(api, caller, &compute, Timestamp::now())
+        .await?
+        .into_iter()
+        .find(|o| o.session.session_id == session)
+        .and_then(|o| compute.members.get(o.member).cloned())
+        // Another's session, for a caller without `MANAGE`, answers as one that is not there.
+        .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    Ok((compute.compute_id, member))
+}
+
+/// The answer to a close that ended before its transaction: `error`, with the `failed` record of a compute that does
+/// not run or does not answer. A `403` and a `404` have theirs, if any, from the access check.
+async fn unmade(
+    api: &ComputeApi,
+    caller: &Caller,
+    (workspace_id, name): (Uuid, &str),
+    recorder: &Recorder,
+    error: HttpError,
+) -> HttpError {
+    if matches!(error.0.status(), 403 | 404) {
+        return error;
+    }
+    let begun = async {
+        let id = find(api, caller, workspace_id, name).await?;
+        let tx = api
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(internal)?;
+        Ok((
+            ComputeId::from_uuid(id).to_string(),
+            Attempt::begin(tx).await?,
+        ))
+    };
+    match begun.await {
+        Ok((id, attempt)) => {
+            let on = attempted(Some(&id), None);
+            attempt
+                .failed(recorder, &super::CLOSE_SESSION, &on, error)
+                .await
+        }
+        // As in `Attempt::failed`: no refusal goes out without its record, and an error of ours is answered as it is.
+        Err(unrecorded) if error.0.status() < 500 => unrecorded,
+        Err(_) => error,
+    }
 }
 
 /// The close, its operation, its record and its answer, in one transaction.

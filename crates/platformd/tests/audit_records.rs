@@ -566,10 +566,11 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 13] = [
+const WITHOUT_ALLOWED: [&str; 14] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
+    "close_compute_session",
     "create_compute_token",
     // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
     "create_webhook",
@@ -1173,6 +1174,9 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("update_compute", stale("etl", json!({"idle_timeout": 60})))
         .await?;
     run.fails("restart_compute", to("etl")).await?;
+    // It does not run, so it has no session to close.
+    run.fails_with(409, "close_compute_session", to("etl/any"))
+        .await?;
     let started = run.made("start_compute", to("etl")).await?;
     run.fails("cancel_operation", to(&text(&started, "id")?))
         .await?;

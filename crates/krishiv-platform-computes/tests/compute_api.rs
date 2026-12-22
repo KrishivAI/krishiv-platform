@@ -3600,7 +3600,7 @@ mod engine_views {
             };
             refused(StatusCode::CONFLICT, "KRISHIV_COMPUTE_NOT_RUNNING").await?;
             w.exec(
-                "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/' \
+                "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true' \
                  WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
                 id,
             )
@@ -3727,6 +3727,42 @@ mod engine_views {
         let (status, _, body) = w.post(&close("theirs")).await?;
         assert!(status.is_success(), "{status}: {body}");
         assert_eq!(state("theirs").as_deref(), Some("killed"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_close_that_fails_leaves_its_record() -> TestResult {
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        let uri = format!("{}/etl/sessions/any:close", w.base());
+        let (status, _, body) = w.post(&uri).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        // The member runs and nothing answers for it.
+        w.running_member(id, ENDPOINTS).await?;
+        let (status, _, body) = w.post(&uri).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(
+            audit(&w).await?.0,
+            [
+                serde_json::json!([
+                    "compute.session_close",
+                    "failed",
+                    "KRISHIV_COMPUTE_NOT_RUNNING"
+                ]),
+                serde_json::json!(["compute.session_close", "failed", "unavailable"]),
+            ]
+        );
+        // Without the right to close, the one record is the access check's.
+        w.access.set(id, vec![Privilege::Use]);
+        assert_eq!(w.post(&uri).await?.0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            audit(&w).await?.0[2..],
+            [serde_json::json!([
+                "compute.session_close",
+                "denied",
+                "permission_denied"
+            ])]
+        );
         Ok(())
     }
 
