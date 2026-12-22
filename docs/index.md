@@ -13,6 +13,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
+- [Dashboards and alerts](console/dashboards-and-alerts.md): build a dashboard, run its panels, and try an alert by hand.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.

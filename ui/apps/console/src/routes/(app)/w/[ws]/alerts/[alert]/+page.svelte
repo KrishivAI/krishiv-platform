@@ -10,6 +10,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { readAlert, type AlertObject } from "#lib/alerts/document.ts";
   import Evaluations from "#lib/alerts/Evaluations.svelte";
+  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
   import QueryCopy from "#lib/alerts/QueryCopy.svelte";
   import { alertKey, alertsKey, evaluateAlert, liveAlertQuery, removeAlert, setEnabled } from "#lib/alerts/queries.ts";
   import { alertView, stateView } from "#lib/alerts/state.ts";
@@ -30,6 +31,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { startedText } from "#lib/queries/model.ts";
+  import { may } from "#lib/rights.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -45,7 +47,7 @@
   const title = $derived(a && doc ? doc.title || a.name : "");
   const view = $derived(a ? alertView(a) : undefined);
   const runsAsMe = $derived(a?.run_as.kind === "person" && a.run_as.id === me.data?.id);
-  const runAs = $derived(runsAsMe ? list.you() : (a?.run_as.id ?? ""));
+  const runAs = $derived(runsAsMe ? list.you() : (a?.run_as.name ?? ""));
   const missing = $derived(alert.error instanceof ApiError && alert.error.status === 404);
   const at = (iso: string): string => startedText(iso, Date.now(), locale());
 
@@ -109,17 +111,22 @@
         <button class="k-btn" disabled={evaluate.isPending} onclick={() => evaluate.mutate(id)}>
           {m.evaluateNow()}
         </button>
-        {#if a.enabled}
+        {#if a.enabled && may(a, "WRITE")}
           <button class="k-btn" disabled={busy} onclick={() => turn.mutate({ at: a, on: false })}>{m.turnOff()}</button>
-        {:else if runsAsMe}
+        {:else if !a.enabled && runsAsMe && may(a, "WRITE")}
           <button class="k-btn" disabled={busy} onclick={() => turn.mutate({ at: a, on: true })}>{m.turnOn()}</button>
         {/if}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]/edit", { ws, alert: id })}>{m.edit()}</a>
-        <button class="k-btn k-btn--danger" disabled={busy} onclick={() => (deleting = true)}>{m.remove()}</button>
+        {#if may(a, "WRITE")}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]/edit", { ws, alert: id })}>{m.edit()}</a>
+        {/if}
+        {#if may(a, "MANAGE")}
+          <button class="k-btn k-btn--danger" disabled={busy} onclick={() => (deleting = true)}>{m.remove()}</button>
+        {/if}
       </div>
     </div>
 
     <div class="al-stack">
+      <NotScheduled />
       {#if moved}<p class="k-callout k-callout--warn" role="alert">{m.movedOn()}</p>{/if}
       {#if refused(turn.error)}<ErrorState error={turn.error} />{/if}
       {#if refused(remove.error)}<ErrorState error={remove.error} />{/if}
@@ -178,7 +185,7 @@
         changed={a.query_changed}
         every={doc.everyMinutes}
       />
-      <Evaluations {ws} alert={id} live={a.enabled} every={doc.everyMinutes} />
+      <Evaluations {ws} alert={id} live={a.enabled} />
     </div>
 
     <Confirm

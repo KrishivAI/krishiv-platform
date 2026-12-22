@@ -249,15 +249,21 @@ const CLASSES: &[(&str, Class)] = &[
     ),
     (
         "/api/v1/w/{ws}/alerts",
-        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+        Class::NotInSuite(
+            "dashboards, alerts: the module's `tests/routes/alerts.rs` has the two workspaces",
+        ),
     ),
     (
         "/api/v1/w/{ws}/alerts/{alert}",
-        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+        Class::NotInSuite(
+            "dashboards, alerts: the module's `tests/routes/alerts.rs` has the two workspaces",
+        ),
     ),
     (
         "/api/v1/w/{ws}/alerts/{alert}/evaluations",
-        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+        Class::NotInSuite(
+            "dashboards, alerts: the module's `tests/routes/alerts.rs` has the two workspaces",
+        ),
     ),
     (
         "/api/v1/w/{ws}/objects/{object}/history",

@@ -706,6 +706,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
+    entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(alert_rule_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
@@ -1096,12 +1097,37 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         },
     );
     let router = krishiv_platform_cost::mount(router, &budgets)?;
-    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
+    let webhooks = webhook_routes::Webhooks::new(
+        store.clone(),
+        Rules {
+            egress: config.egress.clone(),
+            allow_http: false,
+        },
+        Arc::new(SystemResolver),
+        Arc::new(webhook_routes::NoSecrets),
+    );
+    let public_state = PublicState::new(
+        store.clone(),
+        auth,
+        computes.clone(),
+        Arc::clone(&engine),
+        webhooks,
+    );
+    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check. A
+    // dashboard's run starts its statements as the statement routes do.
+    let statements = Arc::new(public_state.statements());
     let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
+        Arc::clone(&statements) as _,
     );
     let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
+    // The alerts' routes. Nothing evaluates a saved alert on its schedule yet: only `:evaluate` does.
+    let router = krishiv_platform_dashboards::alert_routes::mount_alerts(
+        router,
+        &dashboards,
+        statements as _,
+    )?;
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(&store, signer.clone()))?;
@@ -1211,7 +1237,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     );
     let router = mount_context(router, &context)?;
     let mcp_reads = Arc::new(StoreReads::new(
-        computes.clone(),
+        computes,
         queries,
         context,
         Arc::new(RoleCheck::new(store.clone())),
@@ -1226,21 +1252,9 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
     let router = webhook_routes::mount(router)?;
     let router = flag_routes::mount(router)?;
-    let webhooks = webhook_routes::Webhooks::new(
-        store.clone(),
-        Rules {
-            egress: config.egress.clone(),
-            allow_http: false,
-        },
-        Arc::new(SystemResolver),
-        Arc::new(webhook_routes::NoSecrets),
-    );
     let public_router = mount_operations(router, &operations)?
         .protocol(iceberg)?
-        .finish(
-            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine), webhooks),
-            frame.clone(),
-        )?;
+        .finish(public_state, frame.clone())?;
     let keys = PlatformKeys::new();
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
     let public_router = match mcp_mount::router(
