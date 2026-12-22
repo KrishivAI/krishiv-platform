@@ -78,6 +78,7 @@ pub fn wall_ports(
         admission: _,
         // It opens no listener: its agents are processes of this machine.
         sandboxes: _,
+        jobs: _,
     } = config;
     let listeners = [
         ("public", Some(public)),
@@ -127,6 +128,7 @@ mod tests {
     use sqlx::postgres::PgConnectOptions;
 
     use super::*;
+    use crate::settings_file::JobSettings;
 
     fn config(public: &str, ops: &str, compute_internal: Option<&str>) -> ServeConfig {
         let database = || {
@@ -150,6 +152,7 @@ mod tests {
             authority_dir: None,
             sandboxes: None,
             computes: None,
+            jobs: JobSettings::default(),
             storage_root: None,
             samples_dir: None,
             egress: Egress::default(),

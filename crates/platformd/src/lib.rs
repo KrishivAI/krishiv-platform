@@ -44,6 +44,7 @@ pub mod program_engine;
 pub mod run_as;
 pub mod s3_transport;
 pub mod sandbox_caller;
+pub mod sandbox_docker;
 pub mod sandbox_loop;
 mod sandbox_seams;
 pub mod sandbox_wall;

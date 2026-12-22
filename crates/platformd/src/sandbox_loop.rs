@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The sandbox manager in `platformd`, over the `local-process` backend: its settings ([`LocalSandboxSettings`]) and
-//! its run ([`run`]).
+//! The sandbox manager in `platformd`: its settings ([`SandboxSettings`]), over the `local-process` backend or the
+//! `docker` one ([`crate::sandbox_docker`]), and its run ([`run`]).
 //!
-//! **Only for an install of one person.** A `local-process` sandbox runs as the user `platformd` runs as, with no wall
+//! **`local-process` is only for an install of one person.** A `local-process` sandbox runs as the user `platformd` runs as, with no wall
 //! between the sandboxes of two people. So the settings are refused until [`SINGLE_PERSON`] says `true`: whoever
 //! installs the platform says that it is one trust domain, and nothing guesses it.
 //!
@@ -15,11 +15,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::sandbox_key::SandboxControlKey;
-use krishiv_platform_sandbox_backend::{InCellEndpoint, InstallId, InstallKind, IpRange, Policy};
-use krishiv_platform_sandbox_local::{KIND, LocalConfig, LocalSandboxes};
+use krishiv_platform_sandbox_backend::{
+    Image, InCellEndpoint, InstallId, InstallKind, IpRange, Policy,
+};
+use krishiv_platform_sandbox_docker::{Callers, DockerSandboxes, KIND as DOCKER_KIND};
+use krishiv_platform_sandbox_local::{KIND as LOCAL_KIND, LocalConfig, LocalSandboxes};
 use krishiv_platform_sandboxes::agents::ControlChannels;
+use krishiv_platform_sandboxes::backend::AnyBackend;
 use krishiv_platform_sandboxes::credential::ControlKey;
 use krishiv_platform_sandboxes::identity::{IdentityConfig, IdentityMaker, Service, Tokens};
 use krishiv_platform_sandboxes::manager::{Config, Manager, Parts};
@@ -33,6 +38,8 @@ use uuid::Uuid;
 use crate::compute_loop::{WAIT_INSTALL, boolean};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::error_text;
+use crate::sandbox_caller::SandboxCaller;
+use crate::sandbox_docker::{DOCKER_SOCKET, DockerSandboxSettings};
 use crate::sandbox_seams::{OwnerRights, SignerTokens, StoredSettings};
 use crate::serve::{ServeError, log};
 
@@ -199,6 +206,35 @@ pub(crate) fn port(name: &str, text: &str) -> Result<u16, ServeError> {
         .ok_or_else(|| ServeError::Config(format!("{name}: `{text}` is not a port")))
 }
 
+/// The settings of this install's sandboxes: one backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SandboxSettings {
+    /// `local-process` sandboxes.
+    Local(LocalSandboxSettings),
+    /// `docker` sandboxes.
+    Docker(Box<DockerSandboxSettings>),
+}
+
+impl SandboxSettings {
+    /// The settings through `var`; `None` when neither [`LOCAL_AGENT`] nor [`DOCKER_SOCKET`] is set.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] when both are set, and as the settings of each backend say.
+    pub fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
+        match (
+            LocalSandboxSettings::from_vars(var)?,
+            DockerSandboxSettings::from_vars(var)?,
+        ) {
+            (Some(_), Some(_)) => Err(ServeError::Config(format!(
+                "{LOCAL_AGENT} and {DOCKER_SOCKET} are both set: an install has one kind of sandbox"
+            ))),
+            (Some(local), None) => Ok(Some(Self::Local(local))),
+            (None, Some(docker)) => Ok(Some(Self::Docker(Box::new(docker)))),
+            (None, None) => Ok(None),
+        }
+    }
+}
+
 /// What the manager is made of besides its settings.
 #[derive(Debug, Clone)]
 pub struct Deps {
@@ -216,7 +252,7 @@ pub struct Deps {
 
 /// The task of the manager: [`run`] until `stop`, or only the wait for `stop` without settings or an authority.
 pub(crate) fn spawn(
-    setup: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
+    setup: Option<(SandboxSettings, Arc<dyn Clock>)>,
     authority: Option<Arc<InstallAuthority>>,
     store: Store,
     signer: TokenSignerSlot,
@@ -250,7 +286,7 @@ pub(crate) fn spawn(
 
 /// Runs the sandbox manager until `stop` resolves. Before `init`, and after a start that failed, it tries again every
 /// [`WAIT_INSTALL`].
-pub async fn run(deps: Deps, settings: LocalSandboxSettings, stop: impl Future<Output = ()>) {
+pub async fn run(deps: Deps, settings: SandboxSettings, stop: impl Future<Output = ()>) {
     tokio::pin!(stop);
     let manager = loop {
         match start(&deps, &settings).await {
@@ -263,12 +299,26 @@ pub async fn run(deps: Deps, settings: LocalSandboxSettings, stop: impl Future<O
             () = tokio::time::sleep(WAIT_INSTALL) => {}
         }
     };
-    log("sandbox_manager", &format!("started over {KIND}"));
+    let kind = match settings {
+        SandboxSettings::Local(_) => LOCAL_KIND,
+        SandboxSettings::Docker(_) => DOCKER_KIND,
+    };
+    log("sandbox_manager", &format!("started over {kind}"));
     manager.run(stop).await;
 }
 
+/// The backend of the settings, and what the manager is told about it.
+struct Built {
+    backend: Arc<dyn AnyBackend>,
+    caller: Option<Arc<SandboxCaller>>,
+    services: Vec<Service>,
+    without_hosts_file: Vec<String>,
+    install_kind: InstallKind,
+    default_image: Option<Image>,
+}
+
 /// The manager, or `None` before `init`.
-async fn start(deps: &Deps, settings: &LocalSandboxSettings) -> Result<Option<Manager>, String> {
+async fn start(deps: &Deps, settings: &SandboxSettings) -> Result<Option<Manager>, String> {
     let Some(certificate) = deps
         .authority
         .program_certificate()
@@ -281,39 +331,44 @@ async fn start(deps: &Deps, settings: &LocalSandboxSettings) -> Result<Option<Ma
     let install = Uuid::parse_str(authority.install())
         .map(InstallId)
         .map_err(|_| "the install authority's install is not an id".to_owned())?;
-    let (dir, local) = (
-        deps.authority.dir().to_path_buf(),
-        settings.backend(install),
-    );
-    let (key, made, backend) = tokio::task::spawn_blocking(move || {
-        let (key, made) = SandboxControlKey::load_or_create(&dir, SystemTime::now())
-            .map_err(|e| format!("the sandbox control key: {e}"))?;
-        let backend =
-            LocalSandboxes::open(local).map_err(|e| format!("the {KIND} backend: {e}"))?;
-        Ok::<_, String>((key, made, backend))
+    let dir = deps.authority.dir().to_path_buf();
+    let (key, made) = tokio::task::spawn_blocking(move || {
+        SandboxControlKey::load_or_create(&dir, SystemTime::now())
     })
     .await
-    .map_err(|e| format!("the {KIND} backend: {e}"))??;
+    .map_err(|e| format!("the sandbox control key: {e}"))?
+    .map_err(|e| format!("the sandbox control key: {e}"))?;
     if made {
         log("sandbox_control_key", &format!("made key {}", key.id()));
     }
-    let services = settings.services();
-    let endpoints = services.iter().map(|service| service.at.clone()).collect();
+    let built = match settings {
+        SandboxSettings::Local(local) => local_backend(local, install).await?,
+        SandboxSettings::Docker(docker) => {
+            docker_backend(docker, install, certificate, ControlKey::new(key.key())).await?
+        }
+    };
+    let endpoints = built
+        .services
+        .iter()
+        .map(|service| service.at.clone())
+        .collect();
     let identities = IdentityMaker::new(
         Arc::new(OwnerRights::new(&deps.store)),
         Arc::clone(&deps.tokens),
         IdentityConfig {
-            services,
+            services: built.services,
             git_services: Vec::new(),
             trust: authority.root_pem().into(),
-            without_hosts_file: vec![KIND.to_owned()],
+            without_hosts_file: built.without_hosts_file,
         },
     );
     Ok(Some(Manager::new(Parts {
         store: deps.store.clone(),
-        backends: vec![Arc::new(backend)],
-        // The agents of this backend listen on sockets in directories of their own, so no certificate is shown.
-        agents: Arc::new(ControlChannels::new(ControlKey::new(key.key()), None)),
+        backends: vec![built.backend],
+        agents: Arc::new(ControlChannels::new(
+            ControlKey::new(key.key()),
+            built.caller.map(|caller| caller as _),
+        )),
         identities: Arc::new(identities),
         settings: Arc::new(StoredSettings::new(deps.store.clone())),
         clock: Arc::clone(&deps.clock),
@@ -322,13 +377,62 @@ async fn start(deps: &Deps, settings: &LocalSandboxSettings) -> Result<Option<Ma
         control_key_id: key.id(),
         config: Config {
             install,
-            policy: Policy::new(InstallKind::SinglePerson, None),
+            policy: Policy::new(built.install_kind, None),
             private_ranges: PRIVATE_RANGES.to_vec(),
             endpoints,
             git_endpoints: Vec::new(),
-            default_image: None,
+            default_image: built.default_image,
         },
     })))
+}
+
+async fn local_backend(
+    settings: &LocalSandboxSettings,
+    install: InstallId,
+) -> Result<Built, String> {
+    let local = settings.backend(install);
+    let backend = tokio::task::spawn_blocking(move || LocalSandboxes::open(local))
+        .await
+        .map_err(|e| format!("the {LOCAL_KIND} backend: {e}"))?
+        .map_err(|e| format!("the {LOCAL_KIND} backend: {e}"))?;
+    Ok(Built {
+        backend: Arc::new(backend),
+        // The agents listen on sockets in directories of their own, so no certificate is shown.
+        caller: None,
+        services: settings.services(),
+        without_hosts_file: vec![LOCAL_KIND.to_owned()],
+        install_kind: InstallKind::SinglePerson,
+        default_image: None,
+    })
+}
+
+async fn docker_backend(
+    settings: &DockerSandboxSettings,
+    install: InstallId,
+    certificate: Arc<ProgramCertificate>,
+    key: ControlKey,
+) -> Result<Built, String> {
+    let caller = SandboxCaller::new(certificate, SystemTime::now())
+        .map_err(|e| format!("the manager's certificate: {e}"))?;
+    let callers = Callers {
+        ca: caller.ca_pem(),
+        control: caller.name(),
+        data: None,
+    };
+    let backend = DockerSandboxes::open(settings.backend(install, callers, key))
+        .await
+        .map_err(|e| format!("the {DOCKER_KIND} backend: {e}"))?;
+    Ok(Built {
+        backend: Arc::new(backend),
+        caller: Some(Arc::new(caller)),
+        services: settings.services(),
+        without_hosts_file: Vec::new(),
+        install_kind: settings.install,
+        default_image: settings.image.clone().map(|image| Image::Pinned {
+            reference: image.reference,
+            digest: image.digest,
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -345,6 +449,10 @@ mod tests {
     use krishiv_platform_types::clock::SystemClock;
 
     use super::*;
+    use crate::sandbox_docker::{
+        DOCKER_AGENT, DOCKER_CONNECT, DOCKER_HELPER, DOCKER_IMAGE, DOCKER_PROBE_IMAGE,
+        DOCKER_PROXY_IMAGE, DOCKER_PROXY_PROGRAM,
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -432,6 +540,41 @@ mod tests {
         Ok(())
     }
 
+    /// The settings of `docker` sandboxes whose engine would be at a socket under `base`.
+    fn docker_vars(base: &std::path::Path) -> impl Fn(&str) -> Option<String> {
+        let socket = base.join("docker.sock").display().to_string();
+        let image = format!("reg/sbx@sha256:{}", "0".repeat(64));
+        move |name| match name {
+            DOCKER_SOCKET => Some(socket.clone()),
+            DOCKER_AGENT | DOCKER_HELPER | DOCKER_PROXY_PROGRAM => Some("/opt/program".to_owned()),
+            DOCKER_PROBE_IMAGE | DOCKER_PROXY_IMAGE | DOCKER_IMAGE => Some(image.clone()),
+            DOCKER_CONNECT => Some("10.0.0.5:15002".to_owned()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_install_has_one_kind_of_sandbox() -> Result<(), String> {
+        let docker = docker_vars(std::path::Path::new("/run"));
+        let local: HashMap<&str, &str> = FULL.into_iter().collect();
+        let both =
+            |name: &str| docker(name).or_else(|| local.get(name).map(|value| (*value).to_owned()));
+        let refused = SandboxSettings::from_vars(&both)
+            .err()
+            .map(|e| e.to_string());
+        let refused = refused.unwrap_or_default();
+        assert!(
+            refused.contains(LOCAL_AGENT) && refused.contains(DOCKER_SOCKET),
+            "{refused}"
+        );
+        assert!(matches!(
+            SandboxSettings::from_vars(&docker).map_err(|e| e.to_string())?,
+            Some(SandboxSettings::Docker(_))
+        ));
+        assert_eq!(SandboxSettings::from_vars(&|_| None).ok(), Some(None));
+        Ok(())
+    }
+
     #[derive(Debug)]
     struct NoTokens;
 
@@ -464,7 +607,8 @@ mod tests {
             clock: Arc::new(SystemClock),
             metrics,
         };
-        let mut settings = read(&[])?.ok_or("no settings")?;
+        let mut local = read(&[])?.ok_or("no settings")?;
+        let settings = SandboxSettings::Local(local.clone());
         assert!(start(&deps, &settings).await?.is_none());
         assert!(
             !tokio::fs::try_exists(&dir).await?,
@@ -477,10 +621,11 @@ mod tests {
         init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
         tx.commit().await?;
         // Nothing of this test is looked for where an install has its programs.
-        settings.agent = base.join("agent");
-        settings.helper = base.join("helper");
-        settings.log_writer = base.join("log-writer");
-        settings.root = base.join("sbx");
+        local.agent = base.join("agent");
+        local.helper = base.join("helper");
+        local.log_writer = base.join("log-writer");
+        local.root = base.join("sbx");
+        let settings = SandboxSettings::Local(local.clone());
         let refused = start(&deps, &settings).await.err().unwrap_or_default();
         assert!(
             refused.contains(&*base.join("agent").to_string_lossy()),
@@ -489,10 +634,17 @@ mod tests {
 
         // Any program will do: the backend starts none before there is a sandbox.
         let program = PathBuf::from("/bin/sh");
-        settings.agent = program.clone();
-        settings.helper = program.clone();
-        settings.log_writer = program;
+        local.agent = program.clone();
+        local.helper = program.clone();
+        local.log_writer = program;
+        local.root = base.join("sbx");
+        let settings = SandboxSettings::Local(local);
         assert!(start(&deps, &settings).await?.is_some());
+
+        // The `docker` backend asks the engine at its socket, and there is none here.
+        let docker = SandboxSettings::from_vars(&docker_vars(&base))?.ok_or("no settings")?;
+        let refused = start(&deps, &docker).await.err().unwrap_or_default();
+        assert!(refused.starts_with("the docker backend: "), "{refused}");
         tokio::fs::remove_dir_all(&base).await?;
         Ok(())
     }
