@@ -54,8 +54,6 @@ Scope items still waiting on a row ("Conformance"):
 
 | Item | Test | Waits on |
 |---|---|---|
-| Conditional load (`If-None-Match`, `304`; EN-C4) | `test_conditional_load` | CT-T4 serving `loadTable` |
-| Drop and purge (the table is gone; files not checked, a purge may be later) | `test_drop_with_purge` | CT-T4 serving `createTable` |
 | Vended keys on load | `test_vended_credentials_on_load`, `test_load_credentials` | CT-T3b part 2 |
 | A write through vended keys | `test_append_and_read_back` (asserts the keys come from the load) | CT-T3b part 2 and MinIO (CT-T10b) |
 | Spark and engine clients | none yet | CT-T10b |
