@@ -37,6 +37,8 @@ export const keys = {
   servicePrincipalAll: () => ["org", "service_principal"] as const,
   servicePrincipals: () => ["org", "service_principal", "list"] as const,
   servicePrincipal: (id: string) => ["org", "service_principal", "one", id] as const,
+  /** Under `servicePrincipalAll`: read again when the service principal changes. */
+  servicePrincipalRoles: (id: string) => ["org", "service_principal", "roles", id] as const,
   serviceTokens: (id: string) => ["org", "token", id] as const,
   // Agents: the list and each agent sit under the events' subject `agent`, the credentials of one
   // under `agent_credential`.

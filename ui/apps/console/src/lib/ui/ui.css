@@ -1253,6 +1253,9 @@ code {
     justify-content: space-between;
     text-align: right;
   }
+  .k-grid--cards td:empty {
+    display: none;
+  }
   .k-grid--cards td::before {
     content: attr(data-label);
     color: var(--muted);

@@ -2012,7 +2012,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
 
 /** A name another service principal has, in any case. */
 function servicePrincipalConflict(method: string, path: string, request: Request): boolean {
-  const match = /^\/api\/v1\/org\/service-principals(?:\/([^/]+))?$/.exec(path);
+  const match = /^\/api\/v1\/org\/service-principals(?:\/([^/:]+))?$/.exec(path);
   if (!match || (method !== "POST" && method !== "PATCH")) return false;
   const name = (request.postDataJSON() as { name: string }).name.toLowerCase();
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
@@ -2193,6 +2193,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       version: 1,
       created_at: NOW,
     };
+  const spState = /^\/api\/v1\/org\/service-principals\/([^/:]+):(deactivate|reactivate)$/.exec(path);
+  const spChanged = spState && SERVICE_PRINCIPALS.items.find((x) => x.id === spState[1]);
+  if (spChanged && method === "POST")
+    return { ...spChanged, deactivated: spState[2] === "deactivate", version: spChanged.version + 1 };
   const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens)?$/.exec(path);
   const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
   if (sp && spPath[2] === undefined && method === "GET") return sp;
@@ -2231,6 +2235,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals") return found(url.searchParams);
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings") return WS_ROLES;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/role-bindings") return { items: [] };
   const binding = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/role-bindings\/([^/]+)$/.exec(path);
   if (method === "PUT" && binding) {
     const { roles } = request.postDataJSON() as { roles: string[] };
