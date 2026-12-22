@@ -30,7 +30,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Asha Rao \(you\)\s*asha@example\.com$/,
     /^Active\s*$/,
     "platform",
-    /^acme: admin\s*samples: member$/,
+    /^acme: Admin\s*samples: Member, no role$/,
     "Today",
     "",
   ]);
@@ -38,7 +38,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Lena Fischer\s*lena\.fischer@example\.com$/,
     /^Suspended\s*$/,
     "data-eng",
-    "acme: operator",
+    "acme: Operator",
     "Nov 12, 2026",
     "Restore",
   ]);
@@ -46,7 +46,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Meera Kapoor/,
     /^Invited\s*$/,
     "analytics",
-    "acme: viewer",
+    "acme: Viewer",
     "Never",
     /^Resend\s*Suspend$/,
   ]);
@@ -115,12 +115,12 @@ test("Add people sends one POST per line and shows each invitation link once", a
   await expect(box).toBeFocused();
   // Nothing written: said so before anything is sent.
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByText("Write at least one person.")).toBeVisible();
+  await expect(page.getByText("Enter at least one person, one per line.")).toBeVisible();
   expect(posts(stubs, "/api/v1/org/people")).toHaveLength(0);
 
   await box.fill("Ana Silva <ana@example.com>\nben@example.com\n\nCarla Diaz, carla@example.com");
   await page.getByRole("button", { name: "Add 3 people" }).click();
-  await expect(page.getByText("3 people added. Send each their link now: we cannot show it again.")).toBeVisible();
+  await expect(page.getByText("3 people added. Copy their links now. They are shown only once.")).toBeVisible();
   const sent = posts(stubs, "/api/v1/org/people");
   expect(sent.map((s) => s.request.postDataJSON())).toEqual([
     { name: "Ana Silva", email: "ana@example.com" },

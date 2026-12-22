@@ -74,7 +74,7 @@ test("Rename sends the name with the version read, as a quoted ETag", async ({ p
   await expect(name).toBeFocused();
   await name.fill("  ");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Give a name.")).toBeVisible();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
   await expect(name).toBeFocused();
   await name.fill("Priya S. Shah");
   await page.getByRole("button", { name: "Save" }).click();
@@ -165,7 +165,7 @@ test("a new owner who is not in every owning workspace is said in the page's wor
     .selectOption({ label: "Asha Rao (asha@example.com)" });
   await dialog.getByRole("button", { name: "Suspend" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "Asha Rao is not a member of beta, ws_unknown, where Priya Shah owns things, so nothing was moved and Priya Shah is not suspended. Add them to those workspaces first, or pick someone else.",
+    "Priya Shah is not suspended. Asha Rao is not a member of beta, ws_unknown. Add them there, or choose someone else.",
   );
 });
 
@@ -190,7 +190,7 @@ test("a reset the identity provider owns is said in the page's words", async ({ 
   });
   await page.getByRole("button", { name: "Reset sign-in" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Reset sign-in" }).click();
-  await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with the identity provider/);
+  await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with single sign-on/);
 });
 
 test("Sign out everywhere asks first and ends their sessions and tokens", async ({ page }) => {
@@ -210,7 +210,7 @@ test("on their own page an admin can rename themself but not suspend, reset or s
   await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
   for (const name of ["Suspend", "Reset sign-in", "Sign out everywhere"])
     await expect(page.getByRole("button", { name })).toHaveCount(0);
-  await expect(page.getByText("acme: admin")).toBeVisible();
+  await expect(page.getByText("acme: Admin")).toBeVisible();
   await expect(page.getByText("Owns nothing.")).toBeVisible();
 });
 

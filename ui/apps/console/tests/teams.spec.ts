@@ -30,11 +30,11 @@ test("the list shows each team's members, workspace roles and when it was made, 
   await expect(page.getByText("4 teams in the organization.")).toBeVisible();
   const rows = page.getByRole("region", { name: "Teams" }).getByRole("row");
   await expect(rows).toHaveCount(5);
-  await expect(rows.nth(1).getByRole("cell")).toHaveText(["analytics", "2", "acme: viewer", "Oct 1, 2026"]);
+  await expect(rows.nth(1).getByRole("cell")).toHaveText(["analytics", "2", "acme: Viewer", "Oct 1, 2026"]);
   await expect(rows.nth(2).getByRole("cell")).toHaveText([
     "data-eng",
     "3",
-    "acme: operatorsamples: admin",
+    "acme: Operatorsamples: Admin",
     "Sep 15, 2026",
   ]);
   await expect(rows.nth(3).getByRole("cell")).toHaveText(["on-call", "0", "", "Nov 20, 2026"]);
@@ -73,11 +73,11 @@ test("New team checks the name, sends it once with an Idempotency-Key and opens 
   await page.getByRole("button", { name: "New team" }).click();
   const name = page.getByRole("textbox", { name: "Name" });
   await expect(name).toBeFocused();
-  await page.getByRole("button", { name: "Make team" }).click();
-  await expect(page.getByText("Give the team a name.")).toBeVisible();
+  await page.getByRole("button", { name: "Create team" }).click();
+  await expect(page.getByText("Enter a name for the team.")).toBeVisible();
   await expect(name).toBeFocused();
   await name.fill("  finance  ");
-  await page.getByRole("button", { name: "Make team" }).click();
+  await page.getByRole("button", { name: "Create team" }).click();
   await expect(page).toHaveURL("/org/teams/team_01jde6x3rgf8xsrbaebxn7q36z");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("finance");
   const sent = sentTo(stubs, "POST", "/api/v1/org/teams");
@@ -89,7 +89,7 @@ test("a name another team has, in any case, is refused in the page's words and s
   await open(page, "/org/teams");
   await page.getByRole("button", { name: "New team" }).click();
   await page.getByRole("textbox", { name: "Name" }).fill("Analytics");
-  await page.getByRole("button", { name: "Make team" }).click();
+  await page.getByRole("button", { name: "Create team" }).click();
   await expect(page.getByRole("alert")).toHaveText("There is already a team named Analytics. Pick another name.");
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Analytics");
   await expect(page).toHaveURL("/org/teams");
@@ -112,7 +112,7 @@ test("the team page shows its members with kind and state, and its workspaces wi
   const meta = page.getByRole("group", { name: "About this team" });
   await expect(meta).toContainText("3 members");
   await expect(meta).toContainText("2 workspaces");
-  await expect(meta).toContainText("Made Sep 15, 2026");
+  await expect(meta).toContainText("Created Sep 15, 2026");
   const rows = page.getByRole("region", { name: "Members of data-eng" }).getByRole("row");
   await expect(rows.nth(1).getByRole("cell").nth(0)).toHaveText("ci-deploy");
   await expect(rows.nth(1).getByRole("cell").nth(1)).toHaveText("Service principal");
@@ -124,8 +124,8 @@ test("the team page shows its members with kind and state, and its workspaces wi
   );
   await expect(rows.nth(3).getByRole("cell").nth(3)).toHaveText("Oct 3, 2026");
   await expect(page.getByRole("list", { name: "Workspaces" }).getByRole("listitem")).toHaveText([
-    "acme: operator",
-    "samples: admin",
+    "acme: Operator",
+    "samples: Admin",
   ]);
 });
 
