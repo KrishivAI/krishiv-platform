@@ -36,9 +36,11 @@ krishiv-platform-engine-client = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-http = { workspace = true }
 krishiv-platform-identity = { workspace = true }
+krishiv-platform-jobs = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
+krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
