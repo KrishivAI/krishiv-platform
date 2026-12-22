@@ -190,6 +190,7 @@
     unknown = [];
     writeId = undefined;
     writeError = undefined;
+    unanswered = false;
   }
 
   // The compute, as the Sample tab picks it (the frame's choice).
@@ -323,6 +324,10 @@
   // took is not run twice (a refused load frees its key). A load taken, or another request, starts a new key: a load
   // that failed cannot run again on its old one.
   let writeKey: { of: string; key: string; load: LoadRequest } | undefined;
+  // No answer to a start, or a server fault: the load may have been taken. Only that same load is sent again, whatever
+  // compute the frame has now, and its table and mode stay as sent, until the server takes it. A retry it refuses (a
+  // lost session, too many requests) says nothing about the first one.
+  let unanswered = $state(false);
   async function write() {
     if (!compute || busyWriting || held || !named || volId === undefined || version === undefined) return;
     const again = unanswered ? writeKey?.load : undefined;
@@ -345,11 +350,13 @@
     try {
       const { id } = await startLoad(ws, load, writeKey.key);
       writeKey = undefined;
+      unanswered = false;
       written = to;
       writtenPlace = place;
       writeId = id;
     } catch (e) {
       writeError = e;
+      if (!(e instanceof ApiError && e.status < 500)) unanswered = true;
     } finally {
       writing = false;
     }
@@ -359,13 +366,10 @@
     if (writeRun.data?.state === "succeeded" && written) void goto(addressOf(ws, ...written));
   });
   const busyWriting = $derived(writing || (writeId !== undefined && !ended(writeRun.data)));
-  // No answer to the start, or a server fault: the load may have been taken. Only that same load is sent again,
-  // whatever compute the frame has now, and its table and mode stay as sent.
-  const unanswered = $derived(writeError !== undefined && !(writeError instanceof ApiError && writeError.status < 500));
   const asSent = $derived(busyWriting || unanswered);
   const writeFailure = $derived(writeRun.data?.state === "failed" ? writeRun.data.error : undefined);
   const fileChanged = $derived(
-    (writeError instanceof ApiError ? writeError.errorClass : writeFailure?.class) === FILE_CHANGED,
+    !unanswered && (writeError instanceof ApiError ? writeError.errorClass : writeFailure?.class) === FILE_CHANGED,
   );
   /** The file is not the one previewed: its new rows are read and checked before anything is loaded. */
   function previewAgain() {
@@ -693,17 +697,15 @@
         {/if}
       </ul>
     </section>
-    {#snippet startOver()}
+    {#snippet mayBeThere()}
+      <p>{m.outcomeUnknown({ table: target.join(".") })}</p>
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
+      <a href={addressOf(ws, ...target)}>{m.openTable()}</a>
       <button class="k-btn k-btn--sm" type="button" onclick={another}>{m.startOver()}</button>
     {/snippet}
     {#if !named}<p role="status">{m.nameNeeded()}</p>{/if}
     {#if held}
-      <div class="n-err" role="alert">
-        <p>{m.outcomeUnknown({ table: target.join(".") })}</p>
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
-        <a href={addressOf(ws, ...target)}>{m.openTable()}</a>
-        {@render startOver()}
-      </div>
+      <div class="n-err" role="alert">{@render mayBeThere()}</div>
     {:else if fileChanged}
       <div class="n-err" role="alert">
         <p>{m.fileChanged()}</p>
@@ -711,11 +713,11 @@
       </div>
     {:else if writeError}
       <ErrorState error={writeError} onRetry={write} />
-      {#if unanswered}<p>{@render startOver()}</p>{/if}
+      {#if unanswered}<div class="n-err">{@render mayBeThere()}</div>{/if}
     {:else if writeRun.isError}
       <!-- The write was sent; only its status read failed, so the retry asks again and never resends it. -->
       <ErrorState read error={writeRun.error} onRetry={() => writeRun.refetch()} />
-      <p>{@render startOver()}</p>
+      <div class="n-err">{@render mayBeThere()}</div>
     {:else if ended(writeRun.data) && writeRun.data?.state !== "succeeded" && writeFailure?.class !== OUTCOME_UNKNOWN}
       <p class="n-err" role="alert">{writeFailure?.message ?? m.writeFailed()}</p>
     {/if}

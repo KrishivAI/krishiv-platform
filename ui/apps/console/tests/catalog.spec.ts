@@ -2047,22 +2047,58 @@ test.describe("Table from a file", () => {
       (u) => u.pathname === `${W}/table-loads`,
       (route) => {
         sent.push(`${route.request().headers()["idempotency-key"] ?? ""} ${route.request().postData() ?? ""}`);
-        return sent.length === 1
-          ? route.abort("connectionreset")
-          : route.fulfill({ status: 202, json: { ...RUN, id: "op_write" } });
+        if (sent.length === 1) return route.abort("connectionreset");
+        // A refusal before the server looks at the key says nothing about the first request.
+        if (sent.length === 2)
+          return route.fulfill({
+            status: 429,
+            json: { error: { code: "rate_limited", message: "Too many requests." } },
+          });
+        return route.fulfill({ status: 202, json: { ...RUN, id: "op_write" } });
       },
     );
     await page.getByRole("button", { name: "Create the table" }).click();
-    // The load may have been taken: it is not made another one by an edit.
-    await expect(page.getByRole("alert")).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Table", exact: true })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Start over" })).toBeVisible();
-    await page.getByRole("alert").getByRole("button").click();
+    // The load may have been taken: it is not made another one by an edit, nor after a retry that is refused.
+    const heldAsSent = async () => {
+      for (const name of ["Catalog", "Schema", "Table"])
+        await expect(page.getByRole("textbox", { name, exact: true })).toBeDisabled();
+      await expect(page.getByLabel("Create a new table")).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
+      await expect(page.getByText("It is not known whether the rows reached main.raw.orders.")).toBeVisible();
+      await expect(page.getByRole("link", { name: "Open the table" })).toBeVisible();
+    };
+    const alert = page.getByRole("alert");
+    await expect(alert).toBeVisible();
+    await heldAsSent();
+    await alert.getByRole("button").click();
+    await expect(alert).toContainText("Too many requests.");
+    await heldAsSent();
+    await page.getByRole("button", { name: "Create the table" }).click();
     await expect(page).toHaveURL("/w/acme/catalog/main/raw/orders");
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toBe(sent[0]);
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent).size).toBe(1);
   });
+
+  for (const [what, path] of [
+    ["start", `${W}/table-loads`],
+    ["status", `${W}/operations/op_write`],
+  ] as const)
+    test(`a load whose ${what} has no answer can be left: the page says it may be there`, async ({ page }) => {
+      await openPage(page);
+      await toTarget(page, EMPTY);
+      await page.route(
+        (u) => u.pathname === path,
+        (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Try later." } } }),
+      );
+      await page.getByRole("button", { name: "Create the table" }).click();
+      await expect(page.getByText("It is not known whether the rows reached main.raw.orders.")).toBeVisible();
+      await page.getByRole("button", { name: "Start over" }).click();
+      await expect(page.getByRole("listitem").filter({ hasText: "File" }).first()).toHaveAttribute(
+        "aria-current",
+        "step",
+      );
+      await expect(page.getByText("It is not known", { exact: false })).toHaveCount(0);
+    });
 
   test("a load the server refused can be changed and sent again", async ({ page }) => {
     await openPage(page);
