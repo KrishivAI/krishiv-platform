@@ -28,8 +28,8 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId, PlatformId as _,
-    SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
+    CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId,
+    PlatformId as _, SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -70,6 +70,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
+    ("change_my_password", [400, 400, 400, 400]),
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
@@ -100,6 +101,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_file", [404, 404, 404, 404]),
     ("delete_flag", [403, 403, 403, 404]),
     ("delete_flag_rule", [403, 403, 403, 404]),
+    ("delete_my_credential", [404, 404, 404, 404]),
     ("delete_my_current_token", [400, 400, 400, 400]),
     ("delete_my_session", [404, 404, 404, 204]),
     ("delete_my_token", [404, 404, 404, 204]),
@@ -146,6 +148,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_org_operation", [403, 403, 403, 200]),
     ("get_org_overview", [403, 403, 403, 200]),
+    ("get_org_setting", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
     ("get_organization_quotas", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),
@@ -184,6 +187,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_grants", [200, 200, 404, 200]),
     ("list_kernels", [200, 200, 404, 200]),
     ("list_members", [403, 403, 404, 200]),
+    ("list_my_credentials", [200, 200, 200, 200]),
     ("list_my_sessions", [200, 200, 200, 200]),
     ("list_my_tokens", [200, 200, 200, 200]),
     ("list_objects", [404, 404, 404, 200]),
@@ -228,6 +232,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("remove_member", [403, 403, 404, 204]),
     ("remove_org_grants", [403, 403, 403, 204]),
     ("remove_team_member", [403, 403, 403, 204]),
+    ("rename_my_credential", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
     ("restart_compute", [403, 403, 404, 409]),
     ("restore_file", [404, 404, 404, 404]),
@@ -243,6 +248,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("search_audit", [200, 200, 404, 200]),
     ("search_org_audit", [403, 403, 403, 200]),
     ("set_org_role_binding", [403, 403, 403, 200]),
+    ("set_org_setting", [403, 403, 403, 412]),
     ("set_organization_quotas", [403, 403, 403, 412]),
     ("set_role_binding", [403, 403, 404, 200]),
     ("set_workspace_setting", [403, 403, 404, 412]),
@@ -632,7 +638,7 @@ impl World {
             .make(
                 boss,
                 "/w/{ws}/statements",
-                json!({"compute": "etl", "text": "SELECT 1"}),
+                json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
             )
             .await?;
         self.name(
@@ -767,6 +773,10 @@ impl World {
         self.name("session", SessionId::from_uuid(session));
         self.name("token", TokenId::from_uuid(token));
         self.name("user_code", "BCDF-GHJK");
+        // No one's credential: the routes are the caller's own.
+        self.name("credential", CredentialId::from_uuid(Uuid::new_v4()));
+        self.name("get_org_setting.key", "session.idle_minutes");
+        self.name("set_org_setting.key", "session.idle_minutes");
         Ok(())
     }
 
@@ -798,9 +808,16 @@ impl World {
             "set_org_role_binding" => json!({"roles": ["org_admin"]}),
             "set_role_binding" => json!({"roles": ["viewer"]}),
             "set_workspace_setting" => json!({"value": true}),
+            "set_org_setting" => json!({"value": 60}),
+            // Not the password: a change that worked would end the admin's other sessions.
+            "change_my_password" => json!({
+                "current": "not the password at all", "new": "another long enough password",
+            }),
+            "rename_my_credential" => json!({"name": "walked"}),
             "create_compute" => json!({"name": "mine", "size": "XS"}),
             "update_compute" => json!({"idle_timeout": 120}),
-            "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
+            // No engine runs it here, so a wait for its end would only take its 10 seconds.
+            "run_statement" => json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
             "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
             "create_catalog" | "create_schema" => json!({"name": "walked"}),
             "rename_object" => json!({"name": "walked"}),

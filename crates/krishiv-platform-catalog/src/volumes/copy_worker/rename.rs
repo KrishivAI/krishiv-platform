@@ -404,6 +404,9 @@ impl<B: StorageBackend> Worker<'_, B> {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        if done == 1 {
+            self.announce(&mut tx, version.seq).await?;
+        }
         tx.commit().await?;
         Ok(if done == 1 {
             step

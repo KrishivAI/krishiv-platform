@@ -20,6 +20,7 @@ export const ORG_MENU: readonly MenuEntry[] = [
   { id: "workspaces", icon: "layers", path: "/workspaces", group: "work" },
   { id: "audit", icon: "audit", path: "/audit", group: "admin" },
   { id: "settings", icon: "sliders", path: "/settings", group: "admin" },
+  { id: "flags", icon: "code", path: "/flags", group: "admin" },
 ];
 
 const LABELS: Record<string, () => string> = {
@@ -31,6 +32,7 @@ const LABELS: Record<string, () => string> = {
   "sign-in": m.signIn,
   workspaces: m.workspaces,
   settings: m.settings,
+  flags: m.flags,
   audit: m.audit,
 };
 

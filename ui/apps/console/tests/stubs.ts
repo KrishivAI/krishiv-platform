@@ -8,6 +8,7 @@ import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
 import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
+import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
@@ -1738,7 +1739,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
-    if (method === "DELETE" && isAgentDelete(url.pathname)) {
+    if (method === "DELETE" && (isAgentDelete(url.pathname) || isFlagDelete(url.pathname))) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -1993,6 +1994,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       created_at: NOW,
     };
   }
+  const flag = flagAnswer(method, path, request);
+  if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
   if (method === "POST" && path === "/api/v1/org/service-principals")

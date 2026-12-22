@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 132;
+const OPERATIONS: usize = 136;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -566,7 +566,7 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 11] = [
+const WITHOUT_ALLOWED: [&str; 13] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
@@ -575,7 +575,11 @@ const WITHOUT_ALLOWED: [&str; 11] = [
     "create_webhook",
     // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
     "delete_flag_rule",
+    // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
+    "delete_my_credential",
     "regenerate_my_recovery_codes",
+    // Names a passkey or a code app only, which need an authenticator; the identity crate's tests rename one.
+    "rename_my_credential",
     "restart_compute",
     "retry_workspace",
     "set_flag_rule",
@@ -933,6 +937,16 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
         .await?;
     run.made(
+        "set_org_setting",
+        with("session.idle_minutes", json!({"value": 60})),
+    )
+    .await?;
+    run.fails(
+        "set_org_setting",
+        stale("session.idle_minutes", json!({"value": 30})),
+    )
+    .await?;
+    run.made(
         "set_organization_quotas",
         with("", json!({"compute_vcpus": 64})),
     )
@@ -1172,7 +1186,8 @@ async fn every_operation_leaves_records() -> TestResult {
         with("", json!({"compute": "etl", "text": "SELECT 1"})),
     )
     .await?;
-    let statement = json!({"compute": "bi", "text": "SELECT 1"});
+    // No engine runs it here, so a wait for its end would only take its 10 seconds.
+    let statement = json!({"compute": "bi", "text": "SELECT 1", "wait_timeout": 0});
     let statement = run.made("run_statement", with("", statement)).await?;
     run.made("cancel_statement", to(&text(&statement, "id")?))
         .await?;
@@ -1463,6 +1478,51 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("restore_workspace", with(&home, json!({"name": "sales"})))
         .await?;
     run.made("restore_workspace", to(&home)).await?;
+    let (_, credentials) = run
+        .w
+        .send(
+            "GET",
+            "/api/v1/me/credentials",
+            Some(run.who),
+            "",
+            &Value::Null,
+        )
+        .await?;
+    let password = credentials["items"]
+        .as_array()
+        .and_then(|all| all.iter().find(|c| c["kind"] == "password"))
+        .ok_or_else(|| format!("no password: {credentials}"))?;
+    let password = text(password, "id")?;
+    // A password has no name.
+    run.fails(
+        "rename_my_credential",
+        with(&password, json!({"name": "mine"})),
+    )
+    .await?;
+    run.fails(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "not the password at all", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "a long enough password", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "another long enough password", "new": "a long enough password"}),
+        ),
+    )
+    .await?;
     run.w.session().await?;
     let (_, listed) = run
         .w
@@ -1480,6 +1540,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .ok_or_else(|| format!("no other session: {listed}"))?;
     run.made("delete_my_session", to(&text(other, "id")?))
         .await?;
+    // The password is the only way in the organization takes.
+    run.fails("delete_my_credential", to(&password)).await?;
     run.made("revoke_my_sessions", to("")).await?;
 
     assert!(run.wrong.is_empty(), "{}", run.wrong.join("\n"));
