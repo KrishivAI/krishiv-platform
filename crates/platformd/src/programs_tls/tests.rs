@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 use axum::routing::get;
+use krishiv_platform_identity::authority::PROGRAM_LIFE;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -265,11 +266,7 @@ impl Served {
 }
 
 /// A TLS 1.3 client trusting `authority`'s root, presenting `client` when given.
-async fn connect(
-    addr: SocketAddr,
-    authority: &Authority,
-    client: Option<&Issued>,
-) -> io::Result<TlsStream<TcpStream>> {
+fn client_config(authority: &Authority, client: Option<&Issued>) -> io::Result<Arc<ClientConfig>> {
     let mut roots = RootCertStore::empty();
     for cert in CertificateDer::pem_slice_iter(authority.root_pem().as_bytes()) {
         roots
@@ -294,11 +291,36 @@ async fn connect(
         None => builder.with_no_client_auth(),
     };
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
+}
+
+async fn dial(addr: SocketAddr, config: Arc<ClientConfig>) -> io::Result<TlsStream<TcpStream>> {
     let stream = TcpStream::connect(addr).await?;
     let name = ServerName::try_from(NAME).map_err(io::Error::other)?;
-    TlsConnector::from(Arc::new(config))
-        .connect(name, stream)
+    TlsConnector::from(config).connect(name, stream).await
+}
+
+async fn connect(
+    addr: SocketAddr,
+    authority: &Authority,
+    client: Option<&Issued>,
+) -> io::Result<TlsStream<TcpStream>> {
+    dial(addr, client_config(authority, client)?).await
+}
+
+/// The first answer's body on a connection presenting `client`; `None` when the listener refuses it.
+async fn outcome(addr: SocketAddr, authority: &Authority, client: &Issued) -> Option<String> {
+    // TLS 1.3: the client learns of the refusal at its first read.
+    let mut stream = connect(addr, authority, Some(client)).await.ok()?;
+    get_root(&mut stream)
         .await
+        .ok()
+        .filter(|body| !body.is_empty())
+}
+
+/// The server's leaf on `stream`.
+fn server_leaf(stream: &TlsStream<TcpStream>) -> Option<CertificateDer<'static>> {
+    stream.get_ref().1.peer_certificates()?.first().cloned()
 }
 
 /// One `GET /` on `stream`; the answer's body, read up to the end of the answer.
@@ -365,15 +387,7 @@ async fn a_leaf_of_another_issuer_fails_the_handshake() -> Res {
     let other = Authority::create(INSTALL, SystemTime::now())?;
     let served = served(Some(&authority)).await?;
     let foreign = other.issue_program("platform-mcp", SystemTime::now())?;
-    // TLS 1.3: the client learns of the refusal at its first read.
-    let outcome = match connect(served.addr, &authority, Some(&foreign)).await {
-        Ok(mut stream) => get_root(&mut stream)
-            .await
-            .ok()
-            .filter(|body| !body.is_empty()),
-        Err(_) => None,
-    };
-    assert_eq!(outcome, None);
+    assert_eq!(outcome(served.addr, &authority, &foreign).await, None);
     served.stop().await
 }
 
@@ -425,5 +439,98 @@ fn the_server_certificate_is_issued_again_when_due_or_after_a_renewal() -> Res {
     let late = end - RENEW_LEFT + Duration::from_secs(1);
     tls.install(&mut installed, &authority, 1, late)?;
     assert!(!Arc::ptr_eq(&second, &tls.cert.current().ok_or("none")?));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_server_leaf_is_refused_as_a_client_certificate() -> Res {
+    let authority = Authority::create(INSTALL, SystemTime::now())?;
+    let served = served(Some(&authority)).await?;
+    let member =
+        authority.issue_member_server("m-1", &ListenerNames::parse(NAME)?, SystemTime::now())?;
+    assert_eq!(outcome(served.addr, &authority, &member).await, None);
+    served.stop().await
+}
+
+#[tokio::test]
+async fn an_expired_program_leaf_is_refused() -> Res {
+    let past = SystemTime::now() - 3 * PROGRAM_LIFE;
+    let authority = Authority::create(INSTALL, past)?;
+    let served = served(Some(&authority)).await?;
+    let issued = SystemTime::now() - PROGRAM_LIFE - Duration::from_secs(600);
+    let expired = authority.issue_program("platform-mcp", issued)?;
+    assert_eq!(outcome(served.addr, &authority, &expired).await, None);
+    served.stop().await
+}
+
+#[tokio::test]
+async fn a_connection_closes_when_its_client_leaf_ends() -> Res {
+    let past = SystemTime::now() - 3 * PROGRAM_LIFE;
+    let authority = Authority::create(INSTALL, past)?;
+    let served = served(Some(&authority)).await?;
+    // Certificate times are whole seconds: the leaf has between three and four seconds left.
+    let issued = SystemTime::now() - PROGRAM_LIFE + Duration::from_secs(4);
+    let program = authority.issue_program("platform-mcp", issued)?;
+    let mut stream = connect(served.addr, &authority, Some(&program)).await?;
+    assert_eq!(get_root(&mut stream).await?, "leaf");
+    assert!(closed(&mut stream).await);
+    served.stop().await
+}
+
+#[tokio::test]
+async fn a_second_connection_does_not_resume_the_first_session() -> Res {
+    let authority = Authority::create(INSTALL, SystemTime::now())?;
+    let served = served(Some(&authority)).await?;
+    let program = authority.issue_program("platform-mcp", SystemTime::now())?;
+    let config = client_config(&authority, Some(&program))?;
+    // One client configuration, so a ticket the first connection was given would be offered again.
+    for _ in 0..2 {
+        let mut stream = dial(served.addr, Arc::clone(&config)).await?;
+        assert_eq!(get_root(&mut stream).await?, "leaf");
+        assert_eq!(
+            stream.get_ref().1.handshake_kind(),
+            Some(rustls::HandshakeKind::Full)
+        );
+    }
+    served.stop().await
+}
+
+#[tokio::test]
+async fn connections_still_in_their_handshake_count_against_the_peer() -> Res {
+    let authority = Authority::create(INSTALL, SystemTime::now())?;
+    let served = served(Some(&authority)).await?;
+    let mut silent = Vec::new();
+    for _ in 0..PER_PEER {
+        silent.push(TcpStream::connect(served.addr).await?);
+    }
+    let program = authority.issue_program("platform-mcp", SystemTime::now())?;
+    assert_eq!(outcome(served.addr, &authority, &program).await, None);
+    drop(silent);
+    served.stop().await
+}
+
+#[tokio::test]
+async fn a_new_server_certificate_leaves_open_connections_in_place() -> Res {
+    let authority = Authority::create(INSTALL, SystemTime::now())?;
+    // Two processes over one authority, both past the age at which the certificate is issued again.
+    let mut both = [
+        served(Some(&authority)).await?,
+        served(Some(&authority)).await?,
+    ];
+    let program = authority.issue_program("platform-mcp", SystemTime::now())?;
+    for served in &mut both {
+        let mut open = connect(served.addr, &authority, Some(&program)).await?;
+        assert_eq!(get_root(&mut open).await?, "leaf");
+        let late =
+            served.installed.not_after.ok_or("no end")? - RENEW_LEFT + Duration::from_secs(1);
+        let tls = Arc::clone(&served.tls);
+        tls.install(&mut served.installed, &authority, 0, late)?;
+        assert_eq!(get_root(&mut open).await?, "leaf");
+        let new = connect(served.addr, &authority, Some(&program)).await?;
+        assert_ne!(server_leaf(&open), server_leaf(&new));
+    }
+    for served in both {
+        served.stop().await?;
+    }
     Ok(())
 }

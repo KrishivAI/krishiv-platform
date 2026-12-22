@@ -44,7 +44,7 @@ use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_engine_client::TlsMaterial;
-use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::authority::{ListenerNames, ProgramCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -419,7 +419,8 @@ async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreE
 /// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `users` learn of the
 /// signer once its key is published. `storage_folder` is the managed storage root's folder; `None` when `serve` has
 /// none. `admission` has the bounds of the limit on starts at once, written before the first pass, and when a start is
-/// slow. `metrics` counts how long starts waited.
+/// slow. `metrics` counts how long starts waited. `listener_names` are the program-internal listener's
+/// ([`PlatformSpecs::new`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "one call site, which hands over what `serve` started"
@@ -435,6 +436,7 @@ pub(crate) async fn run(
     admission: Admission,
     metrics: Arc<Metrics>,
     ingest: IngestService,
+    listener_names: ListenerNames,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -476,6 +478,7 @@ pub(crate) async fn run(
         SizeList::open_default(),
         certificate,
         Arc::new(SignerCredentials(readers.slot.clone())),
+        listener_names,
     );
     let specs = match catalog_wiring(engine_catalogs, compute_internal.as_deref(), storage_folder) {
         Some(wiring) => {

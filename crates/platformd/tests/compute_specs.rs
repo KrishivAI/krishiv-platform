@@ -27,7 +27,7 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_engine_client::fake::{self, Admin};
 use krishiv_platform_identity::authority::{
-    Authority, ISSUER_LIFE, LOCK_WAIT, ProgramCertificate, ROLE_STATEMENTS,
+    Authority, ISSUER_LIFE, LOCK_WAIT, ListenerNames, ProgramCertificate, ROLE_STATEMENTS,
 };
 use krishiv_platform_testkit::TestDb;
 use platformd::compute_specs::{
@@ -93,6 +93,7 @@ fn specs(certificate: &Arc<ProgramCertificate>, member_id: bool) -> PlatformSpec
         SizeList::open_default(),
         Arc::clone(certificate),
         Arc::new(Fixed),
+        ListenerNames::default(),
     )
 }
 
@@ -168,6 +169,7 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
         SizeList::open_default(),
         certificate()?,
         Arc::new(Fixed),
+        ListenerNames::default(),
     );
     let (key, row) = (key(), member(Uuid::new_v4(), None, None));
     let spec = specs
@@ -179,6 +181,31 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             .member_spec(&key, &compute(local::KIND), &row)
             .await
             .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_named_like_the_program_listener_gets_no_certificate() -> TestResult {
+    let id = Uuid::new_v4();
+    let name = format!("m-{id}");
+    let specs = PlatformSpecs::new(
+        MemberEngine {
+            artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+            version: "0.3.1".into(),
+            member_id: false,
+            catalogs: false,
+        },
+        SizeList::open_default(),
+        certificate()?,
+        Arc::new(Fixed),
+        ListenerNames::parse(&name)?,
+    );
+    let row = member(id, None, None);
+    let refused = specs.member_spec(&key(), &compute(local::KIND), &row).await;
+    assert!(
+        matches!(&refused, Err(BackendError::Unavailable { reason }) if reason.contains(&name)),
+        "{refused:?}"
     );
     Ok(())
 }

@@ -1293,12 +1293,12 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     };
 
     let programs_tls_router = match (&config.programs_tls, &authority) {
-        (Some(_), Some(_)) => Some(programs_router(
+        (Some(_), Some(authority)) => Some(programs_router(
             &store,
             Arc::clone(&engine),
             tls_reads,
             tls_metrics,
-            Arc::new(CertPrograms::new(install_id)),
+            Arc::new(CertPrograms::new(authority.install_id())),
         )?),
         (Some(_), None) => {
             return Err(ServeError::Config(format!(
@@ -1482,9 +1482,9 @@ fn workspace_routes(
 }
 
 /// The install's id: its organization's. Before `platformd init` there is none, and no token row exists either, so
-/// every statement is refused at the token check; a program certificate names another install. Read once: a
-/// `serve` started before `init` keeps the nil id until a restart. No check of the program routes reads it (the
-/// object of both is `CheckedByHandler`); read it per request once a route there does.
+/// every statement is refused at the token check. Read once: a `serve` started before `init` keeps the nil id until a
+/// restart. No check of the program socket's routes reads it (the object of both is `CheckedByHandler`); read it per
+/// request once a route there does.
 async fn install_id(store: &Store) -> Result<Uuid, ServeError> {
     Ok(step("the install identity read", store.install_identity())
         .await?
@@ -1722,6 +1722,12 @@ impl Started {
                 }
             }
         });
+        // Taken before the listener's task takes the listener.
+        let listener_names = self
+            .programs_tls
+            .as_ref()
+            .map(|(_, _, tls)| tls.names().clone())
+            .unwrap_or_default();
         // Drains with the public listener; no listener: a task that waits for the stop, as the socket's.
         let mut programs_tls = tokio::spawn({
             let stop = at(staged.clone(), 1);
@@ -1835,6 +1841,7 @@ impl Started {
                         admission,
                         metrics,
                         ingest,
+                        listener_names,
                         stop,
                     )
                     .await;

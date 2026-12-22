@@ -149,12 +149,15 @@ fn invalid(reason: impl std::fmt::Display) -> BackendError {
 impl PlatformSpecs {
     /// A resolver running `engine` at `sizes`, with the authority and program certificate of `certificate` and the
     /// keys and tokens of `credentials`.
+    /// A member named like one of `listener_names` (the program-internal listener's DNS names; empty without that
+    /// listener) is refused a certificate.
     #[must_use]
     pub fn new(
         engine: MemberEngine,
         sizes: SizeList,
         certificate: Arc<ProgramCertificate>,
         credentials: Arc<dyn MemberCredentials>,
+        listener_names: ListenerNames,
     ) -> Self {
         Self {
             engine,
@@ -163,15 +166,8 @@ impl PlatformSpecs {
             credentials,
             issued: Mutex::new(HashMap::new()),
             catalogs: None,
-            listener_names: ListenerNames::default(),
+            listener_names,
         }
-    }
-
-    /// Members named like one of `names` (the program-internal listener's DNS names) are refused a certificate.
-    #[must_use]
-    pub fn with_listener_names(mut self, names: ListenerNames) -> Self {
-        self.listener_names = names;
-        self
     }
 
     /// Members declare their workspace's catalogs ([`catalog_settings`]): read from `store` when each member's spec

@@ -241,6 +241,11 @@ fn provider() -> Arc<CryptoProvider> {
 }
 
 impl ProgramsTls {
+    /// The DNS names its server certificate carries.
+    pub(crate) fn names(&self) -> &ListenerNames {
+        &self.names
+    }
+
     /// A listener state for `names`, with no certificate yet.
     #[must_use]
     pub fn new(names: ListenerNames) -> Arc<Self> {

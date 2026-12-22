@@ -9,7 +9,7 @@
 
 use std::fmt;
 use std::str::FromStr as _;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::extract::Request;
 use krishiv_platform_types::ApiError;
@@ -38,18 +38,15 @@ impl fmt::Debug for PeerLeaf {
 /// its role; a connection without one is a [`InternalCaller::Bootstrap`] caller.
 #[derive(Debug, Clone)]
 pub struct CertPrograms {
-    install: String,
-    install_id: Uuid,
+    install: Arc<OnceLock<Uuid>>,
 }
 
 impl CertPrograms {
-    /// The programs of `install_id`.
+    /// The programs of the install whose id `install` holds, read at each request: `platformd` may serve before
+    /// `init` has made the install. While it is empty every certificate is refused.
     #[must_use]
-    pub fn new(install_id: Uuid) -> Self {
-        Self {
-            install: install_id.hyphenated().to_string(),
-            install_id,
-        }
+    pub const fn new(install: Arc<OnceLock<Uuid>>) -> Self {
+        Self { install }
     }
 
     /// The program a verified leaf names, or why it names none (a cause naming the part that failed, never the
@@ -89,7 +86,10 @@ impl CertPrograms {
                 "the client certificate's URI is not spiffe://<install>/<program>/<role>",
             ));
         };
-        if *install != self.install {
+        let Some(&install_id) = self.install.get() else {
+            return Err(Cause::new("this install has no identity yet"));
+        };
+        if *install != install_id.hyphenated().to_string() {
             return Err(Cause::new(
                 "the client certificate's URI names another install",
             ));
@@ -104,7 +104,7 @@ impl CertPrograms {
         Ok(ProgramCaller {
             program,
             role: (*role).to_owned(),
-            install_id: self.install_id,
+            install_id,
         })
     }
 }
@@ -207,6 +207,10 @@ mod tests {
         Ok(cert.to_der()?)
     }
 
+    fn programs() -> CertPrograms {
+        CertPrograms::new(Arc::new(OnceLock::from(INSTALL)))
+    }
+
     fn request(leaf: Option<Vec<u8>>) -> Request {
         let mut request = Request::new(axum::body::Body::empty());
         if let Some(der) = leaf {
@@ -216,7 +220,7 @@ mod tests {
     }
 
     fn refusal(uris: &[&str], san: bool) -> Result<String, Box<dyn std::error::Error>> {
-        let proof = CertPrograms::new(INSTALL);
+        let proof = programs();
         match proof.caller(&request(Some(leaf_der(uris, san)?))) {
             Ok(caller) => Err(format!("admitted: {caller:?}").into()),
             Err(e) => Ok(format!("{e:?}")),
@@ -224,8 +228,20 @@ mod tests {
     }
 
     #[test]
+    fn a_leaf_is_refused_until_the_install_has_an_identity() -> Res {
+        let install = Arc::new(OnceLock::new());
+        let proof = CertPrograms::new(Arc::clone(&install));
+        let uri = format!("spiffe://{INSTALL}/krishiv-router/default");
+        let request = request(Some(leaf_der(&[&uri], true)?));
+        assert!(proof.caller(&request).is_err());
+        let _ = install.set(INSTALL);
+        assert!(proof.caller(&request).is_ok());
+        Ok(())
+    }
+
+    #[test]
     fn a_leaf_of_this_install_names_its_program_and_role() -> Res {
-        let proof = CertPrograms::new(INSTALL);
+        let proof = programs();
         let uri = format!("spiffe://{INSTALL}/krishiv-router/default");
         let caller = proof.caller(&request(Some(leaf_der(&[&uri], true)?)))?;
         assert_eq!(
@@ -245,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_connection_without_a_leaf_is_a_bootstrap_caller() -> Res {
-        let caller = CertPrograms::new(INSTALL).caller(&request(None))?;
+        let caller = programs().caller(&request(None))?;
         assert_eq!(caller, InternalCaller::Bootstrap);
         Ok(())
     }
@@ -308,7 +324,7 @@ mod tests {
 
     #[test]
     fn a_leaf_that_does_not_parse_is_refused() -> Res {
-        let proof = CertPrograms::new(INSTALL);
+        let proof = programs();
         let refused = proof
             .caller(&request(Some(vec![0x30, 0x03, 0x01])))
             .err()

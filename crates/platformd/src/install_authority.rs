@@ -62,6 +62,8 @@ pub struct InstallAuthority {
     /// The same certificate once held, for a look that never waits on [`Self::certificate`]'s lock (the system
     /// health's `signing_key` part). It is set once and never taken back, as `certificate` is.
     held: OnceLock<Arc<ProgramCertificate>>,
+    /// The install's id, set at the first read of the install's identity.
+    install_id: Arc<OnceLock<Uuid>>,
     metrics: Arc<Metrics>,
     /// Told by the housekeeping work that a renewal is asked for.
     asked: Arc<Notify>,
@@ -103,6 +105,7 @@ impl InstallAuthority {
             dir,
             certificate: Mutex::new(None),
             held: OnceLock::new(),
+            install_id: Arc::new(OnceLock::new()),
             metrics,
             asked: Arc::new(Notify::new()),
             renewed: watch::Sender::new(0),
@@ -132,6 +135,12 @@ impl InstallAuthority {
             .map(|certificate| certificate.authority().issuers_not_after())
     }
 
+    /// The install's id, empty until the authority has been read once after `init`: the program TLS listener checks
+    /// certificates against it, and has no server certificate before that.
+    pub(crate) fn install_id(&self) -> Arc<OnceLock<Uuid>> {
+        Arc::clone(&self.install_id)
+    }
+
     /// The authority's directory.
     pub(crate) fn dir(&self) -> &std::path::Path {
         &self.dir
@@ -159,6 +168,7 @@ impl InstallAuthority {
                 .await?
             }
         };
+        let _ = self.install_id.set(identity.org_id);
         Ok(Some(Kept {
             install: identity.org_id.to_string(),
             setting,
