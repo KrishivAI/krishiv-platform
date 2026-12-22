@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The audit trail, the query history and alert rules.
+
+use super::Class;
+
+/// The public `GET`s of the area, classified.
+pub(crate) const CLASSES: &[(&str, Class)] = &[
+    // The install's registry of audit actions: one fixed list, the same for every organization.
+    ("/api/v1/audit/actions", Class::PreAuth),
+    (
+        "/api/v1/w/{ws}/queries",
+        Class::NotServed(
+            "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/queries/{query_id}",
+        Class::NotServed(
+            "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/objects/{object}/history",
+        Class::NotServed(
+            "records, an object's history: a shape only, until every change leaves its record",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alert-rules",
+        Class::NotServed(
+            "alert rules (platformd's `mount_alert_rules`): this suite does not mount them yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alert-rules/{rule}",
+        Class::NotServed(
+            "alert rules (platformd's `mount_alert_rules`): this suite does not mount them yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+];
