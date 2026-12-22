@@ -47,8 +47,8 @@ pub const DAY_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest a task's deadline may be; a longer one is cut to it.
 pub const TASK_LIMIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The identity files that open something of the platform.
-const TOKENS: [&str; 2] = ["token", "internal-token"];
+/// The identity files an ingest may have; none of them opens anything. Its `endpoints.json` lists no endpoint.
+const INGEST_FILES: [&str; 2] = ["trust.pem", "endpoints.json"];
 
 /// How often the loop looks for sandboxes that are due.
 const TICK: Duration = Duration::from_secs(1);
@@ -374,18 +374,18 @@ impl Inner {
     }
 
     /// The identity files of a sandbox, as they may go into it. An ingest runs a connector's code next to a source's
-    /// secrets: whatever makes the files, no token of the platform gets there.
+    /// secrets: whatever makes the files, only those of [`INGEST_FILES`] get there, so no token of the platform does.
     async fn identity(&self, row: &Row) -> Result<IdentityFiles, IdentityError> {
         let files = self.parts.identities.files(row, self.now()).await?;
         if row.is_ingest()
-            && let Some(token) = files
+            && let Some(other) = files
                 .files
                 .keys()
-                .find(|name| TOKENS.contains(&name.as_str()))
+                .find(|name| !INGEST_FILES.contains(&name.as_str()))
         {
             return Err(IdentityError::Unavailable(format!(
                 "an ingest was to get {}",
-                token.as_str()
+                other.as_str()
             )));
         }
         Ok(files)

@@ -1142,9 +1142,11 @@ async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
     bench.world.state().identity_names = vec!["trust.pem"];
     bench.world.state().renew_after = SignedDuration::from_secs(60);
     let key = bench.start(&manager, bench.ingest(&[])).await?;
-    assert!(bench.world.said().contains(&"files trust.pem".to_owned()));
+    let good = "files trust.pem".to_owned();
+    assert!(bench.world.said().contains(&good));
 
-    for token in ["token", "internal-token"] {
+    // The last one is a name that no list has yet.
+    for token in ["token", "internal-token", "later-token"] {
         // At a renewal: it goes on with the files it has.
         bench.world.state().identity_names = vec!["trust.pem", token];
         manager.keep(key).await?;
@@ -1153,8 +1155,14 @@ async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
         assert_eq!(manager.get(key).await?.state, SandboxState::Running);
         let said = bench.world.said();
         assert!(!said.iter().any(|s| s.starts_with("files")), "{said:?}");
+        // The renewal was due: it is made as soon as the token is gone.
+        bench.world.state().identity_names = vec!["trust.pem"];
+        pass(&manager).await?;
+        let said = bench.world.said();
+        assert!(said.contains(&good), "{said:?}");
 
         // At a start: it does not run before the token is gone.
+        bench.world.state().identity_names = vec!["trust.pem", token];
         let request = bench.ingest(&[]);
         let next = request.key();
         manager.create(request).await?;
@@ -1171,7 +1179,7 @@ async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
         assert_eq!(manager.get(next).await?.state, SandboxState::Starting);
         bench.world.state().identity_names = vec!["trust.pem"];
         bench.until(&manager, next, SandboxState::Running).await?;
-        assert!(bench.world.said().contains(&"files trust.pem".to_owned()));
+        assert!(bench.world.said().contains(&good));
         manager.stop(next, StopReason::Owner).await?;
         pass(&manager).await?;
         bench.world.said();
