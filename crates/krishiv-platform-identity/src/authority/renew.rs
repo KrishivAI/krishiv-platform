@@ -46,11 +46,12 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(30);
 const LOCK_PAUSE: Duration = Duration::from_millis(50);
 
 /// Holds the directory's lock until dropped.
-struct DirLock(fs::File);
+#[derive(Debug)]
+pub(crate) struct DirLock(fs::File);
 
 impl DirLock {
     /// Takes the lock of `dir` (made `0600` when it is not there), waiting at most `wait` for a holder.
-    fn take(dir: &Path, wait: Duration) -> Result<Self, AuthorityError> {
+    pub(crate) fn take(dir: &Path, wait: Duration) -> Result<Self, AuthorityError> {
         let path = dir.join(LOCK_FILE);
         let failed = |source| AuthorityError::Io {
             path: path.clone(),

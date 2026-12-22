@@ -13,7 +13,8 @@ use std::sync::Mutex;
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, HASH_RANGE, HttpResponse, KeyRequest, ObjectStat, Prefix, S3Store,
-    S3Transport, StaticBackend, StorageBackend, StorageError, StsBackend, VendedKey, WRITE_TIMEOUT,
+    S3Transport, StaticBackend, StorageBackend, StorageError, StoredPart, StsBackend, VendedKey,
+    WRITE_TIMEOUT,
 };
 
 /// Answers in order and records every request; with no answer left it never answers.
@@ -731,6 +732,151 @@ async fn a_hash_refuses_a_first_range_with_no_etag_and_a_later_416() {
         .await;
     assert!(
         matches!(&got, Err(StorageError::BadResponse { reason, .. }) if reason.contains("changed")),
+        "{got:?}"
+    );
+}
+
+/// A range asks once, with the caller's `ETag`, and takes only the exact bytes asked for.
+#[tokio::test]
+async fn a_range_read_is_exact_and_conditional() {
+    let transport = ranged(10, usize::MAX);
+    let got = ranged_store(&transport)
+        .read_range(&file(), "\"v1\"", 3, 4)
+        .await;
+    assert_eq!(got.unwrap(), [3, 4, 5, 6]);
+    assert_eq!(
+        *transport.if_match.lock().unwrap(),
+        [Some("\"v1\"".to_owned())]
+    );
+
+    let gone = "<Error><Code>NoSuchKey</Code></Error>";
+    let denied = "<Error><Code>AccessDenied</Code></Error>";
+    let whole = |body| answer(200, &[], body);
+    let part = |range, body| answer(206, &[("Content-Range", range)], body);
+    for (offset, reply, want) in [
+        (0, whole("abcd"), "ok"),
+        (0, whole("abcde"), "whole object"),
+        (1, whole("abcd"), "whole object"),
+        (1, answer(206, &[], "abcd"), "does not say its range"),
+        (1, part("bytes 0-3/9", "abcd"), "not the range"),
+        (1, part("bytes 1-3/4", "abc"), "not the range"),
+        (1, part("bytes 1-4/9", "abc"), "not the range"),
+        (1, part("bytes 1-4/4", "abcd"), "not the range"),
+        (1, answer(412, &[], ""), "changed"),
+        (1, answer(416, &[], ""), "changed"),
+        (1, answer(404, &[], gone), "NotFound"),
+        (1, answer(403, &[], denied), "AccessDenied"),
+    ] {
+        let script = script(vec![reply]);
+        let got = StaticBackend::new(store(&script))
+            .read_range(&file(), "\"v1\"", offset, 4)
+            .await;
+        let text = got.map_or_else(
+            |e| format!("{e:?}"),
+            |body| {
+                assert_eq!(body, b"abcd");
+                "ok".to_owned()
+            },
+        );
+        assert!(text.contains(want), "{want}: {text}");
+    }
+
+    // Nothing asked for costs no request; a range past the largest object is refused before one.
+    let script = script(vec![]);
+    let backend = StaticBackend::new(store(&script));
+    assert_eq!(backend.read_range(&file(), "e", 5, 0).await.unwrap(), b"");
+    let past = backend.read_range(&file(), "e", u64::MAX, 2).await;
+    assert!(
+        matches!(past, Err(StorageError::BadResponse { .. })),
+        "{past:?}"
+    );
+}
+
+const PART_KEY: &str = "o/o1/w/w1/v/v1/.staging/h1";
+
+fn part_of(number: &str, etag: &str) -> String {
+    format!(
+        "<Part><PartNumber>{number}</PartNumber><Size>5</Size><ETag>{etag}</ETag>\
+         <ChecksumSHA256>c{number}</ChecksumSHA256></Part>"
+    )
+}
+
+fn parts_page(more: bool, parts: &str) -> HttpResponse {
+    let doc =
+        format!("<ListPartsResult><IsTruncated>{more}</IsTruncated>{parts}</ListPartsResult>");
+    answer(200, &[], &doc)
+}
+
+async fn parts_listed(script: &Script) -> Result<Vec<StoredPart>, StorageError> {
+    let key = Prefix::key(PART_KEY).unwrap();
+    let request = KeyRequest {
+        prefix: key.clone(),
+        mode: AccessMode::Write,
+        caller: Caller::Client,
+        ..commit()
+    };
+    StaticBackend::new(store(script))
+        .list_parts(&request, &key, "up/1")
+        .await
+}
+
+#[tokio::test]
+async fn an_uploads_parts_are_listed_page_by_page() {
+    let script = script(vec![
+        parts_page(
+            true,
+            &(part_of("1", "&quot;a&quot;") + &part_of("3", "&#34;b&#34;")),
+        ),
+        parts_page(
+            false,
+            "<Part><PartNumber>4</PartNumber><Size>6</Size><ETag>\"c\"</ETag></Part>",
+        ),
+    ]);
+    let part = |number, size, etag: &str, sha: Option<&str>| StoredPart {
+        number,
+        size,
+        etag: etag.to_owned(),
+        checksum_sha256: sha.map(str::to_owned),
+    };
+    assert_eq!(
+        parts_listed(&script).await.unwrap(),
+        [
+            part(1, 5, "\"a\"", Some("c1")),
+            part(3, 5, "\"b\"", Some("c3")),
+            part(4, 6, "\"c\"", None),
+        ]
+    );
+    let sent = script.sent();
+    let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].query, [pair("uploadId", "up/1")]);
+    assert_eq!(
+        sent[1].query,
+        [pair("uploadId", "up/1"), pair("part-number-marker", "3")]
+    );
+}
+
+#[tokio::test]
+async fn a_listing_of_parts_that_cannot_be_read_is_refused() {
+    let first = part_of("1", "a");
+    for pages in [
+        // A store that ignores the marker answers the first page again.
+        vec![parts_page(true, &first), parts_page(true, &first)],
+        vec![parts_page(true, "")],
+        vec![parts_page(false, &part_of("x", "a"))],
+        vec![parts_page(false, &part_of("1", ""))],
+        vec![parts_page(false, "<Part><PartNumber>1</PartNumber></Part>")],
+    ] {
+        let got = parts_listed(&script(pages)).await;
+        assert!(
+            matches!(got, Err(StorageError::BadResponse { .. })),
+            "{got:?}"
+        );
+    }
+    let gone = answer(404, &[], "<Error><Code>NoSuchUpload</Code></Error>");
+    let got = parts_listed(&script(vec![gone])).await;
+    assert!(
+        matches!(&got, Err(StorageError::Refused { status: 404, code, .. }) if code == "NoSuchUpload"),
         "{got:?}"
     );
 }

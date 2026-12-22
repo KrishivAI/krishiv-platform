@@ -1,0 +1,1 @@
+- Added: Admin > Feature flags lists the flags of this version, and an organization admin sets a flag's default, archives it, and gives the organization or one workspace its own value with an optional end. The console reads the flags of the open workspace.

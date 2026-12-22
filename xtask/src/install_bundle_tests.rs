@@ -167,6 +167,46 @@ fn only_the_one_off_migrate_service_holds_the_owners_url() {
     );
 }
 
+/// Every published port is on the host's loopback, and the object store answers one page only, the console's.
+#[test]
+fn ports_are_on_loopback_and_the_object_store_takes_the_consoles_origin_only() {
+    let b = render_repo(&release(&digest('e')));
+    let lines = |service: &str| -> Vec<String> {
+        compose_service(&b.compose, service)
+            .iter()
+            .map(|l| l.trim().to_owned())
+            .collect()
+    };
+    let ports = |service: &str| -> Vec<String> {
+        lines(service)
+            .into_iter()
+            .skip_while(|l| l != "ports:")
+            .skip(1)
+            .take_while(|l| l.starts_with("- "))
+            .collect()
+    };
+    assert_eq!(
+        ports("platformd"),
+        ["- \"127.0.0.1:8470:8470\"", "- \"127.0.0.1:8471:8471\""]
+    );
+    assert_eq!(ports("minio"), ["- \"127.0.0.1:8473:9000\""]);
+    assert!(ports("postgres").is_empty());
+    let origins: Vec<String> = lines("minio")
+        .into_iter()
+        .filter(|l| l.starts_with("MINIO_API_CORS_ALLOW_ORIGIN:"))
+        .collect();
+    assert_eq!(
+        origins,
+        ["MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:8470"]
+    );
+    assert!(
+        lines("platformd")
+            .contains(&"KRISHIV_OBJECT_STORE_PUBLIC_URL: http://localhost:8473".to_owned())
+    );
+    // Nothing else makes the bucket of the form's own store.
+    assert!(lines("platformd").contains(&"KRISHIV_OBJECT_STORE_MAKE_BUCKET: \"true\"".to_owned()));
+}
+
 #[test]
 fn refuses_an_image_by_tag_or_with_a_bad_digest() {
     let d = digest('a');
@@ -383,7 +423,7 @@ case " $* " in
     r=
     case " $* " in *" --host-reason public_port_not_loopback "*) ready=false; r=',"reasons":["public_port_not_loopback"]' ;; esac
     [ "$ready" = false ] && [ -z "$r" ] && r=',"reasons":["database_unreachable"]'
-    printf '{"version":"%s","form":"compose","ready":%s%s,"setup":"%s","console":"http://localhost:8470","mcp":null,"telemetry":"off"}\n' \
+    printf '{"version":"%s","form":"compose","ready":%s%s,"setup":"%s","console":"http://localhost:8470","mcp":"http://localhost:8470/w/default/mcp","telemetry":"off"}\n' \
       "$(cat "$S/version" 2>/dev/null || echo 0.1.0)" "$ready" "$r" "$(cat "$S/setup" 2>/dev/null || echo pending)" ;;
   *" port platformd "*) for a; do p=$a; done; echo "$(cat "$S/publish_host" 2>/dev/null || echo 127.0.0.1):$p" ;;
   *" down "*) touch "$S/down"; [ -f "$S/down_fails" ] && exit 1; rm -f "$S/project_objects" "$S/running" ;;
@@ -673,7 +713,7 @@ fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 fn preflight_names_everything_missing_in_one_line_and_writes_nothing() {
     let m = Machine::new("ao1-preflight-compose");
     m.set("docker_version", "20.10.24\n");
-    m.set("busy_ports", "8470 8471");
+    m.set("busy_ports", "8470 8471 8473");
     m.set("df_avail", "1000");
     ok(std::fs::write(
         m.stub.join("proc/meminfo"),
@@ -685,7 +725,7 @@ fn preflight_names_everything_missing_in_one_line_and_writes_nothing() {
     assert_eq!(
         stderr(&o).trim_end(),
         format!(
-            "missing: docker>=24 | port 8470 in use | port 8471 in use | 10 GB free disk in {dir} | 4 GB memory"
+            "missing: docker>=24 | port 8470 in use | port 8471 in use | port 8473 in use | 10 GB free disk in {dir} | 4 GB memory"
         )
     );
     assert!(!m.dir().exists());
@@ -1075,7 +1115,7 @@ fn reuse_keeps_the_secrets_and_data_and_runs_no_second_init() {
     ok(std::fs::remove_file(m.stub.join("inited")));
     ok(std::fs::remove_file(m.stub.join("docker.log")));
     ok(std::fs::remove_file(m.stub.join("migrated")));
-    m.set("busy_ports", "8470 8471");
+    m.set("busy_ports", "8470 8471 8473");
     let folders = [m.dir(), m.dir().join("secrets")];
     #[cfg(unix)]
     for d in &folders {

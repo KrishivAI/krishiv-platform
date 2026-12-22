@@ -264,9 +264,9 @@ impl<T: PlatformId> Visitor<'_> for IdVisitor<T> {
 }
 
 ids! {
-    /// An organization (`tenancy.md` section 2).
+    /// An organization.
     OrgId => "org", "organization";
-    /// A workspace (`tenancy.md` section 2).
+    /// A workspace.
     WorkspaceId => "ws", "workspace";
     /// A long-running operation of either table, `operations` or `org_operations` (`api.md` section 3).
     OperationId => "op", "operation";
@@ -303,12 +303,16 @@ ids! {
     TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
-    /// A catalog (`catalog.md` section 3.1).
+    /// A catalog.
     CatalogId => "cat", "catalog";
-    /// A table (`catalog.md` section 3.1).
+    /// A table.
     TableId => "tbl", "table";
-    /// A volume (`catalog.md` section 3.1).
+    /// A volume.
     VolumeId => "vol", "volume";
+    /// A file of a volume, kept across moves.
+    FileId => "fil", "file";
+    /// A write handle of a file: one upload or one write.
+    FileWriteHandleId => "fwh", "file write handle";
     /// A webhook endpoint (`api.md` section 8a).
     WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
@@ -327,8 +331,6 @@ ids! {
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
-    /// A file of a volume: a rename or a move keeps it. The prefix is ours, like the two below.
-    FileId => "fil", "file";
     /// A person's session for one notebook.
     NotebookSessionId => "nbs", "notebook session";
     /// A kernel of a notebook session.
@@ -337,6 +339,8 @@ ids! {
     ProjectPlanId => "pln", "project plan";
     /// A zero-copy branch (the catalog's `branches`; the prefix is ours, C2).
     BranchId => "br", "branch";
+    /// A compute policy of a workspace. The prefix is ours.
+    ComputePolicyId => "cpl", "compute policy";
 }
 
 #[cfg(test)]

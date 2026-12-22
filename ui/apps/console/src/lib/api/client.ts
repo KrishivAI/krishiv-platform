@@ -55,6 +55,7 @@ export function retryAfterSeconds(value: string | null, now: number = Date.now()
  */
 const IDEMPOTENT_OPERATIONS = new Set<string>([
   // The ones the console calls, as openapi.json marks them.
+  "POST /api/v1/me/client-consent",
   "POST /api/v1/w/{ws}/budgets",
   "POST /api/v1/me/credentials/passkey:begin",
   "POST /api/v1/me/credentials/passkey:finish",
@@ -65,6 +66,7 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/me/sessions:revoke-all",
   // UI-F's tokens. Not `password:change`, whatever the document marks: the server stores a fast hash of a keyed
   // body, and this one holds passwords; the console never repeats the request, so a key buys nothing.
+  // `secrets` and `secrets/{id}:rotate` are left out for the same reason: their bodies hold the secret's value.
   "POST /api/v1/me/tokens",
   // UI-F's people.
   "POST /api/v1/org/people",
@@ -78,6 +80,13 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-F's service principals and their tokens.
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
+  // PG2-f's agents and their credentials.
+  "POST /api/v1/org/agents",
+  "POST /api/v1/org/agents/{agent}/credentials",
+  "POST /api/v1/org/agents/{agent}:transfer",
+  "POST /api/v1/org/agents/{agent}:suspend",
+  "POST /api/v1/org/agents/{agent}:resume",
+  "POST /api/v1/w/{ws}/agents",
   // UI-F's identity providers.
   "POST /api/v1/org/oidc-providers",
   "POST /api/v1/org/oidc-providers/{provider}:test",
@@ -90,14 +99,17 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-C's (BP4 statements).
   "POST /api/v1/w/{ws}/statements",
   "POST /api/v1/w/{ws}/samples:install",
-  // The catalog pages' (draft shapes until served): an undrop restores one object, an upload
-  // start, end or abort changes one file once (the files API requires the key on all three).
+  // The catalog pages' (draft shapes until served): an undrop restores one object.
   "POST /api/v1/w/{ws}/objects/{id}:undrop",
   "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
   "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
+  // Files: an upload's start, end or abort changes one file once (the server requires the key on all three), a
+  // move or a restore moves or restores once.
   "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:restore",
   // External databases (draft shapes until served): each makes one thing.
   "POST /api/v1/w/{ws}/connections",
   "POST /api/v1/w/{ws}/catalogs",
@@ -113,6 +125,8 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/w/{ws}/dashboards",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
+  // A compute policy: a create makes one policy.
+  "POST /api/v1/w/{ws}/compute-policies",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -179,31 +193,6 @@ export async function toApiError(response: Response): Promise<ApiError> {
     isErrorObject(inner) ? inner : undefined,
     retryAfterSeconds(response.headers.get("Retry-After")),
   );
-}
-
-/**
- * Opens a server-sent event stream of the API for the one stream module (`events.ts`). A browser `EventSource`
- * cannot send `Last-Event-ID` on a reconnect it did not make itself, so the stream is a `fetch`. Throws
- * `ApiError` on an error answer.
- */
-export async function openStream(
-  path: string,
-  options: { signal: AbortSignal; lastEventId?: string; fetch?: typeof globalThis.fetch; ids?: WorkspaceIds },
-): Promise<ReadableStream<Uint8Array>> {
-  const headers = new Headers({ Accept: "text/event-stream", "X-Krishiv-Csrf": "1" });
-  if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
-  const ids = options.ids ?? workspaceIds;
-  const request = new Request(new URL(await ids.inPath(path), globalThis.location?.origin), {
-    headers,
-    credentials: "same-origin",
-    signal: options.signal,
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (response.status === 401) ids.forget();
-  else if (response.status === 404) ids.notFound();
-  if (!response.ok) throw await toApiError(response);
-  if (!response.body) throw new ApiError(response.status, undefined);
-  return response.body;
 }
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.

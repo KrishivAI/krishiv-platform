@@ -64,6 +64,7 @@ use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+mod stats;
 mod writes;
 
 /// The rows one round of a list reads.
@@ -148,6 +149,10 @@ macro_rules! objects {
         objects!(@ "(CASE o.kind \
                 WHEN 'view' THEN jsonb_build_object('dialects', w.dialects, 'schema', w.schema_json) \
                 WHEN 'function' THEN jsonb_build_object('signature', f.signature, 'body', f.body) \
+                WHEN 'metric_view' THEN jsonb_strip_nulls(jsonb_build_object( \
+                    'source', jsonb_build_object('type', m.source_type, 'text', m.source_text), \
+                    'filter', m.fields -> 'filter', 'dimensions', m.fields -> 'dimensions', \
+                    'measures', m.fields -> 'measures', 'yaml', m.yaml, 'schema', m.schema_json)) \
                 END)::text", $tail)
     };
     (@ $secured:literal, $tail:literal) => {
@@ -163,6 +168,9 @@ macro_rules! objects {
                 WHEN 'volume' THEN jsonb_build_object('kind', v.kind, 'versions', v.versions) \
                 WHEN 'view' THEN jsonb_build_object('security', w.security) \
                 WHEN 'function' THEN jsonb_build_object('language', f.language, 'security', f.security) \
+                WHEN 'metric_view' THEN jsonb_build_object('spec_version', m.spec_version, \
+                    'dimension_count', jsonb_array_length(m.fields -> 'dimensions'), \
+                    'measure_count', jsonb_array_length(m.fields -> 'measures')) \
                 ELSE '{}' END)::text AS details, ",
             $secured,
             " AS secured, \
@@ -176,6 +184,8 @@ macro_rules! objects {
              LEFT JOIN views w ON w.org_id = o.org_id AND w.workspace_id = o.workspace_id AND w.object_id = o.id \
              LEFT JOIN functions f ON f.org_id = o.org_id AND f.workspace_id = o.workspace_id \
                                   AND f.object_id = o.id \
+             LEFT JOIN metric_views m ON m.org_id = o.org_id AND m.workspace_id = o.workspace_id \
+                                     AND m.object_id = o.id \
              WHERE o.deleted_at IS NULL AND o.state = 'live' AND s.deleted_at IS NULL AND c.deleted_at IS NULL \
                AND NOT starts_with(o.name_key, '__') AND NOT starts_with(s.name_key, '__') ",
             $tail
@@ -535,18 +545,18 @@ impl BrowseRoutes {
         row: Row,
         rights: &dyn TrashRights,
     ) -> Result<ObjectItem, Stop> {
-        let table = table_of(&mut tx, &row, rights).await?;
+        let loaded = loaded(&mut tx, &row, rights).await?;
         tx.commit().await?;
-        self.shown(caller, row, rights, table).await
+        self.shown(caller, row, rights, loaded).await
     }
 
-    /// The item of `row` as `rights` show it, with the columns of `table`: the one [`table_of`] gave.
+    /// The item of `row` as `rights` show it, with what [`loaded`] read for it.
     async fn shown(
         &self,
         caller: &Caller,
         row: Row,
         rights: &dyn TrashRights,
-        table: Option<TableRow>,
+        loaded: Loaded,
     ) -> Result<ObjectItem, Stop> {
         let function = row.kind()? == SecurableKind::Function;
         let reads = row.may(rights, if function { Need::Run } else { Need::Read })?;
@@ -561,15 +571,27 @@ impl BrowseRoutes {
         if let (Some(Value::Object(secured)), Some(details)) =
             (secured, item.details.as_object_mut())
         {
-            for (key, value) in secured {
+            for (key, mut value) in secured {
                 if key == "schema" {
                     item.columns = columns::of_schema(&value);
                 } else if key != "body" || body {
+                    // A metric view's source names the objects of it the caller sees.
+                    if key == "source"
+                        && let (Some(source), Some(objects)) =
+                            (value.as_object_mut(), &loaded.sources)
+                    {
+                        source.insert("objects".to_owned(), objects.clone());
+                    }
                     details.insert(key, value);
                 }
             }
         }
-        if let Some(table) = table {
+        if item.kind == SecurableKind::MetricView
+            && let Some(columns) = item.columns.as_mut()
+        {
+            columns::name_fields(columns, &item.details);
+        }
+        if let Some(table) = loaded.table {
             let metadata = self.metadata(caller, &table).await;
             item.columns = metadata.as_ref().and_then(columns::of_table);
         }
@@ -810,14 +832,14 @@ impl BrowseRoutes {
                 row.updated_at = updated_at;
                 altered(tx, caller, workspace, &row, kind, recorder).await?;
             }
-            table_of(tx, &row, rights.as_ref()).await
+            loaded(tx, &row, rights.as_ref()).await
         }
         .await
         .map_err(unrecorded);
-        let table = attempt
+        let loaded = attempt
             .end(recorder, &routes::OBJECT_PATCH, &on, made)
             .await?;
-        self.shown(caller, row, rights.as_ref(), table).await
+        self.shown(caller, row, rights.as_ref(), loaded).await
     }
 
     /// The answer of a request on `id`, its refusal recorded.
@@ -861,16 +883,54 @@ impl BrowseRoutes {
     }
 }
 
-/// The table row of `row`, read in `tx`, when `rights` let the caller read it and it is no function.
-async fn table_of(
-    tx: &mut TenantTx,
-    row: &Row,
-    rights: &dyn TrashRights,
-) -> Result<Option<TableRow>, Stop> {
-    if row.kind()? == SecurableKind::Function || !row.may(rights, Need::Read)? {
-        return Ok(None);
+/// What an object's answer reads beside its row, all of it for who has `READ`.
+#[derive(Default)]
+struct Loaded {
+    /// The table's row, for its metadata file.
+    table: Option<TableRow>,
+    /// A metric view's `details.source.objects`: its sources that the caller sees.
+    sources: Option<Value>,
+}
+
+/// What [`Loaded`] holds for `row`, read in `tx`, when `rights` let the caller read it and it is no function.
+async fn loaded(tx: &mut TenantTx, row: &Row, rights: &dyn TrashRights) -> Result<Loaded, Stop> {
+    let kind = row.kind()?;
+    if kind == SecurableKind::Function || !row.may(rights, Need::Read)? {
+        return Ok(Loaded::default());
     }
-    Ok(table_by_id(tx, row.id).await?)
+    let sources = match kind {
+        SecurableKind::MetricView => Some(sources_of(tx, row.id, rights).await?),
+        _ => None,
+    };
+    Ok(Loaded {
+        table: table_by_id(tx, row.id).await?,
+        sources,
+    })
+}
+
+/// The sources of the metric view `id` that are live and that the caller sees, as `{id, full_name}`, in the order
+/// they were written. One the caller does not see is left out, so its id is never handed out.
+async fn sources_of(tx: &mut TenantTx, id: Uuid, rights: &dyn TrashRights) -> Result<Value, Stop> {
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT unnest(source_ids) FROM metric_views WHERE object_id = $1")
+            .bind(id)
+            .fetch_all(&mut **tx)
+            .await?;
+    let rows: Vec<Row> = sqlx::query_as(objects!("AND o.id = ANY($1)"))
+        .bind(&ids)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut seen = Vec::new();
+    for source in &ids {
+        if let Some(row) = rows.iter().find(|r| r.id == *source)
+            && row.may(rights, Need::See)?
+        {
+            seen.push(
+                serde_json::json!({ "id": row.id.to_string(), "full_name": row.full_name() }),
+            );
+        }
+    }
+    Ok(Value::Array(seen))
 }
 
 /// The record and the event of a changed comment; neither holds its text.
@@ -1252,6 +1312,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
         &routes::TABLE_COMMITS,
+        &routes::TABLE_STATS,
+        &routes::TABLE_MUTE,
+        &routes::TABLE_UNMUTE,
         &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
         &routes::CATALOG_DELETE,
@@ -1287,7 +1350,8 @@ fn mount_lists<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRout
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (catalogs, schemas, objects, commits) = (
+    let (catalogs, schemas, objects, commits, stats) = (
+        browse.clone(),
         browse.clone(),
         browse.clone(),
         browse.clone(),
@@ -1342,6 +1406,23 @@ where
                     .await;
                 commits
                     .answered(page, &caller, workspace, id, &recorder)
+                    .await
+                    .map(axum::Json)
+            },
+        )?
+        .mount(
+            &routes::TABLE_STATS,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(q): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                let answer = stats.stats(&caller, workspace, id, raw.as_deref(), q).await;
+                stats
+                    .answered(answer, &caller, workspace, id, &recorder)
                     .await
                     .map(axum::Json)
             },
@@ -1505,6 +1586,35 @@ where
                             tagged(version, row.schema().map_err(HttpError)?)
                         }
                     })
+                })
+                .await
+            },
+        )?;
+    }
+    for (entry, mute) in [(&routes::TABLE_MUTE, true), (&routes::TABLE_UNMUTE, false)] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = browse.mute(&write, mute).await;
+                    browse
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
                 })
                 .await
             },

@@ -330,6 +330,17 @@ impl World {
         Ok(body)
     }
 
+    async fn mute(&self, who: Uuid, id: Uuid, on: bool) -> Result<Answer, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let uri = format!("/api/v1/w/{ws}/tables/{id}/stats/mute");
+        let request = if on {
+            Request::put(uri)
+        } else {
+            Request::delete(uri)
+        };
+        self.send(who, request.body(Body::empty())?).await
+    }
+
     async fn patch(
         &self,
         who: Uuid,
@@ -580,6 +591,99 @@ async fn an_objects_columns_and_definition_take_read() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_metric_views_definition_takes_read_and_names_only_the_sources_the_caller_sees()
+-> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let metric = w
+        .object(w.schema, "metric_view", "relation", "orders_mv")
+        .await?;
+    // A second source that only the owner sees.
+    let hidden = w.object(w.schema, "view", "relation", "hidden").await?;
+    w.run(
+        &format!(
+            r#"INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type,
+                   source_text, source_ids, resolved_in, parse_options, fields, schema_json,
+                   created_by_statement, created_by)
+               VALUES ($1, $2, $3, 'version: 0.1', '0.1', 'asset', 'main.sales.Orders',
+                   ARRAY['{table}'::uuid, '{hidden}'::uuid], '{{}}', '{{}}',
+                   '{{"filter": "id > 0", "dimensions": [{{"name": "Id", "expr": "id"}}],
+                     "measures": [{{"name": "Orders", "expr": "count(*)"}}]}}',
+                   '{{"fields": [{{"id": 1, "name": "id", "required": false, "type": "long"}},
+                                {{"id": 2, "name": "n", "required": false, "type": "long"}}]}}',
+                   $3, $3)"#
+        ),
+        metric,
+    )
+    .await?;
+    w.enter().await?;
+
+    let full = w.ok(w.boss, &format!("objects/{metric}")).await?;
+    assert_eq!(
+        full["details"],
+        json!({
+            "spec_version": "0.1", "dimension_count": 1, "measure_count": 1,
+            "source": {"type": "asset", "text": "main.sales.Orders", "objects": [
+                {"id": table.to_string(), "full_name": "main.sales.Orders"},
+                {"id": hidden.to_string(), "full_name": "main.sales.hidden"},
+            ]},
+            "filter": "id > 0",
+            "dimensions": [{"name": "Id", "expr": "id"}],
+            "measures": [{"name": "Orders", "expr": "count(*)"}],
+            "yaml": "version: 0.1",
+        })
+    );
+    assert_eq!(
+        full["columns"],
+        json!([
+            {"name": "id", "type": "bigint", "nullable": true, "comment": null, "masked": false,
+             "field": "Id"},
+            {"name": "n", "type": "bigint", "nullable": true, "comment": null, "masked": false,
+             "field": "Orders", "measure": true},
+        ])
+    );
+
+    // A list counts the fields and shows no definition.
+    let listed = w
+        .ok(
+            w.boss,
+            &format!("schemas/{}/objects?kind=metric_view", w.schema),
+        )
+        .await?;
+    assert_eq!(
+        listed["items"][0]["details"],
+        json!({"spec_version": "0.1", "dimension_count": 1, "measure_count": 1})
+    );
+
+    // `WRITE` shows the metric view and reads nothing of it.
+    w.grant(w.reader, "WRITE", "metric_view", metric).await?;
+    let seen = w.ok(w.reader, &format!("objects/{metric}")).await?;
+    assert_eq!(
+        seen["details"],
+        json!({"spec_version": "0.1", "dimension_count": 1, "measure_count": 1})
+    );
+    assert!(seen.get("columns").is_none(), "{seen}");
+
+    // `READ` on the metric view names the sources the reader sees, and no id of another.
+    w.grant(w.reader, "READ", "metric_view", metric).await?;
+    w.grant(w.reader, "READ", "table", table).await?;
+    let read = w.ok(w.reader, &format!("objects/{metric}")).await?;
+    assert_eq!(
+        read["details"]["source"]["objects"],
+        json!([{"id": table.to_string(), "full_name": "main.sales.Orders"}])
+    );
+    assert!(!read.to_string().contains(&hidden.to_string()), "{read}");
+
+    // The object's deletion takes the row with it.
+    w.run(
+        "DELETE FROM objects WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        metric,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_lookup_finds_every_visible_securable_of_the_name() -> TestResult {
     let w = world().await?;
     let table = w.table("2.json").await?;
@@ -714,6 +818,84 @@ async fn the_commits_come_newest_first_to_who_may_read_the_table() -> TestResult
     assert_eq!(w.traces().await?, ["table.read denied"]);
     w.grant(w.reader, "READ", "table", table).await?;
     assert_eq!(w.get(w.reader, &path).await?.0, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_stats_trend_comes_newest_first_to_who_may_read_the_table_and_shows_the_mute()
+-> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    w.run(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_records) \
+         SELECT $1, $2, $3, n, n * 10, 2, 'append', n * 100 FROM generate_series(1, 3) n",
+        table,
+    )
+    .await?;
+    let path = format!("tables/{table}/stats");
+    let page = w.ok(w.boss, &format!("{path}?page_size=2")).await?;
+    let ids = |page: &Value| -> Vec<Value> {
+        page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| c["id"].clone())
+            .collect()
+    };
+    assert_eq!(ids(&page), [json!(3), json!(2)]);
+    assert_eq!(page["items"][0]["total_records"], json!(300));
+    assert_eq!(page["muted_at"], Value::Null);
+    let token = page["next_page_token"].as_str().ok_or("no token")?;
+    let page = w
+        .ok(w.boss, &format!("{path}?page_size=2&page_token={token}"))
+        .await?;
+    assert_eq!(ids(&page), [json!(1)]);
+    assert!(page["next_page_token"].is_null());
+    assert_eq!(w.get(w.boss, &format!("tables/{view}/stats")).await?.0, 404);
+
+    w.enter().await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 404);
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 403);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 200);
+
+    let (status, _, muted) = w.mute(w.boss, table, true).await?;
+    assert_eq!(status, 200);
+    let at = muted["muted_at"].clone();
+    assert!(at.is_string());
+    assert_eq!(w.ok(w.boss, &path).await?["muted_at"], at);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mute_takes_manage_keeps_its_first_time_and_leaves_a_record() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    w.enter().await?;
+    assert_eq!(w.mute(w.reader, table, true).await?.0, 404);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.mute(w.reader, table, true).await?.0, 403);
+    assert_eq!(w.mute(w.reader, table, false).await?.0, 403);
+
+    let (first_status, _, first) = w.mute(w.boss, table, true).await?;
+    let (again_status, _, again) = w.mute(w.boss, table, true).await?;
+    assert_eq!((first_status, again_status), (200, 200));
+    assert!(first["muted_at"].is_string(), "{first}");
+    assert_eq!(first["muted_at"], again["muted_at"]);
+    let (status, _, gone) = w.mute(w.boss, table, false).await?;
+    assert_eq!(status, 200);
+    assert_eq!(gone["muted_at"], Value::Null);
+    assert_eq!(w.mute(w.boss, table, false).await?.0, 200);
+    let traces = w.traces().await?;
+    assert!(
+        traces.iter().any(|t| t == "table.stats.mute denied")
+            && traces.iter().any(|t| t == "table.stats.unmute denied")
+            && traces.iter().any(|t| t == "table.stats.mute allowed"),
+        "{traces:?}"
+    );
     Ok(())
 }
 

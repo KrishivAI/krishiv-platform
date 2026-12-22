@@ -15,7 +15,8 @@
 -- test `no_setting_sees_and_writes_nothing_on_a_fresh_and_a_reused_connection`.
 --
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
--- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
+-- select-only `owner_read` on the six tables the partition drop reads, AU-T8, and on `computes` for
+-- `org_running_vcpus()`; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
 -- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, on `usage_late_records` its
 -- `owner_insert` for the trigger on `query_history` and on `query_diagnoses_due` its `owner_insert` for both
@@ -53,7 +54,8 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The computes' rows (CM-T1), one per workspace `w`: `cm_<w>` a compute, `mb_<w>` its member.
         -- The catalog's rows (CT-T1), one set per workspace `w`: `ca_<w>` a catalog, `sc_<w>` a schema in it,
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
-        -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vo_<w>`, `vos_<w>`
+        -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `mv_<w>`, `mvs_<w>`
+        -- the same for a metric view; `vo_<w>`, `vos_<w>`
         -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
         -- The secrets' store's rows: `se_<w>` a secret with its kind row and version 1, `ses_<w>` a secret object
         -- with no kind row yet (the own insert's).
@@ -68,7 +70,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
                            ('pt', '10'), ('pd', '11'),
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
-                           ('br', '17'), ('brs', '18')) AS k (p, n),
+                           ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -135,6 +137,12 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000006a1'', ''{"spark": "SELECT 1"}'', '
          'gen_random_uuid())', 'security = ''invoker''', false, NULL, false, NULL),
+        ('metric_views', 'org_id', 'workspace',
+         'INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, '
+         'resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001aa1'', ''x'', ''0.1'', ''sql'', ''SELECT 1'', '
+         '''{}'', ''{}'', ''{"dimensions": [], "measures": []}'', ''{}'', gen_random_uuid(), gen_random_uuid())',
+         'yaml = ''renamed''', false, NULL, false, NULL),
         ('functions', 'org_id', 'workspace',
          'INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000008a1'', ''sql'', ''{}'', ''1'', '
@@ -163,6 +171,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('table_commit_stats', 'org_id', 'workspace',
          'INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) '
          'VALUES ({org}, {ws}, gen_random_uuid(), 1, 1, 2)', 'operation = ''renamed''',
+         false, NULL, false, NULL),
+        ('table_quality_state', 'org_id', 'workspace',
+         'INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), now())', 'muted_at = now()',
          false, NULL, false, NULL),
         ('refused_commits', 'org_id', 'workspace',
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
@@ -354,6 +366,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('member_preferences', 'org_id', 'workspace',
          'INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value) VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000000c1'', ''other'', ''1'')',
          'set_at = now()', false, NULL, false, NULL),
+        -- One row per subject and workspace, which the fixture already holds.
+        ('compute_policies', 'org_id', 'workspace',
+         'INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''person'') '
+         'ON CONFLICT (org_id, workspace_id, subject_id) DO UPDATE SET version = compute_policies.version + 1',
+         'never_allowed = true', false, NULL, false, NULL),
         ('credentials', 'org_id', 'organization',
          'INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''totp'', ''\x00'')',
          'name = ''renamed''', false, NULL, false, NULL),
@@ -468,6 +485,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('invitations', 'org_id', 'organization',
          'INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) VALUES ({org}, sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''reset'', ''00000000-0000-4000-8000-0000000000c2'', ''00000000-0000-4000-8000-0000000000c1'', now())',
          'expires_at = now()', false, NULL, false, NULL),
+        ('org_quotas', 'org_id', 'organization',
+         'INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) VALUES ({org}, gen_random_uuid(), ''other'', 1, ''vcpus'')',
+         'version = 2', false, NULL, false, NULL),
         ('org_settings', 'org_id', 'organization',
          'INSERT INTO org_settings (org_id, key, value) VALUES ({org}, ''other'', ''x'')',
          'value = ''renamed''', false, NULL, false, NULL),
@@ -727,7 +747,7 @@ BEGIN
          (VALUES ('tb', 'table', 'relation'), ('tbs', 'table', 'relation'), ('vw', 'view', 'relation'),
                  ('vws', 'view', 'relation'), ('fn', 'function', 'function'), ('fns', 'function', 'function'),
                  ('vo', 'volume', 'volume'), ('vos', 'volume', 'volume'), ('se', 'secret', 'secret'),
-                 ('ses', 'secret', 'secret'))
+                 ('ses', 'secret', 'secret'), ('mv', 'metric_view', 'relation'), ('mvs', 'metric_view', 'relation'))
              AS k (p, kind, ns);
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 'iceberg', 's3://x/' || w, true,
@@ -735,6 +755,11 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vw_' || w), '{"spark": "SELECT 1"}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text,
+                              resolved_in, parse_options, fields, schema_json, created_by_statement, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mv_' || w), 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}',
+           '{"dimensions": [], "measures": []}', '{}', gen_random_uuid(), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The secrets' store: each organization's key version 1, and a secret with version 1 per workspace.
     INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped)
@@ -774,6 +799,8 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
+    INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at)
+    SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -943,6 +970,8 @@ BEGIN
     SELECT tap_tests.id(o), sha256(convert_to('i' || o, 'UTF8')), 'invite', tap_tests.id('p' || o),
            tap_tests.id('p' || o), now() + interval '7 days'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit)
+    SELECT tap_tests.id(o), gen_random_uuid(), 'compute_vcpus', 8, 'vcpus' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_settings (org_id, key, value)
     SELECT tap_tests.id(o), 'sign_in.methods', 'password_and_second_step' FROM unnest(ARRAY['a', 'b']) AS o;
     -- The agents module: per organization an agent `ga`, `gb` with a credential and a suspension, per workspace its
@@ -974,6 +1003,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), 'onboarding.dismissed', 'true'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), 'person'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute',
@@ -1242,7 +1274,7 @@ DECLARE
     own_write text;
     -- The tables the migration owner reads for the partition drop (AU-T8; the testkit's `OWNER_READ`): one more
     -- policy, the owner's select-only `owner_read`.
-    owner_read constant boolean := tbl = ANY (ARRAY['legal_holds', 'org_audit_exports', 'org_retention_settings',
+    owner_read constant boolean := tbl = ANY (ARRAY['computes', 'legal_holds', 'org_audit_exports', 'org_retention_settings',
                                                     'organizations', 'retention_settings', 'system_exports']);
     no_write text := CASE WHEN positioned THEN 'error 42501' ELSE 'rows 0' END;
     -- What its delete answers: a table the application role may not delete from (`org_keys`) refuses every delete.

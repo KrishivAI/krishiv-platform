@@ -32,10 +32,13 @@ pub mod local;
 pub mod member;
 pub mod operations;
 pub mod pass;
+pub mod policy;
+pub mod quota;
 pub mod reconcile;
 pub mod refusal;
 pub mod registered;
 pub mod registered_url;
+pub mod replace;
 pub mod resource_groups;
 pub mod router_stream;
 pub mod router_table;
@@ -49,6 +52,7 @@ mod statement_history;
 pub mod statement_token;
 pub mod statements;
 pub mod stored_limits;
+mod upgrade;
 pub mod wake_route;
 
 /// The backend interface, in its own crate so backend crates need no store.

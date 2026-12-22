@@ -60,6 +60,18 @@ address:
       KRISHIV_CONSOLE_URL: "https://console.example.com"
 ```
 
+Uploads to volumes and downloads from them go from the browser straight to the object store, so it needs an address of
+its own behind the proxy. Until it has one, `platformd` refuses them with `409` and says that the public address is not
+set; everything else works. Forward that address to `127.0.0.1:8473` with the `Host` header unchanged (the signature of
+each URL covers it), and change these two values, which `compose.yml` already has:
+
+```yaml
+      # platformd
+      KRISHIV_OBJECT_STORE_PUBLIC_URL: "https://files.example.com"
+      # minio: the same address as KRISHIV_CONSOLE_URL, never "*"
+      MINIO_API_CORS_ALLOW_ORIGIN: "https://console.example.com"
+```
+
 Then run `krishiv stop` and `krishiv start`. Three things to know:
 
 - **Do not trust the whole network.** Its other addresses are the install's own containers, and a statement that runs

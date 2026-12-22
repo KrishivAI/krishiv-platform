@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
-// capability report, the version, recent objects, search, the onboarding steps (all done, so Home stays Home) and
-// the stream. The stream is held open and sends nothing, as a quiet live stream does, so the frame shows no stale
-// line; a page with it open never reaches `networkidle`, so `settled` waits for the frame's reads and `idle` for
-// the API to go quiet instead.
+// capability report and the version. A route that no row serves yet has no answer here, as on the server, so a page
+// that calls one fails its tests (src/lib/api/served.test.ts holds the list). `settled` waits for the frame's reads
+// and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
+import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
@@ -55,7 +56,6 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
   Object.fromEntries(
     [
       { key: "compute.default", value: "cmp-2", version: 2 },
-      { key: "statement.read_threshold_bytes", value: 10_000_000_000, version: 0 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
       { key: "results.download_max_rows", value: 500_000, version: 4 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
@@ -176,16 +176,6 @@ export const MONITORING_OVERRIDES = {
 
 export const VERSION = { platform: "0.1.0", api: "1" };
 
-export const RECENT = {
-  items: [
-    { type: "table", id: "t-1", name: "orders", context: "main.sales", path: "/w/acme/catalog/main/sales/orders" },
-  ],
-};
-
-export const SEARCH = {
-  items: [{ type: "file", id: "f-1", name: "orders report", context: "Files", path: "/w/acme/files/f-1" }],
-};
-
 /** `GET /api/v1/auth/methods` (`SignInMethods`): no person's name or host on a public route. */
 export const AUTH_METHODS = {
   password: true,
@@ -219,6 +209,14 @@ export const deviceRequest = () => ({
   requested_at: "2026-11-28T18:21:00Z",
   expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
 });
+
+/** What an MCP client asks for on the consent page. */
+export const CLIENT_CONSENT = {
+  client_name: "Desk assistant",
+  redirect_uri: "http://127.0.0.1:43117/callback",
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  workspace_name: "Acme analytics",
+};
 
 /** `GET …/usage` by person, as an admin reads it. */
 export const USAGE = {
@@ -469,27 +467,6 @@ export const WORKLOAD = {
       scan_window_resets_at: "2026-11-28T18:00:00Z",
     }),
   ],
-};
-
-const advised = (rank: number, column_name: string, column_queries: number, partitions: number, pruned: number) => ({
-  rank,
-  column_name,
-  column_queries,
-  partitions,
-  pruned_fraction: pruned,
-});
-
-/** etl-m's partition advice (system.partition_advice): one table with two candidates, one with one. */
-export const ADVICE = {
-  items: [
-    {
-      table_name: "lake.sales.orders",
-      table_queries: 120,
-      columns: [advised(2, "region", 40, 12, 0.31), advised(1, "order_date", 96, 365, 0.78)],
-    },
-    { table_name: "lake.fleet.readings", table_queries: 44, columns: [advised(1, "device_id", 30, 9000, 0.0004)] },
-  ],
-  truncated: false,
 };
 
 export const SESSIONS = {
@@ -1074,6 +1051,118 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   cat_samples: { items: [] },
 };
+
+/** The workspace's compute policies: a team's, a service principal's, and one for someone who is no member. */
+export const COMPUTE_POLICIES = {
+  items: [
+    {
+      id: "cpl_01jde6x3rgf8xsrbaebxn7q3b1",
+      subject: "team_01jde6x3rgf8xsrbaebxn7q36c",
+      sizes_allowed: ["XS", "S"],
+      idle_min: 300,
+      idle_max: 3600,
+      never_allowed: false,
+      max_computes: 5,
+      profiles_allowed: ["sql", "notebook"],
+      version: 3,
+    },
+    {
+      id: "cpl_01jde6x3rgf8xsrbaebxn7q3b2",
+      subject: "sp_01jde6x3rgf8xsrbaebxn7q3aa",
+      max_size: "S",
+      never_allowed: true,
+      max_computes: 1,
+      version: 1,
+    },
+    // Not a member of the workspace: the page has only its id.
+    { id: "cpl_01jde6x3rgf8xsrbaebxn7q3b3", subject: NIGHTLY.id, idle_max: 900, never_allowed: false, version: 1 },
+  ],
+};
+/** The computes outside their owner's policy (`ComputeComplianceList`); the ids are plain UUIDs. */
+export const COMPUTE_BREAKS = {
+  items: [
+    {
+      compute_id: "0193c4d1-7a10-7c3e-9b1f-2f3a4b5c6d7e",
+      name: "analytics-wh",
+      owner_principal: "0193c4d1-7a10-7c3e-9b1f-2f3a4b5c6d80",
+      violations: ["size", "never_stops"],
+    },
+  ],
+};
+
+/** The workspace's webhooks: one that sends, one the retries stopped, one paused because its owner left. */
+const webhookRow = { owner: "usr_asha", created_at: "2026-11-02T09:00:00Z", updated_at: "2026-11-20T09:00:00Z" };
+export const WEBHOOKS = {
+  items: [
+    {
+      id: "whk_deploys",
+      name: "deploys",
+      url: "https://hooks.acme.example/krishiv",
+      events: ["run.state", "table.committed"],
+      state: "active",
+      state_reason: null,
+      version: 3,
+      ...webhookRow,
+    },
+    {
+      id: "whk_pager",
+      name: "pager",
+      url: "https://pager.acme.example/in/etl",
+      events: ["run.state", "beta.signal"],
+      state: "failing",
+      state_reason: "retries_exhausted",
+      version: 7,
+      ...webhookRow,
+    },
+    {
+      id: "whk_audit",
+      name: "audit_feed",
+      url: "https://audit.acme.example/events",
+      events: ["grant.changed", "grant.revoked", "role.changed"],
+      state: "paused",
+      state_reason: "owner_gone",
+      version: 2,
+      ...webhookRow,
+      owner: "usr_left",
+    },
+  ],
+};
+
+/** The secrets Asha owns or may use (`GET /api/v1/w/{ws}/secrets`): no answer holds a value. */
+export const SECRETS = {
+  items: [
+    {
+      id: "sec_git",
+      schema_id: "sch_sales",
+      name: "git_token",
+      full_name: "main.sales.git_token",
+      kind: "git_credential",
+      host: "github.com",
+      owner: "usr_asha",
+      comment: "Reads the sales repository.",
+      current_version: 2,
+      rotated_at: "2026-11-20T09:00:00Z",
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+      version: 4,
+    },
+    {
+      id: "sec_pg",
+      schema_id: "sch_ops",
+      name: "pg_password",
+      full_name: "main.ops.pg_password",
+      kind: "generic",
+      host: null,
+      owner: "usr_ben",
+      comment: null,
+      current_version: 1,
+      rotated_at: null,
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-02T09:00:00Z",
+      version: 1,
+    },
+  ],
+} satisfies components["schemas"]["SecretList"];
 const object = (id: string, kind: string, name: string, details: Record<string, unknown> = {}) => ({
   id,
   schema_id: "sch_sales",
@@ -1155,6 +1244,25 @@ export const VOLUME_PAGE: Overrides = {
       folders: ["incoming/"],
     },
   },
+};
+/** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
+const volume = (id: string, schema: string, name: string) => ({
+  ...object(id, "volume", name, { managed: true }),
+  full_name: `main.${schema}.${name}`,
+});
+export const FILES_PAGE: Overrides = {
+  ...VOLUME_PAGE,
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": {
+    json: { items: [volume("vol_invoices", "sales", "invoices")] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
+    json: { items: [volume("vol_landing", "raw", "landing")] },
+  },
+};
+/** A workspace without a volume. */
+export const NO_VOLUMES: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": { json: { items: [] } },
 };
 /** A dropped schema with a table dropped with it, and a table on its own whose name was taken since. */
 export const DROPPED_PAGE: Overrides = {
@@ -1388,16 +1496,6 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
-const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
-
-/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default. */
-export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
-  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
-  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
-  sample: { state: extra.sample ?? "absent", operation: null },
-  dismissed: extra.dismissed ?? false,
-});
-
 /** Every request to the API, in order, for the tests that check what was sent. */
 /** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
  * session, and the relay's read of it (the console's proposed envelope, `#lib/notebooks/calls.ts`). */
@@ -1445,6 +1543,7 @@ export const NB_VERSIONS = {
     {
       version: "s14",
       kind: "save",
+      current: true,
       committed_at: "2026-11-28T17:30:00Z",
       size: 900,
       written_by: { kind: "person", id: "p-1", name: "Asha Rao" },
@@ -1452,11 +1551,12 @@ export const NB_VERSIONS = {
     {
       version: "s9",
       kind: "save",
+      current: false,
       committed_at: "2026-11-27T09:12:00Z",
       size: 640,
       written_by: { kind: "person", id: "usr_bea", name: "Bea Lindqvist" },
     },
-    { version: "x7f2c", kind: "outside", committed_at: "2026-11-20T16:05:00Z", size: 512 },
+    { version: "x7f2c", kind: "outside", current: false, committed_at: "2026-11-20T16:05:00Z", size: 512 },
   ],
 };
 /** Bea's earlier version `s9`, as the relay's `?version=` read gives it. */
@@ -1482,37 +1582,24 @@ export type Stubs = {
   /** The frame's reads have been answered (me, workspaces, version; in a workspace also its capabilities and the
    * compute picker's list), and the fonts loaded. */
   settled: () => Promise<void>;
-  /** No API request (the stream aside) has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page,
-   * and the fonts loaded: `networkidle` without it. */
+  /** No API request has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page, and the fonts
+   * loaded. */
   idle: () => Promise<void>;
 };
 
-/** Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204). */
-export type Overrides = Record<string, { status?: number; json?: unknown }>;
+export type Answer = { status?: number; json?: unknown };
+/**
+ * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
+ * A list answers one call each, in order; its last goes on answering.
+ */
+export type Overrides = Record<string, Answer | Answer[]>;
 
-/** Holds the live streams open, as `stubApi` does, until `send` answers those of `path` (`/api/v1/org/events`) with one
- * event, waiting first for one to be open; each stream then ends and the console opens a new one, held again. Call it after `stubApi`, whose stream
- * route it then takes over (the streams it holds are not in `sent`). */
-export async function liveEvents(page: Page) {
-  const held: Route[] = [];
-  await page.route(/\/api\/v1\/(w\/[^/]+|org|me)\/events(\?|$)/, (route) => {
-    held.push(route);
-  });
-  return {
-    send: async (path: string, event: { type: string; subject: { type: string; id: string } }) => {
-      const of = () => held.filter((r) => new URL(r.request().url()).pathname === path);
-      // `settled()` waits for the frame's reads only: the page opens its stream after them, so wait for it here.
-      await expect.poll(() => of().length, { message: `a stream of ${path} is open` }).toBeGreaterThan(0);
-      const mine = of();
-      held.splice(0, held.length, ...held.filter((r) => !mine.includes(r)));
-      const body = `id: 1\ndata: ${JSON.stringify({ id: "1", ...event })}\n\n`;
-      // A stream the console has since closed refuses the answer: only the open one reads it.
-      await Promise.allSettled(
-        mine.map((r) => r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body })),
-      );
-    },
-  };
-}
+/** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
+ * console read again what it watches. */
+export const runningClock = (page: Page) => page.clock.install({ time: new Date(NOW) });
+
+/** Passes the half minute after which an open page reads what it watches again (`WATCH_POLL_MS`). */
+export const nextPoll = (page: Page) => page.clock.fastForward(31_000);
 
 /** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
 const recentRun = (job: string, i: number, state: string) => ({
@@ -1624,45 +1711,6 @@ export const FIRES_PREVIEW = {
   }),
 };
 
-/** `GET …/runs/run_211/comparison?with=run_212`: version 3 changed a statement of extract, so it failed. */
-const compared = (state: string, extra: Record<string, unknown> = {}) => ({
-  task_kind: "sql",
-  state,
-  repair_pass: 0,
-  attempt: 1,
-  replayed: false,
-  duration_ms: 44_000,
-  bytes_scanned: 1_288_490_189,
-  rows_read: 48_210,
-  rows_written: 1_912,
-  ...extra,
-});
-export const COMPARISON = {
-  a: fullRun(211, "succeeded", { trigger_kind: "manual", job_version: 2, parameters: { day: "2026-11-26" } }),
-  b: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }),
-  parameters: [{ field: "day", a: "2026-11-26", b: "2026-11-27" }],
-  definition: [
-    {
-      field: "tasks.extract.statements",
-      a: ["SELECT region,\n  try_divide(sum(temp_c), count(*)) AS avg_temp\nFROM main.ops.readings_daily"],
-      b: ["SELECT region,\n  sum(temp_c) / count(*) AS avg_temp\nFROM main.ops.readings_daily"],
-    },
-  ],
-  tasks: [
-    {
-      task_key: "aggregate",
-      a: compared("succeeded", { task_kind: "python", bytes_scanned: null, rows_read: null, rows_written: null }),
-      b: null,
-    },
-    {
-      task_key: "extract",
-      a: compared("succeeded"),
-      b: compared("failed", { attempt: 2, duration_ms: 41_000, rows_written: null }),
-    },
-    { task_key: "prepare", a: compared("succeeded"), b: compared("succeeded", { duration_ms: 43_000 }) },
-  ],
-};
-
 /** `GET …/runs/run_212`: the failed run of `JOB_RUNS`. */
 export const RUN_212 = fullRun(212, "failed");
 
@@ -1747,7 +1795,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     const url = new URL(request.url());
     const method = request.method();
     sent.push({ method, path: url.pathname, request });
-    if (/^\/api\/v1\/(w\/[^/]+|org|me)\/events$/.test(url.pathname)) return; // a stream: held open, quiet
     open++;
     try {
       await reply(route, method, url);
@@ -1773,9 +1820,15 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (route) => route.fulfill({ json: { cells: [] } }),
   );
 
+  /** How many calls each override has answered. */
+  const overrideCalls = new Map<string, number>();
   async function reply(route: Route, method: string, url: URL) {
-    const override = overrides[`${method} ${url.pathname}`];
+    const key = `${method} ${url.pathname}`;
+    const own = overrides[key];
+    const nth = overrideCalls.get(key) ?? 0;
+    const override = Array.isArray(own) ? own[Math.min(nth, own.length - 1)] : own;
     if (override) {
+      overrideCalls.set(key, nth + 1);
       await (override.json === undefined
         ? route.fulfill({ status: override.status ?? 200 })
         : route.fulfill({ status: override.status ?? 200, json: override.json }));
@@ -1806,6 +1859,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     }
     // A team: deleting it or a member is a 204; a name another team has (any case), or a person already in it, a 409.
     if (method === "DELETE" && /^\/api\/v1\/org\/teams\/[^/]+(\/members\/[^/]+)?$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    if (method === "DELETE" && (isAgentDelete(url.pathname) || isFlagDelete(url.pathname))) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -1869,7 +1927,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found", support_id: "stub-404" } },
       });
     } else {
-      await route.fulfill({ json });
+      await route.fulfill({ status: method === "POST" && isAgentMade(url.pathname) ? 201 : 200, json });
     }
     answer(url);
   }
@@ -1917,24 +1975,19 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return WORKSPACES;
       case "/api/v1/version":
         return VERSION;
-      case "/api/v1/me/recent":
-        return RECENT;
       case "/api/v1/auth/methods":
         return AUTH_METHODS;
       case "/api/v1/auth/setup/c0de":
         return setupLink();
       case "/api/v1/auth/invitations/c0de":
         return INVITATION;
+      case "/api/v1/me/client-consent":
+        return CLIENT_CONSENT;
       case "/api/v1/me/device-requests/WDJB-MJHT":
         return deviceRequest();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
-        return onboarding();
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search":
-        return url.searchParams.get("q") === "orders" ? SEARCH : { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -1953,6 +2006,14 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return TEAMS;
       case "/api/v1/org/service-principals":
         return SERVICE_PRINCIPALS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
+        return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies":
+        return COMPUTE_POLICIES;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies/compliance":
+        return COMPUTE_BREAKS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/webhooks":
+        return WEBHOOKS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
@@ -1975,8 +2036,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
         return FIRES_PREVIEW;
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211/comparison":
-        return url.searchParams.get("with") === "run_212" ? COMPARISON : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
         return RUN_212;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
@@ -2010,11 +2069,9 @@ function answerFor(method: string, url: URL, request: Request): unknown {
           return EVENTS;
         case "/workload":
           return WORKLOAD;
-        case "/advice":
-          return ADVICE;
         case "/capabilities":
           return {
-            views: { sessions: { available: true }, workload: { available: true }, advisor: { available: true } },
+            views: { sessions: { available: true }, workload: { available: true } },
           };
       }
     }
@@ -2069,6 +2126,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       created_at: NOW,
     };
   }
+  const flag = flagAnswer(method, path, request);
+  if (flag) return flag;
+  const agent = agentAnswer(method, path, request);
+  if (agent) return agent;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
@@ -2192,9 +2253,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions")
     return NOTEBOOK_SESSION;
   if (method === "GET" && path === NB_VERSIONS_PATH) return NB_VERSIONS;
-  // The SQL editor's completion and parse-error call (a page test answers it itself): nothing to offer, no error.
-  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:complete")
-    return { from: 0, items: [], parse_error: null };
   if (method === "POST" && (path === "/api/v1/auth/sign-out" || path === "/api/v1/me/sessions:revoke-all")) return {};
   return undefined;
 }

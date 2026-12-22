@@ -1,0 +1,126 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- Consent for an MCP client, `/authorize`. `GET /api/v1/auth/authorize` sends the person here with the client's whole
+     request in the query; signed out, the 401 comes back after sign-in. The page passes the request on unchanged: the
+     server checks it again for both calls. GET /api/v1/me/client-consent says what is asked for, and nothing is decided on
+     load. The answer (POST, Allow or Deny) names the client's address with the code or the refusal, and the browser
+     goes there. The name is the client's own claim, so the page says that nobody verified it. -->
+<script lang="ts">
+  import { page } from "$app/state";
+  import { createMutation, createQuery } from "@tanstack/svelte-query";
+  import { api, body } from "#lib/api/client.ts";
+  import AuthCard from "#lib/auth/AuthCard.svelte";
+  import FormError from "#lib/auth/FormError.svelte";
+  import * as m from "#lib/i18n/gen/authorize.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import { keys } from "#lib/query.ts";
+  import { meQuery } from "#lib/session.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+
+  const FIELDS = [
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "code_challenge",
+    "code_challenge_method",
+    "resource",
+    "state",
+  ] as const;
+  // Only the fields the address has: the server tells a missing one from an empty one.
+  const request: Partial<Record<(typeof FIELDS)[number], string>> = {};
+  for (const field of FIELDS) {
+    const value = page.url.searchParams.get(field);
+    if (value !== null) request[field] = value;
+  }
+
+  const me = createQuery(meQuery);
+  const consent = createQuery(() => ({
+    queryKey: keys.clientConsent(JSON.stringify(request)),
+    queryFn: async () => body(await api.GET("/api/v1/me/client-consent", { params: { query: request } })),
+    staleTime: 0,
+  }));
+
+  let outcome: "allowed" | "denied" | undefined = $state();
+  const decide = createMutation(() => ({
+    mutationFn: async (allow: boolean) => {
+      const answer = body(await api.POST("/api/v1/me/client-consent", { body: { request, allow } }));
+      return { allow, to: answer.redirect_to };
+    },
+    onSuccess: ({ allow, to }: { allow: boolean; to: string }) => {
+      outcome = allow ? "allowed" : "denied";
+      // `replace`: Back must not return to a request that has been answered.
+      window.location.replace(to);
+    },
+  }));
+</script>
+
+<svelte:head><title>{m.title()} · {frame.productName()}</title></svelte:head>
+<AuthCard>
+  {#if outcome}
+    <h1>{outcome === "allowed" ? m.allowedTitle() : m.deniedTitle()}</h1>
+    <p role="status">{m.returning()}</p>
+  {:else}
+    <div>
+      <h1>{m.title()}</h1>
+      {#if me.data}<p class="muted">{m.signedInAs({ name: me.data.name })}</p>{/if}
+    </div>
+    {#if consent.isPending}
+      <Loading stage={m.loading()} />
+    {:else if consent.isError}
+      <ErrorState error={consent.error} onRetry={() => consent.refetch()} />
+    {:else}
+      {@const asked = consent.data}
+      <dl class="asked">
+        <div>
+          <dt>{m.client()}</dt>
+          <dd>
+            <bdi>{asked.client_name}</bdi>
+            <span class="k-badge k-badge--warn">{m.unverified()}</span>
+            <p class="help">{m.unverifiedHelp()}</p>
+          </dd>
+        </div>
+        <div>
+          <dt>{m.workspace()}</dt>
+          <dd><bdi>{asked.workspace_name}</bdi></dd>
+        </div>
+        <div>
+          <dt>{m.redirect()}</dt>
+          <dd>
+            <bdi class="mono">{asked.redirect_uri}</bdi>
+            <p class="help">{m.redirectHelp()}</p>
+          </dd>
+        </div>
+      </dl>
+      <p>{m.scope()}</p>
+      <button
+        class="k-btn k-btn--primary k-btn--lg"
+        type="button"
+        disabled={decide.isPending}
+        onclick={() => decide.mutate(true)}
+      >
+        {m.allow()}
+      </button>
+      <button class="k-btn k-btn--lg" type="button" disabled={decide.isPending} onclick={() => decide.mutate(false)}>
+        {m.deny()}
+      </button>
+      {#if decide.isError}<FormError error={decide.error} />{/if}
+    {/if}
+  {/if}
+  {#snippet foot()}<p>{m.denyNote()}</p>{/snippet}
+</AuthCard>
+
+<style>
+  .asked {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+  }
+  .asked dt {
+    font-weight: 600;
+  }
+  .asked dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+</style>

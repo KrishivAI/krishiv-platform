@@ -22,7 +22,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{DIR_FLAGS, Hashed, errno, hash_into, io, open_folder, split, write_new};
 use crate::storage::upload::check_parts;
-use crate::storage::{Prefix, StorageError, TargetCondition, UploadedPart, checksum};
+use crate::storage::{Prefix, StorageError, StoredPart, TargetCondition, UploadedPart, checksum};
 
 /// The folder that holds the uploads of `key`: its components under the root.
 fn uploads_of(key: &Prefix) -> (Vec<&str>, &str) {
@@ -114,6 +114,44 @@ pub(super) fn put_part(
         etag: hashed.etag(),
         checksum_sha256: checksum::base64(&hashed.digest),
     })
+}
+
+/// The parts of upload `id`, by rising number, each read whole for its `ETag` and SHA-256.
+pub(super) fn list_parts(
+    root: &PathBuf,
+    key: &Prefix,
+    id: &str,
+) -> Result<Vec<StoredPart>, StorageError> {
+    let k = key.as_str();
+    let dir = open_folder(root, &upload_folder(key, id)?, false)
+        .map_err(errno(k))?
+        .ok_or_else(|| no_upload("ListParts", key))?;
+    let mut numbers = Vec::new();
+    for entry in rustix::fs::Dir::read_from(&dir).map_err(errno(k))? {
+        let entry = entry.map_err(errno(k))?;
+        // A part still being written is `.part-…`: no number.
+        let number = entry.file_name().to_str().ok().and_then(|n| n.parse().ok());
+        numbers.extend(number.filter(|n| check_parts(key, &[*n]).is_ok()));
+    }
+    numbers.sort_unstable();
+    let mut parts = Vec::with_capacity(numbers.len());
+    for number in numbers {
+        let file = rustix::fs::openat(
+            &dir,
+            number.to_string().as_str(),
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(errno(k))?;
+        let hashed = hash_into(&mut File::from(file), &mut std::io::sink()).map_err(io(k))?;
+        parts.push(StoredPart {
+            number,
+            size: hashed.size,
+            etag: hashed.etag(),
+            checksum_sha256: Some(checksum::base64(&hashed.digest)),
+        });
+    }
+    Ok(parts)
 }
 
 pub(super) fn complete(

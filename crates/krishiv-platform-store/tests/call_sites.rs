@@ -127,8 +127,14 @@ const ALLOWED: &[(&str, &str)] = &[
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
     ("crates/platformd/src/init.rs", ".cross_organization()"),
-    // `platformd serve`'s compute loop publishes the `platform` signer's public key through the definer function
-    // `signing_key_publish_current` (J6-A2); install-wide, it reads no tenant row.
+    // `platformd serve` puts the `platform` signer's set of public keys through the definer function
+    // `signing_keys_put_set` (J6-A2, ID1-g); install-wide, it reads no tenant row.
+    (
+        "crates/platformd/src/signer_keys.rs",
+        ".cross_organization()",
+    ),
+    // `platformd serve`'s compute loop gives the install's admission row the settings file's bounds on start
+    // (`start_limits`); install-wide, it reads no tenant row.
     (
         "crates/platformd/src/compute_loop.rs",
         ".cross_organization()",
@@ -151,6 +157,26 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/samples/sweep.rs",
         ".cross_organization()",
     ),
+    // The copy loop (catalog.md section 5.4.2 step 3) claims its one queue row and lists the files with a pending
+    // version in every organization: three ids a row, no content; each version is then run in its own workspace's
+    // transactions.
+    (
+        "crates/krishiv-platform-catalog/src/volumes/copy_loop.rs",
+        ".cross_organization()",
+    ),
+    // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md
+    // section 5.4.3) lists the workspaces with an upload open past its handle, two ids a row, and the staging sweep
+    // the live volumes, three ids a row: no content; each is then swept in its own transactions.
+    (
+        "crates/krishiv-platform-catalog/src/volumes/sweep_lease.rs",
+        ".cross_organization()",
+    ),
+    // `serve` reads or draws the install's key for the copy loop's marks (`install_settings`, one row of the install)
+    // once, at start; no organization's data.
+    (
+        "crates/platformd/src/volume_files.rs",
+        ".cross_organization()",
+    ),
     // The router table's stream (router.md section 4.1): one table for the install, read with no holder set, so it
     // writes nothing.
     (
@@ -161,6 +187,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
     (
         "crates/krishiv-platform-computes/src/stored_limits.rs",
+        ".cross_organization()",
+    ),
+    // The query event collectors find a local member's organization and workspace from its id, install-wide, before
+    // they write its events under that holder (OP1-e).
+    (
+        "crates/platformd/src/event_collectors.rs",
         ".cross_organization()",
     ),
 ];
@@ -180,7 +212,8 @@ const WATCHED: [(&str, &str); 7] = [
     ("AssertSqlSafe", "AssertSqlSafe"),
 ];
 
-/// Library code of one file: the text before its `#[cfg(test)] mod tests`, which by convention is the file's tail.
+/// Library code of one file: the text before its `#[cfg(test)] mod tests` (inline, or `mod tests;` with its body in
+/// `<name>/tests.rs`), which by convention is the file's tail.
 /// A `#[cfg(test)]` on anything else would hide what follows it, so the file is refused instead.
 fn library_code(relative: &str, text: &str) -> Result<String, String> {
     let Some(at) = text.find("#[cfg(test)]") else {
@@ -192,6 +225,15 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
         )
     };
     let after = text[at + "#[cfg(test)]".len()..].trim_start();
+    // An out-of-line `mod tests;` as the file's last item: its file is under `<name>/tests.rs` and scanned on its own.
+    if after
+        .strip_prefix("mod tests")
+        .map(str::trim_start)
+        .and_then(|b| b.strip_prefix(';'))
+        .is_some_and(|rest| rest.trim().is_empty())
+    {
+        return Ok(text[..at].to_owned());
+    }
     let Some(body) = after
         .strip_prefix("mod tests")
         .map(str::trim_start)
@@ -223,8 +265,8 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
     }
 }
 
-/// Library and binary files of the workspace with their text, relative to the repository root; tests and the test
-/// harness crate are left out.
+/// Library and binary files of the workspace with their text, relative to the repository root; tests, benchmarks
+/// and the test harness crate are left out.
 fn library_files() -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -253,8 +295,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let path = entry?.path();
         if path.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            // Test code, and the test harness crate, may use the entry points freely.
-            if !matches!(name, "tests" | "target" | "krishiv-platform-testkit") {
+            // Test code, benchmarks and the test harness crate are not shipped: they may use the entry points freely.
+            if !matches!(
+                name,
+                "tests" | "benches" | "target" | "krishiv-platform-testkit"
+            ) {
                 rust_files(&path, out)?;
             }
         } else if path.extension().is_some_and(|e| e == "rs") {
@@ -270,6 +315,10 @@ fn library_code_ends_at_the_tail_test_module() {
     assert_eq!(library_code("f.rs", tail).as_deref(), Ok("fn a() {}\n"));
     assert_eq!(
         library_code("f.rs", "fn a() {}\n").as_deref(),
+        Ok("fn a() {}\n")
+    );
+    assert_eq!(
+        library_code("f.rs", "fn a() {}\n#[cfg(test)]\nmod tests;\n").as_deref(),
         Ok("fn a() {}\n")
     );
     for hidden in [
@@ -348,6 +397,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
         "crates/krishiv-platform-ext-tests/src/http.rs",
         "::connect(",
     ),
+    // The volumes' object store client opens a TCP socket to the address the operator configured
+    // (`TcpStream::connect`), not a database connection.
+    ("crates/platformd/src/s3_transport.rs", "::connect("),
     // The outbound HTTPS client opens a TCP socket to an identity provider (`TcpStream::connect` to an address its
     // checked resolver gave, ID1-4 part 1b), not a database connection.
     (
@@ -432,7 +484,17 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-computes/src/statements.rs",
         ],
     ),
-    // A mode named without its type would pass the line above.
+    (
+        // It may read any path its member may, so nobody but the load itself may ask for one.
+        "SessionMode::Load",
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a load's row, which never takes a statement's session, nor a statement's row a load's.
+            "crates/krishiv-platform-computes/src/statements.rs",
+            "crates/krishiv-platform-engine-client/src/client.rs",
+        ],
+    ),
+    // A mode named without its type would pass the lines above.
     ("SessionMode::{", &[]),
     ("SessionMode::*", &[]),
     (
@@ -635,6 +697,113 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
     assert!(
         unlisted.is_empty(),
         "a writer of an access table outside ACCESS_WRITERS (one writer): {unlisted:?}"
+    );
+    Ok(())
+}
+
+/// The functions of the platform's signer that make a token.
+const MINTS: [&str; 6] = [
+    "compute_internal_token",
+    "compute_token",
+    "git_sandbox_token",
+    "notebook_ticket",
+    "sandbox_token",
+    "statement_token",
+];
+
+/// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
+/// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
+/// route after `RUN` on the compute, the statement token route after `RUN` and the compute's surface, the notebook ticket route (through `TicketMint`) after reading the file, with
+/// write access for an edit ticket and the caller's own kernel for a run ticket. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
+/// too, that the sandbox's principal may still run there.
+const MINT_CALLERS: &[(&str, &str, usize)] = &[
+    (
+        "crates/krishiv-platform-identity/src/compute_token.rs",
+        "compute_token",
+        1,
+    ),
+    (
+        "crates/krishiv-platform-identity/src/statement_token.rs",
+        "statement_token",
+        1,
+    ),
+    (
+        "crates/platformd/src/compute_loop.rs",
+        "compute_internal_token",
+        1,
+    ),
+    (
+        "crates/platformd/src/notebooks_mount.rs",
+        "notebook_ticket",
+        1,
+    ),
+];
+
+/// How often `library` uses the method `mint`: called on a value (`.mint(`) or named by its path (`Signer::mint`, also
+/// as a function value). Comment lines, the definition and a free function of the same name do not count; `::mint::`
+/// is a module.
+fn mint_uses(library: &str, mint: &str) -> usize {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    library
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(|line| {
+            line.match_indices(mint)
+                .filter(|(at, _)| {
+                    let before = line[..*at].trim_end();
+                    let after = line[at + mint.len()..].trim_start();
+                    let path = before
+                        .strip_suffix("::")
+                        .and_then(|b| b.rsplit(|c| !word(c)).next())
+                        .is_some_and(|ty| {
+                            ty.starts_with(char::is_uppercase) || before.ends_with(">::")
+                        });
+                    !after.starts_with(word) && (before.ends_with('.') || path)
+                })
+                .count()
+        })
+        .sum()
+}
+
+#[test]
+fn mint_uses_sees_calls_and_function_values_only() {
+    for (line, uses) in [
+        ("    .compute_token(subject, now)", 1),
+        ("let t = signer.compute_token(subject, now)?;", 1),
+        ("        Signer::compute_token,", 1),
+        ("let f = <Signer>::compute_token;", 1),
+        ("a.compute_token(x); b.compute_token(y);", 2),
+        ("signer.git_compute_token(org)", 0),
+        ("pub fn compute_token(", 0),
+        ("    .mount(&workspace::COMPUTE_TOKEN, compute_token)?", 0),
+        ("use crate::compute_token::{ComputeRun, SignerSlot};", 0),
+        ("krishiv_platform_identity::compute_token::mount(router)", 0),
+        ("api.compute_tokens()", 0),
+        ("/// [`Signer::compute_token`]", 0),
+    ] {
+        assert_eq!(mint_uses(line, "compute_token"), uses, "{line}");
+    }
+}
+
+#[test]
+fn tokens_are_minted_by_the_listed_callers_only() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        for mint in MINTS {
+            let uses = mint_uses(&library, mint);
+            if uses > 0 {
+                found.push((relative.clone(), mint, uses));
+            }
+        }
+    }
+    found.sort();
+    let listed: Vec<(String, &str, usize)> = MINT_CALLERS
+        .iter()
+        .map(|(file, mint, uses)| ((*file).to_owned(), *mint, *uses))
+        .collect();
+    assert_eq!(
+        found, listed,
+        "a new caller of a mint is a review question: list it in MINT_CALLERS with the decision it takes first"
     );
     Ok(())
 }

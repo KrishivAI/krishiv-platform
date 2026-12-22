@@ -10,7 +10,7 @@ description: "What a one-machine install starts, where its computes run, and wha
 |---|---|
 | `platformd` | The platform: console and API on `127.0.0.1:8470`, health and metrics on `127.0.0.1:8471` |
 | `postgres` | The platform's own database |
-| `minio` | An object store. Tables are not in it in 0.1 |
+| `minio` | An object store on `127.0.0.1:8473`. It holds the files of volumes; tables are not in it |
 
 A fourth, `migrate`, runs once before each start and ends.
 

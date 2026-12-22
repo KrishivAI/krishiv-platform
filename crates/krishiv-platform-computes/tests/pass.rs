@@ -322,6 +322,7 @@ impl Specs for FixedSpecs {
             org_id: key.org_id,
             workspace_id: key.workspace_id,
             compute_id: key.compute_id,
+            owner_id: compute.owner_principal,
             size: MemberSize {
                 name: member.size.clone(),
                 cpu_millis: 1000,
@@ -987,8 +988,8 @@ async fn a_refused_create_fails_the_start_and_the_crash_policy_ends_in_a_crash_l
     pass(&exec, &clock, key, 2).await?;
     assert_eq!(
         router_version(&db).await?,
-        before + 2,
-        "the crash-loop stop moves both router rows, one version each"
+        before + 3,
+        "the crash-loop stop moves all three router rows, one version each"
     );
     let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
     let row: (String, Option<String>, Option<String>) = sqlx::query_as(
@@ -2189,6 +2190,100 @@ async fn a_resize_drains_the_old_member_then_starts_one_of_the_new_size() -> Tes
         (false, Some("stopped"), true, Some("person")),
         "the old interval closed by the resize's stop, the new one a person's start"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_with_the_router_on_starts_beside_tests_and_switches() -> TestResult {
+    use krishiv_platform_computes::start::{Asked, Outside, ask_resize};
+    let clear = Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: false,
+    };
+    let db = TestDb::new().await?;
+    let key = compute(&db, "beside1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let policy = Policy {
+        router_on: true,
+        ..Policy::default()
+    };
+    let exec = executor(&db, &fake, &clock, policy);
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let old = one(&members(&db, key).await?)?.0;
+    fake.set(old, ObservedState::Running).await;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+
+    assert_eq!(
+        ask_resize(&db.store, &key, "large", &clear).await?,
+        Asked::Changed
+    );
+    // The new member is started beside the serving one, which is not drained.
+    for _ in 0..4 {
+        clock.advance(2);
+        exec.run().await?;
+        for m in members(&db, key).await? {
+            if m.1 == "starting" || m.1 == "pending" {
+                fake.set(m.0, ObservedState::Running).await;
+            }
+        }
+        if members(&db, key).await?.len() == 2 {
+            break;
+        }
+    }
+    let rows = members(&db, key).await?;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].1, "running", "the old member serves on: {rows:?}");
+    assert_eq!(rows[1].3, "upgrade");
+    // The test passes, the switch drains the old member; the new one then serves.
+    for _ in 0..6 {
+        clock.advance(15);
+        exec.run().await?;
+        for m in members(&db, key).await? {
+            if m.1 == "starting" || m.1 == "pending" {
+                fake.set(m.0, ObservedState::Running).await;
+            }
+        }
+    }
+    let rows = members(&db, key).await?;
+    assert_eq!(
+        rows[0].1, "stopped",
+        "the old member ended after its drain: {rows:?}"
+    );
+    assert!(
+        intervals(&db, key)
+            .await?
+            .iter()
+            .any(|i| i.3 == "replace_overlap"),
+        "the old member bills the overlap"
+    );
+    // The new member's own row, before the switch, was the overlap too: not billed, and the switch ended it.
+    assert!(
+        intervals(&db, key)
+            .await?
+            .iter()
+            .any(|i| { i.1.as_deref() == Some("Switched") && !i.2 && i.3 == "replace_overlap" }),
+        "the replacement's start is not billed"
+    );
+    assert_eq!(
+        rows.last().map(|m| m.1.as_str()),
+        Some("running"),
+        "{rows:?}"
+    );
+    assert!(
+        events(&db, key)
+            .await?
+            .iter()
+            .any(|e| e.0 == "UpgradeSwitched"),
+        "{:?}",
+        events(&db, key).await?
+    );
+    assert_eq!(member_sizes(&db, key).await?, ["small", "large"]);
     Ok(())
 }
 

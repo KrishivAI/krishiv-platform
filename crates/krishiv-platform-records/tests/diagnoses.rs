@@ -515,6 +515,35 @@ async fn a_history_row_that_is_gone_leaves_neither_a_diagnosis_nor_a_due_row() -
     Ok(())
 }
 
+/// A failure the platform ended before any member was known (a job's statement the engine never ran, CO1-6a) has
+/// no member: it is diagnosed like any other, without the member's memory, and no error reaches the hook.
+#[tokio::test]
+async fn a_failure_without_a_member_is_diagnosed() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let a = f.a;
+    f.history(
+        a,
+        "q",
+        "4 minutes",
+        "failed",
+        Some("DIVIDE_BY_ZERO"),
+        "platform",
+    )
+    .await?;
+    sqlx::query("UPDATE query_history SET member_id = NULL WHERE org_id = $1 AND workspace_id = $2 AND query_id = 'q'")
+        .bind(a.0)
+        .bind(a.1)
+        .execute(&mut f.admin)
+        .await?;
+    f.due(a, "q", "-1 second").await?;
+    f.step().await?;
+    assert_eq!(f.failures(), Vec::<String>::new());
+    assert_eq!(f.due_tries(a, "q").await?, Vec::<i32>::new());
+    assert_eq!(f.diagnoses(a, "q").await?.len(), 1);
+    f.admin.close().await?;
+    Ok(())
+}
+
 /// Two workers on one due row at once leave one diagnosis, counted once.
 #[tokio::test]
 async fn two_workers_on_one_due_row_leave_one_diagnosis() -> TestResult {

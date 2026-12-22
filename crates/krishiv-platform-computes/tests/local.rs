@@ -127,6 +127,7 @@ fn spec(binary: &Path) -> MemberSpec {
         org_id: fresh(),
         workspace_id: fresh(),
         compute_id: fresh(),
+        owner_id: Uuid::from_u128(9),
         size: MemberSize {
             name: "small".into(),
             cpu_millis: 1000,
@@ -2613,7 +2614,8 @@ async fn a_member_with_a_user_has_its_event_file_in_its_own_directory_read_throu
         )
     );
 
-    // A member without a user has no event file set by the backend, and none read through the helper.
+    // A member without a user writes its event file in its data directory, which the collector reads itself:
+    // none is read through the helper.
     let plain = backend(&scratch.0, 4, install, &probe)?;
     let other = spec(&bin);
     let r2 = plain.create(&other).await?;
@@ -2629,7 +2631,21 @@ async fn a_member_with_a_user_has_its_event_file_in_its_own_directory_read_throu
             .join(other.member_id.to_string())
             .join("member.json"),
     )?)?;
-    assert!(!file["args"].to_string().contains(events::PATH_KEY));
+    let ours = plain
+        .config()
+        .root
+        .join(other.member_id.to_string())
+        .join(events::DIR);
+    assert!(ours.is_dir());
+    let args = file["args"].to_string();
+    assert!(
+        args.contains(&format!(
+            "{}={}",
+            events::PATH_KEY,
+            ours.join(events::STEM).display()
+        )),
+        "{args}"
+    );
     // A refusing helper's line is the error.
     let refusing = LocalBackend::new(
         refusing_users_config(&scratch.0, 4)?,
@@ -3892,5 +3908,55 @@ async fn in_the_cgroup_form_a_new_platformd_reads_a_loss_on_the_same_boot_only()
     assert_eq!(ended_seen(&next, &ro).await?.writer_lost, None);
     next.delete(&rs).await?;
     next.delete(&ro).await?;
+    Ok(())
+}
+
+/// A drain that notes each call with whether the member's event file was still there, and refuses the first.
+#[derive(Debug, Default)]
+struct Drains(std::sync::Mutex<Vec<(MemberId, bool)>>);
+
+impl krishiv_platform_computes::local::events::DrainEvents for Drains {
+    fn drain<'a>(
+        &'a self,
+        member: MemberId,
+        dir: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut calls = self.0.lock().map_err(|e| e.to_string())?;
+            calls.push((member, dir.join("ev.1.jsonl").is_file()));
+            if calls.len() == 1 {
+                return Err("ingest is away".into());
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn delete_drains_the_event_file_before_the_directory_goes() -> TestResult {
+    use krishiv_platform_computes::local::events;
+    let scratch = Scratch::new()?;
+    let bin = engine(&scratch.0, ENGINE)?;
+    let drains = std::sync::Arc::new(Drains::default());
+    let b = backend(&scratch.0, 4, InstallId(fresh()), &Probe::default())?
+        .with_events_drain(drains.clone());
+    let s = spec(&bin);
+    let r = b.create(&s).await?;
+    let dir = b.config().root.join(s.member_id.to_string());
+    fs::write(dir.join(events::DIR).join("ev.1.jsonl"), "{}\n")?;
+
+    // The records are not all posted: the member stays whole and the delete is asked again.
+    let e = b.delete(&r).await;
+    assert!(
+        matches!(&e, Err(BackendError::Unavailable { reason }) if reason.contains("ingest is away")),
+        "{e:?}"
+    );
+    assert!(dir.join("member.json").is_file());
+    b.delete(&r).await?;
+    assert!(!dir.exists());
+    assert_eq!(
+        *drains.0.lock().map_err(|e| e.to_string())?,
+        vec![(s.member_id, true), (s.member_id, true)]
+    );
     Ok(())
 }

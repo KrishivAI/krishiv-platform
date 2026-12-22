@@ -18,6 +18,7 @@ pub mod console;
 mod db;
 pub mod denials;
 pub mod forwarded;
+pub mod git;
 pub mod health;
 pub mod home;
 pub mod housekeeping;
@@ -40,13 +41,13 @@ pub mod workspace_admin;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};
 pub(crate) use krishiv_platform_http::{caller, extract, respond, route};
-pub use krishiv_platform_http::{internal, openapi, trace};
+pub use krishiv_platform_http::{internal, openapi, trace, workspace_token};
 
 pub use db::{database_cause, not_a_workspace_id, store_cause, store_error, time_text};
 pub use krishiv_platform_http::{
-    AnswerCause, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller, CallerClient,
+    AnswerCause, ApiForm, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller, CallerClient,
     CallerToken, CapScope, ClientIds, Credential, DEFAULT_SQL_STATEMENTS, ETag, ErrorLine,
-    ErrorLog, FrameConfig, HttpError, IfMatch, Listener, Method, Metrics, PathShape,
+    ErrorLog, FrameConfig, HttpError, IfMatch, Listener, Method, Metrics, OwnErrors, PathShape,
     ProtocolErrors, QueryKind, QueryParam, REQUEST_DEADLINE, REQUEST_ID, Restricted, RouteEntry,
     RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED, STATE_CHANGING_GETS, Stability, Stage,
     TOKEN_SCOPE, TextParam, TokenCap, VersionField, frame, new_support_id,
@@ -54,5 +55,5 @@ pub use krishiv_platform_http::{
 pub use router::{
     AUDIT_ACTION_LIST, ApiRouter, AuditActionInfo, AuditActions, AuditFieldInfo, Deprecated,
     MountError, Protocol, REFUSED_PATH, STABILITY, VERSION, VersionInfo, frame_entries,
-    split_action,
+    protocol_app, split_action,
 };

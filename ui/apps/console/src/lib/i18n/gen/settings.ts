@@ -8,6 +8,9 @@ register("settings", { "en-XA": () => import("./settings.en-XA.json") });
 
 export const title = (): string => msg("settings", "title", "Settings");
 export const intro = (values: { ws: string | number }): string => msg("settings", "intro", "How {ws} works for everyone in it. Only workspace admins see this page.", values);
+export const openSecrets = (): string => msg("settings", "openSecrets", "Secrets");
+export const openPolicies = (): string => msg("settings", "openPolicies", "Compute policies");
+export const openWebhooks = (): string => msg("settings", "openWebhooks", "Webhooks");
 export const formLabel = (): string => msg("settings", "formLabel", "Workspace settings");
 export const general = (): string => msg("settings", "general", "General");
 export const name = (): string => msg("settings", "name", "Workspace name");

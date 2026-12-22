@@ -623,7 +623,7 @@ const SOURCES: &[&str] = &[
 
 /// The `source` of a `console_statements` row `s`, as SQL: the words `statement_history::source` writes.
 pub(crate) const STATEMENT_SOURCE: &str =
-    "CASE WHEN s.origin = 'mcp' THEN 'agent' ELSE 'sql_editor' END";
+    "CASE s.origin WHEN 'mcp' THEN 'agent' WHEN 'load' THEN 'other' ELSE 'sql_editor' END";
 
 /// The `source` a row has, as SQL over its columns: a history row's `tags.source` names its client; a live row has
 /// no tags, so a live query a console or MCP statement ran takes its source from that statement's origin (the words
@@ -805,13 +805,19 @@ impl Sql {
     }
 }
 
-/// The `WHERE` conditions every read shares: visibility and the filters but time.
+/// The `WHERE` conditions every read shares: visibility, a known member and the filters but time.
+///
+/// A row without a member is not read: `/api/v1` (v0.1.0) promises `member_id` on every query. Such a row is a
+/// job's query between the runner's hold and the engine's first record, normally seconds.
 fn common(sql: &mut Sql, seen: &Seen, filters: &Filters, phase: QueryPhase) -> Vec<String> {
     let own = sql.list(seen.own.clone());
     let managed = sql.list(seen.managed.clone());
-    let mut conditions = vec![format!(
-        "(principal_id = ANY({own}) OR actor_id = ANY({own}) OR compute_id = ANY({managed}))"
-    )];
+    let mut conditions = vec![
+        format!(
+            "(principal_id = ANY({own}) OR actor_id = ANY({own}) OR compute_id = ANY({managed}))"
+        ),
+        "member_id IS NOT NULL".to_owned(),
+    ];
     if let Some(person) = &filters.person {
         let p = sql.text(Some(person.clone()));
         conditions.push(format!("(principal_id = {p} OR actor_id = {p})"));
@@ -949,6 +955,32 @@ impl Queries {
             .iter()
             .map(|row| decode_row(row, phase).map_err(sql_error))
             .collect()
+    }
+
+    /// The newest queries the caller may see (their own, and those of the computes they manage), newest first,
+    /// as `GET /queries` lists them.
+    ///
+    /// # Errors
+    /// `invalid_request` for an unknown `status`, a page size out of range or a page token of another list; a
+    /// store failure is `internal`.
+    pub async fn recent(
+        &self,
+        caller: Caller,
+        workspace: Uuid,
+        status: Option<String>,
+        page_size: Option<u32>,
+        page_token: Option<PageToken>,
+    ) -> Result<Page<QueryRecord>, ApiError> {
+        // Only a known word gets past `Filters::of`, so the text needs no escaping.
+        let filters = status.as_ref().map(|status| format!("status={status}"));
+        let query = ListQuery {
+            page_size,
+            page_token,
+            status,
+            ..ListQuery::default()
+        };
+        self.list(caller, workspace, &query, filters.as_deref())
+            .await
     }
 
     /// One page of the list.

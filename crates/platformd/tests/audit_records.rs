@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -35,6 +36,7 @@ use krishiv_platform_types::{
     AuditRecords, PersonId, PlatformId as _, ServicePrincipalId, SessionId, TeamId, TokenId,
     WebhookId, WorkspaceId, audit_action,
 };
+use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use platformd::trash::trash;
 use serde_json::{Value, json};
@@ -86,6 +88,8 @@ struct World {
     public: SocketAddr,
     stop: oneshot::Sender<()>,
     task: JoinHandle<Result<(), ServeError>>,
+    /// The storage root.
+    folder: PathBuf,
     seen: BTreeSet<Uuid>,
     calls: u32,
 }
@@ -116,6 +120,7 @@ impl World {
             .ok_or("setup makes the default workspace")?;
         made.tx.commit().await?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
+        let folder = std::env::temp_dir().join(format!("platformd-audit-{}", Uuid::new_v4()));
         // Its own task: `start` is polled beside this test's future, not under it, so their stack frames do not add up.
         let config = ServeConfig {
             app: db.options(Role::App),
@@ -132,7 +137,7 @@ impl World {
             compute_internal: None,
             authority_dir: None,
             computes: None,
-            storage_root: None,
+            storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
             samples_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
@@ -152,6 +157,7 @@ impl World {
             public,
             stop,
             task,
+            folder,
             seen: BTreeSet::new(),
             calls: 0,
         };
@@ -162,6 +168,8 @@ impl World {
     async fn stop(self) -> TestResult {
         let _ = self.stop.send(());
         tokio::time::timeout(Duration::from_secs(30), self.task).await???;
+        let folder = self.folder.clone();
+        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(folder)).await??;
         Ok(())
     }
 
@@ -387,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 118;
+const OPERATIONS: usize = 141;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -399,6 +407,10 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
     for (n, (operation, entry)) in all.into_iter().enumerate() {
+        // A read token may read a file, so this caller is not refused it.
+        if operation == "read_file" {
+            continue;
+        }
         let path = w.path(entry, "any");
         // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
         let (who, refused) = match entry.audit {
@@ -553,16 +565,22 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
-/// second step, a running compute and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 10] = [
+/// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
+const WITHOUT_ALLOWED: [&str; 14] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
+    "create_compute_token",
+    "create_statement_token",
     // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
     "create_webhook",
     // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
     "delete_flag_rule",
+    // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
+    "delete_my_credential",
     "regenerate_my_recovery_codes",
+    // Names a passkey or a code app only, which need an authenticator; the identity crate's tests rename one.
+    "rename_my_credential",
     "restart_compute",
     "retry_workspace",
     "set_flag_rule",
@@ -570,7 +588,7 @@ const WITHOUT_ALLOWED: [&str; 10] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 28] = [
+const WITHOUT_FAILED: [&str; 29] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -579,6 +597,8 @@ const WITHOUT_FAILED: [&str; 28] = [
     "approve_device_request",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
+    // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
+    "create_compute_token",
     // `404` for a service principal that is not there; else only an error of ours.
     "deactivate_service_principal",
     // `404` for a credential that is not there; else only an error of ours.
@@ -629,7 +649,7 @@ const WITHOUT_FAILED: [&str; 28] = [
 /// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
 /// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
 /// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
-const CATALOG: [&str; 10] = [
+const CATALOG: [&str; 12] = [
     "create_branch",
     "create_catalog",
     "create_schema",
@@ -637,9 +657,11 @@ const CATALOG: [&str; 10] = [
     "drop_catalog",
     "drop_object",
     "drop_schema",
+    "mute_table_stats",
     "patch_catalog",
     "patch_schema",
     "rename_object",
+    "unmute_table_stats",
 ];
 
 /// Catalog rows of the first workspace for the catalog's calls, made in SQL and dropped through the trash. Each pair
@@ -794,6 +816,18 @@ impl Rows<'_> {
     }
 }
 
+/// The operations on a volume's files, which have no call here: a folder install takes no upload, so there is no file
+/// to call them on. The catalog crate's route tests hold the records of their allowed and failed calls.
+const FILES: [&str; 7] = [
+    "abort_file_upload",
+    "complete_file_upload",
+    "delete_file",
+    "move_file",
+    "read_file",
+    "restore_file",
+    "start_file_upload",
+];
+
 /// A thread of its own with a big stack: the run starts the whole server in a debug build, and the frames of that
 /// start-up outgrow a test thread's 2 MiB whenever the server gains a mount.
 #[test]
@@ -807,7 +841,7 @@ fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime
-                .block_on(Box::pin(every_operation_run()))
+                .block_on(Box::pin(every_operation_leaves_records()))
                 .map_err(|e| e.to_string())
         })?;
     run.join()
@@ -816,7 +850,7 @@ fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
 }
 
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
-async fn every_operation_run() -> TestResult {
+async fn every_operation_leaves_records() -> TestResult {
     let mut w = World::new().await?;
     let cookie = w.session().await?;
     let current = w.token(TokenScope::Write).await?;
@@ -903,6 +937,26 @@ async fn every_operation_run() -> TestResult {
         .await?;
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
         .await?;
+    run.made(
+        "set_org_setting",
+        with("session.idle_minutes", json!({"value": 60})),
+    )
+    .await?;
+    run.fails(
+        "set_org_setting",
+        stale("session.idle_minutes", json!({"value": 30})),
+    )
+    .await?;
+    run.made(
+        "set_organization_quotas",
+        with("", json!({"compute_vcpus": 64})),
+    )
+    .await?;
+    run.fails(
+        "set_organization_quotas",
+        stale("", json!({"compute_vcpus": 8})),
+    )
+    .await?;
     // Nothing answers at a name under `.invalid`, so the test's checks do not pass.
     let idp = || {
         json!({"name": "Okta", "issuer": "https://idp.invalid", "client_id": "krishiv",
@@ -1125,6 +1179,8 @@ async fn every_operation_run() -> TestResult {
         .await?;
     // It ends the start as well as itself.
     run.made("stop_compute", to("etl")).await?;
+    run.made("resize_compute", with("etl", json!({"size": "S"})))
+        .await?;
     // A compute its user stopped does not start for a statement; a new one does.
     let bi = json!({"name": "bi", "size": "XS"});
     run.made("create_compute", with("", bi)).await?;
@@ -1139,7 +1195,7 @@ async fn every_operation_run() -> TestResult {
         .await?;
     // Krishiv does not run a registered server. This install makes none, so a compute's row is turned into one.
     let theirs = json!({"name": "theirs", "size": "S"});
-    run.made("create_compute", with("", theirs)).await?;
+    let theirs = run.made("create_compute", with("", theirs)).await?;
     let mut admin = run.w.db.connect_admin().await?;
     sqlx::query(
         "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true', \
@@ -1147,13 +1203,39 @@ async fn every_operation_run() -> TestResult {
     )
     .execute(&mut admin)
     .await?;
+    // A registered server's statements are its own, so no statement token: `409 KRISHIV_STATEMENTS_UNAVAILABLE`.
+    run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
+        .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
+    run.fails("resize_compute", with("theirs", json!({"size": "XS"})))
+        .await?;
     run.fails("delete_compute", stale("etl", Value::Null))
         .await?;
     run.made("delete_compute", to("etl")).await?;
     notebook_calls::run(&mut run, "bi").await?;
 
+    // A compute policy: one per subject, so a second is refused.
+    let subject = PersonId::from_uuid(run.w.person).to_string();
+    let small = json!({"subject": subject, "max_size": "S"});
+    let policy = run
+        .made("create_compute_policy", with("", small.clone()))
+        .await?;
+    let policy = text(&policy, "id")?;
+    run.fails("create_compute_policy", with("", small)).await?;
+    run.fails(
+        "update_compute_policy",
+        stale(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.made(
+        "update_compute_policy",
+        with(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.fails("delete_compute_policy", stale(&policy, Value::Null))
+        .await?;
+    run.made("delete_compute_policy", to(&policy)).await?;
     // Another catalog has the name of the samples'.
     sqlx::query(
         "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -1170,6 +1252,27 @@ async fn every_operation_run() -> TestResult {
         .await?;
     run.made("install_samples", to("")).await?;
 
+    // What the workspace wrote about its tables: a second item of the name is refused, and so is a change from an
+    // old version.
+    let term = |definition: &str| {
+        json!({
+            "name": "Churn", "source": "the data team", "published": true,
+            "document": {"kind": "term", "definition": definition},
+        })
+    };
+    let item = run
+        .made("create_context_item", with("", term("Customers who left.")))
+        .await?;
+    let item = text(&item, "id")?;
+    run.fails("create_context_item", with("", term("Another meaning.")))
+        .await?;
+    run.made("update_context_item", with(&item, term("Who left.")))
+        .await?;
+    run.fails("update_context_item", stale(&item, term("Who stayed.")))
+        .await?;
+    run.fails("delete_context_item", stale(&item, Value::Null))
+        .await?;
+    run.made("delete_context_item", to(&item)).await?;
     // The saved queries and the dashboards.
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
     let board = |title: &str| json!({"version": 1, "title": title, "panels": []});
@@ -1297,6 +1400,23 @@ async fn every_operation_run() -> TestResult {
         with(&person, json!({"roles": ["viewer"]})),
     )
     .await?;
+    // A new admin of the organization needs a credential the sign-in setting accepts.
+    run.fails(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+         VALUES ($1, $2, $3, 'passkey', '\\x00', uuid_send($2))",
+    )
+    .bind(run.w.org)
+    .bind(Uuid::new_v4())
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     run.made(
         "set_org_role_binding",
         with(&person, json!({"roles": ["org_admin"]})),
@@ -1403,6 +1523,51 @@ async fn every_operation_run() -> TestResult {
     run.fails("restore_workspace", with(&home, json!({"name": "sales"})))
         .await?;
     run.made("restore_workspace", to(&home)).await?;
+    let (_, credentials) = run
+        .w
+        .send(
+            "GET",
+            "/api/v1/me/credentials",
+            Some(run.who),
+            "",
+            &Value::Null,
+        )
+        .await?;
+    let password = credentials["items"]
+        .as_array()
+        .and_then(|all| all.iter().find(|c| c["kind"] == "password"))
+        .ok_or_else(|| format!("no password: {credentials}"))?;
+    let password = text(password, "id")?;
+    // A password has no name.
+    run.fails(
+        "rename_my_credential",
+        with(&password, json!({"name": "mine"})),
+    )
+    .await?;
+    run.fails(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "not the password at all", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "a long enough password", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "another long enough password", "new": "a long enough password"}),
+        ),
+    )
+    .await?;
     run.w.session().await?;
     let (_, listed) = run
         .w
@@ -1420,13 +1585,15 @@ async fn every_operation_run() -> TestResult {
         .ok_or_else(|| format!("no other session: {listed}"))?;
     run.made("delete_my_session", to(&text(other, "id")?))
         .await?;
+    // The password is the only way in the organization takes.
+    run.fails("delete_my_credential", to(&password)).await?;
     run.made("revoke_my_sessions", to("")).await?;
 
     assert!(run.wrong.is_empty(), "{}", run.wrong.join("\n"));
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
         operations()
             .into_keys()
-            .filter(|o| !called.contains(o) && !CATALOG.contains(o))
+            .filter(|o| !called.contains(o) && !FILES.contains(o) && !CATALOG.contains(o))
             .collect()
     };
     assert_eq!(without(&run.allowed), WITHOUT_ALLOWED);

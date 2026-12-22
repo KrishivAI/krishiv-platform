@@ -340,13 +340,17 @@ const IDENTITY_ORG_ROWS: &str = "\
                SELECT {org}, gen_random_uuid(), id, {ws}, {p}, 'http://127.0.0.1/cb', \
                       'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', sha256('c'), now() + interval '1 minute' \
                FROM c RETURNING id) \
-    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s";
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s; \
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ({org}, {ws}, {p}, {p}); \
     INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value) \
     VALUES ({org}, {ws}, {p}, 'onboarding.dismissed', 'true'); \
+    INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'person'); \
     INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute', {p}, {p}); \
     INSERT INTO grant_versions (org_id, workspace_id, object_type, object_id) VALUES ({org}, {ws}, 'workspace', 'x'); \
@@ -421,12 +425,17 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, gen_random_uuid(), id, 'shared', 'shared', {p}, {p} FROM c RETURNING id) \
     INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
     SELECT {org}, {ws}, gen_random_uuid(), s.id, k.kind, k.ns, k.kind, k.kind, {p}, {p} \
-    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume')) \
+    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume'), \
+                  ('metric_view', 'relation')) \
             AS k (kind, ns); \
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
     SELECT org_id, workspace_id, id, 'iceberg', 's3://x/t', true, {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
     SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
+    INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
+                              resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) \
+    SELECT org_id, workspace_id, id, 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}', '{\"dimensions\": [], \"measures\": []}', \
+           '{}', gen_random_uuid(), {p} FROM objects WHERE kind = 'metric_view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
@@ -444,6 +453,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) \
+    SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
@@ -606,6 +617,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("org_keys", "org_id", "wraps = 1"),
     ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
+    ("metric_views", "org_id", "yaml = 'renamed'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
     ("volume_files", "org_id", "keeper_made = true"),
@@ -613,6 +625,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
+    ("table_quality_state", "org_id", "muted_at = now()"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
     ("branches", "org_id", "name = 'renamed'"),
     ("branch_tables", "org_id", "base_resolved = true"),
@@ -652,6 +665,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
+    ("compute_policies", "org_id", "never_allowed = true"),
     ("credentials", "org_id", "name = 'renamed'"),
     ("oidc_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),
@@ -700,6 +714,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("notebook_presence", "org_id", "generation = 1"),
     ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("webhook_endpoints", "org_id", "version = 2"),
+    ("org_quotas", "org_id", "version = 2"),
     ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
@@ -1126,6 +1141,7 @@ async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
         "SELECT tenancy_apply('organizations', 'organization', 'id')",
         "SELECT * FROM setup_links",
         "SELECT signing_key_put('platform', 'k', '\\x00', 'current', now(), null)",
+        "SELECT * FROM signing_keys_put_set('platform', 'k', '\\x00', now(), null, null, null, '{}')",
         "INSERT INTO signing_keys VALUES ('platform', 'k', '\\x00', 'current', now(), null)",
         "UPDATE schema_compat SET oldest_release = '0.0'",
         "INSERT INTO relay_lease DEFAULT VALUES",
@@ -1417,6 +1433,29 @@ async fn a_fill_as_the_owner_needs_no_force_around_it() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_volume_copy_key_is_drawn_once_and_a_broken_one_is_refused() -> TestResult {
+    use krishiv_platform_store::install::{VOLUME_COPY_KEY, volume_copy_key};
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let key = volume_copy_key(&mut tx).await?;
+    tx.commit().await?;
+    assert_ne!(key, [0; 32]);
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(volume_copy_key(&mut tx).await?, key);
+    sqlx::query("UPDATE install_settings SET value = 'c2hvcnQ' WHERE key = $1")
+        .bind(VOLUME_COPY_KEY)
+        .execute(&mut *tx)
+        .await?;
+    let refused = volume_copy_key(&mut tx).await.err().ok_or("a short key")?;
+    let text = refused.to_string();
+    assert!(
+        text.contains(VOLUME_COPY_KEY) && !text.contains("c2hvcnQ"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn init_keeps_the_install_identity_and_refuses_another_region() -> TestResult {
     use krishiv_platform_store::install::{DEFAULT_LABEL, init_identity};
     let db = TestDb::new().await?;
@@ -1544,6 +1583,104 @@ async fn signing_key_put_refuses_a_kid_held_by_another_key() -> TestResult {
     .await?;
     assert_eq!((key.as_slice(), state.as_str()), (&[1_u8][..], "current"));
     app.close().await?;
+    Ok(())
+}
+
+/// Puts a set of the issuer `platform` and returns the keys it retired. Each key's public half is its own name.
+async fn put_set(
+    db: &TestDb,
+    current: &str,
+    next: Option<&str>,
+    previous: &[&str],
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut tx = db
+        .store
+        .cross_organization()
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    let retired = sqlx::query_scalar(
+        "SELECT * FROM signing_keys_put_set('platform', $1, convert_to($1, 'UTF8'), now(), $2,
+                                            convert_to($2, 'UTF8'), now(), $3)",
+    )
+    .bind(current)
+    .bind(next)
+    .bind(
+        previous
+            .iter()
+            .map(|&kid| kid.to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit()
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    Ok(retired)
+}
+
+/// Issuer, key id, state, and whether the key has a retirement time.
+type KeyState = (String, String, String, bool);
+
+#[tokio::test]
+async fn a_set_of_signing_keys_moves_each_key_on_and_retires_the_rest() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query("SELECT signing_key_put('app-identity', 'k1', '\\x01', 'current', now(), null)")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let none = Vec::<String>::new();
+    assert_eq!(put_set(&db, "k1", None, &[]).await?, none);
+    assert_eq!(put_set(&db, "k1", Some("k2"), &[]).await?, none);
+    // The same set again changes nothing.
+    assert_eq!(put_set(&db, "k1", Some("k2"), &[]).await?, none);
+    assert_eq!(put_set(&db, "k2", None, &["k1"]).await?, none);
+    let states = async || -> Result<Vec<KeyState>, Box<dyn Error>> {
+        let mut app = db.connect(Role::App).await?;
+        let rows = sqlx::query_as(
+            "SELECT issuer, kid, state, retired_at IS NOT NULL FROM signing_keys ORDER BY issuer, kid",
+        )
+        .fetch_all(&mut app)
+        .await?;
+        app.close().await?;
+        Ok(rows)
+    };
+    let row = |issuer: &str, kid: &str, state: &str| {
+        let retired = state == "retired";
+        (issuer.to_owned(), kid.to_owned(), state.to_owned(), retired)
+    };
+    let other = row("app-identity", "k1", "current");
+    assert_eq!(
+        states().await?,
+        [
+            other.clone(),
+            row("platform", "k1", "previous"),
+            row("platform", "k2", "current")
+        ]
+    );
+
+    // Its overlap is over: in no set, so retired, and told once. Another issuer's key of the same name is not touched.
+    assert_eq!(put_set(&db, "k2", None, &[]).await?, ["k1"]);
+    assert_eq!(put_set(&db, "k2", None, &[]).await?, none);
+    let settled = [
+        other,
+        row("platform", "k1", "retired"),
+        row("platform", "k2", "current"),
+    ];
+    assert_eq!(states().await?, settled);
+
+    // An old signer file brought back does not make its key good again, as the one that signs or as a later one.
+    for (current, next) in [("k1", None), ("k2", Some("k1"))] {
+        let refused = put_set(&db, current, next, &[]).await;
+        assert_eq!(
+            sqlstate(refused).as_deref(),
+            Some("23514"),
+            "{current} {next:?}"
+        );
+    }
+    let _kept = put_set(&db, "k2", None, &["k1"]).await?;
+    assert_eq!(states().await?, settled);
     Ok(())
 }
 

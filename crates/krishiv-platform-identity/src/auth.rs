@@ -8,7 +8,7 @@
 //! password answer the same failed sign-in (section 2 item 5).
 
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
-use krishiv_platform_api::{Audit, Method, QueryParam, RouteEntry};
+use krishiv_platform_api::{Audit, Method, OwnErrors, QueryParam, RouteEntry};
 use serde::{Deserialize, Serialize};
 
 use crate::common::PUBLIC;
@@ -221,6 +221,63 @@ pub struct IssuedToken {
     pub token_type: String,
     /// Seconds until it ends.
     pub expires_in: u64,
+}
+
+/// `POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
+/// a missing one is answered as the RFC says; a field not named here is ignored.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct McpTokenRequest {
+    /// `authorization_code` or `refresh_token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub grant_type: Option<String>,
+    /// The client's id, as registered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub client_id: Option<String>,
+    /// The MCP address of the workspace the token is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub resource: Option<String>,
+    /// For `authorization_code`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub code: Option<krishiv_platform_types::Secret>,
+    /// For `authorization_code`: the address the code was sent to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub redirect_uri: Option<String>,
+    /// For `authorization_code`: the PKCE verifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub code_verifier: Option<krishiv_platform_types::Secret>,
+    /// For `refresh_token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub refresh_token: Option<krishiv_platform_types::Secret>,
+}
+
+/// An MCP client's tokens (RFC 6749 section 5.1).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct McpToken {
+    /// The access token, good at one workspace's MCP address.
+    pub access_token: krishiv_platform_types::Secret,
+    /// `Bearer`.
+    pub token_type: String,
+    /// Seconds until the access token ends.
+    pub expires_in: u64,
+    /// Buys the next pair, once.
+    pub refresh_token: krishiv_platform_types::Secret,
+}
+
+/// Why no token was issued (RFC 6749 section 5.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct McpTokenError {
+    /// The code a program branches on: `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`,
+    /// `unsupported_grant_type`, `temporarily_unavailable` or `server_error`.
+    pub error: String,
+    /// The reason, for a person.
+    pub error_description: String,
 }
 
 /// `POST /api/v1/auth/clients`: an MCP client registers itself (RFC 7591 section 2). Client libraries send more than
@@ -600,6 +657,27 @@ pub static TOKEN: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The token.", schema::<IssuedToken>)],
 });
 
+/// `POST /api/v1/auth/mcp-token`: an OAuth 2.1 token endpoint ([`crate::mcp_token`]).
+pub static MCP_TOKEN: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/auth/mcp-token",
+    PUBLIC,
+    Audit::Action("mcp_token.issue"),
+)
+.phase(1)
+.form_body()
+.errors(OwnErrors {
+    write: crate::mcp_token::refusal,
+    schema: schema::<McpTokenError>,
+})
+.doc(Doc {
+    operation_id: "issue_mcp_token",
+    summary: "Redeems an MCP client's code, or its refresh token, for an access token of one workspace's MCP \
+              address. A refresh token is good once; a second use ends the sign-in.",
+    request: Some(schema::<McpTokenRequest>),
+    answers: &[Answer::json(200, "The tokens.", schema::<McpToken>)],
+});
+
 /// `POST /api/v1/auth/sign-out`.
 pub static SIGN_OUT: RouteEntry = RouteEntry::new(
     Method::Post,
@@ -680,7 +758,7 @@ pub static KEYS: RouteEntry = RouteEntry::new(
 });
 
 /// The sign-in entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 17] {
+pub(crate) fn entries() -> [&'static RouteEntry; 18] {
     [
         &SETUP,
         &SETUP_LINK,
@@ -694,6 +772,7 @@ pub(crate) fn entries() -> [&'static RouteEntry; 17] {
         &TOKEN,
         &CLIENTS,
         &AUTHORIZE,
+        &MCP_TOKEN,
         &SIGN_OUT,
         &METHODS,
         &INVITATION,
