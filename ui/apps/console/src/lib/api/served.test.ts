@@ -66,8 +66,6 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
-  // Versions of a file, a part of the closed notebook page.
-  "DI1-b2": ["GET /w/{}/volumes/{}/files/{}/versions", "POST /w/{}/volumes/{}/files/{}:restore"],
   // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
   "DB-1": [
     "GET /w/{}/alerts",
@@ -97,15 +95,6 @@ const WAITING: Record<string, readonly string[]> = {
     "POST /w/{}/secrets",
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
-  ],
-  // The files of a volume: list, read and upload.
-  "volume files": [
-    "GET /w/{}/volumes/{}/files",
-    "GET /w/{}/volumes/{}/files/{}",
-    "POST /w/{}/volumes/{}/files:upload",
-    "GET /w/{}/volumes/{}/uploads/{}",
-    "POST /w/{}/volumes/{}/files:complete",
-    "POST /w/{}/volumes/{}/files:abort",
   ],
 };
 

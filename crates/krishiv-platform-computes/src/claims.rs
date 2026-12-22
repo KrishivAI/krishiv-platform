@@ -310,6 +310,9 @@ pub struct Snapshot {
     /// The cause a pass queued the waiting start with ([`Fenced::take_slot`]), since what it was decided from may be
     /// older than [`RECENT`] when the slot comes.
     pub queued_cause: Option<StartCause>,
+    /// The engine version the compute's channel and pin resolve to now. Set by the pass, only when the router is on
+    /// ([`crate::reconcile::Policy::router_on`]); `None` leaves the engine out of the replace decision.
+    pub wanted_engine: Option<String>,
 }
 
 impl Snapshot {
@@ -393,6 +396,19 @@ pub struct OpenInterval<'a> {
     pub bill_reason: &'static str,
     /// Set on the member's first interval only.
     pub first: Option<FirstInterval>,
+}
+
+/// The members of a replace's switch ([`Fenced::switch`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Switch<'a> {
+    /// The member that serves from now.
+    pub new: &'a MemberRow,
+    /// The member that drains.
+    pub old: &'a MemberRow,
+    /// The compute's name at the time.
+    pub compute_name: &'a str,
+    /// The instant of both cuts.
+    pub at: Timestamp,
 }
 
 fn micros(duration: SignedDuration, what: &str) -> Result<i64, StoreError> {
@@ -862,6 +878,7 @@ impl Fenced {
             operation,
             start_turn,
             queued_cause,
+            wanted_engine: None,
         }))
     }
 
@@ -1536,19 +1553,109 @@ impl Fenced {
         stop_reason: &str,
     ) -> Result<bool, StoreError> {
         let k = self.claim.key;
-        let done = sqlx::query!(
-            "UPDATE compute_intervals SET stopped_at = to_timestamp($4::bigint / 1000000.0), stop_reason = $5, \
-                 updated_at = now() \
+        // Never before the interval's own start: a member that ends right after a switch was last seen before the
+        // interval the switch opened, and the row's check refuses an end before its start.
+        let done = sqlx::query(
+            "UPDATE compute_intervals SET stopped_at = greatest(started_at, to_timestamp($4::bigint / 1000000.0)), \
+                 stop_reason = $5, updated_at = now() \
              WHERE org_id = $1 AND workspace_id = $2 AND member_id = $3 AND stopped_at IS NULL",
-            k.org_id,
-            k.workspace_id,
-            member_id,
-            stopped_at.as_microsecond(),
-            stop_reason,
         )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(stopped_at.as_microsecond())
+        .bind(stop_reason)
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)
+    }
+
+    /// Writes the engine version a member started beside the serving one is for, so an attempt that ends before it
+    /// launches is still the attempt for that target and no other (the launch writes the version it runs).
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn record_engine(
+        &mut self,
+        member_id: Uuid,
+        version: &str,
+    ) -> Result<(), StoreError> {
+        let k = self.claim.key;
+        sqlx::query(
+            "UPDATE compute_members SET engine_version = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND engine_version IS NULL",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(version)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// The switch of a replace (spec 7.2 step 2), in this one transaction: `new` takes sessions and `old` stops
+    /// taking them and drains, and the billing rows are cut at `at`. The new member's overlap row (`replace_overlap`,
+    /// not billable) ends and a `normal` one opens; the old member's `normal` row ends and an overlap row opens for
+    /// its drain, which the drain's end closes as any interval. The router's rows follow in the commit, so the swap
+    /// is one table version per row. Nothing is written when either member is not as the decision saw it (`new` running
+    /// and not taking sessions, `old` running and taking them): `false`.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn switch(&mut self, s: &Switch<'_>) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let at = s.at.as_microsecond();
+        let took = sqlx::query(
+            "UPDATE compute_members SET accepts_new = true, generation = generation + 1, \
+                 updated_at = to_timestamp($5::bigint / 1000000.0) \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND id = $4 \
+               AND state = 'running' AND NOT accepts_new",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(k.compute_id)
+        .bind(s.new.id)
+        .bind(at)
+        .execute(&mut *self.tx)
+        .await?;
+        if took.rows_affected() != 1 {
+            return Ok(false);
+        }
+        self.moved = true;
+        let drained = sqlx::query(
+            "UPDATE compute_members SET accepts_new = false, state = 'draining', state_reason = 'replaced', \
+                 generation = generation + 1, updated_at = to_timestamp($5::bigint / 1000000.0) \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND id = $4 \
+               AND state = 'running' AND accepts_new",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(k.compute_id)
+        .bind(s.old.id)
+        .bind(at)
+        .execute(&mut *self.tx)
+        .await?;
+        if drained.rows_affected() != 1 {
+            // Not as the decision saw it: the caller rolls this transaction back by dropping the fence.
+            return Err(StoreError::Refused(
+                "computes: the member to replace is no longer serving".to_owned(),
+            ));
+        }
+        self.close_interval(s.new.id, s.at, "Switched").await?;
+        self.close_interval(s.old.id, s.at, "Replaced").await?;
+        for (member, reason) in [(s.new, "normal"), (s.old, "replace_overlap")] {
+            self.open_interval(&OpenInterval {
+                member,
+                compute_name: s.compute_name,
+                started_at: s.at,
+                billable: reason == "normal",
+                bill_reason: reason,
+                first: None,
+            })
+            .await?;
+        }
+        Ok(true)
     }
 
     /// Appends an event of the compute with the next `seq`; the actor is `platform`.

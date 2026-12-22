@@ -153,6 +153,10 @@ yourself.
   private terms, PR policy) and its `gates-ready` stays red; the whole gate runs when you mark it ready for review
   and on every push after that.
 - Tests come with the change, and docs are updated in the same pull request.
+- A new migration (`crates/krishiv-platform-store/migrations/`) has a version later than the newest on `main`, a version no
+  other migration has, and starts with `SET lock_timeout = '5s';` (a `-- no-transaction` file for `CREATE INDEX
+  CONCURRENTLY` is the exception). `cargo xtask migrations --base origin/main` checks it; a migration already on `main`
+  never changes (`frozen-migrations`).
 - A change under `crates/` or `ui/` adds a changelog fragment ([`changelog.d/`](changelog.d/README.md)); do not edit
   `CHANGELOG.md`.
 - Fill in the pull request template: what and why, and the commands you ran with their results.

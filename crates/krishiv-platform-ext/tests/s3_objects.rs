@@ -13,7 +13,8 @@ use std::sync::Mutex;
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, HASH_RANGE, HttpResponse, KeyRequest, ObjectStat, Prefix, S3Store,
-    S3Transport, StaticBackend, StorageBackend, StorageError, StsBackend, VendedKey, WRITE_TIMEOUT,
+    S3Transport, StaticBackend, StorageBackend, StorageError, StoredPart, StsBackend, VendedKey,
+    WRITE_TIMEOUT,
 };
 
 /// Answers in order and records every request; with no answer left it never answers.
@@ -731,6 +732,95 @@ async fn a_hash_refuses_a_first_range_with_no_etag_and_a_later_416() {
         .await;
     assert!(
         matches!(&got, Err(StorageError::BadResponse { reason, .. }) if reason.contains("changed")),
+        "{got:?}"
+    );
+}
+
+const PART_KEY: &str = "o/o1/w/w1/v/v1/.staging/h1";
+
+fn part_of(number: &str, etag: &str) -> String {
+    format!(
+        "<Part><PartNumber>{number}</PartNumber><Size>5</Size><ETag>{etag}</ETag>\
+         <ChecksumSHA256>c{number}</ChecksumSHA256></Part>"
+    )
+}
+
+fn parts_page(more: bool, parts: &str) -> HttpResponse {
+    let doc =
+        format!("<ListPartsResult><IsTruncated>{more}</IsTruncated>{parts}</ListPartsResult>");
+    answer(200, &[], &doc)
+}
+
+async fn parts_listed(script: &Script) -> Result<Vec<StoredPart>, StorageError> {
+    let key = Prefix::key(PART_KEY).unwrap();
+    let request = KeyRequest {
+        prefix: key.clone(),
+        mode: AccessMode::Write,
+        caller: Caller::Client,
+        ..commit()
+    };
+    StaticBackend::new(store(script))
+        .list_parts(&request, &key, "up/1")
+        .await
+}
+
+#[tokio::test]
+async fn an_uploads_parts_are_listed_page_by_page() {
+    let script = script(vec![
+        parts_page(
+            true,
+            &(part_of("1", "&quot;a&quot;") + &part_of("3", "&#34;b&#34;")),
+        ),
+        parts_page(
+            false,
+            "<Part><PartNumber>4</PartNumber><Size>6</Size><ETag>\"c\"</ETag></Part>",
+        ),
+    ]);
+    let part = |number, size, etag: &str, sha: Option<&str>| StoredPart {
+        number,
+        size,
+        etag: etag.to_owned(),
+        checksum_sha256: sha.map(str::to_owned),
+    };
+    assert_eq!(
+        parts_listed(&script).await.unwrap(),
+        [
+            part(1, 5, "\"a\"", Some("c1")),
+            part(3, 5, "\"b\"", Some("c3")),
+            part(4, 6, "\"c\"", None),
+        ]
+    );
+    let sent = script.sent();
+    let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].query, [pair("uploadId", "up/1")]);
+    assert_eq!(
+        sent[1].query,
+        [pair("uploadId", "up/1"), pair("part-number-marker", "3")]
+    );
+}
+
+#[tokio::test]
+async fn a_listing_of_parts_that_cannot_be_read_is_refused() {
+    let first = part_of("1", "a");
+    for pages in [
+        // A store that ignores the marker answers the first page again.
+        vec![parts_page(true, &first), parts_page(true, &first)],
+        vec![parts_page(true, "")],
+        vec![parts_page(false, &part_of("x", "a"))],
+        vec![parts_page(false, &part_of("1", ""))],
+        vec![parts_page(false, "<Part><PartNumber>1</PartNumber></Part>")],
+    ] {
+        let got = parts_listed(&script(pages)).await;
+        assert!(
+            matches!(got, Err(StorageError::BadResponse { .. })),
+            "{got:?}"
+        );
+    }
+    let gone = answer(404, &[], "<Error><Code>NoSuchUpload</Code></Error>");
+    let got = parts_listed(&script(vec![gone])).await;
+    assert!(
+        matches!(&got, Err(StorageError::Refused { status: 404, code, .. }) if code == "NoSuchUpload"),
         "{got:?}"
     );
 }

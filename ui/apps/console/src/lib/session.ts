@@ -51,6 +51,13 @@ export const capabilitiesQuery = (ws: string) => ({
   staleTime: Infinity, // once per workspace; a sign-out or a workspace change drops it
 });
 
+/** The feature flags' values in the workspace, for `#lib/flags.ts`. */
+export const workspaceFlagsQuery = (ws: string) => ({
+  queryKey: keys.workspaceFlags(ws),
+  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/flags", { params: { path: { ws } } })).flags,
+  staleTime: Infinity, // once per workspace, so a page does not change under its reader; a change made here drops it
+});
+
 /**
  * The workspace's id, for a plain link to the API (a download): the client's requests put it in by themselves. It
  * grows stale as other reads do, since a name can go to another workspace; asking again mostly costs no request.
