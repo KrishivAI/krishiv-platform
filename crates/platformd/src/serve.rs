@@ -145,6 +145,7 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
@@ -700,6 +701,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
+    entries.extend(krishiv_platform_identity::statement_token::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -773,6 +775,7 @@ pub(crate) async fn step<T>(
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
+    ingest: IngestService,
     pub(crate) store: Store,
     ops: TcpListener,
     public: TcpListener,
@@ -859,7 +862,7 @@ pub fn oidc_client(
 /// # Errors
 /// [`ServeError`] from the first step that fails; nothing is bound then unless the bind itself failed.
 pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
-    // Boxed: the start's future is large, and a caller that holds it inline can outgrow a 2 MiB thread.
+    // Boxed: the startup future is large enough to overflow a 2 MiB thread stack in a debug build.
     Box::pin(start_with(config, &Extensions::open())).await
 }
 
@@ -988,6 +991,10 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
         signer.clone(),
     )
+    .with_statement_tokens(
+        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+        signer.clone(),
+    )
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
@@ -1046,6 +1053,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
+    let router = krishiv_platform_identity::statement_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
     // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
     let grants = GrantRoutes::new(store.clone());
@@ -1289,9 +1297,12 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         None => public_router,
     };
 
+    // One records ingest for the members that post over HTTP and the collectors this process runs.
+    let ingest = IngestService::new(store.clone(), Arc::default());
     let compute_internal_router = match config.compute_internal {
         Some(_) => Some(compute_internal::router_over(
             iceberg_state,
+            &ingest,
             keys.clone(),
             FrameConfig::default(),
         )?),
@@ -1343,6 +1354,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
         sandbox_manager,
+        ingest,
         admission: config.admission,
     })
 }
@@ -1695,6 +1707,7 @@ impl Started {
                 keys: Some(self.keys),
             };
             let admission = self.admission;
+            let ingest = self.ingest;
             let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
@@ -1722,6 +1735,7 @@ impl Started {
                         readers,
                         admission,
                         metrics,
+                        ingest,
                         stop,
                     )
                     .await;
