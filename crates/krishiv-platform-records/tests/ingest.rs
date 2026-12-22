@@ -58,10 +58,13 @@ fn batch(lines: &[(u64, u64, String)], through: Position, final_batch: bool) -> 
                 generation: *generation,
                 line: *line,
                 text: text.clone(),
+                lost_before: 0,
             })
             .collect(),
         through,
         final_batch,
+        read_through: None,
+        lost: None,
     }
 }
 

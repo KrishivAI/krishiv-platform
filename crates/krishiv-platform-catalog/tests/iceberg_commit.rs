@@ -6,10 +6,20 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_catalog::api::wire::SecurableKind;
+use krishiv_platform_catalog::branches::store::{
+    AddError, BranchKey, NewBranch, add, cut, discard, find, page, pins,
+};
+use krishiv_platform_catalog::branches::{
+    Branch, BranchBase, BranchName, BranchScope, BranchState, MAX_LIVE_PER_WORKSPACE, ends_at,
+};
+use krishiv_platform_catalog::iceberg::cap::Sent;
 use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal};
-use krishiv_platform_catalog::iceberg::commit::hooks::HookRefusal;
+use krishiv_platform_catalog::iceberg::commit::hooks::{HookRefusal, RemovedSnapshots};
+use krishiv_platform_catalog::iceberg::commit::metadata::TableMetadata;
 use krishiv_platform_catalog::iceberg::commit::swap::{
-    self, Commit, Recheck, Refused, TableSwap, TxFuture,
+    self, Commit, Committer, Recheck, Refused, TableSwap, TxFuture,
 };
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_testkit::TestDb;
@@ -156,6 +166,8 @@ impl Ws {
             write_id: None,
             last: false,
             tracking_epoch: None,
+            removed: RemovedSnapshots::default(),
+            stats: None,
         }
     }
 
@@ -163,9 +175,12 @@ impl Ws {
         Commit {
             org_id: self.org,
             workspace_id: self.ws,
-            principal: self.ws,
-            token: None,
-            actor: r#"{"type":"test"}"#.to_owned(),
+            by: Committer::Caller {
+                principal: self.ws,
+                token: None,
+            },
+            sent: Sent::default(),
+            branch_id: None,
             compute_member: None,
             support_id: "sup".to_owned(),
             write_started: Instant::now(),
@@ -627,5 +642,507 @@ async fn a_commit_past_its_35_seconds_rolls_back_before_commit() -> TestResult {
         .await?;
     assert!(matches!(e, IcebergError::CommitDeadline));
     assert_eq!(w.pointer(t).await?.1, Some(1));
+    Ok(())
+}
+
+/// A metadata file that holds the snapshots `ids`, the last one current.
+fn metadata(ids: &[i64]) -> Result<TableMetadata, Box<dyn Error>> {
+    let list: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|id| serde_json::json!({"snapshot-id": id, "timestamp-ms": id}))
+        .collect();
+    let file = serde_json::json!({"snapshots": list, "current-snapshot-id": ids.last()});
+    Ok(TableMetadata::from_value(file).ok_or("no metadata")?)
+}
+
+impl Ws {
+    /// A workspace branch named `name`, in one transaction: its row, then the cut.
+    async fn branch(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id = self.branch_row(&mut tx, name).await?;
+        cut(&mut tx, id, None).await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    async fn branch_row(&self, conn: &mut PgConnection, name: &str) -> Result<Uuid, sqlx::Error> {
+        sqlx::query_scalar(
+            "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $3, 'workspace', $2, now() + interval '1 day') RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(name)
+        .fetch_one(conn)
+        .await
+    }
+
+    /// Branch `id`'s base on `table`: its metadata file and snapshot.
+    async fn base(&self, id: Uuid, table: Uuid) -> Result<(String, BranchBase), Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let file: String = sqlx::query_scalar(
+            "SELECT base_metadata_location FROM branch_tables WHERE branch_id = $1 AND table_id = $2",
+        )
+        .bind(id)
+        .bind(table)
+        .fetch_one(&mut *tx)
+        .await?;
+        let pin = pins(&mut tx, table)
+            .await?
+            .into_iter()
+            .find(|p| p.branch_id == id)
+            .ok_or("no pin")?;
+        Ok((file, pin.base))
+    }
+
+    /// The swap of `table` from the file `from` to `to`, which holds only snapshot `new` where `from` held `old`.
+    fn expiring(
+        &self,
+        table: Uuid,
+        (from, old): (&str, i64),
+        (to, new): (&str, i64),
+    ) -> Result<TableSwap, Box<dyn Error>> {
+        let mut swap = self.swap(table, to);
+        swap.base = Some(from.to_owned());
+        swap.snapshot_id = Some(new);
+        swap.removed = RemovedSnapshots::new(&metadata(&[old])?, &metadata(&[new])?);
+        Ok(swap)
+    }
+}
+
+#[tokio::test]
+async fn a_cut_holds_the_live_tables_at_their_file_and_its_snapshot() -> TestResult {
+    let w = Ws::new().await?;
+    let (logged, unlogged, dropped) = (
+        w.table("a", false).await?,
+        w.table("b", false).await?,
+        w.table("c", false).await?,
+    );
+    let staged = w.table("d", true).await?;
+    w.run(&Answers::default(), &w.commit(vec![w.swap(logged, "m1")]))
+        .await
+        .map_err(|r| r.error)?;
+    w.exec(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE id = $1",
+        dropped,
+    )
+    .await?;
+    let dev = w.branch("dev").await?;
+    assert_eq!(
+        w.base(dev, logged).await?,
+        ("m1".to_owned(), BranchBase::At(7))
+    );
+    assert_eq!(
+        w.base(dev, unlogged).await?,
+        ("m0".to_owned(), BranchBase::Unresolved)
+    );
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    for table in [dropped, staged] {
+        assert!(pins(&mut tx, table).await?.is_empty());
+    }
+    // One table's branch.
+    let one = w.branch_row(&mut tx, "one").await?;
+    assert_eq!(cut(&mut tx, one, Some(logged)).await?, 1);
+    assert_eq!(pins(&mut tx, logged).await?.len(), 2);
+    // A branch that is being discarded pins nothing here: its refs do.
+    sqlx::query("UPDATE branches SET state = 'discarding', discarded_at = now() WHERE id = $1")
+        .bind(dev)
+        .execute(&mut *tx)
+        .await?;
+    assert_eq!(pins(&mut tx, logged).await?.len(), 1);
+    assert!(pins(&mut tx, unlogged).await?.is_empty());
+    Ok(())
+}
+
+/// A commit passed hook (g) when the table had no branch; one is cut before its swap.
+#[tokio::test]
+async fn a_branch_cut_before_the_swap_refuses_the_commit_that_removes_its_base() -> TestResult {
+    let w = Ws::new().await?;
+    let t = w.table("t", false).await?;
+    let answers = Answers::default();
+    w.run(&answers, &w.commit(vec![w.swap(t, "m1")]))
+        .await
+        .map_err(|r| r.error)?;
+    let commit = w.commit(vec![w.expiring(t, ("m1", 7), ("m2", 8))?]);
+    w.branch("dev").await?;
+    let error = w
+        .refuses(&answers, &commit, "KRISHIV_SNAPSHOT_PINNED_BY_BRANCH")
+        .await;
+    let error = error?;
+    assert_eq!(error.status(), 400);
+    assert!(
+        matches!(&error, IcebergError::Hook(HookRefusal::SnapshotPinnedByBranch { snapshot_id: 7, branch }) if branch == "dev"),
+        "{error:?}"
+    );
+    assert_eq!(w.pointer(t).await?.0.as_deref(), Some("m1"));
+    // A commit that removes nothing passes.
+    let mut append = w.swap(t, "m3");
+    append.base = Some("m1".to_owned());
+    w.run(&answers, &w.commit(vec![append]))
+        .await
+        .map_err(|r| r.error)?;
+    Ok(())
+}
+
+/// The other order: the swap holds the table's row when the create comes, so the create waits and cuts the new file.
+#[tokio::test]
+async fn a_cut_waits_for_a_swap_in_flight_and_takes_its_file() -> TestResult {
+    let w = Ws::new().await?;
+    let t = w.table("t", false).await?;
+    let mut swap = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE tables SET metadata_location = 'm1' WHERE object_id = $1")
+        .bind(t)
+        .execute(&mut *swap)
+        .await?;
+    sqlx::query(
+        "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, snapshot_id, committed_by) \
+         VALUES ($1, $2, $3, 2, 'm1', 8, $2)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(t)
+    .execute(&mut *swap)
+    .await?;
+    let create = w.branch("dev");
+    tokio::pin!(create);
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut create).await;
+    assert!(early.is_err(), "the create did not wait for the swap");
+    swap.commit().await?;
+    let dev = create.await?;
+    assert_eq!(w.base(dev, t).await?, ("m1".to_owned(), BranchBase::At(8)));
+    Ok(())
+}
+
+/// 100 runs of a create beside a commit that removes the current snapshot: the base of every branch is in the metadata
+/// its table ends with, whichever of the two came first.
+#[tokio::test]
+async fn a_create_racing_a_commit_that_removes_the_snapshot_keeps_its_base() -> TestResult {
+    let w = Ws::new().await?;
+    let t = w.table("t", false).await?;
+    let answers = Answers::default();
+    w.run(&answers, &w.commit(vec![w.swap(t, "m1")]))
+        .await
+        .map_err(|r| r.error)?;
+    let (mut file, mut current) = ("m1".to_owned(), 7_i64);
+    let (mut committed, mut refused) = (0, 0);
+    for run in 0..100_i64 {
+        let (to, new) = (format!("r{run}"), 100 + run);
+        let commit = w.commit(vec![w.expiring(t, (&file, current), (&to, new))?]);
+        let name = format!("b{run}");
+        // Each side starts a little later than the other in turn, so that both orders happen.
+        let late = Duration::from_micros(u64::try_from(run % 10)? * 400);
+        let (first, second) = if run % 2 == 0 {
+            (Duration::ZERO, late)
+        } else {
+            (late, Duration::ZERO)
+        };
+        let (swapped, branch) = tokio::join!(
+            async {
+                tokio::time::sleep(first).await;
+                w.run(&answers, &commit).await
+            },
+            async {
+                tokio::time::sleep(second).await;
+                w.branch(&name).await
+            }
+        );
+        let branch = branch?;
+        match swapped {
+            Ok(()) => {
+                committed += 1;
+                (file, current) = (to, new);
+            }
+            Err(r) => {
+                refused += 1;
+                assert!(
+                    matches!(
+                        r.error,
+                        IcebergError::Hook(HookRefusal::SnapshotPinnedByBranch { .. })
+                    ),
+                    "{:?}",
+                    r.error
+                );
+            }
+        }
+        assert_eq!(w.pointer(t).await?.0.as_deref(), Some(file.as_str()));
+        assert_eq!(
+            w.base(branch, t).await?,
+            (file.clone(), BranchBase::At(current)),
+            "run {run}"
+        );
+        // The next run starts with no branch.
+        w.exec("DELETE FROM branches WHERE id = $1", branch).await?;
+    }
+    // Whether both orders happened is the machine's choice, so it is shown, not required: the two tests above pin
+    // each order by itself.
+    assert_eq!(
+        committed + refused,
+        100,
+        "{committed} committed, {refused} refused"
+    );
+    Ok(())
+}
+
+/// A branch to make, with the default life.
+fn new_branch(name: &str, scope: BranchScope) -> Result<NewBranch, Box<dyn Error>> {
+    let now = Timestamp::from_microsecond(1_797_192_000_123_456)?;
+    Ok(NewBranch {
+        id: Uuid::now_v7(),
+        name: BranchName::new(name)?,
+        scope,
+        created_by: Uuid::new_v4(),
+        now,
+        expires_at: ends_at(now, None)?,
+    })
+}
+
+impl Ws {
+    /// The whole create of `new`, as the route makes it.
+    async fn make(&self, new: &NewBranch) -> Result<u64, AddError> {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.org, self.ws)
+            .await
+            .map_err(|e| sqlx::Error::Decode(e.to_string().into()))?;
+        add(&mut tx, self.org, self.ws, new).await?;
+        let table = match new.scope {
+            BranchScope::Workspace => None,
+            BranchScope::Table { table_id } => Some(table_id),
+        };
+        let made = cut(&mut tx, new.id, table).await?;
+        tx.commit()
+            .await
+            .map_err(|e| sqlx::Error::Decode(e.to_string().into()))?;
+        Ok(made)
+    }
+}
+
+fn ids(branches: &[Branch]) -> Vec<Uuid> {
+    branches.iter().map(|b| b.id).collect()
+}
+
+#[tokio::test]
+async fn a_branch_is_found_by_id_and_name_and_listed_by_table() -> TestResult {
+    let w = Ws::new().await?;
+    let (a, b) = (w.table("a", false).await?, w.table("b", false).await?);
+    let one = new_branch("Fix-42", BranchScope::Table { table_id: a })?;
+    let all = new_branch("dev", BranchScope::Workspace)?;
+    assert_eq!(w.make(&one).await?, 1);
+    assert_eq!(w.make(&all).await?, 2);
+    let late = w.table("late", false).await?;
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let found = find(&mut tx, &BranchKey::Name(BranchName::new("fIX-42")?))
+        .await?
+        .ok_or("no Fix-42")?;
+    let table = found.table.clone().ok_or("no table")?;
+    assert_eq!(table.names, ["w", "s", "a"]);
+    assert!(table.live);
+    assert_eq!(
+        table.path.iter().map(|s| s.kind).collect::<Vec<_>>(),
+        [
+            SecurableKind::Catalog,
+            SecurableKind::Schema,
+            SecurableKind::Table
+        ]
+    );
+    assert_eq!(table.path[2].id, a);
+    assert_eq!(
+        found,
+        Branch {
+            id: one.id,
+            workspace_id: w.ws,
+            name: one.name.clone(),
+            scope: one.scope,
+            state: BranchState::Live,
+            created_by: one.created_by,
+            created_at: one.now,
+            expires_at: one.now + SignedDuration::from_hours(14 * 24),
+            table: Some(table),
+        }
+    );
+    let dev = find(&mut tx, &BranchKey::Id(all.id))
+        .await?
+        .ok_or("no dev")?;
+    assert_eq!((dev.scope, dev.table), (BranchScope::Workspace, None));
+    assert_eq!(find(&mut tx, &BranchKey::Id(a)).await?, None);
+
+    // By table: its own branches and the workspace branches that hold it.
+    let (one, all) = (one.id, all.id);
+    assert_eq!(ids(&page(&mut tx, None, None, 10).await?), [one, all]);
+    assert_eq!(ids(&page(&mut tx, Some(a), None, 10).await?), [one, all]);
+    assert_eq!(ids(&page(&mut tx, Some(b), None, 10).await?), [all]);
+    assert!(page(&mut tx, Some(late), None, 10).await?.is_empty());
+    // One at a time.
+    assert_eq!(ids(&page(&mut tx, None, None, 1).await?), [one]);
+    assert_eq!(ids(&page(&mut tx, None, Some(one), 1).await?), [all]);
+    assert!(page(&mut tx, None, Some(all), 1).await?.is_empty());
+
+    // A discarding branch still holds its tables, and a table in the trash is still the branch's.
+    assert!(
+        discard(
+            &mut tx,
+            one,
+            Timestamp::from_microsecond(1_797_192_000_123_457)?
+        )
+        .await?
+    );
+    tx.commit().await?;
+    w.exec(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE id = $1",
+        a,
+    )
+    .await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let held = page(&mut tx, Some(a), None, 10).await?;
+    assert_eq!(ids(&held), [one, all]);
+    assert_eq!(held[0].state, BranchState::Discarding);
+    assert_eq!(held[0].table.as_ref().map(|t| t.live), Some(false));
+    Ok(())
+}
+
+/// A word a later release reserves names a live branch: the list and a find by id or name still answer it.
+#[tokio::test]
+async fn a_branch_keeps_a_name_that_is_reserved_since() -> TestResult {
+    let w = Ws::new().await?;
+    w.table("a", false).await?;
+    let dev = new_branch("dev", BranchScope::Workspace)?;
+    w.make(&dev).await?;
+    w.exec(
+        "UPDATE branches SET name = 'admin', name_key = 'admin' WHERE id = $1",
+        dev.id,
+    )
+    .await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    assert_eq!(ids(&page(&mut tx, None, None, 10).await?), [dev.id]);
+    for key in [
+        BranchKey::Id(dev.id),
+        BranchKey::Name(BranchName::stored("admin")?),
+    ] {
+        let found = find(&mut tx, &key).await?.ok_or("not found")?;
+        assert_eq!(found.name.as_str(), "admin");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_discarded_branch_keeps_its_row_and_gives_its_name_back() -> TestResult {
+    let w = Ws::new().await?;
+    w.table("a", false).await?;
+    let first = new_branch("dev", BranchScope::Workspace)?;
+    w.make(&first).await?;
+    let again = new_branch("DEV", BranchScope::Workspace)?;
+    assert!(matches!(w.make(&again).await, Err(AddError::Exists)));
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    assert!(discard(&mut tx, first.id, first.now).await?);
+    assert!(!discard(&mut tx, first.id, first.now).await?);
+    assert!(!discard(&mut tx, again.id, first.now).await?);
+    tx.commit().await?;
+
+    w.make(&again).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let old = find(&mut tx, &BranchKey::Id(first.id))
+        .await?
+        .ok_or("gone")?;
+    assert_eq!(old.state, BranchState::Discarding);
+    let named = find(&mut tx, &BranchKey::Name(first.name.clone())).await?;
+    assert_eq!(named.map(|b| b.id), Some(again.id));
+    assert_eq!(page(&mut tx, None, None, 10).await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_branch_needs_a_live_managed_iceberg_table() -> TestResult {
+    let w = Ws::new().await?;
+    let (dropped, delta) = (w.table("a", false).await?, w.table("b", false).await?);
+    let external = w.table("d", false).await?;
+    let staged = w.table("c", true).await?;
+    w.exec(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE id = $1",
+        dropped,
+    )
+    .await?;
+    w.exec(
+        "UPDATE tables SET format = 'delta', managed = false WHERE object_id = $1",
+        delta,
+    )
+    .await?;
+    w.exec(
+        "UPDATE tables SET managed = false WHERE object_id = $1",
+        external,
+    )
+    .await?;
+    for table_id in [dropped, delta, external, staged, Uuid::new_v4()] {
+        let new = new_branch("dev", BranchScope::Table { table_id })?;
+        assert!(matches!(w.make(&new).await, Err(AddError::NoSuchTable)));
+    }
+    Ok(())
+}
+
+/// A table whose schema or catalog is in the trash is not live: no branch cuts it, and after an undrop it was never in one.
+#[tokio::test]
+async fn a_table_under_a_dropped_schema_or_catalog_is_not_cut() -> TestResult {
+    let w = Ws::new().await?;
+    let table = w.table("a", false).await?;
+    let drops = [
+        (
+            "UPDATE schemas SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE id = $1",
+            "UPDATE schemas SET deleted_at = NULL, purge_after = NULL WHERE id = $1",
+            w.schema,
+        ),
+        (
+            "UPDATE catalogs SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE workspace_id = $1",
+            "UPDATE catalogs SET deleted_at = NULL, purge_after = NULL WHERE workspace_id = $1",
+            w.ws,
+        ),
+    ];
+    for (n, (drop, undrop, id)) in drops.into_iter().enumerate() {
+        w.exec(drop, id).await?;
+        let all = new_branch(&format!("all{n}"), BranchScope::Workspace)?;
+        assert_eq!(w.make(&all).await?, 0);
+        let one = new_branch(&format!("one{n}"), BranchScope::Table { table_id: table })?;
+        assert!(matches!(w.make(&one).await, Err(AddError::NoSuchTable)));
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let held = pins(&mut tx, table).await?;
+        assert!(held.iter().all(|p| p.name != format!("all{n}")));
+        tx.rollback().await?;
+        w.exec(undrop, id).await?;
+        let back = new_branch(&format!("back{n}"), BranchScope::Workspace)?;
+        assert_eq!(w.make(&back).await?, 1);
+    }
+    Ok(())
+}
+
+/// Two creates at once, with one place left: one is made, the other refused.
+#[tokio::test]
+async fn the_number_of_live_branches_is_exact_under_a_race() -> TestResult {
+    let w = Ws::new().await?;
+    for n in 1..MAX_LIVE_PER_WORKSPACE {
+        w.make(&new_branch(&format!("b{n}"), BranchScope::Workspace)?)
+            .await?;
+    }
+    let (x, y) = (
+        new_branch("x", BranchScope::Workspace)?,
+        new_branch("y", BranchScope::Workspace)?,
+    );
+    let (x_made, y_made) = tokio::join!(w.make(&x), w.make(&y));
+    let refused = match (x_made, y_made) {
+        (Ok(_), Err(e)) | (Err(e), Ok(_)) => e,
+        other => return Err(format!("{other:?}").into()),
+    };
+    assert!(matches!(refused, AddError::TooMany), "{refused:?}");
+    // A repeated name is told of the name, at the limit too.
+    let repeated = w.make(&new_branch("b1", BranchScope::Workspace)?).await;
+    assert!(matches!(repeated, Err(AddError::Exists)));
+    // A discard makes a place.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let b1 = find(&mut tx, &BranchKey::Name(BranchName::new("b1")?))
+        .await?
+        .ok_or("no b1")?;
+    discard(&mut tx, b1.id, x.now).await?;
+    tx.commit().await?;
+    w.make(&new_branch("z", BranchScope::Workspace)?).await?;
     Ok(())
 }

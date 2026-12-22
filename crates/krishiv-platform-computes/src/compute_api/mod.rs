@@ -36,6 +36,7 @@
 mod act;
 mod audit;
 mod create;
+mod decisions;
 mod edit;
 mod read;
 mod setup;
@@ -54,10 +55,12 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use crate::admission::Admission;
 use crate::engine::EngineCatalog;
 use crate::settings::{IdleRange, WorkspaceDefaults};
 use crate::sizes::SizeList;
@@ -68,11 +71,13 @@ pub use create::{
     KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE, KRISHIV_COMPUTE_NAME_RESERVED,
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
+pub use decisions::{AutoDecision, AutoDecisionList};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
-    Compute, ComputeLimits, ComputeList, ComputePatch, ComputePrincipal, Endpoints, EndpointsNote,
-    FloorReplace, LastFailure, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
+    AutoBounds, Compute, ComputeLimits, ComputeList, ComputeMode, ComputePatch, ComputePrincipal,
+    Effective, Endpoints, EndpointsNote, Enforcement, FloorReplace, LastFailure, LimitEnforcement,
+    PinnedField, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 
 /// What the compute routes ask outside the compute manager: the decision function (identity's, a module crate
@@ -140,6 +145,8 @@ pub struct ComputeRules {
     /// A new `endpoint_label` (lower-case base 32, 26 characters; the tenancy crate's `new_label`, which this
     /// crate does not depend on).
     pub label: fn() -> String,
+    /// The bounds and waits of the queue of starts.
+    pub admission: Admission,
 }
 
 /// What the routes share.
@@ -151,6 +158,8 @@ pub struct ComputeApi {
     pub access: Arc<dyn ComputeAccess>,
     /// The install's rules for a create and an edit.
     pub rules: Arc<ComputeRules>,
+    /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
+    pub metrics: Arc<Metrics>,
 }
 
 impl std::fmt::Debug for ComputeApi {
@@ -169,6 +178,7 @@ impl ComputeApi {
             store,
             access,
             rules: Arc::new(rules),
+            metrics: Arc::default(),
         }
     }
 }
@@ -345,11 +355,32 @@ pub static RESTART: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `GET /api/v1/w/{ws}/computes/{compute}/decisions`.
+pub static DECISIONS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/decisions",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.lists(&["decided_at", "id"])
+.doc(Doc {
+    operation_id: "list_compute_auto_decisions",
+    summary: "What Auto changed on the compute (USE; hidden means absent), newest first, kept 30 days.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of decisions.",
+        schema::<AutoDecisionList>,
+    )],
+});
+
 /// The routes' entries, for the route table `platformd` assembles.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
-        &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &SIZES,
+        &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &SIZES, &DECISIONS,
     ]
 }
 
@@ -371,7 +402,8 @@ where
         .mount(&START, act::start)?
         .mount(&STOP, act::stop)?
         .mount(&RESTART, act::restart)?
-        .mount(&SIZES, sizes::list)
+        .mount(&SIZES, sizes::list)?
+        .mount(&DECISIONS, decisions::list)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {
@@ -468,6 +500,10 @@ impl Failure for crate::start::AskError {
             Self::Refused(refusal) => Cause::new("refused: ").words(refusal.error_class()),
             Self::NotFound => Cause::new("no such compute"),
             Self::NotRunning => Cause::new(crate::start::STOPPED),
+            Self::Full(full) => {
+                Cause::new("the queue of compute starts is full: ").words(full.as_str())
+            }
+            Self::Quota(_) => Cause::new("the organization's vCPU quota is full"),
             Self::Store(e) => store_cause(e),
         }
     }

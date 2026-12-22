@@ -37,6 +37,8 @@ use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
 use krishiv_platform_computes::local::{self, server_name};
 use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::refusal::RefusalCauses;
+use krishiv_platform_computes::resource_groups;
+use krishiv_platform_computes::settings::Limits;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
@@ -341,7 +343,7 @@ pub fn program_tls(
 
 /// The member's admin address: its host (from `address`) and, for `kubernetes`, its Service's fixed
 /// [`ADMIN_PORT`]; for `local`, the reference's `admin_port`.
-fn admin_address(
+pub(crate) fn admin_address(
     address: Option<&str>,
     reference: Option<&BackendRef>,
 ) -> Result<String, BackendError> {
@@ -394,6 +396,7 @@ impl Specs for PlatformSpecs {
             org_id: key.org_id,
             workspace_id: key.workspace_id,
             compute_id: key.compute_id,
+            owner_id: compute.owner_principal,
             size: MemberSize {
                 name: size.name.clone(),
                 cpu_millis: size.cpu.saturating_mul(1000),
@@ -403,6 +406,10 @@ impl Specs for PlatformSpecs {
             engine: self.engine.artifact.clone(),
             spark_version: compute.spark_version.clone(),
             engine_config,
+            // The compute's limits stay out of it: each one answers `pending` until the pass sets it on a member.
+            resource_groups: Some(
+                resource_groups::document(compute.profile, &Limits::default()).to_string(),
+            ),
             environment_ref: None,
             trust: self.trust(key, id)?,
             // The pass sets it from the member row.
@@ -438,6 +445,26 @@ impl Specs for PlatformSpecs {
                 newest_session: None,
             })
         }
+    }
+
+    async fn wanted_engine_version(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+    ) -> Option<String> {
+        Some(self.engine.version.clone())
+    }
+
+    /// The reach of the member's admin endpoint (the same call the idle poll makes). A stand-in: the test query
+    /// the replace design names (`SELECT 1` and a catalog list over the statement API) comes with the router's
+    /// statement path; until then a member that does not answer its admin endpoint is not switched to.
+    async fn probe(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> Result<(), BackendError> {
+        self.activity(key, compute, member).await.map(|_| ())
     }
 
     async fn member_token(

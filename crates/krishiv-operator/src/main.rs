@@ -12,8 +12,9 @@ use std::process::ExitCode;
 
 use krishiv_operator::config::OperatorConfig;
 use krishiv_operator::kube_cluster::{self, KubeCluster};
+use krishiv_operator::pod::paths;
 use krishiv_operator::run::run;
-use krishiv_operator::stage::{DIRS, RENEW_DIR, RENEW_EVERY, stage};
+use krishiv_operator::stage::{DIRS, RENEW_DIR, RENEW_EVERY, stage, stage_groups};
 use tokio::signal::unix::{SignalKind, signal};
 
 const USAGE: &str = "usage: krishiv-operator --config <file> | stage [--renew]";
@@ -40,7 +41,13 @@ fn stage_secrets() -> ExitCode {
             return ExitCode::from(1);
         }
     }
-    ExitCode::SUCCESS
+    match stage_groups(Path::new(paths::ENGINE_CONFIG), Path::new(paths::GROUPS)) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("krishiv-operator: stage: {e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// The sidecar: a copy that fails is logged and tried again, and the file staged before stays.

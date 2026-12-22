@@ -2,17 +2,18 @@
 // Copyright 2026 Krishiv AI
 //! The start and stop paths: the writes that change a compute's `desired_state` and wake the reconcile loop.
 //!
-//! Each path is one transaction of the compute's workspace (the application role) and follows the loop store's lock
-//! order ([`crate::claims`]): **the claim row first** (`SELECT ... FROM compute_claims ... FOR UPDATE`), then the
-//! `computes` row. A start runs [`start_gate`] on the causes read in that transaction and, only when it passes,
-//! sets `desired_state = running`, clears `stop_reason` where the gate says so, recomputes `start_refusal`, bumps
-//! `generation` and leaves its cause on the claim row (`start_cause`) for the pass that inserts the member; **a
-//! refused start writes nothing**. On a compute that should run already the gate runs too and the cause is left
-//! with a wake, `desired_state` and `generation` untouched: the plan inserts a member with it at once (whatever
-//! crash backoff was pending, billed by the asked cause), or clears it when a member already serves (`reconcile`'s
-//! `ClearAsked`). A person's stop sets `desired_state = stopped` with `stop_reason = Spec` and voids a cause no
-//! pass took yet, except on a compute stopped for its organisation's certificate while the issue is in backoff:
-//! that stop reason is the certificate cause, so the row is left as it is.
+//! Each path is one transaction of the compute's workspace (the application role) and follows the loop store's
+//! lock order ([`crate::claims`]): **the claim row first** (`SELECT ... FROM compute_claims ... FOR UPDATE`), then
+//! the `computes` row. A start runs [`start_gate`] on the causes read in that transaction and, only when it
+//! passes, takes a place in the queue of starts ([`crate::start_queue`]), clears `stop_reason` where the gate says so,
+//! recomputes `start_refusal`, bumps `generation` and leaves its cause on the claim row (`start_cause`) for the pass
+//! that gets the start slot: that pass sets `desired_state = running` and inserts the member. **A refused start writes
+//! nothing**, and neither does one a full queue does not take. On a compute that should run already the gate runs too and the cause is
+//! left with a wake, `desired_state` and `generation` untouched: the plan inserts a member with it at once
+//! (whatever crash backoff was pending, billed by the asked cause), or clears it when a member already serves
+//! (`reconcile`'s `ClearAsked`). A person's stop sets `desired_state = stopped` with `stop_reason = Spec` and voids
+//! a cause no pass took yet, except on a compute stopped for its organisation's certificate while the issue is in
+//! backoff: that stop reason is the certificate cause, so the row is left as it is.
 //!
 //! A resize ([`ask_resize`]) writes the compute's `size` and bumps `generation`; on a compute that should run
 //! it runs the gate first (a resize refused there writes nothing, so a cap never leaves the compute stopped
@@ -25,15 +26,20 @@
 //! one even when the database's clock reads the same microsecond, or lags the loop's clock that wrote it. Both
 //! then notify [`CHANNEL`], which wakes a loop before its timer (the notification is sent at commit).
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 
-use crate::claims::{CHANNEL, ComputeKey, StartCause};
+use crate::admission::Admission;
+use crate::claims::{self, CHANNEL, ComputeKey, StartCause};
 use crate::compute_state::{DesiredState, StopReason};
+use crate::operations::{self, OperationKind};
+use crate::quota;
 use crate::refusal::{
     GateRefusal, RefusalCauses, StartPath, WorkloadCheck, start_gate, start_refusal,
 };
 use crate::router_table;
+use crate::start_queue::{self, Class, Full};
+use crate::statements::RESUBMIT_WINDOW;
 
 /// A start path's cause (`compute_claims.start_cause`), which also names the path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +63,15 @@ impl AskedStart {
             Self::Wake => StartCause::Wake,
             Self::Statement => StartCause::Statement,
             Self::Scheduled => StartCause::Scheduled,
+        }
+    }
+
+    /// The class of its place in the queue of starts.
+    #[must_use]
+    pub const fn class(self) -> Class {
+        match self {
+            Self::Start | Self::Wake | Self::Statement => Class::Interactive,
+            Self::Scheduled => Class::Job,
         }
     }
 
@@ -93,6 +108,13 @@ pub struct Outside {
 /// What a path did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Asked {
+    /// A start of a stopped compute waits for a start slot ([`crate::start_queue`]): the pass that gets it makes
+    /// `desired_state` `running`. `displaced`: it took the place of another compute's start, so once its transaction
+    /// is committed the caller calls [`wake_next`].
+    Queued {
+        /// Another compute lost its place.
+        displaced: bool,
+    },
     /// The compute row changed: its `desired_state` (start, stop), or its `size` ([`ask_resize`], `desired_state`
     /// untouched). The loop was woken when the compute should run; a resize of a stopped compute only takes effect
     /// at its next start, so nothing is woken.
@@ -119,6 +141,12 @@ pub enum AskError {
     /// A `:restart` of a compute that should not run.
     #[error("{STOPPED}")]
     NotRunning,
+    /// The queue of starts is full (K2.2): the system's refusal, not a cause of the compute's.
+    #[error("the queue of compute starts is full ({})", .0.as_str())]
+    Full(Full),
+    /// The organization's vCPU limit is reached ([`crate::quota`]).
+    #[error("the organization's vCPU quota is full")]
+    Quota(crate::quota::Over),
     /// The database.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -136,6 +164,29 @@ struct Locked {
     stop_reason: Option<StopReason>,
     deleted: bool,
     has_workload: bool,
+}
+
+/// Makes the computes due whose turn in the queue of starts has come, or whose entry is dead, all but `own`. After the
+/// commit that gave a slot back or displaced an entry: no claim row is locked under the admission row. One transaction
+/// each, so two callers that pick the same computes hold one claim row at a time; one lost on the way is found by the
+/// timer.
+///
+/// # Errors
+/// The database.
+pub async fn wake_next(
+    store: &Store,
+    at: Timestamp,
+    own: Option<&ComputeKey>,
+) -> Result<(), StoreError> {
+    for key in &claims::next_starts(store, at).await? {
+        if Some(key) == own {
+            continue;
+        }
+        let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+        wake(&mut tx, key).await?;
+        tx.commit().await?;
+    }
+    Ok(())
 }
 
 /// Locks the claim row, then the compute row (the lock order of [`crate::claims`]).
@@ -191,10 +242,11 @@ impl Locked {
     }
 }
 
-/// The start gate on the compute row read **without a lock**, for a path that may answer from a member that takes
-/// sessions without writing. `Ok(true)`: the compute is live, should run and the gate passes, so a serving member
-/// may answer. `Ok(false)`: deleted, absent or not asked to run: the caller goes through [`ask_start`], whose
-/// locked read answers. A refusal is the gate's.
+/// The start gate on the compute row read **without a lock**, for a path that may answer from a member that
+/// takes sessions without writing. [`Gate::Open`]: the compute is
+/// live, should run and the gate passes, so a serving member may answer. [`Gate::Queued`]: its start waits for a
+/// start slot and the gate passes. [`Gate::Closed`]: deleted, absent or not asked to run: the caller goes through
+/// [`ask_start`], whose locked read answers. A refusal is the gate's.
 ///
 /// # Errors
 /// [`AskError::Refused`] while a cause holds, or the database.
@@ -203,10 +255,13 @@ pub(crate) async fn gate_unlocked(
     k: &ComputeKey,
     asked: AskedStart,
     outside: &Outside,
-) -> Result<bool, AskError> {
+) -> Result<Gate, AskError> {
     let Some(row) = sqlx::query!(
         "SELECT desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", \
-             workload IS NOT NULL AS \"has_workload!\" \
+             workload IS NOT NULL AS \"has_workload!\", \
+             EXISTS (SELECT 1 FROM compute_claims c \
+                     WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 \
+                       AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"queued!\" \
          FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
         k.org_id,
         k.workspace_id,
@@ -215,24 +270,39 @@ pub(crate) async fn gate_unlocked(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(false);
+        return Ok(Gate::Closed);
     };
+    let queued = row.queued;
     let row = Locked::read(
         &row.desired_state,
         row.stop_reason.as_deref(),
         row.deleted,
         row.has_workload,
     )?;
-    if row.deleted || row.desired != DesiredState::Running {
-        return Ok(false);
-    }
+    let gate = match row.desired {
+        _ if row.deleted => return Ok(Gate::Closed),
+        DesiredState::Running => Gate::Open,
+        DesiredState::Stopped if queued => Gate::Queued,
+        DesiredState::Stopped => return Ok(Gate::Closed),
+    };
     let workload = WorkloadCheck {
         has_workload: row.has_workload,
         in_operations_workspace: outside.in_operations_workspace,
     };
     start_gate(&causes_of(outside, &row), asked.path(), workload).map_err(AskError::Refused)?;
     user_wait_hold(tx, k, asked).await?;
-    Ok(true)
+    Ok(gate)
+}
+
+/// What [`gate_unlocked`] read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// The compute should run.
+    Open,
+    /// Its start waits for a start slot.
+    Queued,
+    /// It should not run.
+    Closed,
 }
 
 /// How long after a start of the compute timed out waiting for a user of `compute.local_users` a `wake` or
@@ -271,7 +341,7 @@ async fn user_wait_hold(
 }
 
 /// Makes the compute due at once and wakes the loops (at commit).
-pub(crate) async fn wake(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Result<(), AskError> {
+pub(crate) async fn wake(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Result<(), StoreError> {
     sqlx::query!(
         "UPDATE compute_claims SET due_at = CASE WHEN lease_owner IS NULL THEN least(due_at, now()) \
              ELSE greatest(now(), due_at + interval '1 microsecond') END \
@@ -303,8 +373,9 @@ const fn causes_of(outside: &Outside, row: &Locked) -> RefusalCauses {
     }
 }
 
-/// A start path: the gate on the causes as they are now, then `desired_state = running` with `asked`'s cause
-/// left for the pass. On a compute that should run already, only the cause is left (see the module doc).
+/// A start path: the gate on the causes as they are now, then the start's place in the queue of starts with
+/// `asked`'s cause left for the pass, which makes `desired_state` `running` when it admits the compute. A compute
+/// whose stop has not reached its member yet needs no slot: `desired_state` is `running` at once. On a compute that should run already, only the cause is left (see the module doc).
 ///
 /// Every call takes two row locks, a write and a notification, and under a holder makes one more pass run, so
 /// the statement and session paths call it only when no member takes sessions (or the compute is stopped): a busy
@@ -317,16 +388,28 @@ pub async fn ask_start(
     key: &ComputeKey,
     asked: AskedStart,
     outside: &Outside,
+    admission: &Admission,
 ) -> Result<Asked, AskError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let done = start_in(&mut tx, key, asked, outside).await?;
+    let done = start_in(&mut tx, key, asked, outside, admission).await?;
     tx.commit().await?;
+    wake_displaced(store, key, done).await;
     Ok(done)
+}
+
+/// After the commit of a start that displaced another: that compute is told now. The start stands whatever comes of it,
+/// so a failure is logged and left to the timer.
+pub(crate) async fn wake_displaced(store: &Store, key: &ComputeKey, asked: Asked) {
+    if asked == (Asked::Queued { displaced: true })
+        && let Err(e) = wake_next(store, Timestamp::now(), Some(key)).await
+    {
+        tracing::warn!(cause = %krishiv_platform_api::store_cause(&e), "waking a displaced start");
+    }
 }
 
 /// [`ask_start`] inside the caller's transaction of the compute's workspace, so the caller can write more in it
 /// (the router's `:wake` writes its audit record there; the compute routes their idempotency answer and the
-/// start's operation). The caller commits; after an error it drops the transaction, which rolls it back: a
+/// start's operation). The caller commits, then calls `wake_displaced`, which acts when the answer says it displaced a start; after an error it drops the transaction, which rolls it back: a
 /// refusal has written nothing.
 ///
 /// # Errors
@@ -336,6 +419,7 @@ pub async fn start_in(
     key: &ComputeKey,
     asked: AskedStart,
     outside: &Outside,
+    admission: &Admission,
 ) -> Result<Asked, AskError> {
     let Some(row) = lock(&mut *tx, key).await? else {
         return Err(AskError::NotFound);
@@ -350,16 +434,116 @@ pub async fn start_in(
     if pass.clear_stop_reason {
         causes.stop_reason = None;
     }
+    if row.desired != DesiredState::Running {
+        quota::admit_vcpus(&mut *tx, key, None).await?;
+    }
     let done = if row.desired == DesiredState::Running {
         Asked::CauseLeft
-    } else {
+    } else if keeps_member(&mut *tx, key).await? {
         set_running(&mut *tx, key, &causes).await?;
         Asked::Changed
+    } else {
+        queue_start(tx, key, asked, &causes, admission).await?
     };
+    forget_ended_turn(&mut *tx, key).await?;
     leave_cause(&mut *tx, key, asked.cause()).await?;
     wake(&mut *tx, key).await?;
     router_table::publish(&mut *tx, key).await?;
     Ok(done)
+}
+
+/// Whether a live member of the stopped compute takes new sessions, so a start only lifts its stop.
+async fn keeps_member(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Result<bool, AskError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT EXISTS (SELECT 1 FROM compute_members \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND accepts_new \
+               AND state IN ('pending', 'queued', 'starting', 'running')) AS \"keeps!\"",
+        k.org_id,
+        k.workspace_id,
+        k.compute_id,
+    )
+    .fetch_one(&mut *tx)
+    .await?)
+}
+
+/// Queues the start of a stopped compute and lifts the stop reason the gate let pass, so the wakes and statements
+/// that come while it waits join it. An earlier turn that ended before its pass came ends its `:start` here, with that
+/// turn's reason.
+async fn queue_start(
+    tx: &mut TenantTx,
+    k: &ComputeKey,
+    asked: AskedStart,
+    causes: &RefusalCauses,
+    admission: &Admission,
+) -> Result<Asked, AskError> {
+    let held = sqlx::query!(
+        "SELECT c.start_turn, c.operation_id, o.kind AS \"kind?\", \
+             (extract(epoch FROM now()) * 1000000)::bigint AS \"now_us!\" \
+         FROM compute_claims c \
+         LEFT JOIN operations o \
+             ON o.org_id = c.org_id AND o.workspace_id = c.workspace_id AND o.id = c.operation_id \
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3",
+        k.org_id,
+        k.workspace_id,
+        k.compute_id,
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    let now = claims::time(held.now_us, "now()")?;
+    let after = |by| now.checked_add(by).unwrap_or(Timestamp::MAX);
+    let times = match asked {
+        AskedStart::Start | AskedStart::Scheduled => (after(admission.queue_wait()), None),
+        AskedStart::Wake => (
+            after(admission.wake_wait()),
+            Some(after(admission.wake_park())),
+        ),
+        // Past it the statement is not submitted any more.
+        AskedStart::Statement => (after(RESUBMIT_WINDOW), None),
+    };
+    let queued = start_queue::enqueue(
+        &mut *tx,
+        k.compute_id,
+        asked.class(),
+        times,
+        now,
+        &admission.bounds(),
+    )
+    .await?
+    .map_err(AskError::Full)?;
+    if let Some(why) = queued.ended
+        && let Some(id) = held.operation_id
+        && held.kind.as_deref() == Some(OperationKind::Start.as_str())
+    {
+        operations::finish_open(tx, k, id, &why.outcome()).await?;
+        operations::clear(&mut *tx, k).await?;
+    }
+    if held.start_turn != Some(queued.turn) {
+        sqlx::query!(
+            "UPDATE compute_claims SET start_turn = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+            queued.turn,
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    sqlx::query!(
+        "UPDATE computes SET stop_reason = $4, start_refusal = $5, generation = generation + 1, \
+             updated_at = now() \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        k.org_id,
+        k.workspace_id,
+        k.compute_id,
+        causes.stop_reason.map(StopReason::as_str),
+        start_refusal(causes).map(|r| r.as_str()),
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(Asked::Queued {
+        displaced: queued.displaced,
+    })
 }
 
 async fn set_running(
@@ -376,6 +560,20 @@ async fn set_running(
         k.compute_id,
         causes.stop_reason.map(StopReason::as_str),
         start_refusal(causes).map(|r| r.as_str()),
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// A new start was asked: why the last one got no start slot says nothing about it.
+async fn forget_ended_turn(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Result<(), StoreError> {
+    sqlx::query!(
+        "UPDATE compute_claims SET start_ended_as = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND start_ended_as IS NOT NULL",
+        k.org_id,
+        k.workspace_id,
+        k.compute_id,
     )
     .execute(&mut *tx)
     .await?;
@@ -583,6 +781,8 @@ pub async fn ask_resize(
         start_gate(&causes_of(outside, &row), StartPath::ManualStart, workload)
             .map_err(AskError::Refused)?;
     }
+    // Also a stopped compute whose start is queued; one that does not count is let through.
+    quota::admit_vcpus(&mut tx, key, Some(size)).await?;
     sqlx::query!(
         "UPDATE computes SET size = $4, generation = generation + 1, updated_at = now() \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",

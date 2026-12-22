@@ -5,8 +5,10 @@
 
 use std::error::Error;
 
+use krishiv_platform_engine_client::admin::{GROUPS_READ_ONLY, PRECONDITION_FAILED};
 use krishiv_platform_engine_client::fake::{self, Fake};
-use krishiv_platform_engine_client::proto::ExecutePlanResponse;
+use krishiv_platform_engine_client::load::{Format, LoadStep, Source, preview};
+use krishiv_platform_engine_client::proto::{AdminSession, ExecutePlanResponse};
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
     Release, SessionMode, Version,
@@ -324,6 +326,68 @@ async fn a_writing_session_is_confirmed_or_sent_nothing() -> TestResult {
     Ok(())
 }
 
+/// A load's session asks for no mode, takes the plans of its own step, and never a text: that would read any path.
+#[tokio::test]
+async fn a_load_session_takes_its_own_plans_and_no_text() -> TestResult {
+    let (fake, client) = serve().await?;
+    let source = Source {
+        path: "/lake/.load/1/file".to_owned(),
+        format: Format::Parquet,
+    };
+    let show = preview(&source, 10);
+    let loads = Ids {
+        mode: SessionMode::Load(LoadStep::Preview),
+        ..IDS
+    };
+    drop(client.execute_load(loads, show.clone()).await?);
+    // The same load again is the same operation.
+    drop(client.execute_load(loads, show.clone()).await?);
+    client.status(loads).await?;
+    let sent = {
+        let st = fake.lock();
+        assert_eq!(st.loads.len(), 1);
+        assert!(st.queries.is_empty());
+        assert!(st.read_only.iter().chain(&st.no_paths).all(Option::is_none));
+        st.executes.len()
+    };
+
+    let appends = Ids {
+        mode: SessionMode::Load(LoadStep::Append),
+        ..IDS
+    };
+    let writes = Ids {
+        mode: SessionMode::Write,
+        ..IDS
+    };
+    for (what, answer) in [
+        ("a text", client.execute_sql(loads, "SELECT 1", true).await),
+        (
+            "a text to append",
+            client.execute_sql(appends, "SELECT 1", true).await,
+        ),
+        ("a catalog", client.set_current_catalog(loads, "lab").await),
+        (
+            "another step's plan",
+            client.execute_load(appends, show.clone()).await,
+        ),
+        (
+            "a statement that writes",
+            client.execute_load(writes, show.clone()).await,
+        ),
+        (
+            "a statement that reads",
+            client.execute_load(IDS, show.clone()).await,
+        ),
+    ] {
+        assert!(
+            matches!(answer, Err(CallError::OtherSession)),
+            "{what} was not refused"
+        );
+    }
+    assert_eq!(fake.lock().executes.len(), sent, "nothing more was sent");
+    Ok(())
+}
+
 /// An engine that does not know the header (0.3.1) is sent no plan, and no answer of it is used.
 #[tokio::test]
 async fn an_engine_that_confirms_nothing_gets_no_text_and_no_answer_of_it_is_used() -> TestResult {
@@ -384,6 +448,7 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
         revision: 4,
         member_id: "ignored below 5".into(),
         not_ready: true,
+        ..fake::Admin::default()
     };
     assert!(!admin.ready().await?);
     assert_eq!(
@@ -398,6 +463,7 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
         revision: 5,
         member_id: String::new(),
         not_ready: false,
+        ..fake::Admin::default()
     };
     assert!(admin.ready().await?);
     assert_eq!(admin.version().await?.member_id, Some(String::new()));
@@ -410,6 +476,77 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
     assert!(admin.busy().await?);
     assert!(client.interrupt(IDS).await?);
     assert!(!admin.busy().await?);
+    Ok(())
+}
+
+/// The sweeper's two calls: every page of the list, only the open sessions, and a session that is already gone is no
+/// error.
+#[tokio::test]
+async fn the_admin_calls_list_every_open_session_and_end_one() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    assert!(admin.open_sessions().await?.is_empty());
+    let session = |id: &str, state: &str| AdminSession {
+        session_id: id.into(),
+        principal: "p-1".into(),
+        state: state.into(),
+        ..Default::default()
+    };
+    fake.lock().admin_sessions = vec![
+        session("s-1", "open"),
+        session("s-2", "closed"),
+        session("s-3", "open"),
+        session("s-4", "expired"),
+        session("s-5", "open"),
+    ];
+    let ids = |sessions: Vec<AdminSession>| -> Vec<String> {
+        sessions.into_iter().map(|s| s.session_id).collect()
+    };
+    assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-3", "s-5"]);
+    assert!(admin.kill_session("s-3", "r-1").await?);
+    assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-5"]);
+    assert!(!admin.kill_session("s-9", "r-2").await?);
+    Ok(())
+}
+/// The group document is read and replaced; a refusal keeps its class, which the admin service sends in metadata.
+#[tokio::test]
+async fn resource_groups_are_replaced_under_the_etag_read() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    let class_of = |answer: Result<String, CallError>| match answer {
+        Err(CallError::Engine(e)) => Ok((e.code, e.class, e.sqlstate)),
+        other => Err(format!("expected the engine's refusal, got {other:?}")),
+    };
+
+    // No group file: an empty document, and a replace says it cannot be written.
+    let none = admin.resource_groups().await?;
+    assert_eq!((none.document.as_str(), none.file_etag.as_str()), ("", ""));
+    assert_eq!(
+        class_of(admin.replace_resource_groups("{}", &none.etag, "r-1").await)?,
+        (
+            Code::FailedPrecondition,
+            Some(GROUPS_READ_ONLY.to_owned()),
+            Some("55000".to_owned())
+        )
+    );
+
+    fake.lock().admin.groups = Some("{\"a\":1}".into());
+    let first = admin.resource_groups().await?;
+    assert_eq!(first.document, "{\"a\":1}");
+    assert_eq!(first.file_etag, first.etag);
+    let etag = admin
+        .replace_resource_groups("{\"a\":2}", &first.etag, "r-2")
+        .await?;
+    let second = admin.resource_groups().await?;
+    assert_eq!(second.document, "{\"a\":2}");
+    assert_eq!(second.etag, etag);
+
+    // The first etag is stale now, and nothing changes.
+    let stale = admin
+        .replace_resource_groups("{\"a\":3}", &first.etag, "r-3")
+        .await;
+    assert_eq!(class_of(stale)?.1.as_deref(), Some(PRECONDITION_FAILED));
+    assert_eq!(admin.resource_groups().await?, second);
     Ok(())
 }
 

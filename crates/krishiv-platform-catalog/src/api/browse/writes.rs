@@ -45,7 +45,7 @@ pub(super) struct Write<'a> {
 }
 
 impl Write<'_> {
-    fn action(&self) -> &'static str {
+    pub(super) fn action(&self) -> &'static str {
         match self.entry.audit {
             krishiv_platform_api::Audit::Action(a)
             | krishiv_platform_api::Audit::AuditedRead(a) => a,
@@ -59,7 +59,7 @@ const SYSTEM: &str = "Nobody changes what lies in the `system` catalog.";
 impl BrowseRoutes {
     /// A transaction for a write, its locks waiting [`LOCK_WAIT`] at most, and the caller's rights read under the
     /// workspace's permission lock.
-    async fn locked(&self, write: &Write<'_>) -> Result<(TenantTx, Rights), Stop> {
+    pub(super) async fn locked(&self, write: &Write<'_>) -> Result<(TenantTx, Rights), Stop> {
         let mut tx = self
             .store
             .workspace(write.caller.org_id, write.workspace)
@@ -77,7 +77,12 @@ impl BrowseRoutes {
     }
 
     /// The live securable `id` of `level` the caller sees, its row locked; else `404`.
-    async fn held(tx: &mut TenantTx, rights: &Rights, level: Level, id: Uuid) -> Result<Row, Stop> {
+    pub(super) async fn held(
+        tx: &mut TenantTx,
+        rights: &Rights,
+        level: Level,
+        id: Uuid,
+    ) -> Result<Row, Stop> {
         // A hidden securable is absent also while another request holds its lock.
         super::seen(tx, rights.as_ref(), level, id).await?;
         sqlx::query(match level {
@@ -574,20 +579,24 @@ fn create_refused(refused: &IcebergError) -> ApiError {
 }
 
 /// What a write leaves behind.
-struct Traced<'a> {
-    event: &'static str,
-    kind: SecurableKind,
-    id: Uuid,
+pub(super) struct Traced<'a> {
+    pub(super) event: &'static str,
+    pub(super) kind: SecurableKind,
+    pub(super) id: Uuid,
     /// The securable's name before the write.
-    full_name: &'a str,
-    seq: i64,
-    details: &'a [(&'a str, &'a str)],
+    pub(super) full_name: &'a str,
+    pub(super) seq: i64,
+    pub(super) details: &'a [(&'a str, &'a str)],
     /// The event's fields beside `id`, `kind` and `full_name`.
-    facts: Value,
+    pub(super) facts: Value,
 }
 
 /// The write's record and event, in its transaction.
-async fn trace(tx: &mut TenantTx, write: &Write<'_>, traced: Traced<'_>) -> Result<(), Stop> {
+pub(super) async fn trace(
+    tx: &mut TenantTx,
+    write: &Write<'_>,
+    traced: Traced<'_>,
+) -> Result<(), Stop> {
     let id = traced.id.to_string();
     write
         .recorder
@@ -636,7 +645,7 @@ async fn trace(tx: &mut TenantTx, write: &Write<'_>, traced: Traced<'_>) -> Resu
 }
 
 /// Commits `tx` with the request's idempotency answer.
-async fn stored<T: serde::Serialize>(
+pub(super) async fn stored<T: serde::Serialize>(
     tx: TenantTx,
     write: &Write<'_>,
     status: StatusCode,

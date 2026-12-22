@@ -76,7 +76,7 @@ impl Metrics {
             .starts
             .entry((profile, path))
             .or_default()
-            .observe(took);
+            .observe(took.as_secs_f64());
     }
 
     /// Counts one destroyed sandbox, by why it stopped.
@@ -107,16 +107,11 @@ impl Metrics {
             }
         }
         if !sandboxes.starts.is_empty() {
-            let def = &SANDBOX_START_DURATION;
-            header(out, def);
-            for ((profile, path), series) in &sandboxes.starts {
-                histogram(
-                    out,
-                    def.name,
-                    &label_text(def.labels, &[profile, path]),
-                    series,
-                );
-            }
+            let series = sandboxes
+                .starts
+                .iter()
+                .map(|((profile, path), series)| ([*profile, *path], series));
+            histogram(out, &SANDBOX_START_DURATION, series);
         }
         if !sandboxes.stops.is_empty() {
             let def = &SANDBOX_STOPS;

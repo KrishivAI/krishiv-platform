@@ -275,16 +275,22 @@ async fn the_upsert_the_fill_and_the_position_run_on_the_role_grants() -> TestRe
         .await?;
     }
     tx.commit().await?;
-    // The member's key never moves.
+    // The row's key never moves. Its member may be set (the ingest loop does, where it is null: CO-1).
     let mut tx = db.store.cross_organization().await?;
     hold(&mut tx, Some(a.0), Some(a.1)).await?;
-    let moved = sqlx::query("UPDATE query_live SET member_id = 'other'")
+    let member = sqlx::query(
+        "UPDATE query_live SET member_id = 'other' WHERE member_id IS NULL AND started_at IS NULL",
+    )
+    .execute(&mut *tx)
+    .await?;
+    assert_eq!(member.rows_affected(), 0, "the row has a member");
+    let moved = sqlx::query("UPDATE query_live SET compute_id = 'other'")
         .execute(&mut *tx)
         .await;
     assert_eq!(
         sqlstate(moved).as_deref(),
         Some("42501"),
-        "member_id updated"
+        "compute_id updated"
     );
     tx.rollback().await?;
     let mut admin = db.connect_admin().await?;
@@ -1088,5 +1094,168 @@ async fn the_platform_end_answers_the_holder_newest_platform_row_before_the_boun
         conn.close().await?;
     }
     admin.close().await?;
+    Ok(())
+}
+
+/// The diagnosis queue of a holder (OP-1 piece 6): each due row's `ended_at`, and whether its `due_at` is 2 minutes
+/// after it (`true`) or the insert's time because that had passed (`false`), oldest end first.
+async fn due_rows(
+    admin: &mut PgConnection,
+    (org, ws): (Uuid, Uuid),
+) -> Result<Vec<(String, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT ended_at::text, due_at = ended_at + interval '2 minutes' FROM query_diagnoses_due \
+         WHERE org_id = $1 AND workspace_id = $2 AND query_id = 'q1' AND tries = 0 ORDER BY ended_at",
+    )
+    .bind(org)
+    .bind(ws)
+    .fetch_all(admin)
+    .await
+}
+
+/// OP-1 piece 6: `query_history_end()` queues the diagnosis of a failed or cancelled end, in its own transaction and
+/// under the holder, due 2 minutes after the end or now when that has passed; a finished end queues nothing.
+#[tokio::test]
+async fn a_failed_or_cancelled_end_queues_its_diagnosis_and_a_finished_one_none() -> TestResult {
+    let (db, a, b) = two_orgs().await?;
+    let mut admin = db.connect_admin().await?;
+    live_row(&mut admin, a, "SELECT a").await?;
+    live_row(&mut admin, b, "SELECT b").await?;
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(a.0), Some(a.1)).await?;
+    let failed = r#"{"ended_at": "2026-12-04 12:00:05+00", "member_id": "m", "state": "failed", "seq": 9,
+                     "ended_by": "engine", "error_class": "DIVIDE_BY_ZERO"}"#;
+    assert!(end(&mut tx, a, failed).await?);
+    tx.commit().await?;
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(b.0), Some(b.1)).await?;
+    assert!(end(&mut tx, b, ENGINE_END).await?);
+    tx.commit().await?;
+    assert_eq!(
+        due_rows(&mut admin, a).await?,
+        [("2026-12-04 12:00:05+00".to_owned(), false)],
+        "a late end is due at once"
+    );
+    assert_eq!(due_rows(&mut admin, b).await?, []);
+
+    // A recent cancelled end is due 2 minutes after it; a rolled-back end leaves no due row.
+    let recent: String = sqlx::query_scalar("SELECT date_trunc('second', now())::text")
+        .fetch_one(&mut admin)
+        .await?;
+    let cancelled = format!(
+        r#"{{"ended_at": "{recent}", "member_id": "m", "state": "cancelled", "seq": 9, "ended_by": "engine"}}"#
+    );
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(b.0), Some(b.1)).await?;
+    assert!(end(&mut tx, b, &cancelled).await?);
+    tx.rollback().await?;
+    assert_eq!(due_rows(&mut admin, b).await?, []);
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(b.0), Some(b.1)).await?;
+    assert!(end(&mut tx, b, &cancelled).await?);
+    tx.commit().await?;
+    let queued: Vec<String> = due_rows(&mut admin, b)
+        .await?
+        .into_iter()
+        .filter_map(|(at, two_minutes)| two_minutes.then_some(at))
+        .collect();
+    assert_eq!(queued.len(), 1);
+    admin.close().await?;
+    Ok(())
+}
+
+/// OP-1 piece 6: every replace of a history row queues a diagnosis of the new row, whatever its state: the engine's
+/// `Finished` over the platform's failure (the task then deletes the old diagnosis and stores none) and the fill of
+/// a late Submitted (which may bring `statement_class`). A rewrite that finds no row queues nothing.
+#[tokio::test]
+async fn every_replace_queues_the_new_rows_diagnosis_whatever_its_state() -> TestResult {
+    let (db, a, b) = two_orgs().await?;
+    let mut admin = db.connect_admin().await?;
+    platform_row(&mut admin, a, "a").await?;
+    let old = ended_at(&mut admin, a).await?;
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(a.0), Some(a.1)).await?;
+    let fill = r#"{"principal_id": "p", "statement_class": "QUERY"}"#;
+    assert_eq!(
+        rewrite(&mut tx, a, &old, fill, false).await?.as_deref(),
+        Some("failed")
+    );
+    tx.commit().await?;
+    assert_eq!(due_rows(&mut admin, a).await?.len(), 1, "the fill");
+
+    let engine_end: String =
+        sqlx::query_scalar("SELECT ($1::timestamptz + interval '2 seconds')::text")
+            .bind(&old)
+            .fetch_one(&mut admin)
+            .await?;
+    let finished = format!(
+        r#"{{"ended_at": "{engine_end}", "member_id": "m", "state": "finished", "seq": 4, "ended_by": "engine"}}"#
+    );
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(a.0), Some(a.1)).await?;
+    assert_eq!(
+        rewrite(&mut tx, a, &old, &finished, true).await?.as_deref(),
+        Some("failed")
+    );
+    tx.commit().await?;
+    let due: Vec<String> = due_rows(&mut admin, a)
+        .await?
+        .into_iter()
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(
+        due,
+        [old.clone(), engine_end],
+        "the engine's end, at its own ended_at"
+    );
+
+    // Nothing to replace (B has no row): no due row.
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(b.0), Some(b.1)).await?;
+    assert_eq!(rewrite(&mut tx, b, &old, fill, false).await?, None);
+    tx.commit().await?;
+    assert_eq!(due_rows(&mut admin, b).await?, []);
+    admin.close().await?;
+    Ok(())
+}
+
+/// OP-1 piece 6: the two functions queue as the owner under the holder only: the owner's insert policy has
+/// tenancy's expression, so the role under another holder cannot place a due row in A, and neither can a direct
+/// insert of the cross-organization role.
+#[tokio::test]
+async fn the_queue_takes_the_holders_rows_only() -> TestResult {
+    let (db, a, b) = two_orgs().await?;
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(b.0), Some(b.1)).await?;
+    let r = sqlx::query(
+        "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) \
+         VALUES ($1, $2, 'c', 's', 'q1', now(), now())",
+    )
+    .bind(a.0)
+    .bind(a.1)
+    .execute(&mut *tx)
+    .await;
+    assert_eq!(sqlstate(r).as_deref(), Some("42501"));
+    tx.rollback().await?;
+    // Its own holder's row it inserts (`record_ends` from housekeeping), and reads back no content.
+    let mut tx = db.store.cross_organization().await?;
+    hold(&mut tx, Some(b.0), Some(b.1)).await?;
+    sqlx::query(
+        "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) \
+         VALUES ($1, $2, 'c', 's', 'q1', now(), now())",
+    )
+    .bind(b.0)
+    .bind(b.1)
+    .execute(&mut *tx)
+    .await?;
+    let r = sqlx::query_scalar::<_, String>("SELECT query_id FROM query_diagnoses_due")
+        .fetch_all(&mut *tx)
+        .await;
+    assert_eq!(
+        sqlstate(r).as_deref(),
+        Some("42501"),
+        "the key is not the role's to read"
+    );
+    tx.rollback().await?;
     Ok(())
 }

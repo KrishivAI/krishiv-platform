@@ -2,16 +2,14 @@
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
-// workspace (file paths, never a query's text), the one-reload flag of a missing chunk, and the workspaces whose Home
-// already sent this tab to the setup page (AO1-7). Storage may be off (a private window, a policy), so every call
-// survives an exception.
+// workspace (file paths, never a query's text), and the one-reload flag of a missing chunk. Storage may be off (a
+// private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
 const CHUNK_RELOADED = "krishiv.chunkReloaded";
 const COMPUTE = "krishiv.compute.";
 const SQL_TABS = "krishiv.sqlTabs.";
 const SQL_SIDE = "krishiv.sqlSide";
-const SETUP_SHOWN = "krishiv.setupShown";
 
 function read(store: () => Storage, key: string): string | null {
   try {
@@ -86,27 +84,4 @@ export function takeChunkReload(url: string): boolean {
 /** `url` loaded: a later failure there may reload once again. */
 export function chunkLoaded(url: string): void {
   if (read(session, CHUNK_RELOADED) === url) write(session, CHUNK_RELOADED, null);
-}
-
-/** The workspaces already redirected in this page load: the answer when storage is off (once per load at worst). */
-const setupShown = new Set<string>();
-
-/**
- * True the first time in this tab that Home of `ws` sends the person to the setup page (AO1-7's first-run
- * redirect), false afterwards: once they leave the page for Home, Home stays Home until a new tab. With storage
- * off the module's own set still answers false after the first time, so Home never loops back to the page.
- */
-export function takeSetupRedirect(ws: string): boolean {
-  if (setupShown.has(ws)) return false;
-  setupShown.add(ws);
-  const shown = (read(session, SETUP_SHOWN) ?? "").split("\n").filter(Boolean);
-  if (shown.includes(ws)) return false;
-  write(session, SETUP_SHOWN, [...shown, ws].join("\n"));
-  return true;
-}
-
-/** Sign-out: the next person in this tab gets their own first-run redirect. */
-export function forgetSetupRedirects(): void {
-  setupShown.clear();
-  write(session, SETUP_SHOWN, null);
 }

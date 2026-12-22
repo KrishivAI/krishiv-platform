@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
+use uuid::Uuid;
+
 use crate::iceberg::address::Prefix;
 use crate::iceberg::wire::CatalogConfig;
 
@@ -43,13 +45,30 @@ pub const ENDPOINTS: &[&str] = &[
     "POST /v1/{prefix}/tables/rename",
 ];
 
-/// `GET /v1/config`'s answer for a catalog: its [`Prefix`] (rename-safe) and [`ENDPOINTS`].
+/// The part of [`ENDPOINTS`] a zero-copy branch's warehouse serves (`crate::branches`): its `getConfig` answers this
+/// list, so a client never calls a route the branch does not have.
+pub const BRANCH_ENDPOINTS: &[&str] = &[
+    "GET /v1/{prefix}/namespaces",
+    "GET /v1/{prefix}/namespaces/{namespace}",
+    "HEAD /v1/{prefix}/namespaces/{namespace}",
+    "GET /v1/{prefix}/namespaces/{namespace}/tables",
+    "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+];
+
+/// `GET /v1/config`'s answer for a catalog: its [`Prefix`] (rename-safe) and [`ENDPOINTS`], or
+/// [`BRANCH_ENDPOINTS`] for one seen through a branch.
 #[must_use]
 pub fn config(prefix: Prefix) -> CatalogConfig {
+    let endpoints = match prefix.branch_id {
+        Some(_) => BRANCH_ENDPOINTS,
+        None => ENDPOINTS,
+    };
     CatalogConfig {
         defaults: BTreeMap::new(),
         overrides: BTreeMap::from([("prefix".to_owned(), prefix.encode())]),
-        endpoints: ENDPOINTS.iter().map(|e| (*e).to_owned()).collect(),
+        endpoints: endpoints.iter().map(|e| (*e).to_owned()).collect(),
     }
 }
 
@@ -65,6 +84,9 @@ pub struct EtagInputs<'a> {
     /// The start of the answer's key expiry bucket (10 minutes wide), in Unix seconds; `None` for an answer
     /// without a key (CT-T3b fills it).
     pub key_bucket: Option<i64>,
+    /// The branch the table is loaded through. With the metadata file it says which head the answer shows: a branch's
+    /// base never changes, and its ref is in the file.
+    pub branch_id: Option<Uuid>,
 }
 
 /// The strong `ETag` of a table load: a quoted SHA-256 of [`EtagInputs`], each field length-prefixed so no two
@@ -85,6 +107,9 @@ pub fn table_etag(inputs: &EtagInputs<'_>) -> String {
             hash.update(bucket.to_be_bytes());
         }
     }
+    if let Some(branch) = inputs.branch_id {
+        hash.update(branch.as_bytes());
+    }
     let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     format!("\"{hex}\"")
 }
@@ -102,8 +127,6 @@ pub fn not_modified(if_none_match: Option<&str>, etag: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
-
     use super::*;
 
     fn inputs() -> EtagInputs<'static> {
@@ -112,7 +135,21 @@ mod tests {
             permission_version: 7,
             policy_version: 0,
             key_bucket: None,
+            branch_id: None,
         }
+    }
+
+    #[test]
+    fn a_branch_serves_reads_and_the_table_commit_only() {
+        assert!(BRANCH_ENDPOINTS.iter().all(|e| ENDPOINTS.contains(e)));
+        let writes: Vec<&&str> = BRANCH_ENDPOINTS
+            .iter()
+            .filter(|e| !e.starts_with("GET ") && !e.starts_with("HEAD "))
+            .collect();
+        assert_eq!(
+            writes,
+            [&"POST /v1/{prefix}/namespaces/{namespace}/tables/{table}"]
+        );
     }
 
     #[test]
@@ -120,6 +157,7 @@ mod tests {
         let prefix = Prefix {
             workspace_id: Uuid::new_v4(),
             catalog_id: Uuid::new_v4(),
+            branch_id: None,
         };
         let config = config(prefix);
         assert_eq!(config.overrides.get("prefix"), Some(&prefix.encode()));
@@ -147,6 +185,10 @@ mod tests {
             },
             EtagInputs {
                 key_bucket: Some(0),
+                ..inputs()
+            },
+            EtagInputs {
+                branch_id: Some(Uuid::nil()),
                 ..inputs()
             },
         ];

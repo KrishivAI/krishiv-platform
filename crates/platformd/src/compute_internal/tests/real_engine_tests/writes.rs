@@ -9,10 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::Request;
 use axum::http::Method;
-use krishiv_platform_api::{Caller, CallerToken};
 use krishiv_platform_catalog::iceberg::commit::hooks::QuotaRoom;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_computes::statement_api::{EngineFailure, Progress};
 use krishiv_platform_store::TenantTx;
@@ -83,26 +82,26 @@ pub(super) struct Quoted {
 }
 
 impl Commits for Quoted {
-    fn recheck(&self, caller: &Caller, token: Option<CallerToken>) -> Arc<dyn Recheck> {
-        self.commits.recheck(caller, token)
+    fn recheck(&self, org_id: Uuid, by: &Committer) -> Arc<dyn Recheck> {
+        self.commits.recheck(org_id, by)
     }
 
     fn facts<'a>(
         &'a self,
         conn: &'a mut TenantTx,
-        caller: &'a Caller,
+        by: &'a Committer,
         table: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async move {
-            let mut facts = self.commits.facts(conn, caller, table).await?;
+            let mut facts = self.commits.facts(conn, by, table).await?;
             let quota = self.quota.lock().unwrap_or_else(PoisonError::into_inner);
             facts.facts.quotas.extend(quota.clone());
             Ok(facts)
         })
     }
 
-    fn files(&self, caller: &Caller, table: &TableRow) -> Arc<dyn TableFiles> {
-        self.commits.files(caller, table)
+    fn files(&self, org_id: Uuid, by: &Committer, table: &TableRow) -> Arc<dyn TableFiles> {
+        self.commits.files(org_id, by, table)
     }
 
     fn managed_root(&self, org_id: Uuid, workspace_id: Uuid) -> String {
@@ -111,7 +110,7 @@ impl Commits for Quoted {
 }
 
 /// A lab whose schema `lab.n` holds the empty table `t (a BIGINT)`, and ben, who may read and write it.
-async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
+pub(super) async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
     let lab = Lab::new(&["lab"], false).await?;
     lab.post("/namespaces", &serde_json::json!({"namespace": ["n"]}))
         .await?;
@@ -130,7 +129,7 @@ async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
 }
 
 /// Runs `text` as `who`, who may: it succeeds.
-async fn succeeds(lab: &Lab, who: Uuid, text: &str) -> TestResult {
+pub(super) async fn succeeds(lab: &Lab, who: Uuid, text: &str) -> TestResult {
     let end = lab.writing(who, text).await?;
     if matches!(end, Outcome::Ended(Progress::Succeeded { .. })) {
         return Ok(());
@@ -151,7 +150,7 @@ fn failure(end: Outcome) -> Result<EngineFailure, Box<dyn Error>> {
 }
 
 /// `lab.n.t` holds exactly `values`, read in a new session.
-async fn holds(lab: &Lab, who: Uuid, values: &[i64]) -> TestResult {
+pub(super) async fn holds(lab: &Lab, who: Uuid, values: &[i64]) -> TestResult {
     let list: Vec<String> = values.iter().map(|v| format!("{v}L")).collect();
     let text = format!(
         "SELECT assert_true(sort_array(collect_list(a)) = array({})) FROM lab.n.t",

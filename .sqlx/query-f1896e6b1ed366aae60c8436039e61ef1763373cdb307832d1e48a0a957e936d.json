@@ -1,0 +1,224 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT owner_principal, name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, mode, auto_bounds, pinned, auto_values, desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", generation FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner_principal",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "owner_principal"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "profile",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "profile"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "size",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "backend",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "backend"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "spark_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "spark_version"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "engine_setting",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "engine_setting"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "idle_timeout",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "idle_timeout"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "auto_bounds",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "auto_bounds"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "pinned",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "pinned"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "auto_values",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "auto_values"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "desired_state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "desired_state"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "stop_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "stop_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "has_workload!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "generation",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "generation"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "f1896e6b1ed366aae60c8436039e61ef1763373cdb307832d1e48a0a957e936d"
+}

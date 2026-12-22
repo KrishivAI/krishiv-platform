@@ -264,9 +264,9 @@ impl<T: PlatformId> Visitor<'_> for IdVisitor<T> {
 }
 
 ids! {
-    /// An organization (`tenancy.md` section 2).
+    /// An organization.
     OrgId => "org", "organization";
-    /// A workspace (`tenancy.md` section 2).
+    /// A workspace.
     WorkspaceId => "ws", "workspace";
     /// A long-running operation of either table, `operations` or `org_operations` (`api.md` section 3).
     OperationId => "op", "operation";
@@ -287,6 +287,8 @@ ids! {
     /// An agent's credential: a client id and a secret (the prefix is ours). An agent itself is a service principal,
     /// `sp_...`.
     AgentCredentialId => "agc", "agent credential";
+    /// A program that registered itself to sign a person in to MCP (the prefix is ours).
+    McpClientId => "mcpc", "MCP client";
     /// A proposal (the prefix is ours).
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).
@@ -297,24 +299,46 @@ ids! {
     GrantId => "grt", "grant";
     /// A job.
     JobId => "job", "job";
+    /// A job's trigger.
+    TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
-    /// A catalog (`catalog.md` section 3.1).
+    /// A catalog.
     CatalogId => "cat", "catalog";
-    /// A table (`catalog.md` section 3.1).
+    /// A table.
     TableId => "tbl", "table";
-    /// A volume (`catalog.md` section 3.1).
+    /// A volume.
     VolumeId => "vol", "volume";
+    /// A file of a volume, kept across moves.
+    FileId => "fil", "file";
+    /// A write handle of a file: one upload or one write.
+    FileWriteHandleId => "fwh", "file write handle";
+    /// A webhook endpoint (`api.md` section 8a).
+    WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
+    /// A budget of a workspace (CO-1; the prefix is ours).
+    BudgetId => "bud", "budget";
+    /// A saved query (the prefix is ours, DB-1).
+    SavedQueryId => "sqry", "saved query";
+    /// A dashboard (the prefix is ours, DB-1).
+    DashboardId => "dash", "dashboard";
+    /// An alert on a saved query (the prefix is ours, DB-1); an alert rule of the workspace's health is another kind.
+    AlertId => "alert", "alert";
     /// A sandbox: the place a notebook's kernel or a job's task runs in.
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
+    /// A person's session for one notebook.
+    NotebookSessionId => "nbs", "notebook session";
+    /// A kernel of a notebook session.
+    KernelId => "krn", "kernel";
     /// A plan of a project for a target, which a deployment applies. The prefix is ours.
     ProjectPlanId => "pln", "project plan";
+    /// A zero-copy branch (the catalog's `branches`; the prefix is ours, C2).
+    BranchId => "br", "branch";
 }
 
 #[cfg(test)]

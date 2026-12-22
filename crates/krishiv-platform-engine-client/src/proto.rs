@@ -198,14 +198,6 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Expression`: only the `expr_type` arm `literal`.
-    Expression {
-        /// `literal = 1`.
-        literal: Option<Literal> = 1 optional message,
-    }
-}
-
-message! {
     /// One entry of `SQL.named_arguments` (`map<string, Expression>`: on the wire a map is its entries, each a
     /// message with the key as field 1 and the value as field 2).
     NamedArgument {
@@ -246,8 +238,121 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Relation`: the `rel_type` arms `sql` and `catalog`.
+    /// `Read.DataSource`: files read by path, which only a load's plan does ([`crate::load`]).
+    DataSource {
+        /// The format's name.
+        format: Option<String> = 1 optional string,
+        /// The reader's options.
+        options: BTreeMap<String, String> = 3 map string,
+        /// The files.
+        paths: Vec<String> = 4 repeated string,
+    }
+}
+
+message! {
+    /// `spark.connect.Read`: only the `read_type` arm `data_source`.
+    Read {
+        /// `data_source = 2`.
+        data_source: Option<DataSource> = 2 optional message,
+    }
+}
+
+message! {
+    /// `Expression.UnresolvedAttribute`.
+    UnresolvedAttribute {
+        /// The name as Spark's parser reads one: quoted.
+        unparsed_identifier: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `Expression.Alias`.
+    Alias {
+        /// What is named.
+        expr: Option<Box<Expression>> = 1 optional message,
+        /// The name's parts, as they are.
+        name: Vec<String> = 2 repeated string,
+    }
+}
+
+message! {
+    /// `Expression.Cast`, to a type by its text.
+    Cast {
+        /// What is cast.
+        expr: Option<Box<Expression>> = 1 optional message,
+        /// The type, in Spark's DDL words.
+        type_str: Option<String> = 3 optional string,
+        /// `EvalMode`: 2 ANSI (a value that does not fit fails), 3 TRY (it becomes NULL).
+        eval_mode: i32 = 4 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.Expression`: the `expr_type` arms this client sends: `literal` for a statement parameter, the
+    /// others for a load.
+    Expression {
+        /// `literal = 1`.
+        literal: Option<Literal> = 1 optional message,
+        /// `unresolved_attribute = 2`.
+        unresolved_attribute: Option<UnresolvedAttribute> = 2 optional message,
+        /// `alias = 6`.
+        alias: Option<Alias> = 6 optional message,
+        /// `cast = 7`.
+        cast: Option<Cast> = 7 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Project`.
+    Project {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// The columns.
+        expressions: Vec<Expression> = 3 repeated message,
+    }
+}
+
+message! {
+    /// `spark.connect.Limit`.
+    Limit {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// The most rows.
+        limit: i32 = 2 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.WriteOperationV2`.
+    WriteOperationV2 {
+        /// The rows to write.
+        input: Option<Relation> = 1 optional message,
+        /// The table, as Spark's parser reads a name: each part quoted.
+        table_name: String = 2 scalar string,
+        /// The write's options.
+        options: BTreeMap<String, String> = 5 map string,
+        /// `Mode`: 4 is append.
+        mode: i32 = 7 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.Command`: only the `command_type` arm `write_operation_v2`.
+    Command {
+        /// `write_operation_v2 = 4`.
+        write_operation_v2: Option<WriteOperationV2> = 4 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Relation`: the `rel_type` arms this client sends.
     Relation {
+        /// `read = 2`.
+        read: Option<Read> = 2 optional message,
+        /// `project = 3`.
+        project: Option<Project> = 3 optional message,
+        /// `limit = 8`.
+        limit: Option<Limit> = 8 optional message,
         /// `sql = 10`.
         sql: Option<Sql> = 10 optional message,
         /// `catalog = 200`.
@@ -256,10 +361,12 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Plan`: only the `op_type` arm `root`.
+    /// `spark.connect.Plan`: the `op_type` arms `root` and `command`.
     Plan {
         /// `root = 1`.
         root: Option<Relation> = 1 optional message,
+        /// `command = 2`.
+        command: Option<Command> = 2 optional message,
     }
 }
 
@@ -728,7 +835,7 @@ message! {
 }
 
 // The admin service (`krishiv.admin.v1`, the engine's `proto/krishiv/admin/v1/admin.proto`): only the readiness
-// probe's and the idle stop's calls.
+// probe's, the idle stop's and the limits' calls.
 
 message! {
     /// `krishiv.admin.v1.GetVersionRequest`.
@@ -787,6 +894,99 @@ message! {
     }
 }
 
+message! {
+    /// `krishiv.admin.v1.ListSessionsRequest` (its filters are not used).
+    ListSessionsRequest {
+        /// The most sessions in the answer.
+        page_size: i32 = 1 scalar int32,
+        /// The `next_page_token` of the page before; empty for the first.
+        page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigRequest`.
+    GetResourceGroupConfigRequest {}
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigResponse` (its load time is skipped).
+    GetResourceGroupConfigResponse {
+        /// The document in force, as the engine's canonical JSON; empty without a group file.
+        document: String = 1 scalar string,
+        /// SHA-256 (hex) of `document`.
+        etag: String = 2 scalar string,
+        /// The etag of the file as it is on disk; empty when it cannot be read.
+        file_etag: String = 4 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.Session`.
+    AdminSession {
+        /// Its id.
+        session_id: String = 1 scalar string,
+        /// Whose it is: the act-as user of a statement the platform carried, else the `sub` of the token.
+        principal: String = 2 scalar string,
+        /// Who opened it for the principal; empty when nobody did.
+        delegated_by: String = 3 scalar string,
+        /// What the client called itself.
+        client_type: String = 4 scalar string,
+        /// The protocol it was opened with.
+        transport: String = 5 scalar string,
+        /// `open`, `closed`, `expired` or `killed`.
+        state: String = 6 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigRequest`.
+    ReplaceResourceGroupConfigRequest {
+        /// The new document.
+        document: String = 1 scalar string,
+        /// The etag the caller read.
+        etag: String = 2 scalar string,
+        /// The idempotency key.
+        request_id: String = 3 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListSessionsResponse`.
+    ListSessionsResponse {
+        /// The sessions of this page.
+        sessions: Vec<AdminSession> = 1 repeated message,
+        /// The next page's token; empty on the last page.
+        next_page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.KillSessionRequest`.
+    KillSessionRequest {
+        /// The session.
+        session_id: String = 1 scalar string,
+        /// Names the call in the engine's own records.
+        request_id: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.KillSessionResponse`.
+    KillSessionResponse {
+        /// How many of its queries were cancelled.
+        queries_cancelled: i64 = 1 scalar int64,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigResponse` (its load time is skipped).
+    ReplaceResourceGroupConfigResponse {
+        /// The etag of the document now in force.
+        etag: String = 1 scalar string,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use prost::Message as _;
@@ -803,6 +1003,7 @@ mod tests {
                 user_name: String::new(),
             }),
             plan: Some(Plan {
+                command: None,
                 root: Some(Relation {
                     sql: Some(Sql {
                         query: "SELECT 1".into(),
@@ -823,6 +1024,7 @@ mod tests {
         assert_eq!(ExecutePlanRequest::decode(bytes.as_slice())?, request);
         // plan = 3 { root = 1 { sql = 10 (0x52) { query = 1 } } }.
         let plan = Plan {
+            command: None,
             root: Some(Relation {
                 sql: Some(Sql {
                     query: "x".into(),
@@ -879,6 +1081,7 @@ mod tests {
                 long: Some(0),
                 ..Default::default()
             }),
+            ..Expression::default()
         };
         let named = Sql {
             query: "q".into(),

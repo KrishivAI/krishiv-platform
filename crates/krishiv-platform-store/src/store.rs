@@ -57,6 +57,17 @@ impl std::fmt::Debug for StoreConfig {
     }
 }
 
+/// A pool's figures at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolFigures {
+    /// Its open connections, idle or in use.
+    pub size: u32,
+    /// Its idle connections.
+    pub idle: u32,
+    /// The most connections it opens.
+    pub max: u32,
+}
+
 /// The store: the four pools. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -199,20 +210,9 @@ impl Store {
                 .fetch_optional(&mut *tx)
                 .await?;
         tx.rollback().await?;
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        use base64::Engine as _;
-        base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(value.as_bytes())
-            .ok()
-            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-            .map(Some)
-            .ok_or_else(|| {
-                StoreError::Schema(
-                    "install_settings oidc.state_key is not 32 bytes of base64url".to_owned(),
-                )
-            })
+        value
+            .map(|value| crate::install::decode_key(crate::install::OIDC_STATE_KEY, &value))
+            .transpose()
     }
 
     /// The install's identity as `platformd init` wrote it in `install_settings`, read as the application role:
@@ -451,6 +451,16 @@ impl Store {
         .fetch_optional(&self.cross_org)
         .await?;
         Ok(row.map(|(f,)| f))
+    }
+
+    /// The app pool's figures now (the pool requests use), for the system health's database part.
+    #[must_use]
+    pub fn app_pool_figures(&self) -> PoolFigures {
+        PoolFigures {
+            size: self.app.size(),
+            idle: u32::try_from(self.app.num_idle()).unwrap_or(u32::MAX),
+            max: self.app.options().get_max_connections(),
+        }
     }
 
     /// A transaction of an organization's root: it sees the organization's tables and no workspace table.

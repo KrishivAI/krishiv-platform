@@ -18,8 +18,8 @@ use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_identity::tenancy::{
-    ORG, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE,
-    WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
+    ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
+    WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
 };
 use krishiv_platform_sandbox_backend::{AllowedHost, Isolation};
 use krishiv_platform_tenancy::sandbox_settings::{SandboxSettings, sandbox_settings};
@@ -163,6 +163,8 @@ impl Fixture {
         let table = RouteTable::new(vec![
             &ORG,
             &ORG_UPDATE,
+            &ORG_QUOTAS,
+            &ORG_QUOTAS_PUT,
             &WORKSPACES,
             &WORKSPACE_CREATE,
             &WORKSPACE,
@@ -1792,5 +1794,71 @@ async fn a_change_that_fails_leaves_one_failed_record_and_no_change() -> TestRes
     );
     let now = f.call(f.admin, "GET", &path(id), None, None).await?;
     assert_eq!(now.body["name"], "sales", "{}", now.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_sets_and_removes_the_vcpu_limit_of_the_open_edition_only() -> TestResult {
+    let f = fixture().await?;
+    let url = "/api/v1/org/quotas";
+    let unset = f.call(f.admin, "GET", url, None, None).await?;
+    assert_eq!(unset.body, json!({"compute_vcpus": null, "version": 0}));
+    assert_eq!(unset.etag.as_deref(), Some("\"0\""));
+    let eight = json!({"compute_vcpus": 8});
+    let set = f
+        .call(f.admin, "PUT", url, Some(eight.clone()), Some("\"0\""))
+        .await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    assert_eq!(set.body, json!({"compute_vcpus": 8, "version": 1}));
+    let stale = f
+        .call(f.admin, "PUT", url, Some(eight.clone()), Some("\"0\""))
+        .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let raised = f
+        .call(
+            f.admin,
+            "PUT",
+            url,
+            Some(json!({"compute_vcpus": 16})),
+            Some("\"1\""),
+        )
+        .await?;
+    assert_eq!(raised.body["version"], 2);
+    let negative = f
+        .call(
+            f.admin,
+            "PUT",
+            url,
+            Some(json!({"compute_vcpus": -1})),
+            None,
+        )
+        .await?;
+    assert_eq!(negative.status, StatusCode::BAD_REQUEST);
+    let removed = f
+        .call(
+            f.admin,
+            "PUT",
+            url,
+            Some(json!({"compute_vcpus": null})),
+            None,
+        )
+        .await?;
+    assert_eq!(removed.body, json!({"compute_vcpus": null, "version": 3}));
+    // The next limit does not start at 1 again: an `ETag` from before the removal stays stale.
+    let old = f
+        .call(f.admin, "PUT", url, Some(eight.clone()), Some("\"1\""))
+        .await?;
+    assert_eq!(old.status, StatusCode::PRECONDITION_FAILED);
+    let member = f
+        .call(f.member().await?, "PUT", url, Some(eight.clone()), None)
+        .await?;
+    assert_eq!(member.status, StatusCode::FORBIDDEN, "{}", member.body);
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query("UPDATE organizations SET plan = 'pro'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let paid = f.call(f.admin, "PUT", url, Some(eight), None).await?;
+    assert_eq!(paid.status, StatusCode::FORBIDDEN, "{}", paid.body);
     Ok(())
 }

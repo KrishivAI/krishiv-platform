@@ -46,6 +46,8 @@ pub const WORKSPACE_LABEL: &str = "krishiv.ai/workspace";
 pub const COMPUTE_LABEL: &str = "krishiv.ai/compute";
 /// The label of the member's id; the operator requires it to equal `spec.memberId`.
 pub const MEMBER_LABEL: &str = "krishiv.ai/member";
+/// The label holding the id of the compute's owner.
+pub const OWNER_LABEL: &str = "krishiv.ai/owner";
 
 /// The `data` keys of the trust Secret.
 const CERT_FILE: &str = "cert.pem";
@@ -55,10 +57,11 @@ const CLIENT_CA_FILE: &str = "client-ca.pem";
 /// The `data` key of both token Secrets.
 const TOKEN_FILE: &str = "token";
 /// The engine settings the operator sets itself.
-const OPERATOR_KEYS: [&str; 3] = [
+const OPERATOR_KEYS: [&str; 4] = [
     "krishiv.server.tls.certFile",
     "krishiv.server.tls.keyFile",
     "krishiv.spill.dir",
+    settings::GROUPS_FILE_SETTING,
 ];
 /// The longest drain grace the object takes.
 const MAX_GRACE_SECS: u64 = 86_400;
@@ -176,6 +179,7 @@ fn labels(spec: &MemberSpec, install: InstallId) -> BTreeMap<String, String> {
         (ORG_LABEL.to_owned(), spec.org_id.to_string()),
         (WORKSPACE_LABEL.to_owned(), spec.workspace_id.to_string()),
         (COMPUTE_LABEL.to_owned(), spec.compute_id.to_string()),
+        (OWNER_LABEL.to_owned(), spec.owner_id.to_string()),
         (MEMBER_LABEL.to_owned(), spec.member_id.0.to_string()),
     ])
 }
@@ -317,7 +321,12 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     ) -> Result<(), BackendError> {
         let m = spec.member_id;
         let labels = labels(spec, self.install);
-        let conf = BTreeMap::from([(settings::ENGINE_CONF_KEY.to_owned(), engine_conf(spec)?)]);
+        let mut conf = BTreeMap::from([(settings::ENGINE_CONF_KEY.to_owned(), engine_conf(spec)?)]);
+        // The document is not secret: it rides in the settings ConfigMap, and the operator copies it into the
+        // engine's own volume once, so the engine can replace it. A replacement Pod starts with this one.
+        if let Some(groups) = &spec.resource_groups {
+            conf.insert(settings::GROUPS_KEY.to_owned(), groups.clone());
+        }
         self.cluster
             .apply_config(&names::config(&m), &labels, conf)
             .await

@@ -272,6 +272,7 @@ fn spec(n: u128) -> MemberSpec {
         org_id: Uuid::from_u128(1),
         workspace_id: Uuid::from_u128(2),
         compute_id: Uuid::from_u128(3),
+        owner_id: Uuid::from_u128(9),
         size: MemberSize {
             name: "small".to_owned(),
             cpu_millis: 2000,
@@ -285,6 +286,7 @@ fn spec(n: u128) -> MemberSpec {
             "file:<client-ca>".to_owned(),
         )],
         environment_ref: None,
+        resource_groups: None,
         trust: trust(1),
         run_as: None,
     }
@@ -392,6 +394,34 @@ async fn a_refusal_is_reported_even_when_the_cleanup_fails() {
     );
 }
 
+/// Every spec of the platform carries a resource-group document; this backend does not give it to the member yet,
+/// so it still makes the member (and logs that the limits are not in force) instead of refusing every start.
+#[tokio::test]
+async fn a_spec_with_resource_groups_still_makes_the_member() -> Result<(), BackendError> {
+    let fake = Fake::default();
+    let b = backend(&fake);
+    let grouped = MemberSpec {
+        resource_groups: Some("{}".to_owned()),
+        ..spec(10)
+    };
+    b.validate(&grouped).await?;
+    b.create(&grouped).await?;
+    assert_eq!(fake.state().objects.len(), 1);
+    // The document rides in the settings ConfigMap beside `engine.conf`; a spec without one has no such key.
+    let configs = fake.state().configs.values().cloned().collect::<Vec<_>>();
+    assert_eq!(configs.len(), 1);
+    assert_eq!(
+        configs[0].get("resource-groups.json").map(String::as_str),
+        Some("{}")
+    );
+    assert!(configs[0].contains_key("engine.conf"));
+    let plain = Fake::default();
+    backend(&plain).create(&spec(10)).await?;
+    let configs = plain.state().configs.values().cloned().collect::<Vec<_>>();
+    assert!(!configs[0].contains_key("resource-groups.json"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_stop_does_not_bring_back_an_object_deleted_under_it() -> Result<(), BackendError> {
     let fake = Fake::default();
@@ -481,4 +511,24 @@ async fn a_spec_this_backend_cannot_run_is_invalid() {
         );
     }
     assert_eq!(b.validate(&base).await, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_object_is_labelled_with_org_workspace_and_owner() -> Result<(), BackendError> {
+    let fake = Fake::default();
+    backend(&fake).create(&spec(10)).await?;
+    let labels = fake
+        .state()
+        .objects
+        .values()
+        .next()
+        .and_then(|o| o.metadata.labels.clone())
+        .unwrap_or_default();
+    for (key, id) in [("org", 1), ("workspace", 2), ("owner", 9)] {
+        assert_eq!(
+            labels.get(&format!("krishiv.ai/{key}")),
+            Some(&Uuid::from_u128(id).to_string())
+        );
+    }
+    Ok(())
 }

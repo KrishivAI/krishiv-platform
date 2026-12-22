@@ -166,6 +166,13 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         .bind(org)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation) \
+             VALUES ($1, 'cmp-1', 'mem-1', 'events', 3)",
+        )
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
         for statement in [
             "INSERT INTO org_audit_records (org_id, at, id, source, action, outcome) \
              VALUES ($1, now(), gen_random_uuid(), 'platform', 'workspace.create', 'allowed')",
@@ -207,6 +214,23 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         .execute(&mut *tx)
         .await?;
         for statement in [
+            "INSERT INTO usage_hour_state (org_id, workspace_id, compute_id, member_id, hour_start, declared_keys) \
+             VALUES ($1, $2, 'cmp-1', 'mem-1', '2026-12-13 10:00Z', '{}')",
+            "INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, \
+             compute_size, billable, attribution, quantity_us) \
+             VALUES ($1, $2, '2026-12-13 10:00Z', 'cmp-1', 'c', 'mem-1', 'small', true, 'idle', 1)",
+            "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
+             quantity_us, final_us) VALUES ($1, $2, 'workspace', '', '2026-12-13', 'small', 4, 1, 1)",
+            "INSERT INTO cost_tag_values (org_id, workspace_id, month, key, value, source, counted) \
+             VALUES ($1, $2, '2026-12-01', 'project', 'apollo', 'client', true)",
+            "INSERT INTO usage_late_records (org_id, workspace_id, compute_id, session_id, query_id, ended_at) \
+             VALUES ($1, $2, 'cmp-1', 's', 'q', '2026-12-13 10:00Z')",
+            "INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, forecast, \
+             anomaly, created_by) VALUES ($1, $2, gen_random_uuid(), 'all', 'workspace', '', 'core_hours', 100, \
+             '{50,80,100}', true, true, gen_random_uuid())",
+            "INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level) \
+             SELECT org_id, workspace_id, id, '2026-12-01', 'threshold', '50' FROM budgets \
+             WHERE org_id = $1 AND workspace_id = $2",
             "INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) \
              VALUES ($1, $2, now(), gen_random_uuid(), 'platform', 'job.create', 'allowed')",
             "INSERT INTO audit_denial_counts (org_id, workspace_id, key_hash, minute, key_level, name) \
@@ -215,6 +239,19 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              VALUES ($1, $2, 'history', 30, 'p-1')",
             "INSERT INTO system_exports (org_id, workspace_id, table_name, position) \
              VALUES ($1, $2, 'query_history', 1)",
+            "INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             history_order, cause, rule, rules_version, facts) \
+             VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}')",
+            "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
+            "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
+            "INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) \
+             VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', '{\"seconds\": 600}', 'p-1')",
+            "INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) \
+             VALUES ($1, $2, 'alr_00000000000000000000000001')",
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+             subject_id, figures) VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', now(), \
+             'query', 'cmp-1/ses-1/q-1', '{}')",
         ] {
             sqlx::query(statement)
                 .bind(org)
@@ -241,15 +278,19 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(IDENTITY_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_ORG_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_ORG_ROWS)).await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(org, ws).await?;
         (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(JOBS_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
@@ -284,12 +325,24 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
+    INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
+    INSERT INTO flag_rules (org_id, flag_key, value) VALUES ({org}, 'console.x', 'true'); \
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, gen_random_uuid(), 'team', 'x', 'MANAGE', '', {p}, {p}); \
     INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
     INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
     VALUES ({org}, sha256('i'), 'invite', {p}, {p}, now() + interval '7 days'); \
-    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step')";
+    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step'); \
+    WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) \
+               VALUES ({org}, gen_random_uuid(), 'c', ARRAY['http://127.0.0.1/cb']) RETURNING id), \
+         s AS (INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, \
+                                           challenge, code_hash, expires_at) \
+               SELECT {org}, gen_random_uuid(), id, {ws}, {p}, 'http://127.0.0.1/cb', \
+                      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', sha256('c'), now() + interval '1 minute' \
+               FROM c RETURNING id) \
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s; \
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -305,6 +358,24 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// The secrets' store's organization table: the organization's active key, version 1 (opaque wrapped bytes).
+const SECRETS_ORG_ROWS: &str = "\
+    INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped) \
+    VALUES ({org}, 1, 'active', 'file:rk_test', decode(repeat('00', 28), 'hex'))";
+
+/// One row of every workspace table of the secrets' store: a `secret` object in the catalog's schema, its kind row
+/// and one version under the organization key of [`SECRETS_ORG_ROWS`]. Runs after [`CATALOG_WORKSPACE_ROWS`].
+const SECRETS_WORKSPACE_ROWS: &str = "\
+    INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'secret', 'secret', 's', 's', {p}, {p} FROM schemas; \
+    INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+    SELECT org_id, workspace_id, id, 'generic', 1, {p} FROM objects WHERE kind = 'secret'; \
+    INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk, \
+                                 value_nonce, ct, created_by) \
+    SELECT org_id, workspace_id, object_id, 1, 'generic', 1, decode(repeat('00', 12), 'hex'), \
+           decode(repeat('00', 48), 'hex'), decode(repeat('00', 12), 'hex'), decode(repeat('00', 17), 'hex'), {p} \
+    FROM secrets";
 
 /// One row of every workspace table of the sandbox manager.
 const SANDBOX_WORKSPACE_ROWS: &str = "\
@@ -322,7 +393,13 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     INSERT INTO dashboards (org_id, workspace_id, id, name, document, created_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
-    VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
+    VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p}); \
+    WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                                   query_version, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}, gen_random_uuid(), '{}', 1, {p}) RETURNING id), \
+         s AS (INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a) \
+    INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) \
+    SELECT {org}, {ws}, id, gen_random_uuid(), 1, 'ok', now(), now() FROM a";
 
 /// One row of each webhook table, the endpoint owned by the principal `{p}`.
 const WEBHOOK_WORKSPACE_ROWS: &str = "\
@@ -337,7 +414,7 @@ const CATALOG_ORG_ROWS: &str = "\
     INSERT INTO workspace_old_names (org_id, renamed_workspace_id, name_key, until) \
     VALUES ({org}, {ws}, 'old', now() + interval '90 days')";
 
-/// One row of every workspace table of the catalog (CT-T1) and of the sample install (AO1-5), owned by the
+/// One row of every workspace table of the catalog (CT-T1, branches C2) and of the sample install (AO1-5), owned by the
 /// principal `{p}`.
 const CATALOG_WORKSPACE_ROWS: &str = "\
     WITH c AS (INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
@@ -367,8 +444,16 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     FROM volume_files; \
     INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
+    SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) \
+    SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
+    INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'dev', 'dev', 'workspace', {p}, now() + interval '1 day'); \
+    INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location) \
+    SELECT b.org_id, b.workspace_id, b.id, t.object_id, 's3://x/t/m' FROM branches b, tables t; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 1, 'commit' FROM schemas; \
     INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by) \
@@ -401,8 +486,36 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) \
     SELECT {org}, {ws}, gen_random_uuid(), id, '192.0.2.1', true FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, \
+                                        to_value, reason) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
+
+/// One row of every workspace table of the jobs module: a job with a version and a trigger, and
+/// a run with an attempt, a task value and an event, owned by `{p}`.
+const JOBS_WORKSPACE_ROWS: &str = "\
+    WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, \
+                                 created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'nightly', 'nightly', {p}, {p}, {p}) RETURNING id), \
+         v AS (INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, \
+                                         source, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 1, '{}', decode('00', 'hex'), 'api', {p} FROM j \
+               RETURNING id, job_id), \
+         t AS (INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 'cron', '{}', {p} FROM j), \
+         r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                                 run_as_principal) \
+               SELECT {org}, {ws}, gen_random_uuid(), job_id, 'nightly', id, 'queued', 'manual', {p} FROM v \
+               RETURNING id, job_version_id), \
+         a AS (INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                          task_kind, job_version_id) \
+               SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
+         tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
+                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r) \
+    INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
+    SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
 /// One row of every organization table of the agents module: an agent owned by `{p}`.
 const AGENT_ORG_ROWS: &str = "\
@@ -453,6 +566,16 @@ const PROJECT_WORKSPACE_ROWS: &str = "\
     INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied) \
     SELECT org_id, workspace_id, 'job', gen_random_uuid(), id, 'job/load', 'declared', '{}' FROM project_targets";
 
+/// One row of every notebook table (NB2-1): `{p}` a person of the organization.
+const NOTEBOOK_WORKSPACE_ROWS: &str = "\
+    INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), gen_random_uuid()); \
+    INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, file_id, person_id, 'python', 1 FROM notebook_sessions; \
+    INSERT INTO notebook_presence (org_id, workspace_id, file_id) VALUES ({org}, {ws}, gen_random_uuid()); \
+    INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'o', gen_random_uuid(), {p})";
+
 /// The tables whose `tenancy` policy reads the workspace setting.
 async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
@@ -468,6 +591,9 @@ async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error
     Ok(found.into_iter().collect())
 }
 
+/// Tenant tables the application role may not delete from: an organization key goes only with its organization.
+const NO_DELETE: &[&str] = &["org_keys"];
+
 /// The tenant tables, kept by hand so a table that loses its row security is still tested (and fails): name,
 /// tenancy column, and an assignment of a constant to a writable column, which reads no column, so an `UPDATE`
 /// with it is under the table's `UPDATE` policy alone (a read of a column would add the `SELECT` policy). In the
@@ -480,6 +606,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("schemas", "org_id", "comment = 'renamed'"),
     ("objects", "org_id", "comment = 'renamed'"),
     ("tables", "org_id", "reconciling = true"),
+    ("secrets", "org_id", "rotated_at = now()"),
+    ("org_keys", "org_id", "wraps = 1"),
+    ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
@@ -487,7 +616,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_write_handles", "org_id", "replace_head = true"),
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
+    ("table_commit_stats", "org_id", "operation = 'renamed'"),
+    ("table_quality_state", "org_id", "muted_at = now()"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
+    ("branches", "org_id", "name = 'renamed'"),
+    ("branch_tables", "org_id", "base_resolved = true"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
@@ -495,8 +628,16 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
     ("compute_wakes", "org_id", "at = now()"),
+    ("compute_auto_decisions", "org_id", "reason = 'install_max'"),
     ("compute_claims", "org_id", "due_at = now()"),
     ("workspace_agent_settings", "org_id", "set_at = now()"),
+    ("jobs", "org_id", "paused = true"),
+    ("job_versions", "org_id", "source = 'renamed'"),
+    ("job_triggers", "org_id", "enabled = false"),
+    ("runs", "org_id", "wait_holder = 'renamed'"),
+    ("task_attempts", "org_id", "executor_ref = 'renamed'"),
+    ("task_values", "org_id", "value = '2'"),
+    ("job_run_events", "org_id", "kind = 'renamed'"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),
@@ -524,6 +665,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
     ("device_requests", "org_id", "polled_at = now()"),
+    ("flags", "org_id", "state = 'archived'"),
+    ("flag_rules", "org_id", "version = 2"),
+    ("oauth_clients", "org_id", "name = 'renamed'"),
+    ("oauth_consents", "org_id", "redirect_uri = 'renamed'"),
+    ("oauth_refresh_tokens", "org_id", "used_at = now()"),
     ("grants", "org_id", "granted_at = now()"),
     ("org_grants", "org_id", "granted_at = now()"),
     ("grant_versions", "org_id", "version = 1"),
@@ -538,6 +684,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
     ("object_versions", "org_id", "note = 'renamed'"),
+    ("alerts", "org_id", "version = 2"),
+    ("alert_states", "org_id", "state = 'ok'"),
+    ("alert_evaluations", "org_id", "observed = 2"),
     ("sandboxes", "org_id", "version = 2"),
     ("sandbox_intervals", "org_id", "profile = 'renamed'"),
     ("project_storage", "org_id", "created_at = now()"),
@@ -551,12 +700,31 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("project_plans", "org_id", "made_at = now()"),
     ("project_deployment_resources", "org_id", "attempts = 1"),
     ("managed_objects", "org_id", "applied = '{}'"),
+    ("notebook_sessions", "org_id", "last_used_at = now()"),
+    ("notebook_kernels", "org_id", "outputs_lost = true"),
+    ("notebook_presence", "org_id", "generation = 1"),
+    ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("webhook_endpoints", "org_id", "version = 2"),
+    ("org_quotas", "org_id", "version = 2"),
     ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
-    ("ingest_positions", "org_id", "stream = 'renamed'"),
+    ("ingest_positions", "org_id", "updated_at = now()"),
+    ("ingest_gaps", "org_id", "lost_to = now()"),
+    ("usage_hour_state", "org_id", "corrected_us = 1"),
+    ("usage_hours", "org_id", "compute_name = 'renamed'"),
+    ("usage_day_sums", "org_id", "final_us = 2"),
+    ("cost_tag_values", "org_id", "source = 'object'"),
+    ("usage_late_records", "org_id", "session_id = 'renamed'"),
+    ("budgets", "org_id", "amount = 2"),
+    ("budget_alerts", "org_id", "created_at = now()"),
+    ("query_diagnoses", "org_id", "rule = 'renamed'"),
+    ("query_diagnoses_due", "org_id", "tries = 1"),
+    ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
+    ("alert_rules", "org_id", "version = 2"),
+    ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
+    ("alert_events", "org_id", "notified_at = now()"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),
@@ -635,7 +803,7 @@ async fn sees_and_writes_nothing(
         .execute(&mut *conn)
         .await;
     for (what, done) in [("updated", updated), ("deleted from", deleted)] {
-        if POSITIONED.contains(&table) {
+        if POSITIONED.contains(&table) || (what == "deleted from" && NO_DELETE.contains(&table)) {
             // The application role may not change a positioned table at all (`position_apply`).
             assert_eq!(sqlstate(done).as_deref(), DENIED, "{table} {what}");
         } else {
@@ -857,8 +1025,9 @@ async fn a_deletes_its_own_rows_only_in_every_tenant_table() -> TestResult {
         // The count deleted is the count of own rows: a policy that admitted the other's rows would delete more.
         // Children first, so no key refuses a parent's delete; rolled back at the end.
         for (table, org_col, _) in tables.iter().rev() {
-            if POSITIONED.contains(&table.as_str()) {
-                // The application role may not delete from it at all (`position_apply`).
+            if POSITIONED.contains(&table.as_str()) || NO_DELETE.contains(&table.as_str()) {
+                // The application role may not delete from it at all (`position_apply`; `org_keys`, which the
+                // organization's delete takes with it).
                 sqlx::query("SAVEPOINT positioned")
                     .execute(&mut *tx)
                     .await?;
@@ -963,10 +1132,19 @@ async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
         "SELECT tenancy_apply('organizations', 'organization', 'id')",
         "SELECT * FROM setup_links",
         "SELECT signing_key_put('platform', 'k', '\\x00', 'current', now(), null)",
+        "SELECT * FROM signing_keys_put_set('platform', 'k', '\\x00', now(), null, null, null, '{}')",
         "INSERT INTO signing_keys VALUES ('platform', 'k', '\\x00', 'current', now(), null)",
         "UPDATE schema_compat SET oldest_release = '0.0'",
         "INSERT INTO relay_lease DEFAULT VALUES",
         "SELECT * FROM relay_lease",
+        "SELECT * FROM compute_start_queue",
+        "DELETE FROM compute_start_queue",
+        "UPDATE compute_admission SET slots = 100",
+        "SELECT compute_start_limits(1, 100, 100)",
+        "SELECT compute_start_sample(gen_random_uuid(), true, now(), now())",
+        "SELECT compute_start_restore(gen_random_uuid(), now())",
+        "SELECT * FROM compute_start_counts(now())",
+        "SELECT * FROM compute_start_waited(gen_random_uuid(), now())",
         "SELECT * FROM endpoint_labels",
         "TRUNCATE organizations",
     ] {
@@ -1246,6 +1424,29 @@ async fn a_fill_as_the_owner_needs_no_force_around_it() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_volume_copy_key_is_drawn_once_and_a_broken_one_is_refused() -> TestResult {
+    use krishiv_platform_store::install::{VOLUME_COPY_KEY, volume_copy_key};
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let key = volume_copy_key(&mut tx).await?;
+    tx.commit().await?;
+    assert_ne!(key, [0; 32]);
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(volume_copy_key(&mut tx).await?, key);
+    sqlx::query("UPDATE install_settings SET value = 'c2hvcnQ' WHERE key = $1")
+        .bind(VOLUME_COPY_KEY)
+        .execute(&mut *tx)
+        .await?;
+    let refused = volume_copy_key(&mut tx).await.err().ok_or("a short key")?;
+    let text = refused.to_string();
+    assert!(
+        text.contains(VOLUME_COPY_KEY) && !text.contains("c2hvcnQ"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn init_keeps_the_install_identity_and_refuses_another_region() -> TestResult {
     use krishiv_platform_store::install::{DEFAULT_LABEL, init_identity};
     let db = TestDb::new().await?;
@@ -1373,6 +1574,104 @@ async fn signing_key_put_refuses_a_kid_held_by_another_key() -> TestResult {
     .await?;
     assert_eq!((key.as_slice(), state.as_str()), (&[1_u8][..], "current"));
     app.close().await?;
+    Ok(())
+}
+
+/// Puts a set of the issuer `platform` and returns the keys it retired. Each key's public half is its own name.
+async fn put_set(
+    db: &TestDb,
+    current: &str,
+    next: Option<&str>,
+    previous: &[&str],
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut tx = db
+        .store
+        .cross_organization()
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    let retired = sqlx::query_scalar(
+        "SELECT * FROM signing_keys_put_set('platform', $1, convert_to($1, 'UTF8'), now(), $2,
+                                            convert_to($2, 'UTF8'), now(), $3)",
+    )
+    .bind(current)
+    .bind(next)
+    .bind(
+        previous
+            .iter()
+            .map(|&kid| kid.to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit()
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    Ok(retired)
+}
+
+/// Issuer, key id, state, and whether the key has a retirement time.
+type KeyState = (String, String, String, bool);
+
+#[tokio::test]
+async fn a_set_of_signing_keys_moves_each_key_on_and_retires_the_rest() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query("SELECT signing_key_put('app-identity', 'k1', '\\x01', 'current', now(), null)")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let none = Vec::<String>::new();
+    assert_eq!(put_set(&db, "k1", None, &[]).await?, none);
+    assert_eq!(put_set(&db, "k1", Some("k2"), &[]).await?, none);
+    // The same set again changes nothing.
+    assert_eq!(put_set(&db, "k1", Some("k2"), &[]).await?, none);
+    assert_eq!(put_set(&db, "k2", None, &["k1"]).await?, none);
+    let states = async || -> Result<Vec<KeyState>, Box<dyn Error>> {
+        let mut app = db.connect(Role::App).await?;
+        let rows = sqlx::query_as(
+            "SELECT issuer, kid, state, retired_at IS NOT NULL FROM signing_keys ORDER BY issuer, kid",
+        )
+        .fetch_all(&mut app)
+        .await?;
+        app.close().await?;
+        Ok(rows)
+    };
+    let row = |issuer: &str, kid: &str, state: &str| {
+        let retired = state == "retired";
+        (issuer.to_owned(), kid.to_owned(), state.to_owned(), retired)
+    };
+    let other = row("app-identity", "k1", "current");
+    assert_eq!(
+        states().await?,
+        [
+            other.clone(),
+            row("platform", "k1", "previous"),
+            row("platform", "k2", "current")
+        ]
+    );
+
+    // Its overlap is over: in no set, so retired, and told once. Another issuer's key of the same name is not touched.
+    assert_eq!(put_set(&db, "k2", None, &[]).await?, ["k1"]);
+    assert_eq!(put_set(&db, "k2", None, &[]).await?, none);
+    let settled = [
+        other,
+        row("platform", "k1", "retired"),
+        row("platform", "k2", "current"),
+    ];
+    assert_eq!(states().await?, settled);
+
+    // An old signer file brought back does not make its key good again, as the one that signs or as a later one.
+    for (current, next) in [("k1", None), ("k2", Some("k1"))] {
+        let refused = put_set(&db, current, next, &[]).await;
+        assert_eq!(
+            sqlstate(refused).as_deref(),
+            Some("23514"),
+            "{current} {next:?}"
+        );
+    }
+    let _kept = put_set(&db, "k2", None, &["k1"]).await?;
+    assert_eq!(states().await?, settled);
     Ok(())
 }
 
@@ -1810,7 +2109,16 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("device_requests", "device_hash", "expires_at"),
         ("device_requests", "user_hash", "principal_id"),
         ("device_requests", "address", "id"),
+        ("oauth_clients", "name", "id"),
+        ("oauth_clients", "address", "registered_at"),
+        ("oauth_consents", "code_hash", "expires_at"),
+        ("oauth_consents", "challenge", "principal_id"),
+        ("oauth_refresh_tokens", "token_hash", "consent_id"),
         ("invitations", "hash", "used_at"),
+        ("alerts", "query_document", "workspace_id"),
+        ("alerts", "document", "workspace_id"),
+        ("alert_states", "state", "next_due_at"),
+        ("alert_evaluations", "observed", "workspace_id"),
     ] {
         let mut tx = f.db.store.cross_organization().await?;
         let read = sqlx::query(AssertSqlSafe(format!("SELECT {secret} FROM {table}")))

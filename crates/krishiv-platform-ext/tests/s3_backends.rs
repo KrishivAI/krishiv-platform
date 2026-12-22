@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, Copied, CopyChecksum, CopyGuard, CopyRequest, HttpResponse, KeyGrant,
-    KeyMode, KeyRequest, Prefix, S3Store, S3Transport, StaticBackend, StorageBackend, StorageError,
-    StsBackend, TargetCondition, VendedKey,
+    KeyMode, KeyRequest, PartSpec, Prefix, S3Store, S3Transport, StaticBackend, StorageBackend,
+    StorageError, StsBackend, TargetCondition, VendedKey,
 };
 
 /// Answers with the scripted responses in order and records every request.
@@ -95,6 +95,50 @@ fn store(script: &Script) -> S3Store<&Script> {
     )
     .unwrap()
     .with_clock(t0)
+}
+
+#[tokio::test]
+async fn a_bucket_is_made_once_and_never_taken_from_someone_else() {
+    let owned = "<Error><Code>BucketAlreadyOwnedByYou</Code></Error>";
+    let taken = "<Error><Code>BucketAlreadyExists</Code></Error>";
+    let script = Script::new(vec![(200, ""), (409, owned), (409, taken)]);
+    let backend = StaticBackend::new(store(&script));
+    assert!(backend.make_bucket().await.unwrap());
+    assert!(!backend.make_bucket().await.unwrap());
+    let refused = backend.make_bucket().await;
+    assert!(
+        matches!(
+            &refused,
+            Err(StorageError::Refused { operation: "CreateBucket", key, status: 409, code })
+                if key == "lake" && code == "BucketAlreadyExists"
+        ),
+        "{refused:?}"
+    );
+    for request in script.sent() {
+        assert_eq!(
+            (request.method, request.path.as_str()),
+            (Method::Put, "/lake")
+        );
+        assert!(request.query.is_empty() && request.body.is_empty());
+    }
+
+    // A region other than S3's first is named in the body.
+    let script = Script::new(vec![(200, "")]);
+    let there = S3Store::new(
+        &script,
+        "http://minio:9000",
+        "eu-west-1",
+        "lake",
+        "",
+        platform_key(),
+    )
+    .unwrap();
+    assert!(there.make_bucket().await.unwrap());
+    let body = String::from_utf8(script.sent()[0].body.clone()).unwrap();
+    assert!(
+        body.contains("<LocationConstraint>eu-west-1</LocationConstraint>"),
+        "{body}"
+    );
 }
 
 const PRINCIPAL: &str = "usr_0123456789abcdefghijklmnop";
@@ -253,6 +297,36 @@ async fn delete_takes_a_missing_key_as_done() {
     assert_eq!(sent.len(), 3);
     assert_eq!(sent[0].method, Method::Delete);
     assert_eq!(sent[0].url(), "http://minio:9000/lake/root/t/a%20b");
+}
+
+#[tokio::test]
+async fn delete_match_names_the_object_and_tells_whether_it_was_there() {
+    let script = Script::new(vec![
+        (204, ""),
+        (412, "<Error><Code>PreconditionFailed</Code></Error>"),
+        (404, "<Error><Code>NoSuchKey</Code></Error>"),
+        (
+            409,
+            "<Error><Code>ConditionalRequestConflict</Code></Error>",
+        ),
+    ]);
+    let backend = StaticBackend::new(store(&script));
+    let key = Prefix::key("t/a").unwrap();
+    assert!(backend.delete_match(&key, "\"e\"").await.unwrap());
+    assert!(!backend.delete_match(&key, "\"e\"").await.unwrap());
+    assert!(!backend.delete_match(&key, "\"e\"").await.unwrap());
+    assert!(matches!(
+        backend.delete_match(&key, "\"e\"").await,
+        Err(StorageError::Refused { status: 409, .. })
+    ));
+    let sent = script.sent();
+    assert_eq!(sent[0].method, Method::Delete);
+    assert!(
+        sent[0]
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("if-match") && v == "\"e\"")
+    );
 }
 
 fn answer(status: u16, body: &str) -> HttpResponse {
@@ -1846,4 +1920,100 @@ async fn copy_probe_other_failures_name_the_key_or_the_endpoint() {
         hint.contains("backend's key") && text.contains("DeleteObject"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn signed_urls_name_the_public_address_and_one_object() {
+    let script = Script::new(vec![]);
+    let public = store(&script)
+        .with_public_endpoint("https://files.example.com:9443/")
+        .unwrap();
+    let backend = StaticBackend::new(public);
+    let key = Prefix::key("o/o1/w/w1/v/v1/raw/a.csv").unwrap();
+    let read = KeyRequest {
+        prefix: key.clone(),
+        ..request(AccessMode::Read, Caller::Client)
+    };
+    let name = "r\u{e9}sum\u{e9}\"; x=.csv";
+    let made = backend.read_url(&read, &key, name, 900).await.unwrap();
+    assert_eq!(format!("{made:?}"), "ReadUrl(<redacted>)");
+    let url = made.into_string();
+    assert!(
+        url.starts_with("https://files.example.com:9443/lake/root/o/o1/w/w1/v/v1/raw/a.csv?"),
+        "{url}"
+    );
+    for part in [
+        // `attachment; filename*=UTF-8''<the name, every byte but the unreserved ones encoded>`, itself encoded.
+        "response-content-disposition=attachment%3B%20filename%2A%3DUTF-8%27%27r%25C3%25A9sum%25C3%25A9%2522%253B%2520x%253D.csv&",
+        "response-content-type=application%2Foctet-stream",
+        "X-Amz-Expires=900",
+        "X-Amz-SignedHeaders=host",
+    ] {
+        assert!(url.contains(part), "{part} in {url}");
+    }
+
+    // Only `read` on the one key the request is for, for at most 15 minutes.
+    let write = KeyRequest {
+        mode: AccessMode::Write,
+        ..read.clone()
+    };
+    let other = Prefix::key("o/o1/w/w1/v/v1/raw/b.csv").unwrap();
+    let folder = Prefix::folder("o/o1/w/w1/v/v1/raw").unwrap();
+    let wide = KeyRequest {
+        prefix: folder.clone(),
+        ..read.clone()
+    };
+    assert!(matches!(
+        backend.read_url(&write, &key, "a", 900).await,
+        Err(StorageError::ModeRefused { .. })
+    ));
+    for (request, key) in [(&read, &other), (&wide, &key), (&wide, &folder)] {
+        assert!(matches!(
+            backend.read_url(request, key, "a", 900).await,
+            Err(StorageError::WrongShape { .. })
+        ));
+    }
+    assert!(matches!(
+        backend.read_url(&read, &key, "a", 901).await,
+        Err(StorageError::Signing { .. })
+    ));
+
+    // A part's URL names the same address.
+    let staging = Prefix::key("o/o1/w/w1/v/v1/.staging/h1").unwrap();
+    let upload = KeyRequest {
+        prefix: staging.clone(),
+        ..write
+    };
+    let spec = PartSpec {
+        number: 1,
+        size: 1,
+        checksum_sha256: "x".to_owned(),
+    };
+    let part = backend
+        .part_url(&upload, &staging, "id", &spec, 60)
+        .await
+        .unwrap();
+    assert!(
+        part.url
+            .starts_with("https://files.example.com:9443/lake/root/o/o1/w/w1/v/v1/.staging/h1?"),
+        "{}",
+        part.url
+    );
+    assert!(script.sent().is_empty());
+    assert!(
+        store(&script)
+            .with_public_endpoint("files.example.com")
+            .is_err()
+    );
+
+    // With no public address there is no URL at all, not one for the store's own address.
+    let backend = StaticBackend::new(store(&script).without_public_endpoint());
+    assert!(matches!(
+        backend.read_url(&read, &key, "a", 900).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
+    assert!(matches!(
+        backend.part_url(&upload, &staging, "id", &spec, 60).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
 }

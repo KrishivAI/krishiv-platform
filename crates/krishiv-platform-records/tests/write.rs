@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_collector::reader::{Line, Position};
-use krishiv_platform_collector::run::IngestBatch;
+use krishiv_platform_collector::run::{IngestBatch, Loss};
 use krishiv_platform_records::ingest::{Refusal, Window};
 use krishiv_platform_records::write::{IngestError, Member, Written, ingest};
 use krishiv_platform_store::outbox::{APPENDED, query_subject_id};
@@ -134,6 +134,7 @@ fn batch(first: u64, lines: &[String], final_batch: bool) -> IngestBatch {
             generation: 1,
             line,
             text: text.clone(),
+            lost_before: 0,
         })
         .collect();
     let through = Position {
@@ -144,6 +145,8 @@ fn batch(first: u64, lines: &[String], final_batch: bool) -> IngestBatch {
         records,
         through,
         final_batch,
+        read_through: None,
+        lost: None,
     }
 }
 
@@ -461,6 +464,7 @@ async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
     for (origin, want) in [
         (Some("console"), "sql_editor"),
         (Some("mcp"), "agent"),
+        (Some("load"), "other"),
         (None, "bi_tool"),
     ] {
         let mut f = fixture().await?;
@@ -1005,5 +1009,550 @@ async fn a_batch_with_events_wakes_the_relay_and_one_without_does_not() -> TestR
             .is_err(),
         "a batch without events woke the relay"
     );
+    Ok(())
+}
+
+/// Microseconds since the epoch of a time `ms` in milliseconds.
+fn us(ms: i64) -> i64 {
+    ms * 1000
+}
+
+/// The member's `read_through`, in microseconds.
+async fn read_through(admin: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT (extract(epoch FROM read_through) * 1000000)::bigint FROM ingest_positions WHERE member_id = 'm1'",
+    )
+    .fetch_one(admin)
+    .await
+}
+
+/// The member's unread stretches: generation, from and to, in microseconds.
+async fn gaps(
+    admin: &mut PgConnection,
+) -> Result<Vec<(i64, Option<i64>, Option<i64>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT generation, (extract(epoch FROM lost_from) * 1000000)::bigint, \
+         (extract(epoch FROM lost_to) * 1000000)::bigint FROM ingest_gaps WHERE member_id = 'm1' ORDER BY generation",
+    )
+    .fetch_all(admin)
+    .await
+}
+
+/// An empty batch through `(generation, line)`.
+fn empty(generation: u64, line: u64, read_through: Option<i64>, lost: Option<u64>) -> IngestBatch {
+    IngestBatch {
+        records: Vec::new(),
+        through: Position { generation, line },
+        final_batch: false,
+        read_through,
+        lost: lost.map(|generation| Loss {
+            generation,
+            segments: 1,
+        }),
+    }
+}
+
+/// `lines` as the first ones of segment `generation`, after a loss.
+fn after_loss(generation: u64, lines: &[String], read_through: Option<i64>) -> IngestBatch {
+    let mut b = batch(1, lines, false);
+    for line in &mut b.records {
+        line.generation = generation;
+    }
+    b.through.generation = generation;
+    b.read_through = read_through;
+    b.lost = Some(Loss {
+        generation,
+        segments: 1,
+    });
+    b
+}
+
+async fn send(f: &Fixture, batch: IngestBatch) -> Result<Written, IngestError> {
+    ingest(&f.db.store, &f.member, batch, f.window).await
+}
+
+#[tokio::test]
+async fn read_through_moves_forward_only_and_never_past_now() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    send(&f, batch(1, &[submitted(1, t - 9000)], false)).await?;
+    assert_eq!(read_through(&mut admin).await?, None, "no read to the end");
+    // An empty batch at the stored position has no new line, and counts.
+    send(&f, empty(1, 1, Some(us(t - 5000) + 7), None)).await?;
+    assert_eq!(read_through(&mut admin).await?, Some(us(t - 5000) + 7));
+    // An older time, none, and one before the epoch change nothing.
+    for earlier in [Some(us(t - 8000)), None, Some(i64::MIN)] {
+        send(&f, empty(1, 1, earlier, None)).await?;
+        assert_eq!(read_through(&mut admin).await?, Some(us(t - 5000) + 7));
+    }
+    // A collector whose clock is ahead: the database's time, not the collector's.
+    for ahead in [us(t + 3_600_000), i64::MAX] {
+        send(&f, empty(1, 1, Some(ahead), None)).await?;
+        let stored = read_through(&mut admin).await?.ok_or("no read_through")?;
+        assert!(
+            stored >= us(t) && stored <= Timestamp::now().as_microsecond() + 1_000_000,
+            "{stored}"
+        );
+    }
+    assert!(gaps(&mut admin).await?.is_empty());
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_is_kept_from_the_read_before_it_to_the_first_record_after_it() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    let mut first = batch(1, &[submitted(1, t - 9000)], false);
+    first.read_through = Some(us(t - 8000));
+    send(&f, first).await?;
+    let lossy = after_loss(
+        3,
+        &[started(2, t - 3000), progress(3, t - 2000)],
+        Some(us(t - 1000)),
+    );
+    send(&f, lossy.clone()).await?;
+    let one = vec![(3, Some(us(t - 8000)), Some(us(t - 3000)))];
+    assert_eq!(gaps(&mut admin).await?, one);
+    assert_eq!(read_through(&mut admin).await?, Some(us(t - 1000)));
+    // The same batch again, and a later record: the stretch stays as it is.
+    let again = send(&f, lossy).await?;
+    assert_eq!(again.counts.duplicates, 2, "{again:?}");
+    let mut later = batch(3, &[progress(4, t - 500)], false);
+    later.records[0].generation = 3;
+    later.through.generation = 3;
+    send(&f, later).await?;
+    assert_eq!(gaps(&mut admin).await?, one);
+    // The rows go with the member's position.
+    sqlx::query("DELETE FROM ingest_positions WHERE member_id = 'm1'")
+        .execute(&mut admin)
+        .await?;
+    assert!(gaps(&mut admin).await?.is_empty());
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_without_a_record_stays_open_until_the_next_one() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    // The member's first segments are gone before anything was read: no start, and nothing after it yet.
+    send(&f, empty(0, 0, Some(us(t - 7000)), Some(2))).await?;
+    send(&f, empty(0, 0, Some(us(t - 6000)), Some(2))).await?;
+    assert_eq!(gaps(&mut admin).await?, [(2, None, None)]);
+    // Its next line is in a later segment still: the loss has a second name, and a line of another kind has no time.
+    send(&f, after_loss(4, &["not an event".to_owned()], None)).await?;
+    assert_eq!(
+        gaps(&mut admin).await?,
+        [(2, None, None), (4, Some(us(t - 6000)), None)]
+    );
+    // The first record ends both.
+    let mut next = batch(2, &[submitted(1, t - 4000)], false);
+    next.records[0].generation = 4;
+    next.through.generation = 4;
+    send(&f, next).await?;
+    assert_eq!(
+        gaps(&mut admin).await?,
+        [
+            (2, None, Some(us(t - 4000))),
+            (4, Some(us(t - 6000)), Some(us(t - 4000)))
+        ]
+    );
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_batch_stores_neither_its_read_nor_its_loss() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    send(&f, empty(1, 1, Some(us(t - 8000)), None)).await?;
+    let other = submitted(1, t - 3000).replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
+    let refused = send(&f, after_loss(3, &[other], Some(us(t - 1000)))).await;
+    assert!(
+        matches!(
+            refused,
+            Err(IngestError::Refused(Refusal::OtherMember { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(read_through(&mut admin).await?, Some(us(t - 8000)));
+    assert!(gaps(&mut admin).await?.is_empty());
+    admin.close().await?;
+    Ok(())
+}
+
+/// The end of a query that began hours ago is left for `records.usage_late` in the batch's transaction, by the role that
+/// ingests; an end that replaces it leaves the new one too.
+#[tokio::test]
+async fn an_end_of_a_query_that_began_hours_ago_is_left_for_the_late_records() -> TestResult {
+    const HOUR: i64 = 3_600_000;
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    for (line, lines, waiting) in [
+        (1, vec![started(1, t - 5 * HOUR)], 0),
+        (2, vec![finished(2, t - 4 * HOUR, "succeeded")], 1),
+        (3, vec![finished(3, t - 3 * HOUR, "succeeded")], 2),
+    ] {
+        let w = post(&f, line, &lines).await?;
+        assert_eq!((w.applied, w.rejected), (1, 0), "{w:?}");
+        let found: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM usage_late_records WHERE org_id = $1 AND workspace_id = $2 AND query_id = 'q1'",
+        )
+        .bind(f.member.org_id)
+        .bind(f.member.workspace_id)
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!(found, waiting);
+    }
+    // Only the newest names a row that is there.
+    let known: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM usage_late_records JOIN query_history \
+         USING (org_id, workspace_id, compute_id, session_id, query_id, ended_at)",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!(known, 1);
+    Ok(())
+}
+
+/// The `q1` row that the platform writes before a job's statement is submitted: no member, no statement, its job, and
+/// a `seq` below any the engine sends.
+async fn runner_row(f: &Fixture, admin: &mut PgConnection) -> TestResult {
+    sqlx::query(
+        "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, state, seq, state_seq, \
+         job_id, job_run_id, task_key) VALUES ($1, $2, 'c1', 's1', 'q1', 'queued', -1, 1, 'job', 'run', 'task')",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .execute(admin)
+    .await?;
+    Ok(())
+}
+
+/// Ends the `q1` row as housekeeping does, at `ms`, with its history row: no start, no member.
+async fn housekeeping_ends(f: &Fixture, admin: &mut PgConnection, ms: i64) -> TestResult {
+    set_holder(f, admin).await?;
+    sqlx::query(
+        "UPDATE query_live SET state = 'ended', seq = 0, ended_by = 'platform', \
+         ended_at = 'epoch'::timestamptz + $1 * interval '1 millisecond' WHERE query_id = 'q1'",
+    )
+    .bind(ms)
+    .execute(&mut *admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+         state, ended_by, job_id, job_run_id, task_key) SELECT org_id, workspace_id, compute_id, session_id, \
+         query_id, ended_at, member_id, 'finished', 'platform', job_id, job_run_id, task_key \
+         FROM query_live WHERE query_id = 'q1'",
+    )
+    .execute(admin)
+    .await?;
+    Ok(())
+}
+
+/// The workspace of the transaction, which the trigger on `query_history` is held to.
+async fn set_holder(f: &Fixture, admin: &mut PgConnection) -> TestResult {
+    sqlx::query(
+        "SELECT set_config('krishiv.org_id', $1, false), set_config('krishiv.workspace_id', $2, false)",
+    )
+    .bind(f.member.org_id.to_string())
+    .bind(f.member.workspace_id.to_string())
+    .execute(admin)
+    .await?;
+    Ok(())
+}
+
+/// A row's member, its start in milliseconds and its job columns.
+type Run = (Option<String>, Option<i64>, Option<String>);
+
+/// [`Run`] of the `q1` rows of `table`.
+async fn runs(admin: &mut PgConnection, table: &str) -> Result<Vec<Run>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT member_id, (extract(epoch FROM started_at) * 1000)::bigint, \
+         concat_ws('/', job_id, job_run_id, task_key) FROM {table} WHERE query_id = 'q1'"
+    )))
+    .fetch_all(admin)
+    .await
+}
+
+fn run(member: Option<&str>, start: Option<i64>) -> Run {
+    (
+        member.map(str::to_owned),
+        start,
+        Some("job/run/task".to_owned()),
+    )
+}
+
+/// An end whose record says that the query began at `start`; one that never ran has no `queued_ns`.
+fn end_from(line: &str, start: i64, ran: bool) -> String {
+    let line = line.replace(
+        r#""window_start_ms":0"#,
+        &format!(r#""window_start_ms":{start}"#),
+    );
+    if ran {
+        line
+    } else {
+        line.replace(r#""queued_ns":5"#, r#""queued_ns":null"#)
+    }
+}
+
+#[tokio::test]
+async fn the_first_engine_event_gives_a_row_its_member_and_never_its_job() -> TestResult {
+    let t = Timestamp::now().as_second() * 1000;
+    for (line, start, ended) in [
+        (submitted(1, t - 3000), None, false),
+        (event(2, t - 2500, r#""kind":"queued""#), None, false),
+        (started(3, t - 2000), Some(t - 2000), false),
+        (
+            end_from(&finished(4, t, "succeeded"), t - 1500, true),
+            Some(t - 1500),
+            true,
+        ),
+        (end_from(&cancelled(4, t), t - 1500, false), None, true),
+    ] {
+        let mut f = fixture().await?;
+        let mut admin = f.db.connect_admin().await?;
+        runner_row(&f, &mut admin).await?;
+        let w = post(&f, 1, std::slice::from_ref(&line)).await?;
+        assert_eq!((w.applied, w.late), (1, 0), "{line}: {w:?}");
+        let expected = run(Some("m1"), start);
+        assert_eq!(
+            runs(&mut admin, "query_live").await?,
+            std::slice::from_ref(&expected),
+            "{line}"
+        );
+        let history: &[Run] = if ended {
+            std::slice::from_ref(&expected)
+        } else {
+            &[]
+        };
+        assert_eq!(runs(&mut admin, "query_history").await?, history, "{line}");
+        // Another member's event does not take the query over.
+        f.member.member_id = "m2".to_owned();
+        post(&f, 1, &[event(9, t, r#""kind":"queued""#)]).await?;
+        assert_eq!(runs(&mut admin, "query_live").await?, [expected], "{line}");
+        admin.close().await?;
+    }
+    Ok(())
+}
+
+/// A record that changes nothing else still says where the query ran.
+#[tokio::test]
+async fn a_stale_event_gives_the_member_too() -> TestResult {
+    let f = fixture().await?;
+    let mut admin = f.db.connect_admin().await?;
+    runner_row(&f, &mut admin).await?;
+    sqlx::query("UPDATE query_live SET seq = 7 WHERE query_id = 'q1'")
+        .execute(&mut admin)
+        .await?;
+    let w = post(&f, 1, &[event(2, f.now_ms, r#""kind":"queued""#)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert_eq!(
+        runs(&mut admin, "query_live").await?,
+        [run(Some("m1"), None)]
+    );
+    admin.close().await?;
+    Ok(())
+}
+
+/// Housekeeping ended the row, then the engine's records come: the query gets its member and the time it ran.
+#[tokio::test]
+async fn a_late_started_fills_the_start_that_the_platforms_end_did_not_have() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    runner_row(&f, &mut admin).await?;
+    housekeeping_ends(&f, &mut admin, t - 1000).await?;
+    assert_eq!(runs(&mut admin, "query_history").await?, [run(None, None)]);
+
+    let w = post(&f, 1, &[submitted(1, t - 9000)]).await?;
+    assert_eq!((w.applied, w.late, w.events), (1, 0, 0), "{w:?}");
+    let known = [run(Some("m1"), None)];
+    assert_eq!(runs(&mut admin, "query_live").await?, known);
+    assert_eq!(runs(&mut admin, "query_history").await?, known);
+
+    let w = post(&f, 2, &[started(2, t - 8000)]).await?;
+    assert_eq!(
+        (w.applied, w.stale, w.late, w.events),
+        (1, 0, 0, 0),
+        "{w:?}"
+    );
+    let known = [run(Some("m1"), Some(t - 8000))];
+    assert_eq!(runs(&mut admin, "query_live").await?, known);
+    assert_eq!(runs(&mut admin, "query_history").await?, known);
+    let row = live(&mut admin).await?.ok_or("no live row")?;
+    let platforms_end = ended_at_text(&mut admin, t - 1000).await?;
+    assert_eq!(
+        (
+            row.try_get::<String, _>("state")?.as_str(),
+            row.try_get::<i64, _>("seq")?,
+            row.try_get::<i64, _>("state_seq")?,
+            row.try_get::<Option<String>, _>("ended_at")?.as_deref(),
+            row.try_get::<Option<String>, _>("ended_by")?.as_deref(),
+        ),
+        (
+            "ended",
+            0,
+            1,
+            Some(platforms_end.as_str()),
+            Some("platform")
+        )
+    );
+
+    // A repeated `Started` writes nothing: the history row is the same one, also with another time.
+    let order = "SELECT max(insert_order) FROM query_history";
+    let before: i64 = sqlx::query_scalar(order).fetch_one(&mut admin).await?;
+    let w = post(&f, 3, &[started(3, t - 7000)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    let after: i64 = sqlx::query_scalar(order).fetch_one(&mut admin).await?;
+    assert_eq!(after, before);
+
+    // The end record gives the end; the start that was read stays.
+    let end = end_from(&finished(4, t - 2000, "succeeded"), t - 6000, true);
+    let w = post(&f, 4, &[end]).await?;
+    assert_eq!((w.applied, w.late), (1, 0), "{w:?}");
+    assert_eq!(runs(&mut admin, "query_live").await?, known);
+    assert_eq!(runs(&mut admin, "query_history").await?, known);
+    let rows = history(&mut admin).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].try_get::<String, _>("ended_at")?,
+        ended_at_text(&mut admin, t - 2000).await?
+    );
+    admin.close().await?;
+    Ok(())
+}
+
+/// The history row's day can be dropped before its `Started` comes: the live row has the start, and the record counts
+/// as late.
+#[tokio::test]
+async fn a_late_started_without_its_history_row_counts_as_late() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    runner_row(&f, &mut admin).await?;
+    housekeeping_ends(&f, &mut admin, t - 1000).await?;
+    sqlx::query("DELETE FROM query_history")
+        .execute(&mut admin)
+        .await?;
+    let w = post(&f, 1, &[started(2, t - 8000)]).await?;
+    assert_eq!((w.applied, w.late), (1, 1), "{w:?}");
+    assert_eq!(
+        runs(&mut admin, "query_live").await?,
+        [run(Some("m1"), Some(t - 8000))]
+    );
+    assert_eq!(runs(&mut admin, "query_history").await?, []);
+    admin.close().await?;
+    Ok(())
+}
+
+/// A `Started` that was lost: the end record says when the run began, unless the query never ran. A `Started` that
+/// was read is never replaced by it.
+#[tokio::test]
+async fn the_end_record_gives_the_start_only_where_none_was_read() -> TestResult {
+    let t = Timestamp::now().as_second() * 1000;
+    let done = finished(5, t, "succeeded");
+    let stopped = cancelled(5, t);
+    for (before, platform_ends, end, want) in [
+        // No live row, a live row, and one that the platform ended.
+        (
+            vec![],
+            false,
+            end_from(&done, t - 4000, true),
+            Some(t - 4000),
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            false,
+            end_from(&done, t - 4000, true),
+            Some(t - 4000),
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            true,
+            end_from(&done, t - 4000, true),
+            Some(t - 4000),
+        ),
+        // Cancelled while it ran, and in the queue, where the record's window begins at the submission.
+        (
+            vec![submitted(1, t - 9000)],
+            false,
+            end_from(&stopped, t - 4000, true),
+            Some(t - 4000),
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            false,
+            end_from(&stopped, t - 9000, false),
+            None,
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            true,
+            end_from(&stopped, t - 9000, false),
+            None,
+        ),
+        // The `Started` was read.
+        (
+            vec![submitted(1, t - 9000), started(2, t - 5000)],
+            false,
+            end_from(&done, t - 4000, true),
+            Some(t - 5000),
+        ),
+        (
+            vec![submitted(1, t - 9000), started(2, t - 5000)],
+            true,
+            end_from(&done, t - 4000, true),
+            Some(t - 5000),
+        ),
+    ] {
+        let f = fixture().await?;
+        let mut admin = f.db.connect_admin().await?;
+        let case = format!("{before:?}, platform {platform_ends}: {end}");
+        let mut line = 1;
+        if !before.is_empty() {
+            post(&f, 1, &before).await?;
+            line += u64::try_from(before.len())?;
+        }
+        if platform_ends {
+            platform_end_of_live(&f, &mut admin).await?;
+        }
+        let w = post(&f, line, &[end]).await?;
+        assert_eq!((w.applied, w.late), (1, 0), "{case}: {w:?}");
+        for table in ["query_live", "query_history"] {
+            let starts: Vec<Option<i64>> = runs(&mut admin, table)
+                .await?
+                .into_iter()
+                .map(|r| r.1)
+                .collect();
+            assert_eq!(starts, [want], "{table}, {case}");
+        }
+        admin.close().await?;
+    }
+    Ok(())
+}
+
+/// The platform ends the `q1` row as it is, a second ago, with its history row.
+async fn platform_end_of_live(f: &Fixture, admin: &mut PgConnection) -> TestResult {
+    set_holder(f, admin).await?;
+    sqlx::query(
+        "UPDATE query_live SET state = 'ended', ended_by = 'platform', \
+         ended_at = date_trunc('second', now()) - interval '1 second' WHERE query_id = 'q1'",
+    )
+    .execute(&mut *admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+         state, ended_by, started_at) SELECT org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+         member_id, 'failed', 'platform', started_at FROM query_live WHERE query_id = 'q1'",
+    )
+    .execute(admin)
+    .await?;
     Ok(())
 }

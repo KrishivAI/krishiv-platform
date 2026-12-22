@@ -7,6 +7,7 @@
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::auto::{Bounds, Knob, Mode};
 use crate::settings::Limits;
 
 /// A compute (`GET /computes/{compute}`, each item of `GET /computes`).
@@ -64,6 +65,16 @@ pub struct Compute {
     pub idle_timeout: Option<u32>,
     /// The compute's own limits.
     pub limits: ComputeLimits,
+    /// `auto`: Auto may move `idle_timeout` and `limits.concurrency` within `auto`, except a field in `pinned`.
+    pub mode: ComputeMode,
+    /// The bounds of Auto's values.
+    pub auto: AutoBounds,
+    /// The fields that a create or a change named, which Auto does not move.
+    pub pinned: Vec<PinnedField>,
+    /// The values in effect of the fields that Auto can move.
+    pub effective: Effective,
+    /// How each limit in effect is enforced.
+    pub enforcement: LimitEnforcement,
     /// The live members' running queries; null until the query records are on main (AU-T2's `query_live`).
     pub running_queries: Option<u64>,
     /// The live members' queued queries; null until the query records are on main (AU-T2's `query_live`).
@@ -212,8 +223,12 @@ pub struct ComputeLimits {
     pub concurrency: Option<u32>,
     /// Memory per query in bytes.
     pub memory_per_query_bytes: Option<u64>,
-    /// Statement time limit in seconds.
+    /// Statement time limit in seconds; `enforcement` says whether a session can change it.
     pub time_limit_seconds: Option<u32>,
+    /// Queries that may wait for a slot; 0 lets none wait.
+    pub max_queued: Option<u32>,
+    /// Null (and refused when set) until engine K2-E2.
+    pub max_queued_time_s: Option<u32>,
     /// Null (and refused when set) until E6.
     pub scan_bytes: Option<u64>,
     /// Null (and refused when set) until E6.
@@ -226,8 +241,129 @@ impl From<Limits> for ComputeLimits {
             concurrency: l.concurrency,
             memory_per_query_bytes: l.memory_per_query_bytes,
             time_limit_seconds: l.time_limit_seconds,
+            max_queued: l.max_queued,
+            max_queued_time_s: l.max_queued_time_s,
             scan_bytes: l.scan_bytes,
             result_bytes: l.result_bytes,
+        }
+    }
+}
+
+/// `mode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputeMode {
+    /// Auto moves the fields that are not pinned.
+    Auto,
+    /// Every field is as set.
+    Fixed,
+}
+
+impl From<Mode> for ComputeMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Auto => Self::Auto,
+            Mode::Fixed => Self::Fixed,
+        }
+    }
+}
+
+/// `auto`: the bounds of Auto's values. Also the schema of a create's and a patch's `auto`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutoBounds {
+    /// The shortest idle timeout in seconds; null is one minute.
+    pub idle_timeout_min_s: Option<u32>,
+    /// The longest idle timeout in seconds; null is the compute's own `idle_timeout`, which Auto then only shortens.
+    pub idle_timeout_max_s: Option<u32>,
+    /// The least concurrent queries; null is 1.
+    pub concurrency_min: Option<u32>,
+    /// The most concurrent queries; null is no bound.
+    pub concurrency_max: Option<u32>,
+}
+
+impl From<Bounds> for AutoBounds {
+    fn from(b: Bounds) -> Self {
+        Self {
+            idle_timeout_min_s: b.idle_timeout_min_s,
+            idle_timeout_max_s: b.idle_timeout_max_s,
+            concurrency_min: b.concurrency_min,
+            concurrency_max: b.concurrency_max,
+        }
+    }
+}
+
+/// A field that Auto can move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PinnedField {
+    /// `idle_timeout`.
+    IdleTimeout,
+    /// `limits.concurrency`.
+    Concurrency,
+}
+
+impl From<Knob> for PinnedField {
+    fn from(knob: Knob) -> Self {
+        match knob {
+            Knob::IdleTimeout => Self::IdleTimeout,
+            Knob::Concurrency => Self::Concurrency,
+        }
+    }
+}
+
+/// `effective`: the value that a person set, or else Auto's within its bounds, or else the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, ToSchema)]
+pub struct Effective {
+    /// Seconds; null is no idle stop by a timeout.
+    pub idle_timeout: Option<u32>,
+    /// Concurrent queries; null is no limit of the compute's own. `enforcement` says whether it is in force.
+    pub concurrency: Option<u32>,
+}
+
+/// How a limit is enforced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Enforcement {
+    /// The engine holds every session to it.
+    Locked,
+    /// The default of new sessions: a session can change it, and an open one keeps the value it has.
+    SessionDefault,
+    /// Stored, not in force.
+    Pending,
+    /// Stored, and never in force: the platform does not configure a `registered` compute's server.
+    NotApplicable,
+}
+
+/// `enforcement`: one entry per limit, null where the limit is not set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, ToSchema)]
+pub struct LimitEnforcement {
+    /// Of `limits.concurrency`.
+    pub concurrency: Option<Enforcement>,
+    /// Of `limits.memory_per_query_bytes`.
+    pub memory_per_query_bytes: Option<Enforcement>,
+    /// Of `limits.time_limit_seconds`.
+    pub time_limit_seconds: Option<Enforcement>,
+    /// Of `limits.max_queued`.
+    pub max_queued: Option<Enforcement>,
+}
+
+impl LimitEnforcement {
+    /// No limit is written to a member yet, so each one that is set is [`Enforcement::Pending`]; on a `registered`
+    /// compute, which has no member, it is [`Enforcement::NotApplicable`].
+    #[must_use]
+    pub fn of(limits: &Limits, backend: &str) -> Self {
+        let word = if backend == "registered" {
+            Enforcement::NotApplicable
+        } else {
+            Enforcement::Pending
+        };
+        let stated = |set: bool| set.then_some(word);
+        Self {
+            concurrency: stated(limits.concurrency.is_some()),
+            memory_per_query_bytes: stated(limits.memory_per_query_bytes.is_some()),
+            time_limit_seconds: stated(limits.time_limit_seconds.is_some()),
+            max_queued: stated(limits.max_queued.is_some()),
         }
     }
 }
@@ -258,6 +394,15 @@ pub struct ComputePatch {
     pub profile: Option<String>,
     /// The compute's own limits, merged into the stored ones; `null` removes every limit.
     pub limits: Option<ComputeLimits>,
+    /// `auto` or `fixed`, which drops the values that Auto chose.
+    #[schema(nullable = false, value_type = Option<ComputeMode>)]
+    pub mode: Option<String>,
+    /// The bounds of Auto's values, merged into the stored ones; `null` removes every bound.
+    pub auto: Option<AutoBounds>,
+    /// The fields that stay pinned: leave one out to give it free. A field that this change names is pinned too,
+    /// so send only the fields that a person changed.
+    #[schema(nullable = false, value_type = Option<Vec<PinnedField>>)]
+    pub pinned: Option<Vec<String>>,
     /// A registered compute's Spark Connect address.
     #[schema(nullable = false)]
     pub url: Option<String>,

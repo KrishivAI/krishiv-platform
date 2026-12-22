@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT seq AS \"seq!\"\n                       FROM (SELECT seq, at,\n                                    row_number() OVER (ORDER BY seq DESC) AS newest,\n                                    row_number() OVER (\n                                        PARTITION BY date_trunc('hour', at, 'UTC')\n                                        ORDER BY COALESCE(operation IN ('append', 'overwrite', 'delete'), false) DESC,\n                                                 seq DESC) AS in_hour\n                             FROM table_commit_stats\n                             WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3) AS ranked\n                       WHERE newest > $4\n                         AND (at < to_timestamp($5::bigint / 1000000.0)\n                              OR (at < to_timestamp($6::bigint / 1000000.0) AND in_hour > 1))\n                       LIMIT $7",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seq!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "table_commit_stats",
+            "name": "seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ef681078593bb9435edf40fd89a7dfcd3091b3cb9709a06660a2256ede241a23"
+}

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The member's admin service (`krishiv.admin.v1`, gRPC on the engine's admin port), for the compute manager: the
-//! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`) and the idle stop's
-//! `ListQueries`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
+//! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`), the idle stop's `ListQueries`,
+//! the limits' `GetResourceGroupConfig` and `ReplaceResourceGroupConfig`, and the agent sweeper's `ListSessions` and
+//! `KillSession`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
 //! certificate presented, the member's server certificate checked under the install root and the member's own
 //! name). No act-as metadata: the program certificate calls as itself.
 
@@ -10,17 +11,73 @@ use http::uri::PathAndQuery;
 use tonic::client::Grpc;
 use tonic::transport::Channel;
 
-use crate::client::{CallError, MAX_RESPONSE, TlsMaterial, endpoint, no_value};
+use krishiv_platform_types::log::Cause;
+
+use crate::client::{CallError, EngineError, MAX_RESPONSE, TlsMaterial, endpoint, no_value};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    GetReadinessRequest, GetReadinessResponse, GetVersionRequest, GetVersionResponse,
-    ListQueriesRequest, ListQueriesResponse, MEMBER_ID_REVISION,
+    AdminSession, GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
+    GetResourceGroupConfigResponse, GetVersionRequest, GetVersionResponse, KillSessionRequest,
+    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListSessionsRequest,
+    ListSessionsResponse, MEMBER_ID_REVISION, ReplaceResourceGroupConfigRequest,
+    ReplaceResourceGroupConfigResponse,
 };
 
 const SERVICE: &str = "/krishiv.admin.v1.AdminService/";
 
 /// The page size of `ListQueries`: one query is enough to say the member is busy.
 const BUSY_PAGE: i32 = 1;
+
+/// The page size of `ListSessions`, the most the engine gives.
+const SESSIONS_PAGE: i32 = 1_000;
+
+/// What the engine answers for a session it does not hold.
+const NO_SESSION: &str = "INVALID_HANDLE.SESSION_NOT_FOUND";
+
+/// The state of a session that can still run statements.
+const OPEN: &str = "open";
+
+/// The class of a replace whose etag is no longer the one in force, or whose file was edited since it was loaded:
+/// read again. An edited file keeps refusing until it is loaded ([`GroupConfig::file_etag`] tells).
+pub const PRECONDITION_FAILED: &str = "KRISHIV_ADMIN_PRECONDITION_FAILED";
+
+/// The class of a replace on a member started without a group file, or with one it cannot write. Trying again does
+/// not help.
+pub const GROUPS_READ_ONLY: &str = "KRISHIV_RESOURCE_GROUP_CONFIG_READ_ONLY";
+
+/// The `krishiv-error-domain` of an error the admin service itself answered.
+const ERROR_DOMAIN: &str = "krishiv.admin.v1";
+
+/// An admin call's error. The admin service sends its class in metadata (`krishiv-error-*`), not in the
+/// `ErrorInfo` of Spark Connect's errors; a status without its domain is no answer of it.
+fn refused(status: tonic::Status) -> CallError {
+    let sent = |key: &str| {
+        let value = status.metadata().get(key)?.to_str().ok()?;
+        Some(value.to_owned())
+    };
+    if sent("krishiv-error-domain").as_deref() != Some(ERROR_DOMAIN) {
+        return status.into();
+    }
+    CallError::Engine(EngineError {
+        code: status.code(),
+        class: sent("krishiv-error-class"),
+        sqlstate: sent("krishiv-sql-state"),
+        error_id: None,
+        message: status.message().to_owned(),
+    })
+}
+
+/// The member's resource groups, as `GetResourceGroupConfig` answers them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupConfig {
+    /// The document in force, in the engine's canonical form; empty when the member has no group file.
+    pub document: String,
+    /// Follows the content of `document`: what [`AdminClient::replace_resource_groups`] takes.
+    pub etag: String,
+    /// The same of the file on disk; another value than `etag` when the file was edited since it was loaded, empty
+    /// when it cannot be read.
+    pub file_etag: String,
+}
 
 /// What `GetVersion` says of the member.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +134,8 @@ impl AdminClient {
                 path,
                 ProstCodec::<Req, Resp>::default(),
             )
-            .await?;
+            .await
+            .map_err(refused)?;
         Ok(answer.into_inner())
     }
 
@@ -118,5 +176,115 @@ impl AdminClient {
             )
             .await?;
         Ok(!answer.queries.is_empty())
+    }
+
+    /// `ListSessions`, every page: the open sessions of everybody the engine serves.
+    ///
+    /// # Errors
+    /// The engine's refusal of a call, or no answer. A page token that comes back unchanged ends the list with
+    /// [`CallError::NoAnswer`], because the rest of it cannot be read.
+    pub async fn open_sessions(&self) -> Result<Vec<AdminSession>, CallError> {
+        let mut open = Vec::new();
+        let mut page_token = String::new();
+        loop {
+            let (sessions, next) = self.open_sessions_page(&page_token).await?;
+            open.extend(sessions);
+            if next.is_empty() {
+                return Ok(open);
+            }
+            page_token = next;
+        }
+    }
+
+    /// `ListSessions`, one page: its open sessions and the token of the next page, empty after the last. `page_token`
+    /// is empty for the first page.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer. A next token equal to `page_token` is [`CallError::NoAnswer`],
+    /// because the rest of the list cannot be read.
+    pub async fn open_sessions_page(
+        &self,
+        page_token: &str,
+    ) -> Result<(Vec<AdminSession>, String), CallError> {
+        let page: ListSessionsResponse = self
+            .unary(
+                "ListSessions",
+                ListSessionsRequest {
+                    page_size: SESSIONS_PAGE,
+                    page_token: page_token.to_owned(),
+                },
+            )
+            .await?;
+        if !page.next_page_token.is_empty() && page.next_page_token == page_token {
+            return Err(CallError::NoAnswer(Cause::new(
+                "ListSessions repeated its page token",
+            )));
+        }
+        let open = page.sessions.into_iter().filter(|s| s.state == OPEN);
+        Ok((open.collect(), page.next_page_token))
+    }
+
+    /// `KillSession`: ends the session and cancels its queries. Whether it was there to end; `request_id` names the
+    /// call in the engine's records.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn kill_session(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<bool, CallError> {
+        let answer: Result<KillSessionResponse, CallError> = self
+            .unary(
+                "KillSession",
+                KillSessionRequest {
+                    session_id: session_id.to_owned(),
+                    request_id: request_id.to_owned(),
+                },
+            )
+            .await;
+        match answer {
+            Ok(_) => Ok(true),
+            Err(CallError::Engine(e)) if e.is(NO_SESSION) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `GetResourceGroupConfig`: the resource groups in force.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn resource_groups(&self) -> Result<GroupConfig, CallError> {
+        let answer: GetResourceGroupConfigResponse = self
+            .unary("GetResourceGroupConfig", GetResourceGroupConfigRequest {})
+            .await?;
+        Ok(GroupConfig {
+            document: answer.document,
+            etag: answer.etag,
+            file_etag: answer.file_etag,
+        })
+    }
+
+    /// `ReplaceResourceGroupConfig`: puts `document` in force for every session, open ones included, and writes it
+    /// over the member's group file. `etag` is the one read; `request_id` makes a repeat of this call one change.
+    /// Answers the new etag.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call ([`PRECONDITION_FAILED`], [`GROUPS_READ_ONLY`], or an invalid document), and
+    /// then nothing has changed; or no answer, and then it may have.
+    pub async fn replace_resource_groups(
+        &self,
+        document: &str,
+        etag: &str,
+        request_id: &str,
+    ) -> Result<String, CallError> {
+        let request = ReplaceResourceGroupConfigRequest {
+            document: document.to_owned(),
+            etag: etag.to_owned(),
+            request_id: request_id.to_owned(),
+        };
+        let answer: ReplaceResourceGroupConfigResponse =
+            self.unary("ReplaceResourceGroupConfig", request).await?;
+        Ok(answer.etag)
     }
 }

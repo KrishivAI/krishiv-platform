@@ -12,7 +12,9 @@
 //! **Lock order: the claim row first.** Every writer of a compute's claim row and of its `computes` row or its
 //! `compute_events` takes the claim row first (`SELECT ... FROM compute_claims ... FOR UPDATE`, or the fence),
 //! then the others: the fence does, and so must the start, stop and delete paths and the API's event writer.
-//! Two writers taking them the other way round deadlock and Postgres aborts one (a person's `:start`). Holding
+//! Two writers taking them the other way round deadlock and Postgres aborts one (a person's `:start`). After the
+//! `computes` row come the admission row and then the entries of the start queue ([`crate::start_queue`]); whoever
+//! holds the admission row takes no other claim row. Holding
 //! the claim row also serialises [`Fenced::event`]'s `max(seq) + 1` with every other event writer of the compute.
 //! The writes of the `computes` row a pass decided from its snapshot are checked against the snapshot's
 //! `generation` ([`Fenced::stop_compute`]), so a person's newer change is never overwritten.
@@ -26,6 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+use std::time::Duration;
+
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::CLOCK_SLACK;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
@@ -33,6 +37,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::ParseError;
+use crate::auto::Auto;
 use crate::backend::{BackendRef, ClientEndpoints};
 use crate::compute_state::{DesiredState, StopReason};
 use crate::local::users::{UserRange, Waiter};
@@ -40,6 +45,8 @@ use crate::member::MemberState;
 use crate::operations::{OperationKind, PendingOperation};
 use crate::refusal::StartRefusal;
 use crate::router_table;
+use crate::settings::Profile;
+use crate::start_queue::{self, EndedAs, Standing};
 
 /// The install-wide advisory lock of the `local_uid` allocation ([`Fenced::take_local_uid`]): the bytes of
 /// `krlouid`.
@@ -175,10 +182,14 @@ impl FromStr for StartCause {
 /// The compute row as the loop reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComputeRow {
+    /// `owner_principal`.
+    pub owner_principal: Uuid,
     /// `name` (copied into history rows).
     pub name: String,
     /// `kind`.
     pub kind: String,
+    /// `profile`.
+    pub profile: Profile,
     /// `size`.
     pub size: String,
     /// `backend`.
@@ -187,7 +198,7 @@ pub struct ComputeRow {
     pub spark_version: String,
     /// `engine_setting`.
     pub engine_setting: String,
-    /// `idle_timeout`; `None` is always on.
+    /// The idle timeout in effect ([`Auto::idle_timeout`]); `None` is always on.
     pub idle_timeout: Option<SignedDuration>,
     /// `desired_state`.
     pub desired: DesiredState,
@@ -292,6 +303,57 @@ pub struct Snapshot {
     pub asked: Option<StartCause>,
     /// A person's operation in flight (`compute_claims.operation_id`, [`crate::operations`]).
     pub operation: Option<PendingOperation>,
+    /// The turn of the compute's entry in the start queue, while it may have one (`compute_claims.start_turn`,
+    /// [`crate::start_queue`]). **Whoever queues an entry writes its turn here in the same transaction** (the pass in
+    /// [`Fenced::take_slot`], a start path in [`crate::start::start_in`]): only a compute with a turn gives its entry up.
+    pub start_turn: Option<i64>,
+    /// The cause a pass queued the waiting start with ([`Fenced::take_slot`]), since what it was decided from may be
+    /// older than [`RECENT`] when the slot comes.
+    pub queued_cause: Option<StartCause>,
+    /// The engine version the compute's channel and pin resolve to now. Set by the pass, only when the router is on
+    /// ([`crate::reconcile::Policy::router_on`]); `None` leaves the engine out of the replace decision.
+    pub wanted_engine: Option<String>,
+}
+
+impl Snapshot {
+    /// Whether a member is on its way to `running`: it holds the compute's start slot.
+    #[must_use]
+    pub fn starts(&self) -> bool {
+        self.members.iter().any(|m| m.state.is_starting())
+    }
+
+    /// Whether the compute that should run got a start slot no member uses yet ([`Fenced::take_slot`] keeps a cause only
+    /// while it waits): the one its next member starts with, once the member it replaces ended.
+    #[must_use]
+    pub fn holds_slot(&self) -> bool {
+        self.compute.desired == DesiredState::Running
+            && self.start_turn.is_some()
+            && self.queued_cause.is_none()
+            && !self.starts()
+    }
+
+    /// Whether the asked start of a stopped compute waits in the queue of starts: the pass that admits it makes
+    /// `desired_state` `running`.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        !self.compute.deleted
+            && self.compute.desired == DesiredState::Stopped
+            && self.asked.is_some()
+            && self.start_turn.is_some()
+    }
+}
+
+/// What [`Fenced::admit_asked`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// The compute has a slot and should run.
+    Admitted,
+    /// It waits on.
+    Waits,
+    /// Its turn is over with no slot: why, and which turn.
+    Over(EndedAs, i64),
+    /// No start waits any more.
+    Moved,
 }
 
 /// A new member, inserted `pending` before the backend is asked.
@@ -334,6 +396,19 @@ pub struct OpenInterval<'a> {
     pub bill_reason: &'static str,
     /// Set on the member's first interval only.
     pub first: Option<FirstInterval>,
+}
+
+/// The members of a replace's switch ([`Fenced::switch`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Switch<'a> {
+    /// The member that serves from now.
+    pub new: &'a MemberRow,
+    /// The member that drains.
+    pub old: &'a MemberRow,
+    /// The compute's name at the time.
+    pub compute_name: &'a str,
+    /// The instant of both cuts.
+    pub at: Timestamp,
 }
 
 fn micros(duration: SignedDuration, what: &str) -> Result<i64, StoreError> {
@@ -505,6 +580,18 @@ pub async fn locate(store: &Store, compute_id: Uuid) -> Result<Option<ComputeKey
     }))
 }
 
+/// The computes whose next pass has something to do in the start queue ([`start_queue::next`]), across organizations.
+/// A read only.
+///
+/// # Errors
+/// The database.
+pub async fn next_starts(store: &Store, at: Timestamp) -> Result<Vec<ComputeKey>, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let next = start_queue::next(&mut tx, at).await?;
+    tx.commit().await?;
+    Ok(next)
+}
+
 /// Claims one due compute whose lease is free or lapsed at `now`, for `lease`; the oldest due first. `None` when
 /// nothing is due or every due claim is held. The claim raises the row's epoch.
 ///
@@ -659,7 +746,8 @@ impl Fenced {
     pub async fn snapshot(&mut self, now: Timestamp) -> Result<Option<Snapshot>, StoreError> {
         let k = self.claim.key;
         let Some(c) = sqlx::query!(
-            "SELECT name, kind, size, backend, spark_version, engine_setting, idle_timeout, desired_state, \
+            "SELECT owner_principal, name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, mode, \
+                    auto_bounds, pinned, auto_values, desired_state, \
                     stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", \
                     generation \
              FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
@@ -672,15 +760,20 @@ impl Fenced {
         else {
             return Ok(None);
         };
+        let auto = Auto::from_columns(&c.mode, &c.auto_bounds, &c.pinned, &c.auto_values)
+            .map_err(|e| StoreError::Refused(format!("computes: {e}")))?;
         let compute = ComputeRow {
+            owner_principal: c.owner_principal,
             name: c.name,
             kind: c.kind,
+            profile: Profile::parse(&c.profile)
+                .map_err(|e| StoreError::Refused(format!("computes: {e}")))?,
             size: c.size,
             backend: c.backend,
             spark_version: c.spark_version,
             engine_setting: c.engine_setting,
-            idle_timeout: c
-                .idle_timeout
+            idle_timeout: auto
+                .idle_timeout(c.idle_timeout.and_then(|s| u32::try_from(s).ok()))
                 .map(|s| SignedDuration::from_secs(i64::from(s))),
             desired: parsed(&c.desired_state)?,
             stop_reason: c.stop_reason.as_deref().map(parsed).transpose()?,
@@ -748,7 +841,10 @@ impl Fenced {
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
         let claim = sqlx::query!(
-            "SELECT c.start_cause, c.operation_id, o.kind AS \"kind?\" FROM compute_claims c \
+            "SELECT c.start_cause, c.operation_id, c.start_turn, c.queued_cause, o.kind AS \"kind?\", \
+                 coalesce(o.progress->>'state' = 'queued', false) AS \"queued!\", \
+                 (extract(epoch FROM c.operation_deadline) * 1000000)::bigint AS deadline_us \
+             FROM compute_claims c \
              LEFT JOIN operations o \
                  ON o.org_id = c.org_id AND o.workspace_id = c.workspace_id AND o.id = c.operation_id \
              WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3",
@@ -758,21 +854,31 @@ impl Fenced {
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        let (asked, operation) = match claim {
+        let (asked, operation, start_turn, queued_cause) = match claim {
             Some(c) => (
                 c.start_cause.as_deref().map(parsed).transpose()?,
-                c.operation_id.map(|id| PendingOperation {
-                    id,
-                    kind: c.kind.as_deref().and_then(OperationKind::of),
-                }),
+                match c.operation_id {
+                    Some(id) => Some(PendingOperation {
+                        id,
+                        kind: c.kind.as_deref().and_then(OperationKind::of),
+                        deadline: opt_time(c.deadline_us, "operation_deadline")?,
+                        queued: c.queued,
+                    }),
+                    None => None,
+                },
+                c.start_turn,
+                c.queued_cause.as_deref().map(parsed).transpose()?,
             ),
-            None => (None, None),
+            None => (None, None, None, None),
         };
         Ok(Some(Snapshot {
             compute,
             members,
             asked,
             operation,
+            start_turn,
+            queued_cause,
+            wanted_engine: None,
         }))
     }
 
@@ -808,9 +914,9 @@ impl Fenced {
         .execute(&mut *self.tx)
         .await?;
         sqlx::query!(
-            "UPDATE compute_claims SET start_cause = NULL \
-             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
-               AND start_cause IS NOT DISTINCT FROM $4",
+            "UPDATE compute_claims SET queued_cause = NULL, \
+                 start_cause = CASE WHEN start_cause IS DISTINCT FROM $4 THEN start_cause END \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
             k.org_id,
             k.workspace_id,
             k.compute_id,
@@ -968,6 +1074,204 @@ impl Fenced {
         Ok(done.rows_affected() == 1)
     }
 
+    /// Asks a start slot for the member with `cause` that this transaction is about to insert, or that a later one
+    /// inserts once the member it replaces ended, and keeps the entry's turn on the claim row, with the cause while it
+    /// waits: `false` when the compute waits in the queue, and the member is then not inserted (the one it replaces
+    /// not stopped). The slot is held until [`Fenced::release_slot`].
+    ///
+    /// Takes the admission row, which is one for the whole install: the caller commits soon after.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn take_slot(
+        &mut self,
+        cause: StartCause,
+        at: Timestamp,
+    ) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let queued = start_queue::restore(&mut self.tx, k.compute_id, at).await?;
+        let admitted = queued.admitted
+            || matches!(
+                start_queue::admit(&mut self.tx, k.compute_id, at).await?,
+                Some((Standing::Admitted, _))
+            );
+        sqlx::query!(
+            "UPDATE compute_claims SET start_turn = $4, queued_cause = $5 \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+            queued.turn,
+            (!admitted).then_some(cause.as_str()),
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(admitted)
+    }
+
+    /// Asks the slot of a start that waits in the queue ([`Snapshot::waits`]) and, when the compute gets it, makes
+    /// `desired_state` `running` in the same transaction. [`Turn::Moved`]: a stop or a delete came since the snapshot.
+    ///
+    /// Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn admit_asked(&mut self, at: Timestamp) -> Result<Turn, StoreError> {
+        let k = self.claim.key;
+        // The claim row is locked, so no start path writes meanwhile; the compute's row is locked before the
+        // admission row.
+        let waits = sqlx::query_scalar!(
+            "SELECT p.desired_state = 'stopped' AND p.deleted_at IS NULL AND EXISTS ( \
+                 SELECT 1 FROM compute_claims c \
+                 WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 \
+                   AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"waits!\" \
+             FROM computes p WHERE p.org_id = $1 AND p.workspace_id = $2 AND p.id = $3 FOR NO KEY UPDATE OF p",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .unwrap_or(false);
+        if !waits {
+            return Ok(Turn::Moved);
+        }
+        match start_queue::admit(&mut self.tx, k.compute_id, at).await? {
+            Some((Standing::Admitted, _)) => {}
+            Some((Standing::Waiting | Standing::Parked, _)) => return Ok(Turn::Waits),
+            Some((Standing::Dead(why), turn)) => return Ok(Turn::Over(why, turn)),
+            None => {
+                self.end_asked(None).await?;
+                return Ok(Turn::Moved);
+            }
+        }
+        sqlx::query!(
+            "UPDATE computes SET desired_state = 'running', generation = generation + 1, updated_at = now() \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        self.moved = true;
+        Ok(Turn::Admitted)
+    }
+
+    /// `Fenced::end_asked` for a turn an earlier transaction found dead, decided again here: a request may have
+    /// attached to it since. `false` when the entry lives again (it may have got its slot here) or began another turn;
+    /// the next pass plans it.
+    ///
+    /// Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn end_turn(
+        &mut self,
+        why: EndedAs,
+        turn: i64,
+        at: Timestamp,
+    ) -> Result<bool, StoreError> {
+        let compute = self.claim.key.compute_id;
+        let dead = matches!(
+            start_queue::admit(&mut self.tx, compute, at).await?,
+            Some((Standing::Dead(_), now)) if now == turn
+        );
+        if dead {
+            self.end_asked(Some((why, turn))).await?;
+        }
+        Ok(dead)
+    }
+
+    /// Voids the asked start whose turn of the queue is `over`, keeps why for the statements that waited on it, and
+    /// removes its entry (`None`: there is no entry).
+    /// Nothing when a new request began another turn since.
+    ///
+    /// # Errors
+    /// The database.
+    async fn end_asked(&mut self, over: Option<(EndedAs, i64)>) -> Result<(), StoreError> {
+        let k = self.claim.key;
+        let turn = over.map(|(_, turn)| turn);
+        let done = sqlx::query!(
+            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL, queued_cause = NULL, \
+                 start_ended_as = $5 \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND ($4::bigint IS NULL OR start_turn = $4)",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+            turn,
+            over.map(|(why, _)| why.as_str()),
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        if let Some(turn) = turn
+            && done.rows_affected() == 1
+        {
+            start_queue::release(&mut self.tx, k.compute_id, turn).await?;
+        }
+        Ok(())
+    }
+
+    /// Tells the limit on starts at once how this compute's start went ([`start_queue::sample`]); before
+    /// [`Fenced::release_slot`]. Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn sample_start(
+        &mut self,
+        slow: bool,
+        started: Timestamp,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        start_queue::sample(&mut self.tx, self.claim.key.compute_id, slow, started, at).await
+    }
+
+    /// The class and the wait of this compute's start, when this transaction gave it its slot at `at`
+    /// ([`start_queue::waited`]).
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn waited(
+        &mut self,
+        at: Timestamp,
+    ) -> Result<Option<(&'static str, Duration)>, StoreError> {
+        start_queue::waited(&mut self.tx, self.claim.key.compute_id, at).await
+    }
+
+    /// Gives up the compute's entry in the start queue, its slot with it, in the write that records how the start
+    /// ended or that none is wanted any more. `true` when there was one: after the commit the caller makes the next
+    /// computes due. Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn release_slot(&mut self) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let turn = sqlx::query_scalar!(
+            "SELECT start_turn FROM compute_claims \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .flatten();
+        // A start of before the queue has no entry.
+        let Some(turn) = turn else {
+            return Ok(false);
+        };
+        sqlx::query!(
+            "UPDATE compute_claims SET start_turn = NULL, queued_cause = NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        start_queue::release(&mut self.tx, k.compute_id, turn).await
+    }
+
     /// Writes the loop's columns of a member as `m` holds them and bumps its generation; `updated_at` is `at`, the
     /// pass's clock (the drain grace, the delete bound and the crash backoff compare it with that clock, never with
     /// the database's `now()`). `false` when the row is not there.
@@ -1063,6 +1367,34 @@ impl Fenced {
         .fetch_one(&mut *self.tx)
         .await?;
         Ok(idle)
+    }
+
+    /// The idle timeout in effect now (the compute's own, or Auto's value within its bounds), read in this
+    /// transaction. Auto writes its value under the claim row's lock, which this transaction holds, so no write of
+    /// Auto's can land between this read and the commit. `None` when the compute has no idle timeout or its row is
+    /// gone.
+    ///
+    /// # Errors
+    /// Stored Auto columns that do not parse, or the database.
+    pub async fn idle_timeout(&mut self) -> Result<Option<SignedDuration>, StoreError> {
+        let k = self.claim.key;
+        let Some(c) = sqlx::query!(
+            "SELECT idle_timeout, mode, auto_bounds, pinned, auto_values \
+             FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?
+        else {
+            return Ok(None);
+        };
+        let auto = Auto::from_columns(&c.mode, &c.auto_bounds, &c.pinned, &c.auto_values)
+            .map_err(|e| StoreError::Refused(format!("computes: {e}")))?;
+        Ok(auto
+            .idle_timeout(c.idle_timeout.and_then(|s| u32::try_from(s).ok()))
+            .map(|s| SignedDuration::from_secs(i64::from(s))))
     }
 
     /// Records that an observation saw the live member alive and, by `idle`, its idle window (`idle_since`):
@@ -1221,19 +1553,109 @@ impl Fenced {
         stop_reason: &str,
     ) -> Result<bool, StoreError> {
         let k = self.claim.key;
-        let done = sqlx::query!(
-            "UPDATE compute_intervals SET stopped_at = to_timestamp($4::bigint / 1000000.0), stop_reason = $5, \
-                 updated_at = now() \
+        // Never before the interval's own start: a member that ends right after a switch was last seen before the
+        // interval the switch opened, and the row's check refuses an end before its start.
+        let done = sqlx::query(
+            "UPDATE compute_intervals SET stopped_at = greatest(started_at, to_timestamp($4::bigint / 1000000.0)), \
+                 stop_reason = $5, updated_at = now() \
              WHERE org_id = $1 AND workspace_id = $2 AND member_id = $3 AND stopped_at IS NULL",
-            k.org_id,
-            k.workspace_id,
-            member_id,
-            stopped_at.as_microsecond(),
-            stop_reason,
         )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(stopped_at.as_microsecond())
+        .bind(stop_reason)
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)
+    }
+
+    /// Writes the engine version a member started beside the serving one is for, so an attempt that ends before it
+    /// launches is still the attempt for that target and no other (the launch writes the version it runs).
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn record_engine(
+        &mut self,
+        member_id: Uuid,
+        version: &str,
+    ) -> Result<(), StoreError> {
+        let k = self.claim.key;
+        sqlx::query(
+            "UPDATE compute_members SET engine_version = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND engine_version IS NULL",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(version)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// The switch of a replace (spec 7.2 step 2), in this one transaction: `new` takes sessions and `old` stops
+    /// taking them and drains, and the billing rows are cut at `at`. The new member's overlap row (`replace_overlap`,
+    /// not billable) ends and a `normal` one opens; the old member's `normal` row ends and an overlap row opens for
+    /// its drain, which the drain's end closes as any interval. The router's rows follow in the commit, so the swap
+    /// is one table version per row. Nothing is written when either member is not as the decision saw it (`new` running
+    /// and not taking sessions, `old` running and taking them): `false`.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn switch(&mut self, s: &Switch<'_>) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let at = s.at.as_microsecond();
+        let took = sqlx::query(
+            "UPDATE compute_members SET accepts_new = true, generation = generation + 1, \
+                 updated_at = to_timestamp($5::bigint / 1000000.0) \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND id = $4 \
+               AND state = 'running' AND NOT accepts_new",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(k.compute_id)
+        .bind(s.new.id)
+        .bind(at)
+        .execute(&mut *self.tx)
+        .await?;
+        if took.rows_affected() != 1 {
+            return Ok(false);
+        }
+        self.moved = true;
+        let drained = sqlx::query(
+            "UPDATE compute_members SET accepts_new = false, state = 'draining', state_reason = 'replaced', \
+                 generation = generation + 1, updated_at = to_timestamp($5::bigint / 1000000.0) \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND id = $4 \
+               AND state = 'running' AND accepts_new",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(k.compute_id)
+        .bind(s.old.id)
+        .bind(at)
+        .execute(&mut *self.tx)
+        .await?;
+        if drained.rows_affected() != 1 {
+            // Not as the decision saw it: the caller rolls this transaction back by dropping the fence.
+            return Err(StoreError::Refused(
+                "computes: the member to replace is no longer serving".to_owned(),
+            ));
+        }
+        self.close_interval(s.new.id, s.at, "Switched").await?;
+        self.close_interval(s.old.id, s.at, "Replaced").await?;
+        for (member, reason) in [(s.new, "normal"), (s.old, "replace_overlap")] {
+            self.open_interval(&OpenInterval {
+                member,
+                compute_name: s.compute_name,
+                started_at: s.at,
+                billable: reason == "normal",
+                bill_reason: reason,
+                first: None,
+            })
+            .await?;
+        }
+        Ok(true)
     }
 
     /// Appends an event of the compute with the next `seq`; the actor is `platform`.

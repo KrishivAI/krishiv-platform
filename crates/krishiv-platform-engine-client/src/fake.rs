@@ -10,8 +10,10 @@
 //! operation id attaches when its text is the same, else answers `OPERATION_ALREADY_EXISTS`; of a released one,
 //! `OPERATION_ABANDONED`.
 //!
-//! The admin service's `GetVersion`, `GetReadiness` and `ListQueries` (the compute manager's calls) answer
-//! [`State::admin`], with `ListQueries` counting the running operations.
+//! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
+//! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
+//! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
+//! a page.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -25,14 +27,17 @@ use std::time::{Duration, Instant};
 use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminQuery, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo, ExecutePlanRequest,
-    ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetReadinessRequest,
-    GetReadinessResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
-    GetVersionResponse, InterruptRequest, InterruptResponse, ListQueriesRequest,
-    ListQueriesResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
-    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, QueryContext,
+    AdminQuery, AdminSession, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo,
+    ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse,
+    GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
+    GetResourceGroupConfigResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
+    GetVersionResponse, InterruptRequest, InterruptResponse, KillSessionRequest,
+    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListSessionsRequest,
+    ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
+    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
     ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
-    ReleaseSessionResponse, ResultComplete, RpcStatus, SparkThrowable,
+    ReleaseSessionResponse, ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
+    ResultComplete, RpcStatus, SparkThrowable,
 };
 use prost::Message as _;
 use tonic::body::Body;
@@ -144,6 +149,8 @@ pub struct State {
     pub queries: Vec<String>,
     /// The `SQL` relation of every ExecutePlan that sent one, with its parameters.
     pub relations: Vec<crate::proto::Sql>,
+    /// The plan of every `ExecutePlan` that carries neither a text nor a catalog call: a table load's.
+    pub loads: Vec<Plan>,
     /// `last_response_id` of every reattach.
     pub reattaches: Vec<Option<String>>,
     /// A reattach after this response id is taken and never answered, as a stalled engine's.
@@ -152,6 +159,10 @@ pub struct State {
     pub releases: Vec<Option<String>>,
     /// The admin service's answers (`GetVersion`, `GetReadiness`; `ListQueries` counts the running operations).
     pub admin: Admin,
+    /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
+    pub admin_sessions: Vec<AdminSession>,
+    /// The admin service never answers `ListSessions`, as a stalled engine's.
+    pub stalled_sessions: bool,
 }
 
 /// What the fake's admin service answers.
@@ -163,6 +174,32 @@ pub struct Admin {
     pub member_id: String,
     /// `GetReadiness` answers not ready.
     pub not_ready: bool,
+    /// The resource group document; `None` is a member started without a group file. Kept as it was sent, where
+    /// the engine makes it canonical.
+    pub groups: Option<String>,
+}
+
+/// The fake's etag of a group document: it follows the content, as the engine's does.
+#[must_use]
+pub fn group_etag(document: &str) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(document, &mut hasher);
+    format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
+/// An error as the engine's admin service sends it: the class in metadata, no `ErrorInfo`.
+fn admin_refusal(code: tonic::Code, class: &'static str) -> Status {
+    let mut status = Status::new(code, format!("[{class}] refused"));
+    for (key, value) in [
+        ("krishiv-error-domain", "krishiv.admin.v1"),
+        ("krishiv-error-class", class),
+        ("krishiv-sql-state", "55000"),
+    ] {
+        status
+            .metadata_mut()
+            .insert(key, tonic::metadata::MetadataValue::from_static(value));
+    }
+    status
 }
 
 impl State {
@@ -332,7 +369,13 @@ impl Fake {
             return Err(engine_error("KRISHIV_SESSION_LIMIT", "53000", "too many"));
         }
         st.sessions.insert(r.session_id.clone());
-        let root = r.plan.and_then(|p| p.root).unwrap_or_default();
+        let plan = r.plan.unwrap_or_default();
+        let root = plan.root.clone().unwrap_or_default();
+        let load = root.sql.is_none() && root.catalog.is_none();
+        let query = match &root.sql {
+            Some(sql) => sql.query.clone(),
+            None => format!("{plan:?}"),
+        };
         if let Some(known) = st.ops.get_mut(&op) {
             if known.released {
                 return Err(engine_error(
@@ -341,7 +384,7 @@ impl Fake {
                     "abandoned",
                 ));
             }
-            if root.sql.as_ref().is_none_or(|sql| sql.query != known.text) {
+            if query != known.text {
                 return Err(engine_error(
                     "INVALID_HANDLE.OPERATION_ALREADY_EXISTS",
                     "HY000",
@@ -364,8 +407,11 @@ impl Fake {
         if let Some(sql) = &root.sql {
             st.relations.push(sql.clone());
         }
-        let query = root.sql.map(|sql| sql.query).unwrap_or_default();
-        st.queries.push(query.clone());
+        if load {
+            st.loads.push(plan);
+        } else {
+            st.queries.push(query.clone());
+        }
         match query.as_str() {
             "SELEX 1" | "USE SCHEMA `refused`" => {
                 return Err(engine_error(
@@ -771,6 +817,115 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
     }
 }
 
+/// The sessions on a page of the fake's `ListSessions`: few, so a test sees more than one page.
+const FAKE_SESSIONS_PAGE: usize = 2;
+
+struct SessionsSvc(Fake);
+impl UnaryService<ListSessionsRequest> for SessionsSvc {
+    type Response = ListSessionsResponse;
+    type Future = BoxFuture<Result<Response<ListSessionsResponse>, Status>>;
+    fn call(&mut self, request: Request<ListSessionsRequest>) -> Self::Future {
+        let from: usize = request.get_ref().page_token.parse().unwrap_or(0);
+        let state = self.0.lock();
+        let stalled = state.stalled_sessions;
+        let sessions: Vec<AdminSession> = state
+            .admin_sessions
+            .iter()
+            .skip(from)
+            .take(FAKE_SESSIONS_PAGE)
+            .cloned()
+            .collect();
+        let next = from + sessions.len();
+        let next_page_token = if next < state.admin_sessions.len() {
+            next.to_string()
+        } else {
+            String::new()
+        };
+        Box::pin(async move {
+            if stalled {
+                std::future::pending::<()>().await;
+            }
+            Ok(Response::new(ListSessionsResponse {
+                sessions,
+                next_page_token,
+            }))
+        })
+    }
+}
+
+struct GroupsSvc(Fake);
+impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
+    type Response = GetResourceGroupConfigResponse;
+    type Future = BoxFuture<Result<Response<GetResourceGroupConfigResponse>, Status>>;
+    fn call(&mut self, _request: Request<GetResourceGroupConfigRequest>) -> Self::Future {
+        let document = self.0.lock().admin.groups.clone();
+        let file_etag = document.as_deref().map(group_etag).unwrap_or_default();
+        let document = document.unwrap_or_default();
+        let etag = group_etag(&document);
+        Box::pin(async move {
+            Ok(Response::new(GetResourceGroupConfigResponse {
+                document,
+                etag,
+                file_etag,
+            }))
+        })
+    }
+}
+
+struct KillSvc(Fake);
+impl UnaryService<KillSessionRequest> for KillSvc {
+    type Response = KillSessionResponse;
+    type Future = BoxFuture<Result<Response<KillSessionResponse>, Status>>;
+    fn call(&mut self, request: Request<KillSessionRequest>) -> Self::Future {
+        let id = &request.get_ref().session_id;
+        let mut state = self.0.lock();
+        let answer = match state
+            .admin_sessions
+            .iter_mut()
+            .find(|s| s.session_id == *id)
+        {
+            Some(session) => {
+                "killed".clone_into(&mut session.state);
+                Ok(Response::new(KillSessionResponse {
+                    queries_cancelled: 0,
+                }))
+            }
+            None => Err(engine_error(
+                "INVALID_HANDLE.SESSION_NOT_FOUND",
+                "HY000",
+                "The handle is invalid. Session not found.",
+            )),
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+struct ReplaceGroupsSvc(Fake);
+impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
+    type Response = ReplaceResourceGroupConfigResponse;
+    type Future = BoxFuture<Result<Response<ReplaceResourceGroupConfigResponse>, Status>>;
+    fn call(&mut self, request: Request<ReplaceResourceGroupConfigRequest>) -> Self::Future {
+        let request = request.into_inner();
+        let answer = match &mut self.0.lock().admin.groups {
+            None => Err(admin_refusal(
+                tonic::Code::FailedPrecondition,
+                crate::admin::GROUPS_READ_ONLY,
+            )),
+            Some(held) if group_etag(held) != request.etag => Err(admin_refusal(
+                tonic::Code::FailedPrecondition,
+                crate::admin::PRECONDITION_FAILED,
+            )),
+            Some(held) => {
+                *held = request.document;
+                Ok(Response::new(ReplaceResourceGroupConfigResponse {
+                    etag: group_etag(held),
+                }))
+            }
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 /// The fake's admin service: the same dispatch by method name, under `krishiv.admin.v1.AdminService`.
 #[derive(Clone)]
 struct AdminService(Fake);
@@ -883,6 +1038,26 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 "ListQueries" => {
                     Grpc::new(ProstCodec::default())
                         .unary(QueriesSvc(fake), req)
+                        .await
+                }
+                "ListSessions" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(SessionsSvc(fake), req)
+                        .await
+                }
+                "KillSession" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(KillSvc(fake), req)
+                        .await
+                }
+                "GetResourceGroupConfig" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(GroupsSvc(fake), req)
+                        .await
+                }
+                "ReplaceResourceGroupConfig" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ReplaceGroupsSvc(fake), req)
                         .await
                 }
                 _ => Status::unimplemented(method).into_http(),

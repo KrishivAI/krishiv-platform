@@ -2,23 +2,23 @@
 // Copyright 2026 Krishiv AI
 // The SQL editor's calls (BP4, task HQ1-1): run, the statement's state, its result pages and cancel, all through
 // `platformd` until either HQ branch exists. The run asks for no wait (`wait_timeout: 0`), so Cancel has an id
-// at once; the state then comes from `statement.state` on the tab's stream, with a read every 2 s while the
-// stream is down.
+// at once; the state is then read every 2 s until the statement ends.
 import { api, body } from "#lib/api/client.ts";
 import { detailOf, readRecord, type QueryRecord } from "#lib/queries/record.ts";
 import { keys } from "#lib/query.ts";
-import type { ResultPage, Statement, StatementCompletion, StatementEstimate } from "./model.ts";
+import type { ResultPage, Statement } from "./model.ts";
 import { isTerminal } from "./statement.ts";
 
-/** Read the state this often while the stream is not live; 10 s while it is (a lost event costs at most that). */
-export const POLL_DOWN_MS = 2_000;
-export const POLL_LIVE_MS = 10_000;
+/** Read a running statement's state this often. */
+export const POLL_MS = 2_000;
 
-export async function runStatement(ws: string, text: string, compute: string): Promise<Statement> {
+/** Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. */
+export async function runStatement(ws: string, text: string, compute: string, key?: string): Promise<Statement> {
   return body(
     await api.POST("/api/v1/w/{ws}/statements", {
       params: { path: { ws } },
       body: { text, compute, wait_timeout: 0 },
+      ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
     }),
   );
 }
@@ -27,7 +27,7 @@ export async function cancelStatement(ws: string, statement: string): Promise<St
   return body(await api.POST("/api/v1/w/{ws}/statements/{statement}:cancel", { params: { path: { ws, statement } } }));
 }
 
-export const statementQuery = (ws: string, id: string | undefined, streamLive: () => boolean) => ({
+export const statementQuery = (ws: string, id: string | undefined) => ({
   queryKey: keys.statement(ws, id ?? ""),
   queryFn: async () =>
     body(
@@ -37,10 +37,9 @@ export const statementQuery = (ws: string, id: string | undefined, streamLive: (
     ),
   enabled: id !== undefined,
   staleTime: 0,
-  // A statement's state never changes on a refocus once it is finished; until then the stream or the poll moves it.
+  // A statement's state never changes on a refocus once it is finished; until then the poll moves it.
   refetchOnWindowFocus: false,
-  refetchInterval: (q: { state: { data?: Statement } }) =>
-    isTerminal(q.state.data?.state) ? false : streamLive() ? POLL_LIVE_MS : POLL_DOWN_MS,
+  refetchInterval: (q: { state: { data?: Statement } }) => (isTerminal(q.state.data?.state) ? false : POLL_MS),
   // The engine's verdict is in the body; a call error (404, 401) will not change on a retry.
   retry: false,
 });
@@ -67,29 +66,6 @@ export const resultQuery = (ws: string, id: string, enabled: boolean) => ({
   refetchOnReconnect: false,
   retry: false,
 });
-
-/** The plan's bytes and files to scan (UI8); a stopped compute answers `{estimate: null}` and is never started. */
-export async function estimateStatement(ws: string, text: string, compute: string): Promise<StatementEstimate> {
-  return body(
-    await api.POST("/api/v1/w/{ws}/statements:estimate", { params: { path: { ws } }, body: { text, compute } }),
-  );
-}
-
-/**
- * The names that fit at `cursor` and the text's first parse error. A control call: no rows, never starts a compute.
- * A failed call is no completion and no mark, never an error shown.
- */
-export async function completeStatement(
-  ws: string,
-  req: { text: string; cursor: number; compute?: string },
-  signal?: AbortSignal,
-): Promise<StatementCompletion | null> {
-  try {
-    return body(await api.POST("/api/v1/w/{ws}/statements:complete", { params: { path: { ws } }, body: req, signal }));
-  } catch {
-    return null;
-  }
-}
 
 /**
  * A query's record (GetQuery shape): the SQL editor's Plan tab reads it when the tab opens. The cache holds the

@@ -152,6 +152,259 @@
         ],
         "type": "object"
       },
+      "Read": {
+        "description": "One read, with its arguments.",
+        "oneOf": [
+          {
+            "description": "The queries the principal may see, newest first.",
+            "properties": {
+              "limit": {
+                "description": "The most queries in the answer.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the answer before.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "description": "Only queries with this status.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "query_history"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The computes the principal may run queries on.",
+            "properties": {
+              "limit": {
+                "description": "The most computes in the answer.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the answer before.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_computes"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One of those computes.",
+            "properties": {
+              "compute": {
+                "description": "Its id or name.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "get_compute"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "compute",
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "What the workspace says about one table.",
+            "properties": {
+              "table": {
+                "description": "The table, as `catalog.schema.table`.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "get_table_context"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "table",
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Questions with the SQL their author vouches for.",
+            "properties": {
+              "limit": {
+                "description": "The most queries in the answer.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the answer before.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "query": {
+                "description": "Words the question or the SQL must hold.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "table": {
+                "description": "Only queries that read this table, as `catalog.schema.table`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_verified_queries"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The business terms of the workspace.",
+            "properties": {
+              "limit": {
+                "description": "The most terms in the answer.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the answer before.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "query": {
+                "description": "Words the term must hold.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "search_terms"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "query",
+              "tool"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ReadAnswer": {
+        "description": "The answer of a read, in the tool's `result` shape of the vocabulary.",
+        "properties": {
+          "result": {
+            "description": "The tool's structured content.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
+      "ReadRequest": {
+        "additionalProperties": false,
+        "description": "One read for a verified token.",
+        "properties": {
+          "client_id": {
+            "description": "The client of the token.",
+            "type": "string"
+          },
+          "jti": {
+            "description": "The token's id: checked against the live sign-ins.",
+            "type": "string"
+          },
+          "org_id": {
+            "description": "The organization of the token.",
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Whom the token was issued to."
+          },
+          "read": {
+            "$ref": "#/components/schemas/Read",
+            "description": "What to read."
+          },
+          "workspace_id": {
+            "description": "The workspace of the token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_id",
+          "workspace_id",
+          "principal",
+          "client_id",
+          "jti",
+          "read"
+        ],
+        "type": "object"
+      },
       "StatementRequest": {
         "additionalProperties": false,
         "description": "One statement for the internal route (its body). Its `Debug` leaves the statement out: content\nstays out of logs.",
@@ -258,6 +511,69 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/internal/v1/mcp/reads": {
+      "post": {
+        "operationId": "mcp_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadAnswer"
+                }
+              }
+            },
+            "description": "The tool's structured content.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Answers one read tool of the platform MCP as the verified principal.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:platform-mcp",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: the principal, client and jti the platform MCP verified hold a live mcp_token_ids row of the workspace"
+        }
+      }
+    },
     "/internal/v1/mcp/statements": {
       "post": {
         "operationId": "mcp_run_statement",

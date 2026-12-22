@@ -75,6 +75,7 @@ pub fn wall_ports(
         samples_dir: _,
         egress: _,
         oidc_secrets: _,
+        admission: _,
     } = config;
     let listeners = [
         ("public", Some(public)),
@@ -150,6 +151,7 @@ mod tests {
             samples_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
+            admission: krishiv_platform_computes::admission::Admission::default(),
         }
     }
 

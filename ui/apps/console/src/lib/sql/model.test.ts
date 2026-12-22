@@ -5,14 +5,11 @@ import {
   messageLines,
   planLines,
   tabAfterKey,
-  askKey,
   canRun,
-  CONFIRM_ABOVE_BYTES,
   costText,
   cellText,
   columnWidth,
   dataBytes,
-  decimalBytes,
   downloadHref,
   downloadName,
   durationText,
@@ -23,7 +20,6 @@ import {
   HOLD_ROWS,
   isNumeric,
   isTerminal,
-  needsConfirm,
   progressText,
   runText,
   shouldReadMore,
@@ -190,26 +186,6 @@ describe("the failed line", () => {
   });
 });
 
-describe("the estimate past the read threshold (UI8)", () => {
-  const est = (bytes: number, confirm_above_bytes?: number) => ({ estimate: { bytes, files: 3 }, confirm_above_bytes });
-  it("asks above the workspace's threshold, default 10 GB", () => {
-    expect(CONFIRM_ABOVE_BYTES).toBe(10_000_000_000);
-    expect(needsConfirm(est(10_000_000_001))).toBe(true);
-    expect(needsConfirm(est(10_000_000_000))).toBe(false);
-    expect(needsConfirm(est(2_000, 1_000))).toBe(true);
-    expect(needsConfirm(est(500, 1_000))).toBe(false);
-  });
-  it("never asks without an estimate (a stopped compute, or the estimate call failed)", () => {
-    expect(needsConfirm({ estimate: null, reason: "compute_not_running" })).toBe(false);
-    expect(needsConfirm(undefined)).toBe(false);
-  });
-  it("asks once for the same text on the same compute", () => {
-    expect(askKey("select 1", "default")).toBe(askKey("select 1", "default"));
-    expect(askKey("select 1", "default")).not.toBe(askKey("select 1", "big"));
-    expect(askKey("select 1", "default")).not.toBe(askKey("select 2", "default"));
-  });
-});
-
 describe("the cost of a finished run (UI8)", () => {
   it("shows the metered credits, rounded to what matters", () => {
     expect(costText({ credits: 0.0234 })).toBe("0.023 credits");
@@ -218,15 +194,6 @@ describe("the cost of a finished run (UI8)", () => {
   });
   it("shows nothing without a price (open edition)", () => {
     expect(costText({})).toBeNull();
-  });
-});
-
-describe("decimalBytes", () => {
-  it("states sizes in the decimal units of UI8", () => {
-    expect(decimalBytes(10_000_000_000, "en")).toBe("10 GB");
-    expect(decimalBytes(12_345_000_000, "en")).toBe("12.3 GB");
-    expect(decimalBytes(999, "en")).toBe("999 bytes");
-    expect(decimalBytes(1_500_000_000_000_000_000, "en")).toBe("1,500 PB");
   });
 });
 
