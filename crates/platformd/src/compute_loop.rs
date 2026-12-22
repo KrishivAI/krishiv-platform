@@ -80,7 +80,9 @@ pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS"
 /// (design C-6), so a new member with catalogs runs its statements as their owner: it checks the statement assertion
 /// against the compute-internal listener's statement keys and exchanges it there for a per-catalog token; its
 /// catalogs read no member token. `false` or unset: new members take the member-token path. A member keeps the path it was
-/// started with. Only read with [`LOCAL_ENGINE_CATALOGS`] `true`.
+/// started with. A job's SQL task sends no signed assertion yet, so its catalog calls are refused on a member with
+/// this path: leave it off where jobs read or write workspace catalogs. Only read with [`LOCAL_ENGINE_CATALOGS`]
+/// `true`.
 pub const LOCAL_ENGINE_STATEMENTS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";

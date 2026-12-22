@@ -1192,14 +1192,14 @@ pub async fn start_for_statement(
 }
 
 /// A member that takes sessions, as [`serving_member`] reads it.
-struct ServingMember {
-    member_id: Uuid,
-    address: String,
-    act_as_statement: bool,
+pub(crate) struct ServingMember {
+    pub(crate) member_id: Uuid,
+    pub(crate) address: String,
+    pub(crate) act_as_statement: bool,
 }
 
 /// The newest member of the compute that takes sessions, with its in-cell address and act-as path.
-async fn serving_member(
+pub(crate) async fn serving_member(
     tx: &mut sqlx::PgConnection,
     key: &ComputeKey,
 ) -> Result<Option<ServingMember>, StoreError> {

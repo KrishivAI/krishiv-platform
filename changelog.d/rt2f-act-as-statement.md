@@ -33,4 +33,5 @@
   written with its create. `platformd` starts members on it only with
   `KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS=true` (default `false`: no released engine takes these settings yet, and
   a `statement` member on such an engine fails its start) and with catalogs wired; Kubernetes members stay on
-  `member_token` (C-6).
+  `member_token` (C-6). A job's SQL task sends no signed assertion yet, so its catalog calls are refused on a
+  `statement` member; on `member_token` members jobs work as before.

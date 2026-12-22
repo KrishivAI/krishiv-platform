@@ -24,8 +24,8 @@ use crate::managed::ManagedCommits;
 /// The next commit of a table stops before the catalog sees it, until the test lets it go.
 #[derive(Default)]
 pub(super) struct Hold {
-    reached: Notify,
-    go: Notify,
+    pub(super) reached: Notify,
+    pub(super) go: Notify,
 }
 
 impl Hold {
@@ -36,15 +36,42 @@ impl Hold {
     }
 }
 
+/// An outage of the catalog that begins right after it applied a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Outage {
+    /// The next commit is applied, its answer is lost, and the catalog is down from then on.
+    AfterACommit,
+    /// Every call about a table is answered with `503`.
+    Down,
+}
+
 /// What a test changes in the catalog while the engine runs.
 #[derive(Clone, Default)]
 pub(super) struct Knobs {
     hold: Arc<Mutex<Option<Arc<Hold>>>>,
     /// The quota of every commit; the open edition has none.
     quota: Arc<Mutex<Option<QuotaRoom>>>,
+    outage: Arc<Mutex<Option<Outage>>>,
 }
 
 impl Knobs {
+    /// What the outage means for `request`; a commit starts one that waits for it.
+    pub(super) fn outage(&self, request: &Request) -> Option<Outage> {
+        if !request.uri().path().contains("/tables/") {
+            return None;
+        }
+        let mut outage = self.outage.lock().unwrap_or_else(PoisonError::into_inner);
+        match *outage {
+            Some(Outage::AfterACommit) if request.method() != Method::POST => None,
+            Some(Outage::AfterACommit) => outage.replace(Outage::Down),
+            other => other,
+        }
+    }
+
+    pub(super) fn set_outage(&self, outage: Option<Outage>) {
+        *self.outage.lock().unwrap_or_else(PoisonError::into_inner) = outage;
+    }
+
     /// `commits`, under this quota.
     pub(super) fn over(&self, commits: ManagedCommits) -> Quoted {
         Quoted {
@@ -64,7 +91,7 @@ impl Knobs {
             .take()
     }
 
-    fn hold(&self) -> Arc<Hold> {
+    pub(super) fn hold(&self) -> Arc<Hold> {
         let hold = Arc::new(Hold::default());
         *self.hold.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&hold));
         hold

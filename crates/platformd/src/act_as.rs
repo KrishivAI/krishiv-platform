@@ -25,6 +25,12 @@
 //! path the catalog cannot tell two open statements of one owner on one member apart, so then the one that writes
 //! decides for both; a statement token names its one statement.
 //!
+//! On the `member_token` path a running attempt of a job's SQL task counts as open work of the principal its run
+//! acts as, and always may write. It counts from the moment its session's member is stored, which is before its first
+//! statement, until it ends: what an engine still sends for an attempt that is over is refused, a late commit too, unless
+//! the same principal has other open work on the member. So a repair waits until the old session is closed. A job's
+//! attempt has no signed assertion yet, so on a `statement` member its catalog calls are refused.
+//!
 //! The header is read **only** here: the public listener's authenticator never looks at it.
 //!
 //! **Mounted** by [`crate::compute_internal`] under its Iceberg root (J6-E4), behind the listener's token check,
@@ -130,11 +136,18 @@ async fn acting(
         }
         (TokenKind::Compute, false) => {
             let principal = principal(headers)?;
-            // A row's member and mode are written together.
+            // NULL: no open work. Else whether some of it may write (a row's member and mode are written together).
             let writes = sqlx::query_scalar(concat!(
-                "SELECT bool_or(writes) FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
-                 AND workspace_id = $3 AND ",
-                open_statement!()
+                "SELECT bool_or(writes) FROM ( \
+                     SELECT writes FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
+                     AND workspace_id = $3 AND ",
+                open_statement!(),
+                " UNION ALL \
+                     SELECT true FROM task_attempts a JOIN runs r \
+                     ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
+                     WHERE a.engine_member_id = $1 AND r.run_as_principal = $2 AND a.workspace_id = $3 \
+                     AND a.state = 'running' AND a.session_closed_at IS NULL \
+                 ) open"
             ))
             .bind(token.holder_id)
             .bind(principal)
@@ -556,6 +569,69 @@ mod tests {
             assert_eq!(acting.org_id, w.org);
             assert_eq!(&*cap.workspaces, &[w.ws]);
         }
+        Ok(())
+    }
+
+    /// A job's attempt opens the catalog to the principal its run acts as, on its session's member, while it runs.
+    #[tokio::test]
+    async fn a_running_attempt_acts_as_its_runs_principal_until_it_ends()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let w = world(&[]).await?;
+        let (run, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        for statement in [
+            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+             run_as_principal) VALUES ($1, $2, $3, $3, 'j', $3, 'running', 'manual', $4)",
+            "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+             task_kind, job_version_id) \
+             SELECT $1, $2, $3, 't', 0, 1, 'running', 'sql', $3 WHERE $4::uuid IS NOT NULL",
+        ] {
+            sqlx::query(statement)
+                .bind(w.org)
+                .bind(w.ws)
+                .bind(run)
+                .bind(w.asha)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        let scope = async |member: Uuid, who: Uuid| {
+            let caller = token(&w, TokenKind::Compute, member);
+            acting(&w.db.store, Some(&caller), &headers(&[&who.to_string()]))
+                .await
+                .ok()
+                .map(|(_, cap)| cap.scope)
+        };
+        let set = async |change: &'static str| -> Result<(), Box<dyn std::error::Error>> {
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            let done = sqlx::query(change).bind(w.member).execute(&mut *tx).await?;
+            assert_eq!(done.rows_affected(), 1);
+            tx.commit().await?;
+            Ok(())
+        };
+        assert_eq!(scope(w.member, w.asha).await, None, "no session is stored");
+        set("UPDATE task_attempts SET engine_session_id = gen_random_uuid(), engine_server_session_id = 's', \
+             engine_member_id = $1")
+        .await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        assert_eq!(scope(other, w.asha).await, None, "another member");
+        assert_eq!(scope(w.member, other).await, None, "another principal");
+        set("UPDATE task_attempts SET session_closed_at = now() WHERE engine_member_id = $1")
+            .await?;
+        assert_eq!(scope(w.member, w.asha).await, None, "the session is closed");
+        set(
+            "UPDATE task_attempts SET session_closed_at = NULL, state = 'failed', ended_at = now() \
+             WHERE engine_member_id = $1",
+        )
+        .await?;
+        assert_eq!(scope(w.member, w.asha).await, None, "the attempt is over");
+
+        // A running attempt sends no signed assertion, so a member on the statement path refuses its catalog calls.
+        set("UPDATE task_attempts SET state = 'running', ended_at = NULL WHERE engine_member_id = $1")
+            .await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        member_row(&w, w.member, "statement").await?;
+        assert_eq!(scope(w.member, w.asha).await, None, "a statement member");
         Ok(())
     }
 

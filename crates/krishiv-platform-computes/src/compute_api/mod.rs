@@ -50,6 +50,7 @@ mod edit;
 mod enforce;
 mod engine_views;
 mod events;
+mod job;
 mod policies;
 mod read;
 mod sessions;
@@ -95,6 +96,7 @@ pub use engine_views::{
     AdminMember, KRISHIV_COMPUTE_NOT_RUNNING, KRISHIV_COMPUTE_VIEW_UNAVAILABLE, MemberAdmin,
 };
 pub use events::{ComputeEvent, ComputeEventList};
+pub use job::{JobCompute, JobRefused, MOST_JOB_COMPUTES, NewJobCompute, Started};
 pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
 pub use sessions::{ComputeSession, ComputeSessionList, SessionPrincipal};
 pub use setup::{SETUP_COMPUTE, SetupCompute};

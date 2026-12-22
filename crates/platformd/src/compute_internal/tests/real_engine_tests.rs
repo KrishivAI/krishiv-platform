@@ -64,7 +64,9 @@ use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod job_loops;
 mod loads;
+mod task_sessions;
 mod writes;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -233,7 +235,14 @@ async fn record(
     if let Some(hold) = knobs.taken(&request) {
         hold.wait().await;
     }
+    let outage = knobs.outage(&request);
+    if outage == Some(writes::Outage::Down) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     let answer = next.run(request).await;
+    if outage == Some(writes::Outage::AfterACommit) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     if !answer.status().is_client_error() && !answer.status().is_server_error() {
         return Ok(answer);
     }
@@ -443,7 +452,9 @@ struct Lab {
     knobs: writes::Knobs,
     authority: Authority,
     server: Server,
-    _base: Folder,
+    /// The catalog settings the member was started with.
+    settings: Vec<(String, String)>,
+    base: Folder,
     db: krishiv_platform_testkit::TestDb,
 }
 
@@ -541,7 +552,7 @@ impl Lab {
             auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
-        let server = start(&authority, &engine_dir, made.settings, &token).await?;
+        let server = start(&authority, &engine_dir, made.settings.clone(), &token).await?;
         Ok(Self {
             org,
             ws,
@@ -562,7 +573,8 @@ impl Lab {
             knobs,
             authority,
             server,
-            _base: base,
+            settings: made.settings,
+            base,
             db,
         })
     }
@@ -635,9 +647,11 @@ impl Lab {
                 }),
                 command: None,
             }),
+            tags: Vec::new(),
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options: Vec::new(),
             operation_id: Some(Uuid::new_v4().to_string()),
+            client_observed_server_side_session_id: None,
         });
         let metadata = request.metadata_mut();
         metadata.insert(ACT_AS_USER, self.asha.to_string().parse()?);
@@ -704,6 +718,7 @@ impl Lab {
             "catalog" => "SELECT id FROM catalogs WHERE workspace_id = $1 AND name = $2",
             "schema" => "SELECT id FROM schemas WHERE workspace_id = $1 AND name = $2",
             "table" => "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2",
+            "compute" => "SELECT id FROM computes WHERE workspace_id = $1 AND name = $2",
             other => return Err(format!("no kind {other}").into()),
         };
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;

@@ -19,6 +19,8 @@ pub mod flag_routes;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
+mod job_loops;
+mod job_placement;
 mod log_text;
 pub mod managed;
 
@@ -61,6 +63,9 @@ pub use mounts::PublicState;
 use std::sync::Arc;
 
 use krishiv_platform_access::decide::RoleCheck;
+
+pub use job_placement::JobPlacement;
+
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_store::Store;
@@ -95,6 +100,8 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
+    entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(krishiv_platform_projects::routes::project_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
