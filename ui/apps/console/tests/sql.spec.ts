@@ -68,7 +68,7 @@ async function statements(page: Page, script: Script) {
       if (verb === "/result" && url.searchParams.has("download"))
         return route.fulfill({
           contentType: url.searchParams.get("download") === "csv" ? "text/csv" : "application/vnd.apache.parquet",
-          headers: { "Content-Disposition": 'attachment; filename="st-1"' },
+          headers: { "Content-Disposition": "attachment" },
           body: "device_id,region,late_readings\ndev-04417,eu-west,312\n",
         });
       if (verb === "/result") {
@@ -543,9 +543,10 @@ test("no download is offered while a statement runs, once it is cancelled, or wi
   let state = statement("running");
   let columns: unknown[] = COLUMNS;
   await open(page, {
+    run: () => ({ ...state, state: "running" }),
     state: () => state,
     cancel: () => (state = statement("cancelled")),
-    result: () => ({ json: { columns, rows: columns.length > 0 ? ROWS : [], next_page_token: "p2" } }),
+    result: () => ({ json: { columns, rows: columns.length > 0 ? ROWS : [] } }),
   });
   const download = page.locator(".sqlx-res").getByText("Download");
   const run = page.getByRole("button", { name: "Run", exact: true });
@@ -560,7 +561,7 @@ test("no download is offered while a statement runs, once it is cancelled, or wi
 
   // A statement such as CREATE TABLE answers a page without columns.
   columns = [];
-  state = statement("succeeded", { row_count: 0, elapsed_ms: 200 });
+  state = statement("succeeded", { id: "st-2", row_count: 0, elapsed_ms: 200 });
   await run.click();
   await expect(page.locator(".sqlx-res").getByText("Succeeded")).toBeVisible();
   await expect(download).toHaveCount(0);

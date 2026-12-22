@@ -84,7 +84,6 @@ pub(super) async fn download(
         .await?;
     tx.commit().await.map_err(store_internal)?;
 
-    let name = format!("attachment; filename=\"{}.{}\"", named.id, format.name());
     let rest = Rest {
         api: api.clone(),
         owner: *owner,
@@ -99,10 +98,8 @@ pub(super) async fn download(
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(format.media_type()));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(
-        CONTENT_DISPOSITION,
-        HeaderValue::try_from(name).unwrap_or(HeaderValue::from_static("attachment")),
-    );
+    // No file name: one here would win over the name of the query, which the console gives its link.
+    headers.insert(CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
     Ok(response)
 }
 

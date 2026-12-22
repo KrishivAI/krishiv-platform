@@ -1893,10 +1893,7 @@ async fn a_csv_download_has_every_page_and_leaves_one_record() -> TestResult {
     assert_eq!(String::from_utf8(body)?, "n\r\n0\r\n1\r\n0\r\n");
     assert_eq!(headers[header::CONTENT_TYPE], "text/csv; charset=utf-8");
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-    assert_eq!(
-        headers[header::CONTENT_DISPOSITION],
-        format!("attachment; filename=\"{id}.csv\"")
-    );
+    assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
     assert_eq!(
         w.engine.script().page_cursors,
         vec![None, Some("c2".to_owned()), Some("c3".to_owned())]

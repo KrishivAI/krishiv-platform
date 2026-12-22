@@ -53,7 +53,8 @@ A single row larger than 16 MiB is shown alone. When a result has expired, run t
 ### Download the result
 
 Once a statement has succeeded, **Download** writes its whole result to one file, not only the rows the console holds.
-The file is named after the query.
+The file is named after the query. If the server refuses the download, the browser shows it as failed, and the console
+does not say why.
 
 | Format | What the file holds |
 |---|---|

@@ -43,7 +43,7 @@ export function canRun(text: string, compute: string | null, busy: boolean): boo
   return compute !== null && !busy && text.trim() !== "";
 }
 
-/** The files a whole result downloads as (Parquet). */
+/** The files a whole result downloads as. */
 export const DOWNLOAD_FORMATS = ["csv", "parquet"] as const;
 export type DownloadFormat = (typeof DOWNLOAD_FORMATS)[number];
 
