@@ -131,6 +131,42 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.kernel, [])
 
 
+class AckAndMaskTest(unittest.TestCase):
+    SECRET = "s3cr3t-value-123"
+
+    def setUp(self):
+        self.bridge = Bridge(1, lambda m: None, None)
+        self.first, self.second = Fake(), Fake()
+        self.bridge.attach("first", self.first, role="relay")
+        self.bridge.attach("second", self.second, role="relay")
+        self.bridge.on_frame("first", request("r1"))
+
+    def test_only_the_storing_connection_may_ack(self):
+        self.bridge.on_kernel(kernel_msg("execute_input", "r1"))
+        ack = krishiv("krishiv_ack", execution="r1", seq=0, lost=True)
+        self.bridge.on_frame("second", ack)
+        self.assertEqual(self.second.closed, 4400)
+        self.assertEqual(len(self.bridge.ledger.buffered()), 1)
+        self.bridge.on_frame("first", ack)
+        self.assertEqual(self.bridge.ledger.buffered(), [])
+
+    def test_a_held_tail_waits_for_idle_not_for_the_reply_or_busy(self):
+        self.bridge.register_secret(self.SECRET)
+        self.bridge.on_kernel(kernel_msg("stream", "r1", name="stdout", text=self.SECRET[:6]))
+        self.bridge.on_kernel(kernel_msg("status", "r1", execution_state="busy"))
+        self.bridge.on_kernel(kernel_msg("execute_reply", "r1", status="ok"))
+        self.bridge.on_kernel(kernel_msg("stream", "r1", name="stdout", text=self.SECRET[6:]))
+        self.bridge.on_kernel(kernel_msg("status", "r1", execution_state="idle"))
+        text = "".join(m["content"]["text"] for m in self.first.sent if m["header"]["msg_type"] == "stream")
+        self.assertEqual(text, "[REDACTED]")
+
+    def test_input_comm_and_prompt_messages_are_masked(self):
+        self.bridge.register_secret(self.SECRET)
+        for kind in ("execute_input", "comm_msg", "comm_open", "input_request"):
+            self.bridge.on_kernel(kernel_msg(kind, "r1", data={self.SECRET: [self.SECRET]}))
+        self.assertNotIn(self.SECRET, repr(self.first.sent))
+
+
 class BusyReportTest(unittest.TestCase):
     def test_the_busy_state_is_reported_on_change_only(self):
         seen = []

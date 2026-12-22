@@ -66,6 +66,9 @@ class Bridge:
         if entry is None:
             return
         connection, role = entry
+        if msg["header"]["msg_type"] == "krishiv_ack" and self.ledger.storer() != name:
+            connection.close(REFUSED)
+            return
         if Control.owns(msg):
             try:
                 answer = self.control.handle(msg, from_page=role == "page")
@@ -103,15 +106,24 @@ class Bridge:
         """A message of the kernel: marked by the ledger, then sent to every connection."""
         kind = msg["header"]["msg_type"]
         outgoing = []
-        if kind in ("execute_reply", "status"):
-            # The execution is over: a held stream tail is sent before the message that ends it.
+        if kind == "status" and msg.get("content", {}).get("execution_state") == "idle":
+            # Only `idle` says that no more output follows: the held stream tail is sent before it.
             outgoing += self.masker.flush(msg.get("parent_header", {}).get("msg_id"))
         outgoing += self.masker.message(msg)
-        for item in outgoing:
+        self._send(outgoing)
+        self._report()
+
+    def restarted(self):
+        """The kernel process was ended for a restart: held tails go out, then the old executions end."""
+        self._send(self.masker.flush_all())
+        self.ledger.restart()
+        self._report()
+
+    def _send(self, messages):
+        for item in messages:
             for out in self.ledger.on_kernel_message(item):
                 for connection, _ in list(self._connections.values()):
                     connection.send(out)
-        self._report()
 
     def register_secret(self, value):
         """A value fetched through `krishiv.secrets`: masked from now on in everything the kernel sends."""

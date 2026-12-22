@@ -47,6 +47,8 @@ class Ledger:
         self._bytes = 0
         self._connections = []
         self._storer = None
+        #: Unstored messages the cap dropped since the kernel's bridge started.
+        self.dropped = 0
 
     def on_request(self, request):
         """Notes an `execute_request` on its way to the kernel."""
@@ -69,6 +71,9 @@ class Ledger:
         if kind == "execute_input":
             if request["cell"] is not None and not request["started"]:
                 out.append(self._start(parent, request, msg))
+                return out
+            if request["cell"] is None:
+                out.append(self._mark(msg, parent, None, None, False))
                 return out
         elif kind in OUTPUTS:
             if request["cell"] is not None and not request["started"]:
@@ -140,6 +145,7 @@ class Ledger:
             len(self._buffer) > self._max_messages or self._bytes > self._max_bytes
         ):
             self._bytes -= _size(self._buffer.popleft())
+            self.dropped += 1
 
     def buffered(self):
         """The messages not yet acked as stored, oldest first."""
@@ -147,7 +153,9 @@ class Ledger:
 
     def ack(self, execution, seq, lost):
         """The storing connection's ack: stored up to `seq`; `lost` when the execution lost its object."""
-        held = self._executions[execution] if execution in self._executions else None
+        if not isinstance(execution, str) or type(seq) is not int:
+            raise TypeError("an ack is an execution id and a number")
+        held = self._executions.get(execution)
         if held is None:
             raise KeyError("an ack names an execution this kernel never started")
         held.acked = seq if held.acked is None else max(held.acked, seq)
@@ -183,9 +191,16 @@ class Ledger:
         return any(e.running for e in self._executions.values())
 
     def restart(self):
-        """The kernel process was restarted: every execution of the old one has ended; the buffer and counter stay."""
+        """The kernel process was restarted: every execution of the old one has ended; the buffer and counter stay.
+
+        A request noted before this never starts afterwards: a late message of the old process is not stored as
+        a new execution.
+        """
         for execution in self._executions.values():
             execution.running = False
+        for request in self._requests.values():
+            if not request["started"]:
+                request["cell"] = None
 
     def replay(self, known):
         """What a page that read objects up to `known` (`{execution: seq}`) lacks, and the cell table."""
@@ -202,7 +217,7 @@ class Ledger:
             }
             for cell, parent in self._latest.items()
         ]
-        return {"messages": messages, "cells": cells}
+        return {"messages": messages, "cells": cells, "lost_messages": self.dropped}
 
     def attach(self, connection, state_only=False):
         """A connection attached; whether it stores and, if so, the acked number of each execution."""
@@ -211,10 +226,6 @@ class Ledger:
             if self._storer is None:
                 self._storer = connection
         return self.status(connection)
-
-    def storer(self):
-        """The storing connection, or `None`."""
-        return self._storer
 
     def status(self, connection):
         """Whether an attached connection stores and, if so, the acked number of each execution."""
@@ -234,6 +245,7 @@ class Ledger:
             self._storer = self._connections[0] if self._connections else None
 
     def storer(self):
+        """The storing connection, or `None`."""
         return self._storer
 
 

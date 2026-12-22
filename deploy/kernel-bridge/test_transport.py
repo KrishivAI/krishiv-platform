@@ -11,7 +11,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from krishiv_kernel_bridge.bridge import Bridge  # noqa: E402
-from krishiv_kernel_bridge.transport import end_gone, pump_kernel, serve_connection, to_kernel, watch_kernel  # noqa: E402
+from krishiv_kernel_bridge.transport import (  # noqa: E402
+    Outbox,
+    end_gone,
+    pump_kernel,
+    read_channel,
+    serve_connection,
+    to_kernel,
+    until_over,
+    watch_kernel,
+)
 
 
 class FakeWs:
@@ -135,6 +144,85 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         states = iter([False, False, True])
         bridge.supervisor = type("S", (), {"exited": lambda self: next(states)})()
         await asyncio.wait_for(watch_kernel(bridge, interval=0), 1)
+
+
+    async def test_a_frame_of_the_wrong_shape_closes_with_4400(self):
+        header = {"msg_type": "comm_msg", "msg_id": "m"}
+        for frame in (
+            {"header": header, "content": 1},
+            {"header": header, "metadata": None},
+            {"header": header, "channel": []},
+            {"header": {"msg_type": 7, "msg_id": "m"}},
+            {"header": {"msg_type": "comm_msg"}},
+        ):
+            kernel = []
+            bridge = Bridge(1, kernel.append, session=None)
+            ws = FakeWs([json.dumps(frame)])
+            await serve_connection(bridge, "relay", ws, "relay")
+            self.assertEqual((ws.closed, kernel), (4400, []), frame)
+
+    async def test_a_send_that_fails_skips_that_message_only(self):
+        class Kernel(FakeKernel):
+            async def send(self, msg):
+                if msg == "bad":
+                    raise TypeError("no")
+                self.got.append(msg)
+
+        kernel = Kernel()
+        send, task = to_kernel(kernel)
+        send("bad")
+        send("good")
+        await asyncio.sleep(0.01)
+        self.assertEqual(kernel.got, ["good"])
+        self.assertFalse(task.done())
+        task.cancel()
+
+    async def test_a_message_the_bridge_cannot_handle_is_skipped_by_the_pump(self):
+        bridge = Bridge(1, lambda m: None, session=None)
+        bridge.register_secret("s3cr3t-value-123")
+        seen = []
+        bridge.attach("relay", type("C", (), {"send": lambda self, m: seen.append(m)})(), "relay")
+        bad = {"header": {"msg_type": "stream"}, "parent_header": {"msg_id": "m"}, "content": {"text": "x"}}
+        await pump_kernel(bridge, FakeKernel([bad, reply("m")]))
+        self.assertEqual([m["header"]["msg_type"] for m in seen], ["krishiv_attached", "execute_reply"])
+
+    async def test_an_unreadable_channel_message_is_skipped(self):
+        items = iter([ValueError("bad signature"), "one", EOFError()])
+
+        async def get():
+            item = next(items)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        got = []
+        with self.assertRaises(EOFError):
+            await read_channel(get, got.append)
+        self.assertEqual(got, ["one"])
+
+    async def test_a_task_that_ends_is_not_a_stop(self):
+        async def fail():
+            raise RuntimeError("x")
+
+        stop = asyncio.Event()
+        stopping = asyncio.ensure_future(stop.wait())
+        self.assertFalse(await until_over(stopping, [asyncio.ensure_future(fail())]))
+        stop.set()
+        idle = asyncio.ensure_future(asyncio.sleep(10))
+        self.assertTrue(await until_over(stopping, [idle]))
+        idle.cancel()
+
+    async def test_a_connection_that_cannot_be_written_to_is_closed(self):
+        ws = FakeWs([])
+
+        async def send(text):
+            raise ConnectionError
+
+        ws.send = send
+        outbox = Outbox(ws)
+        outbox.send({})
+        await outbox.finish()
+        self.assertEqual(ws.closed, 1011)
 
 
 if __name__ == "__main__":

@@ -33,8 +33,8 @@ class Supervisor:
             self._process = None
 
     def restart(self):
-        """Ends the process, drops what the ledger ran, and starts a new one on the (possibly changed) session."""
+        """Ends the process, ends what the ledger ran, and starts a new one on the (possibly changed) session."""
         if self._process is not None:
             self._process.kill()
-        self._bridge.ledger.restart()
+        self._bridge.restarted()
         self.start()

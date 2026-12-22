@@ -15,6 +15,8 @@ from jupyter_client import AsyncKernelClient
 from jupyter_client.connect import write_connection_file
 from jupyter_client.jsonutil import json_default
 
+from .transport import read_channel
+
 _READ = ("iopub", "shell", "stdin", "control")
 _SEND = {"shell": "shell", "stdin": "stdin", "control": "control"}
 
@@ -50,7 +52,8 @@ class Client:
         self._client = AsyncKernelClient(connection_file=connection_file)
         self._client.load_connection_file()
         self._queue = asyncio.Queue()
-        self._readers = []
+        #: The reader tasks, one per channel; one that ends ends the bridge.
+        self.readers = []
 
     async def start(self, timeout=60):
         """Connects and waits for the kernel to answer; raises `RuntimeError` when it does not."""
@@ -58,15 +61,17 @@ class Client:
         # kernel that is still starting on a busy sandbox can do.
         self._client.start_channels(hb=False)
         await self._client.wait_for_ready(timeout=timeout)
-        self._readers = [asyncio.ensure_future(self._read(name)) for name in _READ]
+        self.readers = [asyncio.ensure_future(self._read(name)) for name in _READ]
 
     async def _read(self, name):
         channel = getattr(self._client, f"{name}_channel")
-        while True:
-            msg = await channel.get_msg()
+
+        def put(msg):
             msg.pop("buffers", None)
             msg["channel"] = name
             self._queue.put_nowait(json.loads(json.dumps(msg, default=json_default)))
+
+        await read_channel(channel.get_msg, put)
 
     async def send(self, msg):
         channel = getattr(self._client, f"{_SEND.get(msg.get('channel'), 'shell')}_channel")
@@ -83,6 +88,6 @@ class Client:
         return await self._queue.get()
 
     def close(self):
-        for reader in self._readers:
+        for reader in self.readers:
             reader.cancel()
         self._client.stop_channels()

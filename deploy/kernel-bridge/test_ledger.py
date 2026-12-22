@@ -208,5 +208,41 @@ class LedgerTest(unittest.TestCase):
         self.assertNotIn("secret-marker", str(caught.exception))
 
 
+class BoundsTest(unittest.TestCase):
+    def run_cell(self, ledger, outputs):
+        ledger.on_request(request("r1"))
+        ledger.on_kernel_message(message("execute_input", "r1"))
+        for _ in range(outputs):
+            ledger.on_kernel_message(message("stream", "r1", text="x"))
+
+    def test_messages_the_cap_dropped_are_counted_in_the_replay(self):
+        ledger = Ledger(kernel_no=1, max_messages=2)
+        self.run_cell(ledger, 4)
+        self.assertEqual(ledger.replay({})["lost_messages"], 3)
+
+    def test_an_ack_of_the_wrong_type_changes_nothing(self):
+        ledger = Ledger(kernel_no=1)
+        self.run_cell(ledger, 1)
+        for execution, seq in (("r1", "1"), ("r1", True), (["r1"], 1)):
+            with self.assertRaises(TypeError):
+                ledger.ack(execution, seq, False)
+        self.assertEqual(len(ledger.buffered()), 2)
+
+    def test_execute_input_without_a_cell_id_is_marked_not_stored(self):
+        ledger = Ledger(kernel_no=1)
+        ledger.on_request(request("r1", cell=None))
+        (out,) = ledger.on_kernel_message(message("execute_input", "r1"))
+        self.assertFalse(krishiv(out)["stored"])
+
+    def test_a_late_message_of_the_old_process_starts_nothing(self):
+        ledger = Ledger(kernel_no=1)
+        ledger.on_request(request("r1"))
+        ledger.restart()
+        ledger.on_kernel_message(message("execute_input", "r1"))
+        ledger.on_kernel_message(message("stream", "r1", text="x"))
+        self.assertFalse(ledger.busy())
+        self.assertEqual(ledger.buffered(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

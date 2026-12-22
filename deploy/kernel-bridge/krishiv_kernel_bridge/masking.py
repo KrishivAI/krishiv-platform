@@ -7,10 +7,10 @@ A value shorter than `MIN_LENGTH` is not registered (it would mask ordinary text
 """
 
 import copy
+import uuid
 
 MIN_LENGTH = 8
 REDACTED = "[REDACTED]"
-_REPLIES = {"execute_reply", "inspect_reply", "complete_reply", "history_reply", "debug_reply"}
 
 
 class Masker:
@@ -40,19 +40,19 @@ class Masker:
         if isinstance(node, list):
             return [self._walk(x) for x in node]
         if isinstance(node, dict):
-            return {k: self._walk(v) for k, v in node.items()}
+            return {self.text(k): self._walk(v) for k, v in node.items()}
         return node
 
     def message(self, msg):
         """The messages to send for one the kernel produced (a stream may send nothing yet, or more than one)."""
-        kind = msg["header"]["msg_type"]
-        if kind == "stream":
+        if msg["header"]["msg_type"] == "stream":
             return self._stream(msg)
-        if kind in ("execute_result", "display_data", "update_display_data", "error") or kind in _REPLIES:
-            out = copy.deepcopy(msg)
-            out["content"] = self._walk(out.get("content", {}))
-            return [out]
-        return [msg]
+        # Every other kind, `execute_input`, `comm_msg` and `input_request` included: a way out of the kernel.
+        out = copy.copy(msg)
+        for part in ("content", "metadata"):
+            if part in out:
+                out[part] = self._walk(out[part])
+        return [out]
 
     def _stream(self, msg):
         parent = msg.get("parent_header", {}).get("msg_id")
@@ -79,9 +79,20 @@ class Masker:
     def flush(self, parent):
         """Sends what was held for an execution that ended."""
         out = []
-        for (p, name), tail in list(self._held.items()):
-            if p == parent:
-                del self._held[(p, name)]
-                if tail:
-                    out.append({"header": {"msg_type": "stream"}, "parent_header": {"msg_id": parent}, "metadata": {}, "content": {"name": name, "text": tail}})
+        for key in [k for k in self._held if k[0] == parent]:
+            tail = self._held.pop(key)
+            if tail:
+                out.append(
+                    {
+                        "header": {"msg_type": "stream", "msg_id": uuid.uuid4().hex},
+                        "parent_header": {"msg_id": parent},
+                        "metadata": {},
+                        "content": {"name": key[1], "text": tail},
+                        "channel": "iopub",
+                    }
+                )
         return out
+
+    def flush_all(self):
+        """Sends every held tail: no execution of the kernel process goes on."""
+        return [m for parent in {k[0] for k in self._held} for m in self.flush(parent)]

@@ -6,12 +6,32 @@
 only the standard library. A WebSocket is anything with `async recv()` raising `ConnectionClosed`-like
 `EOFError` at the end, `async send(text)` and `async close(code)`. A kernel client is anything with
 `async send(msg)` and `async recv()`.
+
+One bad message is skipped or refused and never ends a task; a task that ends all the same ends the bridge
+(`until_over`). A line printed about a skipped message names no content.
 """
 
 import asyncio
 import json
+import sys
 
 from .bridge import REFUSED
+
+
+def _note(what, error):
+    """A content-free line for the sandbox's log."""
+    print(f"kernel bridge: {what} ({type(error).__name__})", file=sys.stderr)
+
+
+def well_formed(msg):
+    """Whether a frame has the shape the bridge and the kernel client rely on."""
+    if not isinstance(msg, dict) or not isinstance(msg.get("header"), dict):
+        return False
+    if not all(isinstance(msg["header"].get(k), str) for k in ("msg_type", "msg_id")):
+        return False
+    if not isinstance(msg.get("channel", ""), str):
+        return False
+    return all(isinstance(msg.get(k, {}), dict) for k in ("parent_header", "metadata", "content"))
 
 
 class Outbox:
@@ -31,10 +51,14 @@ class Outbox:
     async def _write(self):
         while True:
             what, value = await self._queue.get()
-            if what == "send":
-                await self._ws.send(value)
-            else:
+            if what == "close":
                 await self._ws.close(value)
+                return
+            try:
+                await self._ws.send(value)
+            except Exception as error:  # this connection is broken: close it, so that it is detached
+                _note("a connection could not be written to", error)
+                await self._ws.close(1011)
                 return
 
     async def finish(self):
@@ -59,8 +83,9 @@ async def serve_connection(bridge, name, ws, role, state_only=False):
                 return
             try:
                 msg = json.loads(raw)
-                msg["header"]["msg_type"]
-            except (ValueError, TypeError, KeyError):
+            except (ValueError, TypeError, RecursionError):
+                msg = None
+            if not well_formed(msg):
                 outbox.close(REFUSED)
                 return
             bridge.on_frame(name, msg)
@@ -76,7 +101,28 @@ async def pump_kernel(bridge, client):
             msg = await client.recv()
         except EOFError:
             return
-        bridge.on_kernel(msg)
+        try:
+            bridge.on_kernel(msg)
+        except Exception as error:  # not forwarded: an unmasked or unmarked message must not leave
+            _note("a message of the kernel was skipped", error)
+
+
+async def read_channel(get, put):
+    """Reads one kernel channel for ever; a message that cannot be decoded is skipped."""
+    while True:
+        try:
+            put(await get())
+        except (ValueError, TypeError, KeyError, RecursionError) as error:
+            _note("an unreadable message of the kernel was skipped", error)
+
+
+async def until_over(stopping, tasks):
+    """Waits for `stopping` or for any of `tasks` to end; true when only `stopping` ended."""
+    done, _ = await asyncio.wait({stopping, *tasks}, return_when=asyncio.FIRST_COMPLETED)
+    for task in done:
+        if task is not stopping and not task.cancelled() and task.exception() is not None:
+            _note("a task of the bridge failed", task.exception())
+    return done == {stopping}
 
 
 async def watch_kernel(bridge, interval=0.2):
@@ -104,7 +150,11 @@ def to_kernel(client):
 
     async def drain():
         while True:
-            await client.send(await queue.get())
+            msg = await queue.get()
+            try:
+                await client.send(msg)
+            except Exception as error:
+                _note("a message for the kernel was skipped", error)
 
     task = asyncio.ensure_future(drain())
     return queue.put_nowait, task

@@ -2,7 +2,8 @@
 # Copyright 2026 Krishiv AI
 """The bridge's entry point: `python3 -I -m krishiv_kernel_bridge`, the user code `krishiv-sandboxd` starts.
 
-It listens on `$PORT` on loopback, where the sandbox's exposed port is forwarded, so only the kernel relay reaches it.
+It listens on `$PORT` on loopback, where the sandbox's exposed port is forwarded, so from outside only the kernel relay reaches it (code in the
+sandbox, the kernel's included, can open it too).
 `/channels` is a connection that may be named the storing one; `/state` never is (it asks `krishiv_cell_state`).
 `KRISHIV_KERNEL_NO` is the kernel's number in its notebook session. Because of `-I`, the image installs this
 package into the bridge's own environment.
@@ -25,6 +26,7 @@ from .transport import (
     pump_kernel,
     serve_connection,
     to_kernel,
+    until_over,
     watch_kernel,
 )
 
@@ -54,7 +56,7 @@ class Socket:
 async def run(port, kernel_no, kernel_python, stop, ready=None):
     """Runs one kernel and its bridge until `stop` is set; `ready` is called with the bound port.
 
-    Returns `False` when it ended because the kernel process exited on its own.
+    Returns `False` when it ended on its own: the kernel process exited, or a task of the bridge ended.
     """
     with tempfile.TemporaryDirectory() as directory:
         connection_file = make_connection_file(directory)
@@ -84,8 +86,7 @@ async def run(port, kernel_no, kernel_python, stop, ready=None):
                 if ready is not None:
                     ready(server.sockets[0].getsockname()[1])
                 stopping = asyncio.ensure_future(stop.wait())
-                await asyncio.wait({stopping, watcher}, return_when=asyncio.FIRST_COMPLETED)
-                died = not stopping.done()
+                died = not await until_over(stopping, [watcher, pump, sender, *client.readers])
                 if died:
                     stopping.cancel()
                     await end_gone(bridge)
@@ -103,13 +104,13 @@ async def main():
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
     ended_well = await run(
         int(os.environ["PORT"]),
-        int(os.environ.get("KRISHIV_KERNEL_NO", "1")),
+        int(os.environ["KRISHIV_KERNEL_NO"]),
         os.environ.get("KRISHIV_KERNEL_PYTHON", "python3"),
         stop,
     )
     if not ended_well:
         # A non-zero exit is how the sandbox learns of the crash. No content in the line.
-        raise SystemExit("the kernel process ended")
+        raise SystemExit("the kernel process or a task of the bridge ended")
 
 
 if __name__ == "__main__":

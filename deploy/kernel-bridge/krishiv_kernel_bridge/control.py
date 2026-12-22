@@ -6,6 +6,10 @@ From the relay: `krishiv_ack` (the storing connection's, `{execution, seq, lost}
 (`{cells: [id, ...]}`). From a page, through the relay, only `krishiv_replay_request` (`{known: {execution: seq}}`) and
 `krishiv_session_changed` (`{id, endpoint}`): a page that sent an ack could make the bridge drop output nobody stored.
 A refusal names no part of the message's content.
+
+The relay forwards a page's frames on its own connections, so the bridge cannot tell them from the relay's: the
+relay must not forward a page's `krishiv_ack` or `krishiv_cell_state`. The bridge takes an ack only from the
+storing connection.
 """
 
 from .ledger import Ledger
