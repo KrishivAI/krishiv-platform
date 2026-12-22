@@ -63,6 +63,15 @@ step `tests`); they run after the merge and nightly. It also skips the console's
 screenshots): when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready.
 That run loads every page at every screen size we support, from 360 to 5120 px wide, light and dark; put its result in
 the pull request ([`ui/README.md`](ui/README.md), "Screen sizes").
+Those tests answer the console's calls with stubs. One test has none: the merge queue's `console-on-engine` job sets up a
+new install in the browser and runs a query on the pinned engine. To run it here, build the console, have Docker, and use
+an engine binary of the version in `engine-version.toml`:
+
+```text
+KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --all-features --run-ignored only \
+  -E 'test(=a_new_install_answers_a_query_in_the_browser)'
+```
+
 When you change `crates/krishiv-platform-store` (migrations, policies) or add or change
 a table, run them before you mark the pull request ready:
 

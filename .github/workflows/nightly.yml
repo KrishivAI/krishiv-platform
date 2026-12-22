@@ -4,6 +4,9 @@
 # leaves out included, and the `ui` gate with its Playwright run (ci.yml calls ui.yml). It is the workflow itself,
 # called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called
 # workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
+# Beside it, what no pull request runs: the tests that start the released engine (`real-engine`), the catalog's
+# conformance suite (`catalog-conformance`), and the `docker` sandbox tests (`sandbox-docker`), which need a rootful
+# Docker engine and so cannot run on vps2, where the rest of the nightly runs.
 name: nightly
 
 on:
@@ -23,9 +26,119 @@ jobs:
       PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
       SCRUB_TERMS: ${{ secrets.SCRUB_TERMS }}
     # What ci.yml's jobs ask for. `security-review` (pull-requests) and `private-terms` (statuses) run on pull requests
-    # only, but GitHub checks a called workflow's job permissions at load time, even for jobs that `if:` skips, so
-    # the caller grants them too.
+    # only, and `console-on-engine` (packages) in the merge queue only, but GitHub checks a called workflow's job
+    # permissions at load time, even for jobs that `if:` skips, so the caller grants them too.
     permissions:
       contents: read
       pull-requests: read
       statuses: read
+      packages: read
+
+  sandbox-docker:
+    uses: ./.github/workflows/sandbox-docker.yml
+    permissions:
+      contents: read
+
+  real-engine:
+    # The tests marked `#[ignore = "needs a krishiv binary"]`, on the engine this repository pins
+    # (engine-version.toml), taken from its signed image as a release takes it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      CARGO_TERM_COLOR: never
+      SQLX_OFFLINE: "true"
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: nextest
+      - name: Postgres and MinIO
+        uses: ./.github/actions/test-services
+      - name: The pinned engine and tpchgen-cli (signature checked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .github/scripts/pinned-engine.sh
+          dirname "$(.github/scripts/ci-tool.sh tpchgen-cli)" >> "$GITHUB_PATH"
+      - name: Build
+        run: cargo nextest run --workspace --all-features --locked --run-ignored only --no-run
+      - name: The tests of a real engine
+        # `NEEDS_NEWER` holds the tests of what the pinned engine cannot do yet: writes need 0.4.0. The pull request
+        # that raises the pin empties it. One test at a time: a test picks its engine's ports before the engine binds
+        # them. The count keeps `REAL` complete: a new or renamed test it does not name fails the job.
+        env:
+          REAL: >-
+            binary_id(krishiv-platform-computes::real_engine)
+            | binary_id(platformd::real_engine_authority)
+            | test(/real_engine_tests::/)
+            | test(=a_setup_default_compute_starts_a_real_member_that_runs_a_statement)
+            | test(=a_signed_in_client_runs_a_select_on_a_real_engine)
+          NEEDS_NEWER: >-
+            test(/_in_a_session_that_writes$/)
+            | test(/real_engine_tests::(loads|writes)::/)
+            | test(/::only_the_writes_group_writes_and_only_through_the_workspace_s_catalog$/)
+            | test(/::a_statement_that_may_write_writes_what_its_owner_s_grants_allow$/)
+        run: |
+          marked=$(grep -rhE '#\[ignore = "needs a krishiv ' crates --include='*.rs' | wc -l)
+          named=$(cargo nextest list --workspace --all-features --locked --run-ignored only \
+            --message-format oneline -E "$REAL" | wc -l)
+          if [ "$marked" != "$named" ]; then
+            echo "::error::$marked tests are marked as needing a krishiv binary, REAL in nightly.yml names $named"
+            exit 1
+          fi
+          echo "::notice::left out until the engine pin is 0.4.0 or later: $NEEDS_NEWER"
+          cargo nextest run --workspace --all-features --locked --profile ci --run-ignored only --test-threads 1 \
+            --no-fail-fast --no-tests=fail -E "($REAL) and not ($NEEDS_NEWER)"
+      - name: A default platformd connects to its database only (docs/privacy.md)
+        if: ${{ !cancelled() }}
+        run: |
+          command -v strace >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq strace; }
+          cargo nextest run -p platformd --all-features --locked --run-ignored only --no-tests=fail \
+            -E 'test(=a_default_platformd_connects_to_its_database_only)'
+      - name: Remove the service containers
+        if: always()
+        run: |
+          for c in "${PG_CONTAINER:-}" "${MINIO_CONTAINER:-}"; do
+            if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
+          done
+
+  catalog-conformance:
+    # tests/catalog-conformance against the catalog, with PyIceberg and plain REST calls as the clients. A listed
+    # operation (`expected/krishiv.txt`) that no passing test exercises fails the run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+      SQLX_OFFLINE: "true"
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: uv
+      - name: Postgres and MinIO
+        uses: ./.github/actions/test-services
+      - name: The conformance suite
+        run: tests/catalog-conformance/run.sh
+      - name: Remove the service containers
+        if: always()
+        run: |
+          for c in "${PG_CONTAINER:-}" "${MINIO_CONTAINER:-}"; do
+            if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
+          done

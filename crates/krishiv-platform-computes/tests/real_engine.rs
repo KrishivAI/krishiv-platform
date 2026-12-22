@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! [`ConnectEngine`] against a real `krishiv server`: mutual TLS, act-as, and the engine's own answers. Ignored by
-//! default (CI has no engine binary); run it with the `openssl` command on the path and
+//! default; nightly's `real-engine` job runs it. By hand, run it with the `openssl` command on the path and
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run --run-ignored only -E 'binary(real_engine)'`.
 
 use std::error::Error;

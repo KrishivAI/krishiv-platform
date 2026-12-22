@@ -2,8 +2,9 @@
 # Copyright 2026 Krishiv AI
 # The `docker` sandbox backend on an engine that can hold every limit it promises: gVisor (`runsc`) as a runtime, and
 # volumes on XFS with project quotas, which is what Docker's `size` option for a volume needs. Both change the
-# machine's Docker engine, so this is GitHub-hosted only and never runs on vps2's shared runners. The same tests run
-# in `ci.yml` with the engine as it is.
+# machine's Docker engine, so this is GitHub-hosted only and never runs on vps2's shared runners. The merge queue runs
+# the same tests in `ci.yml` with the engine as it is; the nightly run calls this workflow, because its other jobs are
+# on vps2, whose rootless Docker the backend refuses.
 # Not a required check: GitHub's image brings its own engine version, and a pull request of another crate has no use
 # for it.
 name: sandbox-docker
@@ -28,12 +29,14 @@ on:
       - crates/krishiv-sandboxd/**
       - .github/workflows/sandbox-docker.yml
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: sandbox-docker-${{ github.ref }}
+  # With the event: a push to main must not cancel the nightly run's call.
+  group: sandbox-docker-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

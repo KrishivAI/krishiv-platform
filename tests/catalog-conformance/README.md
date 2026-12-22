@@ -33,23 +33,19 @@ CATALOG_URI=http://127.0.0.1:8181/catalog CATALOG_WAREHOUSE=<warehouse> S3_ENDPO
 
 ## Status
 
-This is catalog row **CT-T10a**: the suite and its runner, with PyIceberg and raw REST as clients. Row
-**CT-T10b** follows after CT-T4 and CT-T3b part 2. It adds the CI job (a Postgres service, plus MinIO for the
-PyIceberg write and the vended keys) and Spark (Iceberg runtime) and our engine as clients.
+This is catalog row **CT-T10a**: the suite and its runner, with PyIceberg and raw REST as clients.
+Nightly's `catalog-conformance` job runs it. Row **CT-T10b** follows after CT-T3b part 2. It adds a store to that
+job (MinIO, for the PyIceberg write and the vended keys) and Spark (Iceberg runtime) and our engine as clients.
 
 A call to an operation the server does not advertise skips its test (`rest.py` checks every request method, setup
 calls included). A skipped test counts as neither passing nor failing in the coverage section. **So that a skip
 cannot hide a regression**, `run.sh` passes `expected/krishiv.txt` (`CONFORMANCE_EXPECTED`). The run fails when an
-operation listed there is not exercised by passing tests only. The list holds what main serves (11 operations
-today). The PR that serves an operation adds it. The file is read before any test runs, so an unknown operation
+operation listed there is not exercised by passing tests only. The list holds what main serves. The PR that serves an operation adds it. The file is read before any test runs, so an unknown operation
 name stops the run at once. For a subset run (`-k`, `-m`, a node id) switch the gate off with an empty value:
 `CONFORMANCE_EXPECTED= ./run.sh -k test_x` (unset takes `expected/krishiv.txt`).
 
-Against main, every operation in `expected/krishiv.txt` passes. Table load, create, register and commit are not served yet,
-so their tests skip. On `p1/cat-b6-create-load`, 25 tests pass and 2 fail as expected:
-`test_vended_credentials_on_load` (no vended keys before CT-T3b part 2) and `test_register_table_from_metadata` (a managed
-catalog refuses `registerTable` with `KRISHIV_REGISTER_NOT_ALLOWED`, a decision of the catalog; the test stays as the client
-view of the difference).
+Against main, every operation in `expected/krishiv.txt` passes. `registerTable` is not on the list: a managed catalog
+refuses it with `KRISHIV_REGISTER_NOT_ALLOWED`, a decision of the catalog, and the suite's warehouse is one.
 
 Without `S3_ENDPOINT`, `run.sh` points PyIceberg at a closed local port and skips the write test
 (`CONFORMANCE_NO_STORE`). Set `S3_ENDPOINT` to a store the catalog's keys are good for to run that test.
