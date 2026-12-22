@@ -582,7 +582,10 @@ async fn a_call_that_names_the_engines_own_id_reaches_that_session_or_none() -> 
     let none = Parameters::None;
     let insert = "INSERT INTO t VALUES (1)";
     let sent = ids_of(client.execute_command(ids, insert, &none, &[]).await?).await;
-    assert!(!sent.is_empty() && sent.iter().all(Result::is_ok), "{sent:?}");
+    assert!(
+        !sent.is_empty() && sent.iter().all(Result::is_ok),
+        "{sent:?}"
+    );
     // A command's operation id is taken once, also with the same text.
     let again = client.execute_command(ids, insert, &none, &[]).await;
     assert!(class(again.err()).starts_with("INVALID_HANDLE.OPERATION_ALREADY_EXISTS"));
