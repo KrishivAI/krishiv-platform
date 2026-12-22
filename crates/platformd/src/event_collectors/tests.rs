@@ -162,3 +162,38 @@ async fn a_refused_batch_does_not_hold_a_delete() -> TestResult {
     assert_eq!(w.live().await?, None);
     Ok(())
 }
+
+/// A buffer file that does not open cannot get better by asking again: the delete goes on.
+#[tokio::test]
+async fn a_bad_buffer_file_does_not_hold_a_delete() -> TestResult {
+    let w = world().await?;
+    let dir = w.write(&w.compute.to_string())?;
+    fs::write(dir.join("events.buffer.head"), "not a position\n")?;
+    w.collectors().drain(MemberId(w.member), &dir).await?;
+    assert_eq!(w.live().await?, None);
+    Ok(())
+}
+
+/// A collector that ended on a file error is started again, here by the delete.
+#[tokio::test]
+async fn a_collector_ended_on_a_file_error_is_started_again() -> TestResult {
+    let w = world().await?;
+    let dir = w.root.path().join(w.member.to_string());
+    let file = dir.join("events").join("ev.000001.jsonl");
+    fs::create_dir_all(&file)?;
+    let collectors = w.collectors();
+    collectors.scan().await;
+    loop {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let mut state = collectors.state.lock().await;
+        state.reap().await;
+        if state.failed.contains_key(&MemberId(w.member)) {
+            break;
+        }
+    }
+    fs::remove_dir(&file)?;
+    w.write(&w.compute.to_string())?;
+    collectors.drain(MemberId(w.member), &dir).await?;
+    assert_eq!(w.live().await?, Some(w.member.to_string()));
+    Ok(())
+}

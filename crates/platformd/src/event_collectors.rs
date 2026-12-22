@@ -13,6 +13,8 @@
 //! - **Before a delete** ([`DrainEvents`]) the task is told the member stopped and awaited for [`DRAIN_WAIT`]:
 //!   records ingest is away longer than that, the delete is refused and asked again. A batch refused for good or
 //!   a file error is logged and does not hold the delete back.
+//! - **After a file error** (the buffer file does not open, or the task ends on one) the member's collector is
+//!   started again after [`RETRY_AFTER`], and once more by its delete. A batch refused for good is not retried.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -20,10 +22,10 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use krishiv_platform_collector::buffer::{Buffer, DEFAULT_CAPACITY};
-use krishiv_platform_collector::run::{Collector, DEFAULT_BATCH_LINES};
+use krishiv_platform_collector::run::{Collector, DEFAULT_BATCH_LINES, RunError};
 use krishiv_platform_computes::backend::MemberId;
 use krishiv_platform_computes::local::events::{self, DrainEvents};
 use krishiv_platform_records::collect::{self, DEFAULT_POLL, TaskError};
@@ -44,6 +46,9 @@ pub(crate) const SCAN: Duration = Duration::from_secs(1);
 /// How long one delete waits for the member's last records.
 const DRAIN_WAIT: Duration = Duration::from_secs(10);
 
+/// How long after a file error a member's collector is started again.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
 /// The buffer file in the member's directory.
 const BUFFER: &str = "events.buffer";
 
@@ -53,6 +58,8 @@ struct Task {
     stop: watch::Sender<bool>,
     /// `None` once its end was taken and logged.
     ended: Option<JoinHandle<Result<(), TaskError>>>,
+    /// It ended on a file error, so another collector may get further.
+    file_error: bool,
 }
 
 impl Task {
@@ -61,6 +68,10 @@ impl Task {
         if let Some(handle) = &mut self.ended {
             let ended = handle.await;
             self.ended = None;
+            self.file_error = matches!(
+                ended,
+                Ok(Err(TaskError::Run(RunError::Io(_)) | TaskError::Panicked(_))) | Err(_)
+            );
             report(member, ended);
         }
     }
@@ -82,9 +93,35 @@ impl Drop for Task {
 struct State {
     /// A task stays here until it has ended, so a delete that was cancelled or gave up finds it again.
     running: HashMap<MemberId, Arc<Mutex<Task>>>,
-    /// Members with no collector to start again: drained, ended with an error, or with no row. Forgotten with
+    /// Members with no collector to start again: drained, refused for good, or with no row. Forgotten with
     /// their directory.
     done: HashSet<MemberId>,
+    /// When a member's collector last failed on a file, until one starts again.
+    failed: HashMap<MemberId, Instant>,
+}
+
+impl State {
+    /// Takes out the ended tasks: to [`State::failed`] after a file error, else to [`State::done`].
+    async fn reap(&mut self) {
+        let mut ended = Vec::new();
+        for (member, task) in &self.running {
+            // A locked task is a delete's, which takes it out itself.
+            if let Ok(mut task) = task.try_lock()
+                && task.is_finished()
+            {
+                task.end(*member).await;
+                ended.push((*member, task.file_error));
+            }
+        }
+        for (member, file_error) in ended {
+            self.running.remove(&member);
+            if file_error {
+                self.failed.insert(member, Instant::now());
+            } else {
+                self.done.insert(member);
+            }
+        }
+    }
 }
 
 /// The collectors of the members under one root.
@@ -94,6 +131,7 @@ pub(crate) struct EventCollectors {
     service: IngestService,
     root: PathBuf,
     drain_wait: Duration,
+    retry_after: Duration,
     state: Mutex<State>,
 }
 
@@ -105,6 +143,7 @@ impl EventCollectors {
             service,
             root,
             drain_wait: DRAIN_WAIT,
+            retry_after: RETRY_AFTER,
             state: Mutex::new(State::default()),
         }
     }
@@ -125,22 +164,15 @@ impl EventCollectors {
         };
         let mut state = self.state.lock().await;
         state.done.retain(|m| members.contains(m));
-        let mut ended = Vec::new();
-        for (member, task) in &state.running {
-            // A locked task is a delete's, which takes it out itself.
-            if let Ok(mut task) = task.try_lock()
-                && task.is_finished()
-            {
-                task.end(*member).await;
-                ended.push(*member);
-            }
-        }
-        for member in ended {
-            state.running.remove(&member);
-            state.done.insert(member);
-        }
+        state.failed.retain(|m, _| members.contains(m));
+        state.reap().await;
         for member in members {
-            if !state.running.contains_key(&member)
+            let paused = state
+                .failed
+                .get(&member)
+                .is_some_and(|at| at.elapsed() < self.retry_after);
+            if !paused
+                && !state.running.contains_key(&member)
                 && !state.done.contains(&member)
                 && let Err(reason) = self.start(&mut state, member).await
             {
@@ -149,8 +181,8 @@ impl EventCollectors {
         }
     }
 
-    /// Starts `member`'s collector; a member with no row is noted as done. `Err` (the database or the buffer
-    /// file) is tried again.
+    /// Starts `member`'s collector; a member with no row is noted as done, one whose buffer file does not open as
+    /// failed (logged the first time). `Err` (the database) is to be asked again.
     async fn start(&self, state: &mut State, member: MemberId) -> Result<(), String> {
         let Some(known) = self
             .member(member)
@@ -162,10 +194,21 @@ impl EventCollectors {
         };
         let dir = self.root.join(member.to_string());
         let buffer = dir.join(BUFFER);
-        let buffer = tokio::task::spawn_blocking(move || Buffer::open(buffer, DEFAULT_CAPACITY))
+        let opened = tokio::task::spawn_blocking(move || Buffer::open(buffer, DEFAULT_CAPACITY))
             .await
-            .map_err(|e| format!("member {member}: {e}"))?
-            .map_err(|e| format!("member {member}: its buffer file: {e}"))?;
+            .map_err(|e| format!("member {member}: {e}"))?;
+        let buffer = match opened {
+            Ok(buffer) => buffer,
+            Err(e) => {
+                if state.failed.insert(member, Instant::now()).is_none() {
+                    log(
+                        "event_collectors_failed",
+                        &format!("member {member}: its buffer file: {e}"),
+                    );
+                }
+                return Ok(());
+            }
+        };
         let post = InProcess::new(self.service.clone(), known, Handle::current());
         let collector = Collector::new(
             dir.join(events::DIR).join(events::STEM),
@@ -182,7 +225,9 @@ impl EventCollectors {
         let task = Task {
             stop,
             ended: Some(ended),
+            file_error: false,
         };
+        state.failed.remove(&member);
         state.running.insert(member, Arc::new(Mutex::new(task)));
         Ok(())
     }
@@ -213,6 +258,8 @@ impl EventCollectors {
     async fn finish(&self, member: MemberId) -> Result<(), String> {
         let task = {
             let mut state = self.state.lock().await;
+            state.reap().await;
+            // A member that failed on a file gets one more collector here, whatever its pause.
             if !state.running.contains_key(&member) && !state.done.contains(&member) {
                 self.start(&mut state, member).await?;
             }
