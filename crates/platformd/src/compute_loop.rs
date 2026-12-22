@@ -48,12 +48,14 @@ use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
 use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
+use crate::event_collectors::EventCollectors;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::{error_text, log_error};
 use crate::serve::{LISTEN_COMPUTE_INTERNAL, ServeError, log};
@@ -76,7 +78,8 @@ pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS"
 /// `krishiv.platform.accessCheck.*` and the `krishiv.auth.program.*` settings), so every new session of a member is
 /// checked for `RUN`; `false` or unset for an older one, which refuses those keys at start: its members do not ask.
 /// `true` needs the compute-internal listener ([`crate::serve::LISTEN_COMPUTE_INTERNAL`]); without it the start is
-/// refused, so a check that was asked for is never left out.
+/// refused, so a check that was asked for is never left out. A member reads its settings when it starts, so a change
+/// reaches the members started from then on; one that is already running keeps what it started with.
 pub const LOCAL_ENGINE_ACCESS_CHECK: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_ACCESS_CHECK";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
@@ -459,6 +462,7 @@ pub(crate) async fn run(
     readers: SignerReaders,
     admission: Admission,
     metrics: Arc<Metrics>,
+    ingest: IngestService,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -524,17 +528,28 @@ pub(crate) async fn run(
     log(
         "compute_loop",
         if engine_access_check {
-            "members ask before they open a session"
+            "members started from now on ask before they open a session"
         } else {
-            "members open sessions without asking: no engine with the session-open check"
+            "members started from now on open sessions without asking: no engine with the session-open check"
         },
     );
     match backend {
         Backend::Local(backend) => {
-            execute(
-                &store, &authority, &readers, &*backend, &specs, &admission, &metrics, stop,
-            )
-            .await
+            // The collectors of the members' event files (`crate::event_collectors`), aborted with this loop;
+            // each resumes from its buffer file at the next start.
+            let collectors = Arc::new(EventCollectors::new(
+                store.clone(),
+                ingest,
+                backend.config().root.clone(),
+            ));
+            let backend = backend.with_events_drain(collectors.clone());
+            let executing = execute(
+                &store, &authority, &readers, &backend, &specs, &admission, &metrics, stop,
+            );
+            tokio::select! {
+                () = executing => {}
+                () = collectors.watch() => {}
+            }
         }
         Backend::Kubernetes(backend) => {
             execute(

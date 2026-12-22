@@ -186,9 +186,9 @@ async fn a_stream_is_a_snapshot_a_heartbeat_then_each_change_with_the_next_versi
     let first = s.line().await?.ok_or("snapshot")?;
     let fixture: Value = serde_json::from_str(FIXTURE_SNAPSHOT)?;
     assert_eq!(keys(&first), keys(&fixture));
-    assert_eq!(first["version"], 4);
+    assert_eq!(first["version"], 6);
     let rows = first["rows"].as_array().ok_or("rows")?;
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 6);
     for r in rows {
         assert_eq!(keys(r), keys(&fixture["rows"][0]));
         let name = r["name"].as_str().ok_or("name")?;
@@ -196,12 +196,12 @@ async fn a_stream_is_a_snapshot_a_heartbeat_then_each_change_with_the_next_versi
     }
     assert_eq!(
         s.line().await?,
-        Some(json!({ "op": "heartbeat", "version": 4 })),
+        Some(json!({ "op": "heartbeat", "version": 6 })),
         "the router settles on the first heartbeat"
     );
 
     publish(&db, a, Some(RUN)).await?;
-    for v in [5, 6] {
+    for v in [7, 8, 9] {
         let put = s.change().await?.ok_or("put")?;
         assert_eq!(
             (put["op"].as_str(), put["version"].as_i64()),
@@ -217,18 +217,20 @@ async fn a_stream_is_a_snapshot_a_heartbeat_then_each_change_with_the_next_versi
     assert_eq!(keys(&remove), keys(&serde_json::from_str(FIXTURE_REMOVE)?));
     assert_eq!(
         (remove["op"].as_str(), remove["version"].as_i64()),
-        (Some("remove"), Some(7))
+        (Some("remove"), Some(10))
     );
     assert!(
         remove["name"]
             .as_str()
             .is_some_and(|n| n.ends_with(".local.krishiv.test"))
     );
-    assert_eq!(s.change().await?.ok_or("remove")?["version"], 8);
+    for v in [11, 12] {
+        assert_eq!(s.change().await?.ok_or("remove")?["version"], v);
+    }
     // A quiet stream goes on with heartbeats at the table's version.
     assert_eq!(
         s.line().await?,
-        Some(json!({ "op": "heartbeat", "version": 8 }))
+        Some(json!({ "op": "heartbeat", "version": 12 }))
     );
     Ok(())
 }
@@ -264,7 +266,7 @@ async fn a_gap_ends_the_stream_and_the_next_connection_starts_over() -> TestResu
     publish(&db, key, None).await?;
     let relay = Arc::new(Relay::start(db.store.clone(), "krishiv.test").await?);
     let mut s = Stream::open(app(&relay, Program::Router)?).await?;
-    assert_eq!(s.line().await?.ok_or("snapshot")?["version"], 2);
+    assert_eq!(s.line().await?.ok_or("snapshot")?["version"], 3);
     // The change and the removal of its log commit together: the stream can only see the gap.
     let mut tx = db.store.workspace(key.0, key.1).await?;
     sqlx::query(RUN).bind(key.2).execute(&mut *tx).await?;
@@ -274,7 +276,7 @@ async fn a_gap_ends_the_stream_and_the_next_connection_starts_over() -> TestResu
         compute_id: key.2,
     };
     krishiv_platform_computes::router_table::publish(&mut tx, &k).await?;
-    sqlx::query("DELETE FROM router_changes WHERE version > 2")
+    sqlx::query("DELETE FROM router_changes WHERE version > 3")
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -282,7 +284,7 @@ async fn a_gap_ends_the_stream_and_the_next_connection_starts_over() -> TestResu
 
     let mut s = Stream::open(app(&relay, Program::Router)?).await?;
     let again = s.line().await?.ok_or("snapshot")?;
-    assert_eq!(again["version"], 4);
+    assert_eq!(again["version"], 6);
     assert_eq!(again["rows"][0]["state"], "starting");
     Ok(())
 }
@@ -328,10 +330,10 @@ async fn changes_past_their_hour_are_removed_one_workspace_a_step() -> TestResul
     };
     let now = Timestamp::now();
     assert_eq!(run(now).await?, Step::Done);
-    assert_eq!(count().await?, 4, "younger than an hour");
+    assert_eq!(count().await?, 6, "younger than an hour");
     let later = now.checked_add(SignedDuration::from_mins(90))?;
     assert_eq!(run(later).await?, Step::More);
-    assert_eq!(count().await?, 2, "one workspace a step");
+    assert_eq!(count().await?, 3, "one workspace a step");
     assert_eq!(run(later).await?, Step::More);
     assert_eq!(run(later).await?, Step::Done);
     assert_eq!(count().await?, 0);

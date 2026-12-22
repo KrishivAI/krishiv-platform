@@ -9808,7 +9808,7 @@
         "operationId": "list_file_versions",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -9876,20 +9876,42 @@
                 }
               }
             },
-            "description": "A page of versions, or of deleted files with `deleted=true`, newest first."
+            "description": "A page of versions, or of deleted files with `deleted=true`, newest first.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "An error: `code` is what a program branches on."
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
-        "summary": "The versions of a file whose bytes are still held, or the files deleted at its path. Not yet on main: the catalog's shape from its pending branch."
+        "summary": "The versions of a file whose bytes are still held, or the files deleted at its path.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
+        }
       }
     },
     "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
@@ -9897,7 +9919,7 @@
         "operationId": "restore_file",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -9924,13 +9946,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -9963,23 +9986,54 @@
                 }
               }
             },
-            "description": "The file."
+            "description": "The file.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
-            "description": "The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished."
+            "description": "The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "An error: `code` is what a program branches on."
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
-        "summary": "Makes an earlier version of a file its current one, or brings back a deleted file. Not yet on main: the catalog's shape from its pending branch."
+        "summary": "Makes an earlier version of a file its current one, or brings back a deleted file.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
       }
     },
     "/api/v1/w/{ws}/operations/{op}": {
@@ -10118,7 +10172,7 @@
             }
           },
           {
-            "description": "Jobs a person or service principal owns (`usr_\u2026`, `sp_\u2026`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
+            "description": "Jobs a person or service principal owns (`usr_…`, `sp_…`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "owner",
             "required": false,
@@ -10339,7 +10393,7 @@
             }
           },
           {
-            "description": "Fires of one job (`job_\u2026`). Served by the jobs routes (`FiresQuery`), not listed in openapi.json yet.",
+            "description": "Fires of one job (`job_…`). Served by the jobs routes (`FiresQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -11186,6 +11240,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Runs of one backfill (`bf_…`). Not served yet: the server refuses it until the backfill routes land.",
+            "in": "query",
+            "name": "backfill",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11515,6 +11578,505 @@
         }
       }
     },
+    "/api/v1/w/{ws}/runs/{run}:repair": {
+      "post": {
+        "operationId": "repair_run",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepairRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "The queued run.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Runs the tasks of a finished run that did not succeed again, with every task after them (RUN on its job); the other tasks keep their results. The run is `queued` again, in its next repair pass. Refused while the run is not over, when no task could run, and while an earlier statement of a task to repair may still run (`KRISHIV_JOB_SESSION_OPEN`), unless `accept_unfinished` is set. Answers `202` with the run.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}:replay": {
+      "post": {
+        "operationId": "replay_run",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "The queued run.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts a new run of the job's current version at `from_task` (RUN on the run's job): that task and every task after it run, and the tasks before it keep their results and values of this run. Refused while this run is not over, and when a task whose result is needed was changed since. Answers `202` with the new run. Not yet served.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/{job}:backfill": {
+      "post": {
+        "operationId": "backfill_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartBackfill"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillPlan"
+                }
+              }
+            },
+            "description": "What the backfill would start (`dry_run`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The operation that creates the backfill's runs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start. Not yet served.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/{job}/backfills": {
+      "get": {
+        "operationId": "list_backfills",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillList"
+                }
+              }
+            },
+            "description": "One page of backfills.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The job's backfills, newest first. Not yet served.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/backfills/{backfill}:cancel": {
+      "post": {
+        "operationId": "cancel_backfill",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "backfill",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelBackfill"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backfill"
+                }
+              }
+            },
+            "description": "The backfill.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged. Not yet served.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/projects": {
       "get": {
         "operationId": "list_project_targets",
@@ -11639,7 +12201,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -11723,7 +12285,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -11851,7 +12413,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -11944,7 +12506,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -12468,54 +13030,61 @@
     "/api/v1/w/{ws}/volumes/{vol}/files": {
       "get": {
         "operationId": "list_files",
-        "summary": "A volume's files whose path starts with prefix, by path, cursor-paged (TA4.3); `.staging/` and `.versions/` are never listed. Draft shapes of the files API: not yet in openapi.json.",
         "parameters": [
           {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
             "name": "ws",
-            "in": "path",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
             "name": "vol",
-            "in": "path",
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "The volume's id."
+            }
           },
           {
+            "description": "Only the paths that start with this text.",
+            "in": "query",
             "name": "prefix",
-            "in": "query",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
+            "description": "With `/`, one level: the files directly under `prefix`, and its folders.",
+            "in": "query",
             "name": "delimiter",
-            "in": "query",
             "required": false,
             "schema": {
+              "enum": ["/"],
               "type": "string",
-              "enum": ["/"]
-            },
-            "description": "Only \"/\": one level, files directly under the prefix and its folders."
-          },
-          {
-            "name": "page_size",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+              "x-krishiv-open": true
             }
           },
           {
-            "name": "page_token",
+            "description": "The most files and folders of one page.",
             "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_page_token` of the page before.",
+            "in": "query",
+            "name": "page_token",
             "required": false,
             "schema": {
               "type": "string"
@@ -12524,273 +13093,750 @@
         ],
         "responses": {
           "200": {
-            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileList"
                 }
               }
+            },
+            "description": "A page of files, and of folders with `delimiter=/`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
             }
           },
           "default": {
-            "description": "The error object (TA4.6).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "The files of a volume by path, flat or one level at a time.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
         }
       }
     },
     "/api/v1/w/{ws}/volumes/{vol}/files/{path}": {
-      "get": {
-        "operationId": "read_file",
-        "summary": "A file's entry and a short-lived download URL: open the URL with no credentials; 404 from it means the file was written meanwhile, ask again; 409 KRISHIV_FILE_URL_UNAVAILABLE on a folder store. Draft shapes of the files API: not yet in openapi.json.",
+      "delete": {
+        "operationId": "delete_file",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id, not its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "vol",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
+            "name": "vol",
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "The volume's id."
+            }
           },
           {
-            "name": "path",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
+            "name": "path",
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "The file's whole path as one percent-encoded segment (`raw%2Fa.csv`)."
+            }
+          },
+          {
+            "description": "The `version` of the file as the caller read it.",
+            "in": "query",
+            "name": "if_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAnswer"
+                }
+              }
+            },
+            "description": "The file's id and its new token, which an undelete names.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The file was changed since `if_version`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a file; its versions are kept as the volume's rules say.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
+      },
+      "get": {
+        "operationId": "read_file",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileRead"
                 }
               }
+            },
+            "description": "The file and its URL.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
             }
           },
-          "default": {
-            "description": "The error object (TA4.6).",
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "This install's storage gives no URLs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "A file of a volume, with a URL to download it from for a few minutes.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move": {
+      "post": {
+        "operationId": "move_file",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveAnswer"
+                }
+              }
+            },
+            "description": "How many files moved, and the file when one was named.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since `if_version`, a file of the folder changed during the move, another file is at a new path, or the file or the folder is too large. Nothing moved.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Moves or renames a file inside its volume or, with a path that ends in `/`, a folder of at most 1,000 files.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
         }
       }
     },
     "/api/v1/w/{ws}/volumes/{vol}/files:upload": {
       "post": {
         "operationId": "start_file_upload",
-        "summary": "Starts an upload of a declared plan: one URL a part; 400 KRISHIV_FILE_TOO_LARGE or KRISHIV_UPLOAD_PLAN_INVALID before any handle. Idempotency-Key required. Draft shapes of the files API: not yet in openapi.json.",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id, not its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "vol",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
+            "name": "vol",
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "The volume's id."
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UploadRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "201": {
-            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UploadAnswer"
                 }
               }
+            },
+            "description": "The upload's handle and its parts' URLs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since `if_version`, or this install's storage takes no uploads.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
             }
           },
           "default": {
-            "description": "The error object (TA4.6).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "Starts an upload of one file in declared parts, each with a URL to send it to.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
         }
       }
     },
     "/api/v1/w/{ws}/volumes/{vol}/files:complete": {
       "post": {
         "operationId": "complete_file_upload",
-        "summary": "Ends an upload: the server checks each stored part against its declared size and SHA-256 and makes the file's new version. Idempotency-Key required. Draft shapes of the files API: not yet in openapi.json.",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id, not its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "vol",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
+            "name": "vol",
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "The volume's id."
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FileCompleteRequest"
+                "$ref": "#/components/schemas/CompleteRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileEntry"
                 }
               }
+            },
+            "description": "The file.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since the upload began, or the upload has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
             }
           },
           "default": {
-            "description": "The error object (TA4.6).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "Makes the uploaded parts the file's current version.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
         }
       }
     },
     "/api/v1/w/{ws}/volumes/{vol}/files:abort": {
       "post": {
         "operationId": "abort_file_upload",
-        "summary": "Drops an upload's parts; nothing of it stays. Idempotency-Key required. Draft shapes of the files API: not yet in openapi.json.",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id, not its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "vol",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
+            "name": "vol",
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "The volume's id."
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/HandleRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "204": {
-            "description": "OK"
+            "description": "The upload has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
           },
-          "default": {
-            "description": "The error object (TA4.6).",
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The upload had ended already, or became the file.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "Ends an upload and removes its parts.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
         }
       }
     },
     "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}": {
       "get": {
-        "operationId": "read_upload",
-        "summary": "An open upload: the parts the store holds, and a new URL for each of the others.",
+        "operationId": "get_file_upload",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id, not its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "vol",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
+            "name": "vol",
             "required": true,
             "schema": {
               "type": "string"
-            },
-            "description": "The volume's id."
+            }
           },
           {
-            "name": "handle",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
+            "name": "handle",
             "required": true,
             "schema": {
               "type": "string"
@@ -12799,25 +13845,60 @@
         ],
         "responses": {
           "200": {
-            "description": "The upload.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UploadState"
                 }
               }
+            },
+            "description": "The upload.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload has ended, or this install's storage takes no uploads.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
             }
           },
           "default": {
-            "description": "The error object (TA4.6).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "An open upload: the parts the store holds, and a new URL for each of the others.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
         }
       }
     },
@@ -13543,6 +14624,56 @@
         }
       }
     },
+    "/api/v1/org/system/health": {
+      "get": {
+        "operationId": "get_system_health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealthBody"
+                }
+              }
+            },
+            "description": "The install's health, at most 10 seconds old.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/audit/{record}": {
       "get": {
         "operationId": "get_org_audit_record",
@@ -13601,6 +14732,67 @@
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/health": {
+      "get": {
+        "operationId": "get_workspace_health",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthBody"
+                }
+              }
+            },
+            "description": "The workspace's health; the same for every member, at most 10 seconds old.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the workspace is healthy, part by part: computes, queries. A part that cannot be read is `unavailable`, never zero.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
@@ -17500,6 +18692,774 @@
           "verb": "use"
         }
       }
+    },
+    "/api/v1/w/{ws}/webhooks": {
+      "get": {
+        "operationId": "list_webhooks",
+        "summary": "The webhooks of the workspace, by name.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "description": "At most this many.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "description": "From the last page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_webhook",
+        "summary": "Adds a webhook. The signing secret is in this answer only.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedWebhook"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/webhooks/{webhook}": {
+      "patch": {
+        "operationId": "update_webhook",
+        "summary": "Changes a webhook, or pauses and resumes it with `state`.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The version the page last showed (TA4.5).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_webhook",
+        "summary": "Removes a webhook and its delivery records.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The version the page last showed (TA4.5).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/webhooks/{webhook}/deliveries": {
+      "get": {
+        "operationId": "list_webhook_deliveries",
+        "summary": "The attempts to send events to a webhook, newest first; they are kept 7 days.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "description": "At most this many.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "description": "From the last page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/compute-policies": {
+      "get": {
+        "operationId": "list_compute_policies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicyList"
+                }
+              }
+            },
+            "description": "A page of policies.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputePolicyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes the policy of a team or a principal; `409` when it has one.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/compute-policies/compliance": {
+      "get": {
+        "operationId": "list_compute_policy_compliance",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeComplianceList"
+                }
+              }
+            },
+            "description": "The computes that break a policy, with what each breaks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's computes that do not meet their owner's compute policies.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/compute-policies/{policy}": {
+      "delete": {
+        "operationId": "delete_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "policy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a compute policy; `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "policy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One compute policy.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "patch": {
+        "operationId": "update_compute_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "policy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputePolicyPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A merge patch of a policy (`null` removes a restriction); `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
     }
   },
   "components": {
@@ -17634,8 +19594,8 @@
       },
       "ConnectionOptions": {
         "type": "object",
-        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one.",
-        "required": ["host", "database", "user"],
+        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only.",
+        "required": ["host", "database"],
         "properties": {
           "host": {
             "type": "string"
@@ -17647,17 +19607,17 @@
             "type": "string"
           },
           "user": {
-            "type": "string"
+            "type": ["string", "null"]
           },
           "read.max_sessions": {
-            "type": "integer",
+            "type": ["integer", "null"],
             "description": "1 to 64; 4 by default."
           },
           "read.statement_timeout_seconds": {
-            "type": "integer"
+            "type": ["integer", "null"]
           },
           "read.max_estimated_rows": {
-            "type": "integer"
+            "type": ["integer", "null"]
           },
           "read.replica_host": {
             "type": ["string", "null"]
@@ -17667,7 +19627,7 @@
       "Connection": {
         "type": "object",
         "description": "A connection.",
-        "required": ["id", "name", "kind", "options", "secret_ref", "owner", "created_at", "version"],
+        "required": ["id", "name", "kind", "options", "owner", "created_at", "version"],
         "properties": {
           "id": {
             "type": "string"
@@ -17683,8 +19643,8 @@
             "$ref": "#/components/schemas/ConnectionOptions"
           },
           "secret_ref": {
-            "type": "string",
-            "description": "The secret's name; its value never leaves the server."
+            "type": ["string", "null"],
+            "description": "The secret's name; its value never leaves the server. Null for a caller without `MANAGE` or who does not see the secret, and when the secret is gone."
           },
           "owner": {
             "type": "string"
@@ -18105,135 +20065,150 @@
         }
       },
       "UploadPart": {
-        "type": "object",
-        "description": "One declared part of an upload. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["number", "size", "sha256"],
+        "additionalProperties": false,
+        "description": "One declared part of an upload.",
         "properties": {
           "number": {
-            "type": "integer",
-            "description": "1..n, no gap; at most 1,000 parts."
-          },
-          "size": {
-            "type": "integer",
-            "description": "Bytes; every part but the last at least 5 MiB."
-          },
-          "sha256": {
-            "type": "string",
-            "description": "SHA-256 of the part, base64."
-          }
-        }
-      },
-      "UploadRequest": {
-        "type": "object",
-        "description": "POST \u2026/files:upload. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["path", "size", "parts"],
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "The file's path in the volume."
-          },
-          "size": {
-            "type": "integer",
-            "description": "Bytes; at most 5 GB; the parts' sizes sum to it."
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UploadPart"
-            }
-          },
-          "if_version": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The version token the upload replaces; absent for a new file."
-          }
-        }
-      },
-      "UploadPartUrl": {
-        "type": "object",
-        "description": "PUT the part's bytes to url with exactly headers (no cookie). Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["number", "url", "headers"],
-        "properties": {
-          "number": {
+            "description": "1..n, no gap.",
+            "format": "int32",
+            "minimum": 0,
             "type": "integer"
           },
-          "url": {
-            "type": "string",
-            "description": "Pre-signed for the store's public address, or the file proxy's; never the console's own origin, so connect-src names that host."
+          "sha256": {
+            "description": "SHA-256, base64.",
+            "type": "string"
           },
-          "headers": {
-            "type": "array",
-            "description": "[name, value] pairs signed with the URL (content-length, x-amz-checksum-sha256).",
+          "size": {
+            "description": "Bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["number", "size", "sha256"],
+        "type": "object"
+      },
+      "UploadRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused.",
+        "properties": {
+          "if_version": {
+            "description": "The version token the upload replaces; absent for a new file.",
+            "type": "string"
+          },
+          "parts": {
+            "description": "The parts, in order.",
             "items": {
-              "type": "array",
+              "$ref": "#/components/schemas/UploadPart"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "The file's path in the volume.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The file's size: at most 5 GB.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["path", "size", "parts"],
+        "type": "object"
+      },
+      "UploadPartUrl": {
+        "description": "A part's URL: `PUT` the part's bytes there with exactly `headers`.",
+        "properties": {
+          "headers": {
+            "description": "The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`).",
+            "items": {
               "items": {
                 "type": "string"
               },
+              "maxItems": 2,
               "minItems": 2,
-              "maxItems": 2
-            }
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "number": {
+            "description": "The part's number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The URL: pre-signed for the store's public address, or the file proxy's. Never on the console's own origin,\nso the console's `connect-src` names that host.",
+            "type": "string"
           }
-        }
+        },
+        "required": ["number", "url", "headers"],
+        "type": "object"
       },
       "UploadAnswer": {
-        "type": "object",
-        "description": "The 201 answer to files:upload. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["handle", "file_id", "expires_at", "parts"],
+        "description": "The answer to `files:upload`: `201`.",
         "properties": {
-          "handle": {
-            "type": "string",
-            "description": "The upload's handle (`fwh_...`)."
+          "expires_at": {
+            "description": "When the handle ends, RFC 3339 (24 h after the start; housekeeping aborts it then). The parts' URLs end\nsooner.",
+            "format": "date-time",
+            "type": "string"
           },
           "file_id": {
-            "type": "string",
-            "description": "The file's id (`fil_...`)."
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id (kept across moves)."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "RFC 3339; 24 h after the start, then housekeeping aborts it."
+          "handle": {
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The upload's handle: `:complete`, `:abort` and the resume read name it."
           },
           "parts": {
-            "type": "array",
+            "description": "One URL per declared part.",
             "items": {
               "$ref": "#/components/schemas/UploadPartUrl"
-            }
+            },
+            "type": "array"
           }
-        }
+        },
+        "required": ["handle", "file_id", "expires_at", "parts"],
+        "type": "object"
       },
       "HandleRequest": {
-        "type": "object",
-        "description": "files:abort. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["handle"],
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional.",
         "properties": {
           "handle": {
-            "type": "string",
-            "description": "The upload's handle (`fwh_...`)."
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The upload's handle."
           }
-        }
+        },
+        "required": ["handle"],
+        "type": "object"
       },
       "FileList": {
-        "type": "object",
-        "description": "GET \u2026/files. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["files"],
+        "description": "`GET /volumes/{vol}/files?prefix=&delimiter=&page_token=&page_size=`: cursor-paged by path (TA4.3); `.staging/`\nand `.versions/` never shown. Without `delimiter` every file under the prefix, flat. With `delimiter=/` (the only\none) one level: the files directly under the prefix and its `folders`, which page together in one byte order, so\n`page_size` counts both.",
         "properties": {
           "files": {
-            "type": "array",
+            "description": "The page.",
             "items": {
               "$ref": "#/components/schemas/FileEntry"
-            }
-          },
-          "next_page_token": {
-            "type": ["string", "null"],
-            "description": "Absent on the last page."
+            },
+            "type": "array"
           },
           "folders": {
-            "type": "array",
+            "description": "With `delimiter=/`: the page's folders, each the path from the volume's root with its final `/`.",
             "items": {
               "type": "string"
             },
-            "description": "With delimiter=/: the page's folders, each the path from the volume's root with its final /; absent when there are none. Folders and files page together in byte order."
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The next page's token; absent on the last page."
           }
-        }
+        },
+        "required": ["files"],
+        "type": "object"
       },
       "ErrorCode": {
         "description": "The error codes (TA4.6's list). Open to clients: a client treats a code it does not know by the HTTP\nstatus. A new code is an addition, never a rename.",
@@ -18955,18 +20930,22 @@
         }
       },
       "CompletedPart": {
-        "type": "object",
-        "description": "One stored part, as the store answered its PUT. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["number", "etag"],
+        "additionalProperties": false,
+        "description": "One stored part, as the store answered its `PUT`.",
         "properties": {
-          "number": {
-            "type": "integer"
-          },
           "etag": {
-            "type": "string",
-            "description": "The ETag header of the part's PUT, with its quotes."
+            "description": "The `ETag` header of the part's `PUT`, with its quotes. A browser reads it only when the store's CORS rules\nexpose `ETag`.",
+            "type": "string"
+          },
+          "number": {
+            "description": "The part's number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
-        }
+        },
+        "required": ["number", "etag"],
+        "type": "object"
       },
       "FileCompleteRequest": {
         "type": "object",
@@ -18987,21 +20966,22 @@
         }
       },
       "FileRead": {
-        "type": "object",
-        "description": "The answer to read_file. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["file", "url"],
+        "description": "The answer to `GET /volumes/{vol}/files/{path}` (`{path}` is one percent-encoded segment): the file, and\nwhere its bytes are. No content passes through this API.",
         "properties": {
           "file": {
-            "$ref": "#/components/schemas/FileEntry"
+            "$ref": "#/components/schemas/FileEntry",
+            "description": "The file as it was when the URL was made."
           },
           "url": {
-            "type": "string",
-            "description": "GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes."
+            "description": "`GET` it with no credentials: the store sends the bytes as a download. It reads this one object for at most 15\nminutes, maybe less; anyone who has it can use it. A write to the file may end it sooner (`404`) or make it\nread the new bytes: ask again for another.",
+            "type": "string"
           }
-        }
+        },
+        "required": ["file", "url"],
+        "type": "object"
       },
       "UploadState": {
-        "description": "An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json.",
+        "description": "The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with\nit. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`.",
         "properties": {
           "expires_at": {
             "description": "When the handle ends, RFC 3339. Reading the upload does not move it.",
@@ -19009,18 +20989,22 @@
             "type": "string"
           },
           "file_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
           },
           "handle": {
-            "type": "string"
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The handle."
           },
           "missing": {
+            "description": "The other parts, each with a new URL.",
             "items": {
               "$ref": "#/components/schemas/UploadPartUrl"
             },
             "type": "array"
           },
           "parts": {
+            "description": "The parts as `files:upload` declared them, so a client can check it holds the same bytes.",
             "items": {
               "$ref": "#/components/schemas/UploadPart"
             },
@@ -19031,6 +21015,7 @@
             "type": "string"
           },
           "stored": {
+            "description": "The parts the store holds with their declared size and SHA-256.",
             "items": {
               "$ref": "#/components/schemas/CompletedPart"
             },
@@ -19361,7 +21346,7 @@
             "type": "string"
           },
           "id": {
-            "description": "The caller's principal id (`usr_\u2026` for a person, `sp_\u2026` for a service principal).",
+            "description": "The caller's principal id (`usr_…` for a person, `sp_…` for a service principal).",
             "type": "string"
           },
           "max_token_lifetime_days": {
@@ -19888,7 +21873,7 @@
       },
       "GrantChange": {
         "additionalProperties": false,
-        "description": "The body of `POST` (adds) and `DELETE` (removes) of `\u2026/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
+        "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
         "properties": {
           "expires_at": {
             "description": "For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new\nrow has none), `null` removes it. Not for `MANAGE`.",
@@ -20097,7 +22082,7 @@
         "type": "object"
       },
       "ObjectGrants": {
-        "description": "The grants of one object (`GET \u2026/grants?object=<kind>/<id>`).",
+        "description": "The grants of one object (`GET …/grants?object=<kind>/<id>`).",
         "properties": {
           "items": {
             "description": "The rows the caller may see.",
@@ -20373,8 +22358,7 @@
         "properties": {
           "file_id": {
             "$ref": "#/components/schemas/FileId",
-            "description": "The file's id.",
-            "type": "string"
+            "description": "The file's id."
           },
           "modified_at": {
             "description": "RFC 3339.",
@@ -20397,8 +22381,7 @@
           },
           "version": {
             "description": "The current version's token (`If-Match` / `if_version` of the next write).",
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           }
         },
         "required": ["path", "file_id", "size", "version", "modified_at"],
@@ -20407,7 +22390,7 @@
       "FileId": {
         "description": "A file id.",
         "examples": ["fil_01jde6x3rgf8xsrbaebxn7q34x"],
-        "pattern": "^fil_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^fil_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "FileVersionEntry": {
@@ -20417,6 +22400,10 @@
             "description": "RFC 3339.",
             "format": "date-time",
             "type": "string"
+          },
+          "current": {
+            "description": "Whether it is the live file's current version, which a restore of it leaves as it is. A deleted file has none.",
+            "type": "boolean"
           },
           "kind": {
             "$ref": "#/components/schemas/VersionKind",
@@ -20437,7 +22424,7 @@
             "description": "The principal that wrote it, with its name; absent for bytes written outside the platform."
           }
         },
-        "required": ["version", "kind", "committed_at"],
+        "required": ["version", "kind", "current", "committed_at"],
         "type": "object"
       },
       "FileVersionList": {
@@ -20766,7 +22753,7 @@
       },
       "Roles": {
         "additionalProperties": false,
-        "description": "The body of `PUT \u2026/role-bindings/{principal}`.",
+        "description": "The body of `PUT …/role-bindings/{principal}`.",
         "properties": {
           "roles": {
             "description": "Every role the principal holds here after the call.",
@@ -20910,7 +22897,7 @@
             "description": "Its id."
           },
           "member_count": {
-            "description": "How many people and service principals are its members (the rows of `GET \u2026/teams/{team}/members`).",
+            "description": "How many people and service principals are its members (the rows of `GET …/teams/{team}/members`).",
             "format": "int64",
             "type": "integer"
           },
@@ -21008,7 +22995,7 @@
       },
       "TotpConfirm": {
         "additionalProperties": false,
-        "description": "`\u2026/totp:finish`: one code from the app.",
+        "description": "`…/totp:finish`: one code from the app.",
         "properties": {
           "challenge_id": {
             "description": "The enrolment's id from its `:begin`.",
@@ -21189,7 +23176,7 @@
           },
           "size": {
             "type": "string",
-            "description": "A size name of GET \u2026/compute-sizes."
+            "description": "A size name of GET …/compute-sizes."
           },
           "backend": {
             "type": "string",
@@ -21535,7 +23522,7 @@
             "items": {
               "type": "string"
             },
-            "description": "computes section 10: the fields whose value was above 2^53 \u2212 1 and is sent as 9007199254740991. Absent when none."
+            "description": "computes section 10: the fields whose value was above 2^53 − 1 and is sent as 9007199254740991. Absent when none."
           }
         }
       },
@@ -22301,6 +24288,14 @@
           "masked": {
             "type": "boolean",
             "description": "Masked for the caller (X9)."
+          },
+          "field": {
+            "type": "string",
+            "description": "A metric view's column: the dimension or measure it is, by its name in the definition."
+          },
+          "measure": {
+            "type": "boolean",
+            "description": "A metric view's column is a measure. Left out of every other column."
           }
         }
       },
@@ -22502,7 +24497,7 @@
             "type": ["string", "null"]
           },
           "run_as": {
-            "description": "The principal later runs execute as: only the caller (`usr_\u2026` or `sp_\u2026`), else `403`\n`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`. A `definition` for a job that runs as someone else needs it. It makes no\nversion, and runs already made keep their principal.",
+            "description": "The principal later runs execute as: only the caller (`usr_…` or `sp_…`), else `403`\n`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`. A `definition` for a job that runs as someone else needs it. It makes no\nversion, and runs already made keep their principal.",
             "type": ["string", "null"]
           }
         },
@@ -22521,7 +24516,7 @@
             "type": "string"
           },
           "run_as": {
-            "description": "The principal runs execute as (`usr_\u2026` or `sp_\u2026`); the creator when absent. *(Mine, this release:)* only\nthe creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is\nchecked (A2).",
+            "description": "The principal runs execute as (`usr_…` or `sp_…`); the creator when absent. *(Mine, this release:)* only\nthe creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is\nchecked (A2).",
             "type": ["string", "null"]
           }
         },
@@ -22581,7 +24576,7 @@
             "description": "The current version's definition."
           },
           "id": {
-            "description": "`job_\u2026`.",
+            "description": "`job_…`.",
             "type": "string"
           },
           "managed_by": {
@@ -22640,7 +24635,7 @@
         "description": "A principal as a job names it.",
         "properties": {
           "id": {
-            "description": "`usr_\u2026`, or `sp_\u2026` for a service principal.",
+            "description": "`usr_…`, or `sp_…` for a service principal.",
             "type": "string"
           },
           "kind": {
@@ -22687,7 +24682,7 @@
           {
             "properties": {
               "job_id": {
-                "description": "`job_\u2026`.",
+                "description": "`job_…`.",
                 "type": "string"
               },
               "job_name": {
@@ -22707,7 +24702,7 @@
                 "type": "string"
               },
               "trigger_id": {
-                "description": "`trg_\u2026`.",
+                "description": "`trg_…`.",
                 "type": "string"
               }
             },
@@ -22778,7 +24773,7 @@
           },
           "created_by": {
             "$ref": "#/components/schemas/JobPrincipal",
-            "description": "Who made it (`usr_\u2026` or `sp_\u2026`)."
+            "description": "Who made it (`usr_…` or `sp_…`)."
           },
           "definition": {
             "$ref": "#/components/schemas/JobDefinition",
@@ -22893,6 +24888,10 @@
           "wait_reason": {
             "description": "Why it waits, when it does ([`crate::model::WaitReason`]).",
             "type": ["string", "null"]
+          },
+          "replay_of": {
+            "description": "The run this one replays (`run_\u2026`), which may since be removed; `None` for a run that is no replay.",
+            "type": ["string", "null"]
           }
         },
         "required": ["id", "job_id", "job_name", "state", "trigger_kind", "parameters", "repair_pass", "queued_at"],
@@ -22913,6 +24912,256 @@
           }
         },
         "required": ["items"]
+      },
+      "StartBackfill": {
+        "type": "object",
+        "description": "One run for each step of a time range.",
+        "properties": {
+          "start": {
+            "type": "string",
+            "description": "The first step's start.",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "description": "Where the last step ends: exclusive.",
+            "format": "date-time"
+          },
+          "step": {
+            "type": "string",
+            "description": "`<n>d`, `<n>h` or `<n>m`.",
+            "default": "1d"
+          },
+          "max_concurrency": {
+            "type": "integer",
+            "description": "Runs of this backfill at once.",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 2
+          },
+          "skip_succeeded": {
+            "type": "boolean",
+            "default": false,
+            "description": "Leaves out the steps that already succeeded."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "default": false,
+            "description": "Answers the plan and starts nothing."
+          }
+        },
+        "required": ["start", "end"]
+      },
+      "BackfillEstimate": {
+        "type": "object",
+        "description": "How long the backfill may take, from the job's last succeeded runs.",
+        "properties": {
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "basis_runs": {
+            "type": "integer",
+            "description": "How many runs it is based on.",
+            "minimum": 0
+          }
+        },
+        "required": ["duration_seconds", "basis_runs"]
+      },
+      "BackfillPlan": {
+        "type": "object",
+        "description": "What a backfill would start.",
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "description": "How many runs start.",
+            "minimum": 0
+          },
+          "steps_total": {
+            "type": "integer",
+            "description": "How many steps the range holds.",
+            "minimum": 0
+          },
+          "succeeded_steps": {
+            "type": "integer",
+            "description": "How many steps `skip_succeeded` leaves out, or would.",
+            "minimum": 0
+          },
+          "succeeded_step_starts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Their starts, at most 1,000."
+          },
+          "steps_without_fire": {
+            "type": ["integer", "null"],
+            "description": "Steps that hold no fire of the job's cron triggers.",
+            "minimum": 0
+          },
+          "fire_match": {
+            "type": "string",
+            "description": "`used`, `no_cron` or `skipped_too_many_fires`; with the last two only earlier backfills' runs count as succeeded."
+          },
+          "estimate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackfillEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while no run has succeeded."
+          }
+        },
+        "required": [
+          "runs",
+          "steps_total",
+          "succeeded_steps",
+          "succeeded_step_starts",
+          "steps_without_fire",
+          "fire_match",
+          "estimate"
+        ]
+      },
+      "BackfillRuns": {
+        "type": "object",
+        "description": "How many of a backfill's runs are in each state.",
+        "properties": {
+          "queued": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["queued", "running", "succeeded", "failed", "cancelled"]
+      },
+      "Backfill": {
+        "type": "object",
+        "description": "One backfill of a job.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`bf_…`."
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`creating`, `running`, `stopping`, `stopped`, `finished` or `unknown`."
+          },
+          "start": {
+            "type": "string",
+            "description": "The first step's start.",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "description": "Where the last step ends: exclusive.",
+            "format": "date-time"
+          },
+          "step": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "The zone the steps are counted in."
+          },
+          "max_concurrency": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skip_succeeded": {
+            "type": "boolean"
+          },
+          "succeeded_steps": {
+            "type": "integer",
+            "description": "Steps left out because they had succeeded.",
+            "minimum": 0
+          },
+          "runs": {
+            "$ref": "#/components/schemas/BackfillRuns"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When it was asked for.",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": ["string", "null"],
+            "description": "When its first run started.",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": ["string", "null"],
+            "description": "When it was over.",
+            "format": "date-time"
+          },
+          "operation_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "state",
+          "start",
+          "end",
+          "step",
+          "time_zone",
+          "max_concurrency",
+          "skip_succeeded",
+          "succeeded_steps",
+          "runs",
+          "created_at",
+          "operation_id"
+        ]
+      },
+      "BackfillList": {
+        "type": "object",
+        "description": "One page of a list answer.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Backfill"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["items"]
+      },
+      "CancelBackfill": {
+        "type": "object",
+        "description": "How to stop a backfill.",
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also cancels the running runs."
+          }
+        },
+        "required": []
       },
       "Attempt": {
         "description": "One attempt in `GET /runs/{run}/tasks`.",
@@ -22963,6 +25212,10 @@
           "task_kind": {
             "description": "Its kind ([`crate::model::TaskKind`]).",
             "type": "string"
+          },
+          "replayed": {
+            "description": "Its result was taken from the run that this run replays: nothing ran here.",
+            "type": "boolean"
           }
         },
         "required": ["id", "task_key", "task_kind", "repair_pass", "attempt", "state", "query_ids"],
@@ -22985,7 +25238,7 @@
         "description": "A person or service principal of a project.",
         "properties": {
           "id": {
-            "description": "`usr_\u2026` or `sp_\u2026`.",
+            "description": "`usr_…` or `sp_…`.",
             "type": "string"
           },
           "name": {
@@ -23123,7 +25376,7 @@
             "type": "string"
           },
           "previous": {
-            "description": "The version (`sha256:\u2026`) of the deployment before it, not its id. Null for the first.",
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
             "type": ["string", "null"]
           },
           "state": {
@@ -23203,7 +25456,7 @@
             "type": "string"
           },
           "previous": {
-            "description": "The version (`sha256:\u2026`) of the deployment before it, not its id. Null for the first.",
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
             "type": ["string", "null"]
           },
           "state": {
@@ -23291,7 +25544,7 @@
             "type": "string"
           },
           "object_id": {
-            "description": "The object it made or changed: `job_\u2026` for a job, `tbl_\u2026` for a table.",
+            "description": "The object it made or changed: `job_…` for a job, `tbl_…` for a table.",
             "type": ["string", "null"]
           },
           "state": {
@@ -23714,6 +25967,199 @@
         "required": ["id"],
         "type": "object"
       },
+      "HealthBody": {
+        "description": "The answer of `GET /api/v1/w/{ws}/health`.",
+        "properties": {
+          "checked_at": {
+            "description": "When the parts were read (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "parts": {
+            "description": "The parts, in the order `platformd` registers them.",
+            "items": {
+              "$ref": "#/components/schemas/PartReport"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is."
+          }
+        },
+        "required": ["state", "checked_at", "parts"],
+        "type": "object"
+      },
+      "HealthState": {
+        "anyOf": [
+          {
+            "enum": ["ok", "attention", "failing", "unavailable"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A part's or the page's state, from the best to the worst; `unavailable` is not on that scale.",
+        "x-krishiv-open": true
+      },
+      "PartReport": {
+        "description": "One part of the page.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Its counts, by name; absent when it is `unavailable`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "fix": {
+            "description": "What to do about it, when it is not `ok` (system health only): a setting, a command or a log word to look\nfor, never a value.",
+            "type": ["string", "null"]
+          },
+          "part": {
+            "description": "The part's name (`computes`, `queries`).",
+            "type": "string"
+          },
+          "queue_wait_p95_ms": {
+            "description": "The 95th percentile of the queue wait in the window, in milliseconds (`queries`); absent without a query.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PartReason",
+                "description": "Why, when it is not `ok`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "Its state."
+          },
+          "top_failures": {
+            "description": "The most frequent error classes of the window's failed queries, the most frequent first (`queries`).",
+            "items": {
+              "$ref": "#/components/schemas/FailureCount"
+            },
+            "type": "array"
+          },
+          "window": {
+            "description": "The window its counts cover (ISO 8601, `PT24H`); absent for a count of now.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["part", "state"],
+        "type": "object"
+      },
+      "PartReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "timeout",
+              "error",
+              "diagnosis_behind",
+              "failures",
+              "compute_failed",
+              "pool_full",
+              "slow",
+              "migrations_behind",
+              "binary_too_old",
+              "not_configured",
+              "not_writable",
+              "not_a_folder",
+              "replaced",
+              "full",
+              "not_installed",
+              "renewal_due",
+              "expired",
+              "not_running",
+              "low",
+              "very_low"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a part is in its state (a closed list; adding one is an API change).",
+        "x-krishiv-open": true
+      },
+      "FailureCount": {
+        "description": "An error class and how many failed queries had it.",
+        "properties": {
+          "count": {
+            "description": "How many failed queries in the window had it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "error_class": {
+            "description": "The engine's error class.",
+            "type": "string"
+          }
+        },
+        "required": ["error_class", "count"],
+        "type": "object"
+      },
+      "SystemHealthBody": {
+        "description": "The answer of `GET /api/v1/org/system/health`.",
+        "properties": {
+          "checked_at": {
+            "description": "When the parts were read (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "parts": {
+            "description": "The parts, in the order `platformd` registers them.",
+            "items": {
+              "$ref": "#/components/schemas/PartReport"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is."
+          },
+          "version": {
+            "$ref": "#/components/schemas/VersionFacts",
+            "description": "The version."
+          }
+        },
+        "required": ["state", "checked_at", "parts", "version"],
+        "type": "object"
+      },
+      "VersionFacts": {
+        "description": "The install's version: facts, no state (the open edition has no update check).",
+        "properties": {
+          "oldest_release": {
+            "description": "The oldest release the schema serves; absent when the database part did not read it.",
+            "type": ["string", "null"]
+          },
+          "platform": {
+            "description": "This `platformd`'s package version.",
+            "type": "string"
+          },
+          "release": {
+            "description": "This binary's release (`<major>.<minor>`).",
+            "type": "string"
+          },
+          "schema_release": {
+            "description": "The release whose migrations made the schema; absent when the database part did not read it.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["platform", "release"],
+        "type": "object"
+      },
       "AdmitAgent": {
         "additionalProperties": false,
         "description": "`POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold.",
@@ -24107,7 +26553,7 @@
         "description": "Who made an object or saved a version.",
         "properties": {
           "id": {
-            "description": "`usr_\u2026`, or `sp_\u2026` for a service principal.",
+            "description": "`usr_…`, or `sp_…` for a service principal.",
             "type": "string"
           },
           "kind": {
@@ -24164,7 +26610,7 @@
             "type": "string"
           },
           "statement_id": {
-            "description": "The statement to read the rows from (`stmt_\u2026`); absent when it did not start.",
+            "description": "The statement to read the rows from (`stmt_…`); absent when it did not start.",
             "type": ["string", "null"]
           }
         },
@@ -24252,7 +26698,7 @@
       },
       "RestoreVersion": {
         "additionalProperties": false,
-        "description": "`POST \u2026:restore`.",
+        "description": "`POST …:restore`.",
         "properties": {
           "note": {
             "description": "A note for the new version, at most 500 characters.",
@@ -24707,7 +27153,7 @@
             "type": "string"
           },
           "statement_id": {
-            "description": "The statement it ran (`stmt_\u2026`).",
+            "description": "The statement it ran (`stmt_…`).",
             "type": ["string", "null"]
           }
         },
@@ -24734,7 +27180,7 @@
             "type": "boolean"
           },
           "id": {
-            "description": "`alert_\u2026`.",
+            "description": "`alert_…`.",
             "type": "string"
           },
           "last_evaluated_at": {
@@ -25650,6 +28096,119 @@
           }
         }
       },
+      "RepairRun": {
+        "additionalProperties": false,
+        "description": "`POST /runs/{run}:repair`.",
+        "properties": {
+          "accept_unfinished": {
+            "description": "Repairs a task although the engine has not confirmed that its earlier statements ended: one of them may still\nfinish, next to the repaired task.",
+            "type": "boolean"
+          },
+          "tasks": {
+            "description": "The keys of the tasks to repair; left out, every task that did not succeed. A named task that succeeded runs only\nwhen it comes after a repaired one. Tasks that never started always run.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "version": {
+            "$ref": "#/components/schemas/RepairVersion",
+            "description": "The job version the repaired tasks run."
+          }
+        },
+        "type": "object"
+      },
+      "RepairVersion": {
+        "description": "The job version a repair runs.",
+        "enum": ["current", "original"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "ReplayRun": {
+        "additionalProperties": false,
+        "description": "`POST /runs/{run}:replay`: a new run that starts at a chosen task, with the results and values of the tasks before it.\nRefused when one of those tasks was changed since.",
+        "properties": {
+          "from_task": {
+            "description": "The key of the task to start at; the tasks after it run too.",
+            "type": "string"
+          }
+        },
+        "required": ["from_task"],
+        "type": "object"
+      },
+      "FileWriteHandleId": {
+        "description": "A file write handle id.",
+        "examples": ["fwh_01jde6x3rgf8xsrbaebxn7q34x"],
+        "pattern": "^fwh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "CompleteRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional.",
+        "properties": {
+          "handle": {
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The upload's handle."
+          },
+          "parts": {
+            "description": "Every declared part, in order. Their checksums are the ones `files:upload` declared.",
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["handle", "parts"],
+        "type": "object"
+      },
+      "MoveAnswer": {
+        "description": "The answer to `:move`.",
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileEntry",
+            "description": "The file at its new path; absent for a folder. Its `file_id` and `version` are the same as before the move."
+          },
+          "moved": {
+            "description": "How many files moved; `0` when the file was at that path already.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["moved"],
+        "type": "object"
+      },
+      "MoveRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file\nof a folder.",
+        "properties": {
+          "if_version": {
+            "description": "The file's `version` as the caller read it. Required for a file, refused for a folder.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The new path in the same volume. A folder's ends in `/`.",
+            "type": "string"
+          }
+        },
+        "required": ["to"],
+        "type": "object"
+      },
+      "DeleteAnswer": {
+        "description": "The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which\nan undelete (`:restore` with `file_id`) names.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "version": {
+            "description": "The deleted row's token.",
+            "type": "string"
+          }
+        },
+        "required": ["file_id", "version"],
+        "type": "object"
+      },
       "FlagList": {
         "description": "The organization's flags, by key.",
         "properties": {
@@ -25825,6 +28384,406 @@
           }
         },
         "required": ["flags"],
+        "type": "object"
+      },
+      "Webhook": {
+        "description": "An endpoint as the API answers it.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made.",
+            "type": "string"
+          },
+          "events": {
+            "description": "The event types it gets.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "`whk_...`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, unique in the workspace.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The principal whose view decides what is sent: `usr_...` or `sp_...`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`active`, `paused` or `failing`.",
+            "type": "string"
+          },
+          "state_reason": {
+            "description": "Why the server stopped it: `owner_gone` or `retries_exhausted`.",
+            "type": ["string", "null"]
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The address events are sent to.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "name", "url", "events", "state", "owner", "version", "created_at", "updated_at"],
+        "type": "object"
+      },
+      "WebhookList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Webhook"
+            }
+          },
+          "next_page_token": {
+            "type": "string"
+          }
+        }
+      },
+      "NewWebhook": {
+        "additionalProperties": false,
+        "description": "The body of a create.",
+        "properties": {
+          "events": {
+            "description": "The event types to send, as `compute.state`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "1 to 63 letters, digits, `-` and `_`, beginning with a letter.",
+            "type": "string"
+          },
+          "url": {
+            "description": "An `https` address.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "url", "events"],
+        "type": "object"
+      },
+      "CreatedWebhook": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Webhook",
+            "description": "The endpoint."
+          },
+          {
+            "properties": {
+              "signing_secret": {
+                "description": "The key of the `Krishiv-Signature` header.",
+                "type": "string"
+              }
+            },
+            "required": ["signing_secret"],
+            "type": "object"
+          }
+        ],
+        "description": "The answer of a create: the endpoint and its signing secret, which no later answer carries."
+      },
+      "WebhookChange": {
+        "additionalProperties": false,
+        "description": "The body of a change; a field left out is kept.",
+        "properties": {
+          "events": {
+            "description": "The event types to send from now on.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "name": {
+            "description": "A new name.",
+            "type": ["string", "null"]
+          },
+          "owner": {
+            "description": "A new owner, a member of the workspace: `usr_...` or `sp_...`.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`paused` stops sending; `active` resumes, from where it stopped.",
+            "type": ["string", "null"]
+          },
+          "url": {
+            "description": "A new address.",
+            "type": ["string", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "WebhookDelivery": {
+        "description": "One attempt to send an event.",
+        "properties": {
+          "at": {
+            "description": "When it was made.",
+            "type": "string"
+          },
+          "attempt": {
+            "description": "1 for the first attempt.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "description": "How long the attempt took.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "event_id": {
+            "description": "The event's id, as the `Krishiv-Event-Id` header carries it.",
+            "type": "string"
+          },
+          "status": {
+            "description": "The receiver's HTTP status; none when it gave no answer.",
+            "format": "int32",
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["event_id", "attempt", "duration_ms", "at"],
+        "type": "object"
+      },
+      "WebhookDeliveryList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookDelivery"
+            }
+          },
+          "next_page_token": {
+            "type": "string"
+          }
+        }
+      },
+      "ComputeComplianceList": {
+        "description": "The computes that break their owner's policy.",
+        "properties": {
+          "items": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeNonCompliance"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "ComputeNonCompliance": {
+        "description": "A compute that breaks its owner's policy.",
+        "properties": {
+          "compute_id": {
+            "description": "The compute's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "owner_principal": {
+            "description": "Its owner's principal id.",
+            "type": "string"
+          },
+          "violations": {
+            "description": "What it breaks: `size`, `profile`, `idle_too_short`, `idle_too_long` or `never_stops`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["compute_id", "name", "owner_principal", "violations"],
+        "type": "object"
+      },
+      "ComputePolicy": {
+        "description": "A compute policy.",
+        "properties": {
+          "id": {
+            "description": "`cpl_…`.",
+            "type": "string"
+          },
+          "idle_max": {
+            "description": "The longest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "idle_min": {
+            "description": "The shortest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_computes": {
+            "description": "How many computes the subject may own at once; `null` for any number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_size": {
+            "description": "The largest size, by the order of `GET .../compute-sizes`.",
+            "type": ["string", "null"]
+          },
+          "never_allowed": {
+            "description": "Whether a compute may be left always on.",
+            "type": "boolean"
+          },
+          "profiles_allowed": {
+            "description": "The only workload profiles that may be chosen; `null` for any.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "sizes_allowed": {
+            "description": "The only sizes that may be chosen; `null` for any.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "subject": {
+            "description": "The team (`team_…`), person (`usr_…`) or service principal (`sp_…`) it is for.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "subject", "never_allowed", "version"],
+        "type": "object"
+      },
+      "ComputePolicyCreate": {
+        "additionalProperties": false,
+        "description": "The body of `POST /compute-policies`.",
+        "properties": {
+          "idle_max": {
+            "description": "The longest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "idle_min": {
+            "description": "The shortest idle timeout, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_computes": {
+            "description": "How many computes the subject may own at once.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_size": {
+            "description": "The largest size.",
+            "type": ["string", "null"]
+          },
+          "never_allowed": {
+            "description": "Whether a compute may be left always on.",
+            "type": "boolean"
+          },
+          "profiles_allowed": {
+            "description": "The only workload profiles that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "sizes_allowed": {
+            "description": "The only sizes that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "subject": {
+            "description": "`team_…`, `usr_…` or `sp_…`.",
+            "type": "string"
+          }
+        },
+        "required": ["subject"],
+        "type": "object"
+      },
+      "ComputePolicyList": {
+        "description": "A page of policies.",
+        "properties": {
+          "items": {
+            "description": "The policies, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ComputePolicy"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "description": "Present when there are more.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "ComputePolicyPatch": {
+        "additionalProperties": false,
+        "description": "The body of `PATCH /compute-policies/{policy}`: a merge patch. `null` removes a restriction.",
+        "properties": {
+          "idle_max": {
+            "description": "The longest idle timeout.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "idle_min": {
+            "description": "The shortest idle timeout.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_computes": {
+            "description": "How many computes the subject may own at once.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_size": {
+            "description": "The largest size.",
+            "type": ["string", "null"]
+          },
+          "never_allowed": {
+            "description": "Whether a compute may be left always on.",
+            "type": ["boolean", "null"]
+          },
+          "profiles_allowed": {
+            "description": "The only workload profiles that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "sizes_allowed": {
+            "description": "The only sizes that may be chosen.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          }
+        },
         "type": "object"
       }
     }

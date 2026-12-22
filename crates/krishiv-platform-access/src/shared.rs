@@ -166,7 +166,9 @@ impl GrantRoutes {
             let mut round = round;
             let more = round.len() > ROUND_ROWS;
             round.truncate(ROUND_ROWS);
-            let visible = self.visible(caller, workspace, &round).await?;
+            let objects: Vec<(&str, &str)> =
+                round.iter().map(|r| (r.1.as_str(), r.2.as_str())).collect();
+            let visible = self.visible(caller, workspace, &objects).await?;
             for (row, listed) in round.into_iter().zip(visible) {
                 after = Some((row.7.clone(), row.0));
                 if let Some(listed) = listed {
@@ -240,25 +242,26 @@ impl GrantRoutes {
         Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
 
-    /// The listed object of each of `round`'s rows the caller can see, `None` for the rest (module doc).
-    async fn visible(
+    /// The listed object of each `(kind word, id)` of `objects` the caller can see, `None` for the rest (module
+    /// doc): one `listed` read per kind and one batch decision of `USE`. Also the tag assignment list's filter.
+    pub(crate) async fn visible(
         &self,
         caller: Caller,
         workspace: Uuid,
-        round: &[Candidate],
+        objects: &[(&str, &str)],
     ) -> Result<Vec<Option<Listed>>, ApiError> {
         let mut by_kind: HashMap<Kind, Vec<usize>> = HashMap::new();
-        for (at, row) in round.iter().enumerate() {
-            if let Some(kind) = Kind::from_word(&row.1) {
+        for (at, (kind, _)) in objects.iter().enumerate() {
+            if let Some(kind) = Kind::from_word(kind) {
                 by_kind.entry(kind).or_default().push(at);
             }
         }
-        let mut listed: Vec<Option<Listed>> = vec![None; round.len()];
+        let mut listed: Vec<Option<Listed>> = vec![None; objects.len()];
         for (kind, at) in by_kind {
             let Some(resolver) = self.resolver(kind) else {
                 continue;
             };
-            let ids: Vec<String> = at.iter().map(|&i| round[i].2.clone()).collect();
+            let ids: Vec<String> = at.iter().map(|&i| objects[i].1.to_owned()).collect();
             let read = read_listed(resolver.as_ref(), self, caller.org_id, workspace, &ids).await?;
             for (i, one) in at.into_iter().zip(read) {
                 listed[i] = one.filter(|l| {
