@@ -2987,6 +2987,7 @@ dependencies = [
  "krishiv-platform-ext-tests",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
+ "krishiv-platform-types",
  "rustix",
  "sqlx",
  "tempfile",

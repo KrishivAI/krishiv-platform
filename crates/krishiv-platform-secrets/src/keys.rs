@@ -12,12 +12,13 @@ use std::time::{Duration, Instant};
 
 use krishiv_platform_ext::{Key32, RootKey, RootKeyError, RootKeyRef, Wrapped};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_types::log::Cause;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::aad;
 use crate::envelope;
-use crate::error::{Level, SecretError};
+use crate::error::{Level, SecretError, root_cause};
 
 /// How long an opened organization key is served from memory: a switched-off root stops new reads within it.
 const CACHE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -361,7 +362,13 @@ fn unreadable(organization: Uuid, version: i32) -> SecretError {
 
 /// The root's failure, as the store's. The provider's own words go to the log: they hold no key.
 pub(crate) fn root_error(organization: Uuid, version: i32, error: &RootKeyError) -> SecretError {
-    tracing::warn!(%organization, version, %error, "an organization key's root did not answer");
+    let cause = Cause::new("organization ")
+        .plain(&organization.to_string())
+        .words(", key version ")
+        .plain(&version.to_string())
+        .words(": ")
+        .cause(&root_cause(error));
+    tracing::warn!(cause = %cause, "an organization key's root did not answer");
     match error {
         RootKeyError::Unavailable { .. } => SecretError::KeyUnavailable(organization),
         RootKeyError::Refused { .. } => SecretError::KeyRefused(organization),

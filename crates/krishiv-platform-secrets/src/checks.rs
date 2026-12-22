@@ -11,7 +11,7 @@ use krishiv_platform_store::Store;
 use uuid::Uuid;
 
 use crate::aad;
-use crate::error::SecretError;
+use crate::error::{SecretError, root_cause};
 use crate::keys::Secrets;
 
 /// What a check row wraps. No secret: only that it opens, and to this, says anything.
@@ -123,7 +123,7 @@ impl<R: RootKey> Secrets<R> {
 }
 
 fn check_error(key_ref: &str, error: &RootKeyError) -> SecretError {
-    tracing::error!(key_ref, %error, "a root key failed its check");
+    tracing::error!(cause = %root_cause(error), "a root key failed its check");
     match error {
         RootKeyError::NotOpened { .. } => SecretError::RootKeyMismatch(key_ref.to_owned()),
         RootKeyError::Unavailable { .. } | RootKeyError::Refused { .. } => {
