@@ -347,7 +347,7 @@ const given = (id: string, object: string, name: string, verb: string, by = ref(
 });
 
 async function list(page: Page, which: "with" | "by", answers: Overrides[string], query = "") {
-  await page.clock.setFixedTime(new Date(NOW));
+  await page.clock.install({ time: new Date(NOW) });
   const stubs = await stubApi(page, { [`GET ${W}/shared`]: answers });
   await page.goto(`/w/acme/files/shared-${which}-me${query}`);
   await stubs.settled();
@@ -399,6 +399,24 @@ test("Shared by me filters by kind and names who has it", async ({ page }) => {
   await expect(page.getByText("Nothing of this kind")).toBeVisible();
   await expect(page).toHaveURL(/shared-by-me\?kind=volume$/);
   expect(asked(stubs)).toEqual(["?direction=by_me", "?direction=by_me&kind=volume"]);
+});
+
+test("a list in parts says so of an access without a level; a share that ends leaves the list", async ({ page }) => {
+  const soon = new Date(Date.parse(NOW) + 5 * 60_000).toISOString();
+  await list(page, "with", {
+    json: {
+      items: [
+        { ...given("g1", TABLE, "main.sales.order", "READ"), expires_at: soon },
+        given("g2", "table/tbl_2", "main.sales.refund", "WRITE"),
+      ],
+      next_page_token: "p2",
+    },
+  });
+  await expect(page.getByRole("row", { name: "main.sales.refund" })).toContainText("WRITE, or more");
+  await expect(page.getByRole("row", { name: "main.sales.order" })).toBeVisible();
+  await page.clock.fastForward("06:00");
+  await expect(page.getByRole("row", { name: "main.sales.order" })).toHaveCount(0);
+  await expect(page.getByRole("row", { name: "main.sales.refund" })).toBeVisible();
 });
 
 test("an empty list says what will be there", async ({ page }) => {

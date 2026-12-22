@@ -6,13 +6,12 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
+  import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { endText } from "#lib/access/ends.ts";
   import { nameOf } from "#lib/access/model.ts";
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
-  import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -44,13 +43,18 @@
     initialPageParam: "",
     getNextPageParam: (last) => last.next_page_token,
   }));
+  // A share that ends while the list is open leaves it within half a minute.
+  let clock = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (clock = Date.now()), 30_000);
+    return () => clearInterval(timer);
+  });
   const rows = $derived(
     shares(
       (list.data?.pages ?? []).flatMap((p) => p.items),
-      list.dataUpdatedAt,
+      Math.max(clock, list.dataUpdatedAt),
     ),
   );
-  const me = createQuery(() => meQuery());
   const truncated = $derived(list.data?.pages.at(-1)?.truncated === true);
   /** A row is one verb, so what is not loaded yet may raise a level that is shown. */
   const partial = $derived(truncated || list.hasNextPage);
@@ -109,6 +113,7 @@
           <tbody>
             {#each rows as s (s.id)}
               {@const href = pageOf(ws, kindOf(s.object), s.name)}
+              {@const access = s.level ? levelWord(s.level) : s.verbs.join(", ")}
               <tr>
                 <td class="lead">
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built by addressOf -->
@@ -118,16 +123,14 @@
                 <td class="wraps" data-label={mine ? m.listTo() : m.listFrom()}>
                   <span>
                     {nameOf(mine ? s.who : s.by)}
-                    {#if !mine && me.data && s.who.id !== me.data.id}
+                    {#if !mine && s.who.kind !== "person"}
                       <span class="muted">{m.listThrough({ name: nameOf(s.who) })}</span>
                     {/if}
                   </span>
                 </td>
                 <td class="wraps" data-label={m.level()}>
                   <span>
-                    {#if s.level && s.level !== "manage" && partial}
-                      {m.levelSoFar({ level: levelWord(s.level) })}
-                    {:else}{s.level ? levelWord(s.level) : s.verbs.join(", ")}{/if}
+                    {#if partial && s.level !== "manage"}{m.levelSoFar({ level: access })}{:else}{access}{/if}
                     {#if s.creates.length > 0}{m.creates({ kinds: s.creates.map(kindName).join(", ") })}{/if}
                     {#if s.until}<span class="muted">{m.until({ when: endText(s.until) })}</span>{/if}
                   </span>
