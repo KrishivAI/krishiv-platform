@@ -17,7 +17,9 @@ export const ORG_MENU: readonly MenuEntry[] = [
   { id: "sign-in", icon: "lock", path: "/sign-in", group: "admin" },
   { id: "workspaces", icon: "layers", path: "/workspaces", group: "admin" },
   { id: "settings", icon: "sliders", path: "/settings", group: "admin" },
+  { id: "flags", icon: "code", path: "/flags", group: "admin" },
   { id: "audit", icon: "audit", path: "/audit", group: "admin" },
+  { id: "system", icon: "pulse", path: "/system", group: "admin" },
 ];
 
 const LABELS: Record<string, () => string> = {
@@ -28,7 +30,9 @@ const LABELS: Record<string, () => string> = {
   "sign-in": m.signIn,
   workspaces: m.workspaces,
   settings: m.settings,
+  flags: m.flags,
   audit: m.audit,
+  system: m.system,
 };
 
 /** The text of an entry of `ORG_MENU`. */

@@ -71,7 +71,7 @@
   "methodSsoHelp": "No password or passkey. Every organization admin must have signed in with a provider first.",
   "limits": "Sessions and tokens",
   "idle": "A console session ends after idle (minutes)",
-  "idleHelp": "15 to 43,200 (30 days). 720 is 12 hours.",
+  "idleHelp": "15 to 43,200 (30 days). 720 is 12 hours. A session ends after 7 days even in use.",
   "token": "Longest token lifetime (days)",
   "tokenHelp": "1 to 365. For personal tokens and service principals.",
   "numberInvalid": "Enter a whole number from {least} to {most}.",

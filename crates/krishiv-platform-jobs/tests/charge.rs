@@ -542,3 +542,50 @@ async fn a_run_keeps_the_team_and_tags_that_its_job_had() -> TestResult {
     assert_eq!(runs, ["mine x", "none y"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn the_audit_record_of_a_job_shows_a_change_of_its_team_and_tags() -> TestResult {
+    let w = world().await?;
+    let made = json!({"owner_team_id": team(w.mine), "cost_tags": {"project": "x"}});
+    w.created("a", made).await?;
+    let both = json!({"owner_team_id": null, "cost_tags": {"project": "y"}});
+    w.patched("a", 1, both.clone()).await?;
+    // The same again changes nothing and leaves no record.
+    w.patched("a", 2, both).await?;
+    w.patched("a", 2, json!({"cost_tags": {"project": null}}))
+        .await?;
+
+    let mut conn = w.db.connect_admin().await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT changes::text FROM audit_records WHERE workspace_id = $1 AND action = 'job.update' \
+         ORDER BY at, insert_order",
+    )
+    .bind(w.workspace)
+    .fetch_all(&mut conn)
+    .await?;
+    let mut found = Vec::new();
+    for row in &rows {
+        let mut changes: Vec<Value> = serde_json::from_str(row)?;
+        // The tags are JSON in a text, whose spaces are not a promise.
+        for change in &mut changes {
+            if change["field"] == "cost_tags" {
+                for side in ["before", "after"] {
+                    let text = change[side].as_str().ok_or("tags are not a text")?;
+                    change[side] = serde_json::from_str(text)?;
+                }
+            }
+        }
+        found.push(changes);
+    }
+    assert_eq!(
+        json!(found),
+        json!([
+            [
+                {"field": "owner_team_id", "before": team(w.mine), "after": null},
+                {"field": "cost_tags", "before": {"project": "x"}, "after": {"project": "y"}},
+            ],
+            [{"field": "cost_tags", "before": {"project": "y"}, "after": {}}],
+        ])
+    );
+    Ok(())
+}

@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- When a grant ends: an optional date and time, read in the time zone the console shows dates in. `read` answers
      the instant, `null` for an empty field, or `undefined` after it has said what is wrong and moved the focus here.
-     `initial` is the end there is: left as it is, it is answered to the second it had. -->
+     `initial` is the end there is: left as it is, it is answered to the second it had, and
+     it follows an `initial` that changes. -->
 <script lang="ts">
   import { untrack } from "svelte";
   import * as m from "#lib/i18n/gen/access.ts";
@@ -14,6 +15,16 @@
   let text = $state(untrack(() => shown(initial)));
   let error = $state("");
   let input: HTMLInputElement | undefined = $state();
+
+  let before = untrack(() => initial);
+  $effect.pre(() => {
+    if (initial === before) return;
+    const was = shown(before);
+    before = initial;
+    untrack(() => {
+      if (text === was) text = shown(initial);
+    });
+  });
 
   export function read(): string | null | undefined {
     const at = fromLocal(text, zoneName());

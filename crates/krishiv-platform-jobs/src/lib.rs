@@ -24,12 +24,25 @@ pub mod model;
 mod new_run;
 pub mod outcome;
 pub mod reaper;
+mod record;
 pub mod repair;
 pub mod runs;
 pub mod scheduler;
 pub mod sql_task;
 pub mod sweeper;
 pub mod trigger;
+
+use krishiv_platform_store::owned::OwnedKind;
+
+/// The jobs' owned kind (each module registers its owned kinds): a job and its `owner_principal`; a change of owner
+/// raises `version`, the `ETag`. A job is deleted outright, so every row is live. The run-as identity stays.
+pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
+    table: "jobs",
+    kind: "'job'",
+    owner: "owner_principal",
+    touch: "version = version + 1, updated_at = now()",
+    live: "true",
+}];
 
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 

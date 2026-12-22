@@ -62,7 +62,9 @@ test.describe("the Admin area", () => {
       "Sign-in",
       "Workspaces",
       "Settings",
+      "Feature flags",
       "Audit",
+      "System health",
     ]);
     await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
@@ -112,7 +114,16 @@ test.describe("the Admin area", () => {
     await expect(page.getByRole("banner").getByText("Admin", { exact: true })).toBeVisible();
   });
 
-  for (const path of ["/org", "/org/people", "/org/sign-in", "/org/workspaces", "/org/settings", "/org/audit"]) {
+  for (const path of [
+    "/org",
+    "/org/people",
+    "/org/sign-in",
+    "/org/workspaces",
+    "/org/settings",
+    "/org/flags",
+    "/org/audit",
+    "/org/system",
+  ]) {
     test(`${path} is not found for anyone else, and nothing of the organization is read`, async ({ page }) => {
       const stubs = await stubApi(page, NOT_ADMIN);
       await page.goto(path);
@@ -471,7 +482,9 @@ test("organization and /me reads the server does not serve say coming in a later
     "GET /api/v1/org/service-principals": NOT_SERVED,
     "GET /api/v1/org/agents": NOT_SERVED,
     "GET /api/v1/org/workspaces": NOT_SERVED,
+    "GET /api/v1/org/flags": NOT_SERVED,
     "GET /api/v1/org/audit": NOT_SERVED,
+    "GET /api/v1/org/system/health": NOT_SERVED,
     "GET /api/v1/org": NOT_SERVED,
     "GET /api/v1/me/credentials": NOT_SERVED,
     "GET /api/v1/me/sessions": NOT_SERVED,
@@ -485,7 +498,9 @@ test("organization and /me reads the server does not serve say coming in a later
     "/org/sign-in",
     "/org/workspaces",
     "/org/settings",
+    "/org/flags",
     "/org/audit",
+    "/org/system",
     "/me",
   ]) {
     await page.goto(path);

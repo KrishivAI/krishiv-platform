@@ -183,6 +183,10 @@ pub struct RepairRun {
     /// The job version the repaired tasks run.
     #[serde(default)]
     pub version: RepairVersion,
+    /// Repairs a task although the engine has not confirmed that its earlier statements ended: one of them may still
+    /// finish, next to the repaired task.
+    #[serde(default)]
+    pub accept_unfinished: bool,
 }
 
 /// The job version a repair runs.

@@ -31,7 +31,7 @@ const USAGE: &str = "usage: cargo xtask <layering | workspace-lints | file-size 
                      release-check [VERSION] | \
                      changelog-fold --version V --date YYYY-MM-DD --out FILE | workflow-lint | deny-ignores | \
                      pr-size --base REF | changes --base REF | changelog --base REF | \
-                     frozen-migrations --base REF | \
+                     frozen-migrations --base REF | migrations --base REF | \
                      cla --pr FILE --commits FILE --signed FILE --allow FILE | \
                      security-review --paths FILE --changed FILE --head SHA --evidence FILE [--repo DIR --base REV] | \
                      install-bundle --release FILE --out DIR | \
@@ -57,6 +57,7 @@ fn main() -> ExitCode {
         "changes" => metadata(&root).and_then(|md| policy_cmd::changes(&root, rest, &md)),
         "changelog" => policy_cmd::changelog(&root, rest),
         "frozen-migrations" => policy_cmd::frozen_migrations(&root, rest),
+        "migrations" => policy_cmd::migrations(&root, rest),
         "cla" => policy_cmd::cla(rest),
         "security-review" => policy_cmd::security_review(rest),
         "deny-ignores" => policy_cmd::deny_ignores(&root),

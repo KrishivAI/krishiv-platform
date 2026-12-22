@@ -5,6 +5,7 @@
 //! adding its `entries()` here. `init` and `config` are `platformd init`; `setup` is the single-binary form's
 //! `krishiv setup`.
 
+mod access_mount;
 mod act_as;
 pub mod agent_sessions;
 mod capability_lists;
@@ -14,10 +15,13 @@ pub mod compute_loop;
 pub mod compute_specs;
 mod computes_mount;
 pub mod config;
+mod event_collectors;
 pub mod flag_routes;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
+mod job_loops;
+mod job_placement;
 mod log_text;
 pub mod managed;
 
@@ -26,6 +30,8 @@ pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
 
+mod cli;
+pub mod ext;
 pub mod migrate;
 mod mounts;
 mod notebooks_mount;
@@ -49,9 +55,16 @@ pub mod volume_files;
 pub mod webhook_routes;
 pub mod webhook_sender;
 
+pub use cli::run;
+pub use ext::Extensions;
+pub use mounts::PublicState;
+
 use std::sync::Arc;
 
 use krishiv_platform_access::decide::RoleCheck;
+
+pub use job_placement::JobPlacement;
+
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_store::Store;
@@ -86,6 +99,8 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
+    entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(krishiv_platform_projects::routes::project_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
@@ -99,7 +114,13 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 /// dashboard, alerts) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
 #[must_use]
 pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
-    let public = serve::public_entries();
+    served_entries_with(&Extensions::open())
+}
+
+/// [`served_entries`] over `ext`, the extensions the binary links.
+#[must_use]
+pub fn served_entries_with(ext: &Extensions) -> Vec<&'static krishiv_platform_api::RouteEntry> {
+    let public = serve::public_entries_with(ext);
     entries()
         .into_iter()
         .filter(|e| {
@@ -114,5 +135,13 @@ pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 /// # Errors
 /// Every [`RouteProblem`] of the assembled entries ([`RouteTable::new`]).
 pub fn route_table() -> Result<RouteTable, Vec<RouteProblem>> {
-    RouteTable::new(served_entries())
+    route_table_with(&Extensions::open())
+}
+
+/// [`route_table`] over `ext`.
+///
+/// # Errors
+/// As [`route_table`].
+pub fn route_table_with(ext: &Extensions) -> Result<RouteTable, Vec<RouteProblem>> {
+    RouteTable::new(served_entries_with(ext))
 }

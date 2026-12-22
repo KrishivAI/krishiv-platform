@@ -26,8 +26,8 @@
 //! `job_…` id or a name; `run_as` other than the caller is refused (`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`) until `USE`
 //! on a service principal is checked (A2). `failing=false` lists the jobs `failing=true` does not.
 //!
-//! **Not here yet:** the `job.create` / `job.update` / `job.delete` audit records; the limits are counted in the action's transaction, not locked (two creates at the 1,000th
-//! job can both pass).
+//! **Not here yet:** the limits are counted in the action's transaction, not locked (two creates at the 1,000th job can
+//! both pass).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -38,6 +38,7 @@ use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
@@ -45,9 +46,11 @@ use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, RouteEntry, VersionField, store_error, time_text,
 };
+use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::names;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId, PlatformId,
     RunId, ServicePrincipalId, TeamId, WorkspaceId, has_id_form,
@@ -64,8 +67,10 @@ use crate::api::{
 use crate::charge;
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
+use crate::metrics::RunEnd;
 use crate::outcome;
-use crate::runs::{actor, holder};
+use crate::record::By;
+use crate::runs::{CANCEL_RUN, actor, holder};
 use crate::scheduler::{ACTIVE, DATABASE_NOW};
 
 /// `KRISHIV_JOB_NOT_FOUND`: no job of that id or name the caller may read.
@@ -77,7 +82,7 @@ pub const KRISHIV_JOB_CYCLE: &str = "KRISHIV_JOB_CYCLE";
 /// `KRISHIV_JOB_LIMIT_EXCEEDED`: 1,000 jobs in the workspace, a definition over 1 MiB,
 /// parameters over 64 KiB, or 50 active runs of the job.
 pub const KRISHIV_JOB_LIMIT_EXCEEDED: &str = "KRISHIV_JOB_LIMIT_EXCEEDED";
-/// `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`: a run-as principal the caller may not name.
+/// `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`: a run-as principal the caller may not name, or one refused the run's compute.
 pub const KRISHIV_JOB_RUN_AS_NOT_ALLOWED: &str = "KRISHIV_JOB_RUN_AS_NOT_ALLOWED";
 /// `KRISHIV_JOB_NAME_TAKEN` *(mine)*: another job of the workspace has the name's lower case.
 pub const KRISHIV_JOB_NAME_TAKEN: &str = "KRISHIV_JOB_NAME_TAKEN";
@@ -412,6 +417,11 @@ pub(crate) fn stored_definition(text: &str) -> Result<JobDefinition, ApiError> {
     serde_json::from_str(text).map_err(|_| internal("a stored job definition does not parse"))
 }
 
+/// The public id of the team `id`.
+fn team_text(id: Uuid) -> String {
+    TeamId::from_uuid(id).to_string()
+}
+
 pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
     Ok(Job {
         id: JobId::from_uuid(row.id).to_string(),
@@ -427,7 +437,7 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
             row.run_as_name.clone(),
         ),
         owner_team: row.owner_team.map(|id| JobTeam {
-            id: TeamId::from_uuid(id).to_string(),
+            id: team_text(id),
             name: row.owner_team_name.clone().unwrap_or_default(),
         }),
         cost_tags: charge::read(&row.cost_tags)?,
@@ -527,7 +537,7 @@ fn name_key(name: &str) -> Result<String, ApiError> {
     if name == "." || name == ".." {
         return Err(bad_field("name", "is reserved: choose another"));
     }
-    let key = name.to_lowercase();
+    let key = names::name_key(name);
     // `/jobs/fires` is a route of its own, so a job of that name could not be reached by it.
     if key == RESERVED_NAME {
         return Err(bad_field("name", "is reserved: choose another"));
@@ -537,6 +547,12 @@ fn name_key(name: &str) -> Result<String, ApiError> {
         return Err(bad_field("name", "has the form of an id: choose another"));
     }
     Ok(key)
+}
+
+/// The key to look a path's name up by. `None`, which matches no row, for text with U+0000: the database refuses
+/// it and no job's name holds it.
+fn path_key(name: &str) -> Option<String> {
+    (!name.contains('\0')).then(|| names::name_key(name))
 }
 
 /// The database's time: what decides a trigger's next fire. This copy's own clock may be ahead, and
@@ -581,6 +597,36 @@ pub(crate) fn parameters_fit(parameters: &BTreeMap<String, String>) -> Result<()
         .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None));
     }
     Ok(())
+}
+
+/// The id and the name of the job a path names, for the record of a change that fails. Read before the change, whose
+/// error may leave the transaction unusable.
+pub(crate) struct Target(Option<(String, String)>);
+
+impl Target {
+    pub(crate) async fn read(tx: &mut TenantTx, job: &str) -> Result<Self, ApiError> {
+        let id = job.parse::<JobId>().ok().map(|id| id.as_uuid());
+        let found: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, name FROM jobs WHERE CASE WHEN $1::uuid IS NULL THEN name_key = $2 ELSE id = $1 END FOR UPDATE",
+        )
+        .bind(id)
+        .bind(path_key(job))
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        Ok(Self(found.map(|(id, name)| {
+            (JobId::from_uuid(id).to_string(), name)
+        })))
+    }
+
+    /// Empty for no such job: the change then answers `404`, which leaves no record.
+    pub(crate) fn object(&self) -> Object<'_> {
+        Object {
+            kind: "job",
+            id: self.0.as_ref().map(|(id, _)| id.as_str()),
+            name: self.0.as_ref().map(|(_, name)| name.as_str()),
+        }
+    }
 }
 
 /// Whether a key or a string of `value` holds U+0000, which `jsonb` refuses.
@@ -721,7 +767,7 @@ impl Jobs {
                 }
                 None => {
                     sqlx::query_scalar("SELECT id FROM jobs WHERE name_key = $1 FOR UPDATE")
-                        .bind(job.to_lowercase())
+                        .bind(path_key(job))
                         .fetch_optional(&mut **tx)
                         .await
                 }
@@ -743,7 +789,7 @@ impl Jobs {
             None => {
                 let text = format!("{ROW_SELECT} WHERE j.name_key = $1");
                 sqlx::query(sqlx::AssertSqlSafe(text))
-                    .bind(job.to_lowercase())
+                    .bind(path_key(job))
                     .fetch_optional(&mut **tx)
                     .await
             }
@@ -887,11 +933,12 @@ impl Jobs {
 
     async fn create(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         body: &[u8],
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
+        let caller = by.caller;
         let body: CreateJob = object_body(body, "a job")?;
         let key = name_key(&body.name)?;
         checked_definition(&body.definition)?;
@@ -903,21 +950,45 @@ impl Jobs {
             .as_deref()
             .map(charge::team_id)
             .transpose()?;
-        let mut tx = self
+        let tx = self
             .store
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+        let asked = (&body, key.as_str(), team);
+        let made = self
+            .create_in(attempt.tx(), &by, ws, asked, reservation.as_ref())
+            .await;
+        let object = Object {
+            kind: "job",
+            id: None,
+            name: Some(&body.name),
+        };
+        let answer = by.end(attempt, &CREATE_JOB, object, made).await?;
+        Ok(answer.into_response())
+    }
+
+    /// The create, in its transaction, with its answer.
+    async fn create_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        (body, key, team): (&CreateJob, &str, Option<Uuid>),
+        reservation: Option<&idempotency::Reservation>,
+    ) -> Result<StoredAnswer, ApiError> {
+        let caller = &by.caller;
         // One create at a time in a workspace, so two do not both take the last place.
         sqlx::query(
             "SELECT pg_advisory_xact_lock(hashtextextended('jobs.create:' || $1::text, 0))",
         )
         .bind(ws)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await
             .map_err(sql_error)?;
         if count >= MAX_JOBS {
@@ -928,9 +999,12 @@ impl Jobs {
             .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
             .with_hint("Delete a job you no longer need."));
         }
-        let team = self.team_at_create(&mut tx, &caller, ws, team).await?;
-        let set = body.cost_tags.into_iter().map(|(k, v)| (k, Some(v)));
-        let tags = charge::tag_change(&mut tx, caller.org_id, ws, &BTreeMap::new(), &set.collect())
+        let team = self.team_at_create(tx, caller, ws, team).await?;
+        let set = body
+            .cost_tags
+            .iter()
+            .map(|(k, v)| (k.clone(), Some(v.clone())));
+        let tags = charge::tag_change(tx, caller.org_id, ws, &BTreeMap::new(), &set.collect())
             .await?
             .unwrap_or_default();
         // The job's foreign key to its current version is deferred; the version's to the job is not, so the
@@ -946,20 +1020,23 @@ impl Jobs {
         .bind(ws)
         .bind(id)
         .bind(&body.name)
-        .bind(&key)
+        .bind(key)
         .bind(version)
         .bind(caller.principal_id)
         .bind(team)
         .bind(charge::stored(&tags)?)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|e| taken(e, &body.name))?;
-        Self::insert_version(&mut tx, &caller, ws, id, version, 1, &body.definition).await?;
-        Self::set_triggers(&mut tx, &caller, ws, id, &body.definition, false).await?;
+        Self::insert_version(tx, caller, ws, id, version, 1, &body.definition).await?;
+        Self::set_triggers(tx, caller, ws, id, &body.definition, false).await?;
         let job_text = JobId::from_uuid(id).to_string();
-        let row = Self::find(&mut tx, &job_text, false)
+        let row = Self::find(tx, &job_text, false)
             .await?
             .ok_or_else(|| internal("the job just inserted is not found"))?;
+        let version = [("definition_version", "1")];
+        by.job(tx, &CREATE_JOB, (id, &row.name), &[], &version)
+            .await?;
         let job = job_of(&row)?;
         let location = format!("/api/v1/w/{}/jobs/{}", WorkspaceId::from_uuid(ws), job.id);
         let answer = StoredAnswer::new(
@@ -968,8 +1045,8 @@ impl Jobs {
         )
         .location(location)
         .etag(format!("\"{}\"", job.version));
-        idempotency::commit(tx, reservation.as_ref(), &answer).await?;
-        Ok(answer.into_response())
+        idempotency::store_answer(tx, reservation, &answer).await?;
+        Ok(answer)
     }
 
     async fn list(
@@ -1086,12 +1163,13 @@ impl Jobs {
 
     async fn patch(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         job: &str,
         if_match: &IfMatch,
         body: &[u8],
     ) -> Result<Job, ApiError> {
+        let caller = by.caller;
         let patch: PatchJob = object_body(body, "a job's change")?;
         let key = patch.name.as_deref().map(name_key).transpose()?;
         if let Some(definition) = &patch.definition {
@@ -1107,15 +1185,41 @@ impl Jobs {
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let row = self.readable(&mut tx, &caller, ws, job, true).await?;
-        if !self.may(&caller, "write", ws, row.owner).await? {
+        let target = Target::read(&mut tx, job).await?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+        let made = self
+            .patch_in(
+                attempt.tx(),
+                &by,
+                ws,
+                job,
+                if_match,
+                (&patch, key.as_deref(), team),
+            )
+            .await;
+        by.end(attempt, &PATCH_JOB, target.object(), made).await
+    }
+
+    /// The change, in its transaction; a patch that changes nothing writes nothing.
+    async fn patch_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        job: &str,
+        if_match: &IfMatch,
+        (patch, key, team): (&PatchJob, Option<&str>, Option<Option<Uuid>>),
+    ) -> Result<Job, ApiError> {
+        let caller = &by.caller;
+        let row = self.readable(tx, caller, ws, job, true).await?;
+        if !self.may(caller, "write", ws, row.owner).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Changing this job needs WRITE on it.",
             ));
         }
         if let Some(run_as) = &patch.run_as {
-            names_caller(&caller, run_as)?;
+            names_caller(caller, run_as)?;
         } else if patch.definition.is_some() && row.run_as != caller.principal_id {
             return Err(run_as_not_allowed(
                 "This job runs as someone else, so only they change what it does.",
@@ -1129,32 +1233,33 @@ impl Jobs {
                     .map_err(|_| internal("a stored number is out of range"))?,
             )
             .map_err(|HttpError(e)| e)?;
+        // The name it has already is no change.
+        let new_name = patch.name.as_ref().filter(|name| **name != row.name);
         let team = self
-            .team_change(&mut tx, &caller, ws, row.owner_team, team)
+            .team_change(tx, caller, ws, row.owner_team, team)
             .await?;
         let tags = charge::tag_change(
-            &mut tx,
+            tx,
             caller.org_id,
             ws,
             &charge::read(&row.cost_tags)?,
             &patch.cost_tags,
         )
         .await?;
-        if patch.name.is_none()
+        if new_name.is_none()
             && patch.definition.is_none()
             && !new_run_as
             && team.is_none()
             && tags.is_none()
         {
-            tx.rollback().await.map_err(store_error)?;
             return job_of(&row);
         }
-        if let (Some(name), Some(key)) = (&patch.name, &key) {
+        if let (Some(name), Some(key)) = (new_name, &key) {
             sqlx::query("UPDATE jobs SET name = $2, name_key = $3 WHERE id = $1")
                 .bind(row.id)
                 .bind(name)
                 .bind(key)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await
                 .map_err(|e| taken(e, name))?;
         }
@@ -1162,7 +1267,7 @@ impl Jobs {
             sqlx::query("UPDATE jobs SET run_as_principal = $2 WHERE id = $1")
                 .bind(row.id)
                 .bind(caller.principal_id)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
         }
@@ -1170,7 +1275,7 @@ impl Jobs {
             sqlx::query("UPDATE jobs SET owner_team_id = $2 WHERE id = $1")
                 .bind(row.id)
                 .bind(team)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
         }
@@ -1178,38 +1283,82 @@ impl Jobs {
             sqlx::query("UPDATE jobs SET cost_tags = $2::jsonb WHERE id = $1")
                 .bind(row.id)
                 .bind(charge::stored(tags)?)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
         }
         if let Some(definition) = &patch.definition {
             let number = row.number + 1;
             let version = Uuid::now_v7();
-            Self::insert_version(&mut tx, &caller, ws, row.id, version, number, definition).await?;
+            Self::insert_version(tx, caller, ws, row.id, version, number, definition).await?;
             sqlx::query("UPDATE jobs SET current_version_id = $2 WHERE id = $1")
                 .bind(row.id)
                 .bind(version)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
-            Self::set_triggers(&mut tx, &caller, ws, row.id, definition, row.paused).await?;
+            Self::set_triggers(tx, caller, ws, row.id, definition, row.paused).await?;
         }
         sqlx::query("UPDATE jobs SET version = version + 1, updated_at = now() WHERE id = $1")
             .bind(row.id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
         let id_text = JobId::from_uuid(row.id).to_string();
-        let row = Self::find(&mut tx, &id_text, false)
+        let before = row;
+        let row = Self::find(tx, &id_text, false)
             .await?
             .ok_or_else(|| internal("the job just changed is not found"))?;
-        tx.commit().await.map_err(store_error)?;
+        let mut changes = Vec::new();
+        if before.name != row.name {
+            changes.push(Change {
+                field: "name",
+                before: Some(&before.name),
+                after: Some(&row.name),
+                secret: false,
+            });
+        }
+        let ran_as = principal(before.run_as, before.run_as_kind.as_deref(), None).id;
+        let runs_as = principal(row.run_as, row.run_as_kind.as_deref(), None).id;
+        if ran_as != runs_as {
+            changes.push(Change {
+                field: "run_as",
+                before: Some(&ran_as),
+                after: Some(&runs_as),
+                secret: false,
+            });
+        }
+        let team_was = before.owner_team.map(team_text);
+        let team_is = row.owner_team.map(team_text);
+        if team_was != team_is {
+            changes.push(Change {
+                field: "owner_team_id",
+                before: team_was.as_deref(),
+                after: team_is.as_deref(),
+                secret: false,
+            });
+        }
+        if before.cost_tags != row.cost_tags {
+            changes.push(Change {
+                field: "cost_tags",
+                before: Some(&before.cost_tags),
+                after: Some(&row.cost_tags),
+                secret: false,
+            });
+        }
+        let number = row.number.to_string();
+        let mut details = Vec::new();
+        if before.number != row.number {
+            details.push(("definition_version", number.as_str()));
+        }
+        by.job(tx, &PATCH_JOB, (row.id, &row.name), &changes, &details)
+            .await?;
         job_of(&row)
     }
 
     async fn delete(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         job: &str,
         if_match: &IfMatch,
@@ -1217,11 +1366,34 @@ impl Jobs {
     ) -> Result<(), ApiError> {
         let mut tx = self
             .store
-            .workspace(caller.org_id, ws)
+            .workspace(by.caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let row = self.readable(&mut tx, &caller, ws, job, true).await?;
-        if !self.may(&caller, "manage", ws, row.owner).await? {
+        let target = Target::read(&mut tx, job).await?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+        let made = self
+            .delete_in(attempt.tx(), &by, ws, job, if_match, cancel_runs)
+            .await;
+        let run_ends = by.end(attempt, &DELETE_JOB, target.object(), made).await?;
+        for end in run_ends {
+            end.count(&self.metrics);
+        }
+        Ok(())
+    }
+
+    /// The delete, in its transaction. Answers the ends of the runs it cancelled, to count after the commit.
+    async fn delete_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        job: &str,
+        if_match: &IfMatch,
+        cancel_runs: bool,
+    ) -> Result<Vec<RunEnd>, ApiError> {
+        let caller = &by.caller;
+        let row = self.readable(tx, caller, ws, job, true).await?;
+        if !self.may(caller, "manage", ws, row.owner).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Deleting this job needs MANAGE on it.",
@@ -1237,14 +1409,14 @@ impl Jobs {
         // manual run (it locks the job) adds a run before the commit.
         sqlx::query("SELECT 1 FROM job_triggers WHERE job_id = $1 ORDER BY id FOR UPDATE")
             .bind(row.id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
         let active: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM runs WHERE job_id = $1 AND state IN {ACTIVE} ORDER BY id FOR UPDATE"
         )))
         .bind(row.id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await
         .map_err(sql_error)?;
         if !active.is_empty() && !cancel_runs {
@@ -1253,23 +1425,26 @@ impl Jobs {
                     .with_hint("Wait for it, cancel it, or delete with `cancel_runs=true`."),
             );
         }
+        let id_text = JobId::from_uuid(row.id).to_string();
         let mut run_ends = Vec::new();
         for run in active {
-            let end = outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), run)
+            let (cancelled, end) = outcome::cancel(tx, &holder(caller, ws), actor(caller), run)
                 .await
                 .map_err(store_error)?;
             run_ends.extend(end);
+            if cancelled {
+                let details = [("job_id", id_text.as_str()), ("reason", "job.delete")];
+                by.run(tx, &CANCEL_RUN, run, &details).await?;
+            }
         }
         sqlx::query("DELETE FROM jobs WHERE id = $1")
             .bind(row.id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
-        tx.commit().await.map_err(store_error)?;
-        for end in run_ends {
-            end.count(&self.metrics);
-        }
-        Ok(())
+        by.job(tx, &DELETE_JOB, (row.id, &row.name), &[], &[])
+            .await?;
+        Ok(run_ends)
     }
 
     async fn versions(
@@ -1401,13 +1576,14 @@ where
         .mount(
             &CREATE_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path(ws): Path<String>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 create
-                    .create(caller, ws, &body, reservation)
+                    .create(by, ws, &body, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -1426,13 +1602,14 @@ where
         .mount(
             &PATCH_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   if_match: IfMatch,
                   body: Bytes| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 patch
-                    .patch(caller, ws, &job, &if_match, &body)
+                    .patch(by, ws, &job, &if_match, &body)
                     .await
                     .map(with_etag)
                     .map_err(HttpError)
@@ -1441,13 +1618,14 @@ where
         .mount(
             &DELETE_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   ApiQuery(query): ApiQuery<DeleteQuery>,
                   if_match: IfMatch| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 delete
-                    .delete(caller, ws, &job, &if_match, query.cancel_runs)
+                    .delete(by, ws, &job, &if_match, query.cancel_runs)
                     .await
                     .map(|()| StatusCode::NO_CONTENT.into_response())
                     .map_err(HttpError)
