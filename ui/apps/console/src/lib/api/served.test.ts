@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 
@@ -114,7 +115,10 @@ const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
 };
 
 describe("the routes the console calls", () => {
-  const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as { paths: Record<string, object> };
+  const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as {
+    paths: Record<string, object>;
+    components: { schemas: Record<string, { properties?: object }> };
+  };
   const served = new Set(
     Object.entries(description.paths).flatMap(([path, verbs]) =>
       Object.keys(verbs).map((verb) => `${verb.toUpperCase()} ${route(path)}`),
@@ -145,6 +149,12 @@ describe("the routes the console calls", () => {
       ).toEqual([]);
       expect(SERVED[part], part).toBe(routes.every((c) => served.has(c)));
     }
+  });
+
+  it("offer to register a database exactly when a new catalog can name a connection", () => {
+    const fields = description.components.schemas["CatalogCreate"]?.properties ?? {};
+    expect(fields).toHaveProperty("name");
+    expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
   it("belong to no page the menu opens while they wait", () => {

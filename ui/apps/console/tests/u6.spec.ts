@@ -9,7 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED } from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -182,7 +182,7 @@ const PAGES: {
   // External databases (J15.3): a new connection's form, the second step, and a connection's page.
   {
     path: "/w/acme/catalog/__connect",
-    ready: "Register a database",
+    ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
     controls: 22,
     part: "[id$='-secret']",
     overrides: {
@@ -203,7 +203,7 @@ const PAGES: {
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: CONNECTION_TEST_SERVED ? 17 : 16,
+    controls: 15 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
