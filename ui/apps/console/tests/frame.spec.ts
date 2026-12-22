@@ -331,7 +331,7 @@ test.describe("what the palette lists in a workspace", () => {
     await palette.getByRole("combobox").fill("main");
     await expect(palette.getByRole("option", { name: "main Catalog", exact: true })).toBeVisible();
     await stubs.idle();
-    expect(stubs.sent.slice(before).filter((s) => s.path.endsWith("/search"))).toEqual([]);
+    expect(stubs.sent.slice(before)).toEqual([]);
     await palette.getByRole("option", { name: "main Catalog", exact: true }).click();
     await expect(palette).toBeHidden();
     await expect(page).toHaveURL(/\/w\/acme\/catalog\/main$/);

@@ -73,8 +73,13 @@
   // Read when the palette opens. A failed read leaves the group out: the Queries page is one entry below.
   let recent: QueryRecord[] = $state.raw([]);
   $effect(() => {
-    if (more && open && ws !== undefined && me !== undefined)
-      return more.watchRecent(client, ws, me, (rows) => (recent = rows));
+    if (!more || !open || ws === undefined || me === undefined) return;
+    const stop = more.watchRecent(client, ws, me, (rows) => (recent = rows));
+    return () => {
+      stop();
+      // One workspace's rows never become links of the next.
+      recent = [];
+    };
   });
   // The cache as it is when the palette opens.
   const objects = $derived(more && open && ws !== undefined ? more.loadedItems(client, ws) : []);
