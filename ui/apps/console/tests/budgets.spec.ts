@@ -171,7 +171,7 @@ test("a change names its version; one made meanwhile is said, and its values are
 
   overrides[`GET ${API}`] = { status: 400, json: ERROR("invalid_request") };
   await form.getByRole("button", { name: "Load the current values" }).click();
-  await expect(form.getByRole("alert")).toContainText("The current values could not be read:");
+  await expect(form.getByRole("alert")).toContainText("The current values could not be read.");
   await expect(form.getByLabel("Amount for a month")).toHaveValue("2500");
   await expect(card(page, "Whole workspace")).toBeVisible();
   overrides[`GET ${API}`] = {

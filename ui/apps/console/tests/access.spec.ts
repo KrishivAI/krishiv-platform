@@ -382,7 +382,7 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await ask();
   await save.click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText(/^The end of WRITE for data-eng was not changed: /)).toBeVisible();
+  await expect(page.getByText(/^The end of WRITE for data-eng was not changed\. /)).toBeVisible();
 });
 
 test("an end is not set on a grant that was removed, or ended, while the dialog was open", async ({ page }) => {
@@ -397,7 +397,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await change.click();
   overrides[`GET ${GRANTS_API}`] = { status: 409, json: ERROR("conflict") };
   await save.click();
-  await expect(page.getByText(/^The end of WRITE for data-eng was not changed: /)).toBeVisible();
+  await expect(page.getByText(/^The end of WRITE for data-eng was not changed\. /)).toBeVisible();
   expect(posts()).toEqual([]);
   delete overrides[`GET ${GRANTS_API}`];
   await page.reload();

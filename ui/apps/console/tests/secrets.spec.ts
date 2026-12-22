@@ -106,7 +106,7 @@ test("New secret names what is missing and sends nothing", async ({ page }) => {
   await form.getByLabel("Used for").selectOption("Git sign-in");
   await form.getByLabel("Git host").fill("https://github.com");
   await form.getByRole("button", { name: "Make secret" }).click();
-  for (const text of ["Choose the catalog.", "Give the secret a name.", "Enter the value."])
+  for (const text of ["Choose the catalog.", "Enter a name for the secret.", "Enter the value."])
     await expect(form.getByText(text)).toBeVisible();
   await expect(form.getByText("Give the host only")).toBeVisible();
   await expect(form.getByLabel("Catalog")).toBeFocused();

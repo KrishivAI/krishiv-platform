@@ -27,7 +27,7 @@
   "saving": "[Šávîñg… ·]",
   "cancel": "[Çáñçél ·]",
   "renameStale": "[Šöméöñé élšé çháñgéd {name} whîlé ýöü wéré réñámîñg ît. Héré ît îš áš ît îš ñöw; šávé ágáîñ tö réñámé ît. ········································]",
-  "renameFailed": "[Thé wörkšpáçé wáš ñöt réñáméd: {reason} ··············]",
+  "renameFailed": "[Thé wörkšpáçé wáš ñöt réñáméd. {reason} ··············]",
   "renamed": "[Réñáméd tö {name}. ······]",
   "notFoundTitle": "[Ñö šüçh wörkšpáçé ·····]",
   "notFoundBody": "[Ît máý hávé bééñ délétéd, ör thé lîñk îš wröñg. ·················]",

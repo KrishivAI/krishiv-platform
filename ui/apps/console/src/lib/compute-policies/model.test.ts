@@ -143,7 +143,7 @@ describe("the server's refusals", () => {
 
   it("says who already has a policy", () => {
     expect(refusal(failure(409), true, "analytics").text).toContain("analytics already has a compute policy");
-    expect(refusal(failure(400), true, "analytics").text).toBe("Not saved: no such size");
+    expect(refusal(failure(400), true, "analytics").text).toBe("The policy was not saved. no such size");
   });
 
   it("does not call a lost answer a failure", () => {

@@ -106,7 +106,7 @@ test("a refused create says why and keeps the form", async ({ page }) => {
   await page.getByRole("button", { name: "New token" }).click();
   await page.getByLabel("Name").fill("ci");
   await page.getByRole("button", { name: "Create token" }).click();
-  await expect(page.getByText("The token was not created: expires_at is past the longest")).toBeVisible();
+  await expect(page.getByText("The token was not created. expires_at is past the longest")).toBeVisible();
   await expect(page.getByLabel("Name")).toHaveValue("ci");
 });
 

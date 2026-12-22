@@ -27,7 +27,7 @@
   "testPassed": "{name}: every check passed.",
   "testFailed": "{name}: a check did not pass.",
   "testCheck": "{check}: {outcome}",
-  "testError": "{name} was not tested: {reason}",
+  "testError": "{name} was not tested. {reason}",
   "checkDiscovery": "Provider's configuration",
   "checkKeySet": "Provider's keys",
   "checkOk": "passed",
@@ -57,7 +57,7 @@
   "save": "Save",
   "saving": "Saving…",
   "cancel": "Cancel",
-  "providerFailed": "Not done: {reason}",
+  "providerFailed": "The sign-in method was not changed. {reason}",
   "providerChanged": "Someone else changed {name} since you opened this, so nothing was done. It is shown as it is now: look again, then try again.",
   "providerStale": "Someone else changed this provider while you were here. What you typed is kept: save again to replace theirs.",
   "losesAdmins": "Nothing changed: an organization admin would have no way to sign in. {reason}",
@@ -82,6 +82,6 @@
   "discard": "Discard",
   "saveChanges": "Save changes",
   "saved": "Saved.",
-  "failed": "Not saved: {reason}",
+  "failed": "The sign-in settings were not saved. {reason}",
   "stale": "Someone else changed this to {value} while you were here. Save again to replace it."
 }

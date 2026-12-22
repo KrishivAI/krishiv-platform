@@ -119,7 +119,7 @@ test("a start that the server refuses says why", async ({ page }) => {
     },
   });
   await page.getByRole("button", { name: "Start bi" }).click();
-  await expect(page.getByRole("alert")).toContainText("bi did not start: the install's budget of 32 vCPU is used");
+  await expect(page.getByRole("alert")).toContainText("bi did not start. the install's budget of 32 vCPU is used");
 });
 
 test("create XS with an idle stop: POST with an Idempotency-Key, then its page", async ({ page }) => {
@@ -135,7 +135,7 @@ test("create XS with an idle stop: POST with an Idempotency-Key, then its page",
   await expect(page.getByLabel("Size")).toHaveValue("XS");
   await expect(page.getByRole("radio", { name: "30 minutes" })).toBeChecked();
   await page.getByRole("button", { name: "Create compute" }).click();
-  await expect(page.getByText("Give it a name.")).toBeVisible();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
   await expect(page.getByLabel("Name")).toBeFocused();
   await page.getByLabel("Name").fill("reports-s");
   await page.getByRole("radio", { name: "15 minutes" }).check();

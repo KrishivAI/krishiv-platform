@@ -26,7 +26,7 @@ export const orgLongest = (): string => msg("tokens", "orgLongest", "The longest
 export const create = (): string => msg("tokens", "create", "Create token");
 export const creating = (): string => msg("tokens", "creating", "Creating…");
 export const cancel = (): string => msg("tokens", "cancel", "Cancel");
-export const createFailed = (values: { reason: string | number }): string => msg("tokens", "createFailed", "The token was not created: {reason}", values);
+export const createFailed = (values: { reason: string | number }): string => msg("tokens", "createFailed", "The token was not created. {reason}", values);
 export const created = (values: { name: string | number }): string => msg("tokens", "created", "Token \"{name}\" created. Copy it now. It is shown only once.", values);
 export const secretLabel = (): string => msg("tokens", "secretLabel", "The token's secret");
 export const copy = (): string => msg("tokens", "copy", "Copy token");
@@ -52,7 +52,7 @@ export const revoke = (): string => msg("tokens", "revoke", "Revoke");
 export const revokeName = (values: { name: string | number }): string => msg("tokens", "revokeName", "Revoke {name}", values);
 export const revokeTitle = (values: { name: string | number }): string => msg("tokens", "revokeTitle", "Revoke {name}?", values);
 export const revokeBody = (): string => msg("tokens", "revokeBody", "Anything using it stops working at once. There is no undo: create a new token if you need one again.");
-export const revokeFailed = (values: { name: string | number; reason: string | number }): string => msg("tokens", "revokeFailed", "{name} was not revoked: {reason}", values);
+export const revokeFailed = (values: { name: string | number; reason: string | number }): string => msg("tokens", "revokeFailed", "{name} was not revoked. {reason}", values);
 export const revoked = (values: { name: string | number }): string => msg("tokens", "revoked", "{name} is revoked.", values);
 export const emptyTitle = (): string => msg("tokens", "emptyTitle", "No tokens");
 export const emptyBody = (): string => msg("tokens", "emptyBody", "Create one for a BI tool, a scheduler or an agent. Your laptop needs none: run “krishiv login”.");

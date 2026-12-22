@@ -79,7 +79,7 @@ const PAGES: {
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 24 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 27 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
@@ -102,7 +102,7 @@ const PAGES: {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 22,
+    controls: 23,
   },
   { path: "/org/agents", ready: "Agents", controls: 24 },
   { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 24 },

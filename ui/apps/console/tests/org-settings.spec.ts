@@ -75,7 +75,7 @@ test("a save that fails keeps what was typed and says why", async ({ page }) => 
   await open(page, { [`PATCH ${API}`]: { status: 500, json: ERROR("internal") } });
   await field(page).fill("Acme Group");
   await save(page).click();
-  await expect(page.getByRole("alert")).toHaveText("Not saved: refused");
+  await expect(page.getByRole("alert")).toHaveText("The settings were not saved. refused");
   await expect(field(page)).toHaveValue("Acme Group");
   await expect(save(page)).toBeEnabled();
 });

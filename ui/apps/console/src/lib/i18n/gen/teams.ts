@@ -16,7 +16,7 @@ export const nameRequired = (): string => msg("teams", "nameRequired", "Enter a 
 export const nameTaken = (values: { name: string | number }): string => msg("teams", "nameTaken", "There is already a team named {name}. Pick another name.", values);
 export const create = (): string => msg("teams", "create", "Create team");
 export const creating = (): string => msg("teams", "creating", "Creating…");
-export const createFailed = (values: { reason: string | number }): string => msg("teams", "createFailed", "The team was not created: {reason}", values);
+export const createFailed = (values: { reason: string | number }): string => msg("teams", "createFailed", "The team was not created. {reason}", values);
 export const cancel = (): string => msg("teams", "cancel", "Cancel");
 export const search = (): string => msg("teams", "search", "Find a team");
 export const searchPlaceholder = (): string => msg("teams", "searchPlaceholder", "Team name");
@@ -40,7 +40,7 @@ export const madeOn = (values: { date: string | number }): string => msg("teams"
 export const rename = (): string => msg("teams", "rename", "Rename");
 export const renameLabel = (): string => msg("teams", "renameLabel", "New name");
 export const renameStale = (values: { name: string | number }): string => msg("teams", "renameStale", "Someone else changed {name} while you were renaming it. Here it is as it is now; save again to rename it.", values);
-export const renameFailed = (values: { reason: string | number }): string => msg("teams", "renameFailed", "The team was not renamed: {reason}", values);
+export const renameFailed = (values: { reason: string | number }): string => msg("teams", "renameFailed", "The team was not renamed. {reason}", values);
 export const renamed = (values: { name: string | number }): string => msg("teams", "renamed", "Renamed to {name}.", values);
 export const save = (): string => msg("teams", "save", "Save");
 export const saving = (): string => msg("teams", "saving", "Saving…");
@@ -49,7 +49,7 @@ export const deleteTitle = (values: { name: string | number }): string => msg("t
 export const deleteBody = (values: { count: number }): string => plural("teams", "deleteBody", {"one":"Its member loses the roles and grants the team gave; their own roles and what they own stay. This cannot be undone.","other":"Its {count} members lose the roles and grants the team gave; their own roles and what they own stay. This cannot be undone."} as { other: string }, values);
 export const deleteBodyEmpty = (): string => msg("teams", "deleteBodyEmpty", "Nobody is in it; the roles and grants given to the team go with it. This cannot be undone.");
 export const deleteStale = (values: { name: string | number }): string => msg("teams", "deleteStale", "Someone else changed {name} since you opened it. Here it is as it is now; delete again if you still mean it.", values);
-export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("teams", "deleteFailed", "{name} was not deleted: {reason}", values);
+export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("teams", "deleteFailed", "{name} was not deleted. {reason}", values);
 export const members = (): string => msg("teams", "members", "Members");
 export const membersLabel = (values: { name: string | number }): string => msg("teams", "membersLabel", "Members of {name}", values);
 export const noMembers = (): string => msg("teams", "noMembers", "Nobody is in this team yet. Add people to give them its roles.");
@@ -70,7 +70,7 @@ export const addNobody = (): string => msg("teams", "addNobody", "Everyone who c
 export const add = (): string => msg("teams", "add", "Add");
 export const adding = (): string => msg("teams", "adding", "Adding…");
 export const added = (values: { name: string | number; team: string | number }): string => msg("teams", "added", "Added {name} to {team}.", values);
-export const addFailed = (values: { name: string | number; reason: string | number }): string => msg("teams", "addFailed", "{name} was not added: {reason}", values);
+export const addFailed = (values: { name: string | number; reason: string | number }): string => msg("teams", "addFailed", "{name} was not added. {reason}", values);
 export const addRequired = (): string => msg("teams", "addRequired", "Choose a person to add.");
 export const addTaken = (values: { name: string | number; team: string | number }): string => msg("teams", "addTaken", "{name} is already a member of {team}.", values);
 export const remove = (): string => msg("teams", "remove", "Remove");
@@ -78,7 +78,7 @@ export const removeName = (values: { name: string | number; team: string | numbe
 export const removeTitle = (values: { name: string | number; team: string | number }): string => msg("teams", "removeTitle", "Remove {name} from {team}?", values);
 export const removeBody = (values: { name: string | number; team: string | number }): string => msg("teams", "removeBody", "{name} loses the roles and grants {team} gives; their own roles stay.", values);
 export const removed = (values: { name: string | number; team: string | number }): string => msg("teams", "removed", "Removed {name} from {team}.", values);
-export const removeFailed = (values: { name: string | number; reason: string | number }): string => msg("teams", "removeFailed", "{name} was not removed: {reason}", values);
+export const removeFailed = (values: { name: string | number; reason: string | number }): string => msg("teams", "removeFailed", "{name} was not removed. {reason}", values);
 export const workspaces = (): string => msg("teams", "workspaces", "Workspaces");
 export const noWorkspaces = (): string => msg("teams", "noWorkspaces", "The team is not a member of any workspace.");
 export const workspacesNote = (): string => msg("teams", "workspacesNote", "Every member has these roles. A workspace admin changes the team's role in that workspace's access settings.");

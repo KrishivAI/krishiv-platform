@@ -20,7 +20,7 @@ export const ownerPick = (): string => msg("agents", "ownerPick", "Pick an owner
 export const ownerPeople = (): string => msg("agents", "ownerPeople", "People");
 export const ownerTeams = (): string => msg("agents", "ownerTeams", "Teams");
 export const ownerLoading = (): string => msg("agents", "ownerLoading", "Loading people and teams…");
-export const ownerFailed = (values: { reason: string | number }): string => msg("agents", "ownerFailed", "The people and teams did not load: {reason}", values);
+export const ownerFailed = (values: { reason: string | number }): string => msg("agents", "ownerFailed", "The people and teams did not load. {reason}", values);
 export const retry = (): string => msg("agents", "retry", "Try again");
 export const purposeLabel = (): string => msg("agents", "purposeLabel", "Purpose");
 export const purposeHelp = (): string => msg("agents", "purposeHelp", "One line on what it is for. People who review access read it.");
@@ -31,7 +31,7 @@ export const oneLine = (): string => msg("agents", "oneLine", "Write it on one l
 export const tooLong = (values: { count: number }): string => plural("agents", "tooLong", {"one":"At most {count} character.","other":"At most {count} characters."} as { other: string }, values);
 export const create = (): string => msg("agents", "create", "Create agent");
 export const creating = (): string => msg("agents", "creating", "Creating…");
-export const createFailed = (values: { reason: string | number }): string => msg("agents", "createFailed", "The agent was not created: {reason}", values);
+export const createFailed = (values: { reason: string | number }): string => msg("agents", "createFailed", "The agent was not created. {reason}", values);
 export const createNote = (): string => msg("agents", "createNote", "A new agent has no credential and is in no workspace.");
 export const cancel = (): string => msg("agents", "cancel", "Cancel");
 export const search = (): string => msg("agents", "search", "Find an agent");
@@ -63,7 +63,7 @@ export const changeTitle = (): string => msg("agents", "changeTitle", "Change th
 export const save = (): string => msg("agents", "save", "Save");
 export const saving = (): string => msg("agents", "saving", "Saving…");
 export const changed = (values: { name: string | number }): string => msg("agents", "changed", "{name} is changed.", values);
-export const changeFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "changeFailed", "{name} was not changed: {reason}", values);
+export const changeFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "changeFailed", "{name} was not changed. {reason}", values);
 export const changeStale = (values: { name: string | number }): string => msg("agents", "changeStale", "Someone else changed {name} while you were typing. What they saved is below; save again to replace it with yours.", values);
 export const changeStaleNow = (values: { purpose: string | number; software: string | number }): string => msg("agents", "changeStaleNow", "Purpose: {purpose}. Software: {software}.", values);
 export const none = (): string => msg("agents", "none", "None");
@@ -72,7 +72,7 @@ export const transferTitle = (): string => msg("agents", "transferTitle", "Chang
 export const transferHelp = (): string => msg("agents", "transferHelp", "Its credentials and tokens end, so the new owner creates a new credential. A suspended agent stays suspended.");
 export const transferring = (): string => msg("agents", "transferring", "Changing…");
 export const transferred = (values: { owner: string | number; name: string | number }): string => msg("agents", "transferred", "{owner} now answers for {name}. Its credentials have ended.", values);
-export const transferFailed = (values: { reason: string | number }): string => msg("agents", "transferFailed", "The owner was not changed: {reason}", values);
+export const transferFailed = (values: { reason: string | number }): string => msg("agents", "transferFailed", "The owner was not changed. {reason}", values);
 export const transferSame = (values: { owner: string | number }): string => msg("agents", "transferSame", "{owner} already answers for this agent. Pick someone else.", values);
 export const suspend = (): string => msg("agents", "suspend", "Suspend");
 export const suspendTitle = (values: { name: string | number }): string => msg("agents", "suspendTitle", "Suspend {name}?", values);
@@ -80,16 +80,16 @@ export const suspendBody = (): string => msg("agents", "suspendBody", "Its token
 export const reasonLabel = (): string => msg("agents", "reasonLabel", "Reason (optional)");
 export const reasonHelp = (): string => msg("agents", "reasonHelp", "Anyone who manages the agent sees it.");
 export const suspended = (values: { name: string | number }): string => msg("agents", "suspended", "{name} is suspended.", values);
-export const suspendFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "suspendFailed", "{name} was not suspended: {reason}", values);
+export const suspendFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "suspendFailed", "{name} was not suspended. {reason}", values);
 export const resume = (): string => msg("agents", "resume", "Resume");
 export const resuming = (): string => msg("agents", "resuming", "Resuming…");
 export const resumed = (values: { name: string | number }): string => msg("agents", "resumed", "{name} is active again.", values);
-export const resumeFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "resumeFailed", "{name} was not resumed: {reason}", values);
+export const resumeFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "resumeFailed", "{name} was not resumed. {reason}", values);
 export const noOwner = (): string => msg("agents", "noOwner", "Nobody can answer for it: its owner is deactivated, or the team has no active member. Change the owner first.");
 export const remove = (): string => msg("agents", "remove", "Delete");
 export const removeTitle = (values: { name: string | number }): string => msg("agents", "removeTitle", "Delete the agent {name}?", values);
 export const removeBody = (): string => msg("agents", "removeBody", "Its credentials and tokens end and it leaves every workspace. There is no undo. Its name is free again at once.");
-export const removeFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "removeFailed", "{name} was not deleted: {reason}", values);
+export const removeFailed = (values: { name: string | number; reason: string | number }): string => msg("agents", "removeFailed", "{name} was not deleted. {reason}", values);
 export const removeStale = (values: { name: string | number }): string => msg("agents", "removeStale", "Someone else changed {name} since you opened it. Here it is as it is now; delete again if you still mean it.", values);
 export const overview = (): string => msg("agents", "overview", "Overview");
 export const ownerPerson = (): string => msg("agents", "ownerPerson", "Person");
@@ -109,7 +109,7 @@ export const credentialsLabel = (values: { name: string | number }): string => m
 export const newCredential = (): string => msg("agents", "newCredential", "New credential");
 export const credentialLifetime = (): string => msg("agents", "credentialLifetime", "Expires after");
 export const credentialCreate = (): string => msg("agents", "credentialCreate", "Create credential");
-export const credentialFailed = (values: { reason: string | number }): string => msg("agents", "credentialFailed", "The credential was not created: {reason}", values);
+export const credentialFailed = (values: { reason: string | number }): string => msg("agents", "credentialFailed", "The credential was not created. {reason}", values);
 export const credentialLimit = (values: { count: number }): string => plural("agents", "credentialLimit", {"one":"The agent has {count} live credential already. Delete the one that is no longer used, then create the new one.","other":"The agent has {count} live credentials already. Delete the one that is no longer used, then create the new one."} as { other: string }, values);
 export const credentialMax = (values: { count: number }): string => plural("agents", "credentialMax", {"one":"Your admin allows credentials of up to {count} day.","other":"Your admin allows credentials of up to {count} days."} as { other: string }, values);
 export const credentialMade = (): string => msg("agents", "credentialMade", "The credential is created. Copy the secret now. It is shown only once.");
@@ -129,6 +129,6 @@ export const credentialDeleteName = (values: { id: string | number }): string =>
 export const credentialDeleteTitle = (): string => msg("agents", "credentialDeleteTitle", "Delete this credential?");
 export const credentialDeleteBody = (values: { id: string | number }): string => msg("agents", "credentialDeleteBody", "{id} gets no new tokens. A token it already issued works until it expires, within minutes. Suspending the agent ends those tokens too, but a compute may still take one it already holds for a few minutes.", values);
 export const credentialDeleted = (values: { id: string | number }): string => msg("agents", "credentialDeleted", "The credential {id} is deleted.", values);
-export const credentialDeleteFailed = (values: { reason: string | number }): string => msg("agents", "credentialDeleteFailed", "The credential was not deleted: {reason}", values);
+export const credentialDeleteFailed = (values: { reason: string | number }): string => msg("agents", "credentialDeleteFailed", "The credential was not deleted. {reason}", values);
 export const noCredentials = (): string => msg("agents", "noCredentials", "No credentials");
 export const noCredentialsBody = (): string => msg("agents", "noCredentialsBody", "Create one when the agent is ready to sign in.");

@@ -27,7 +27,7 @@
   "testPassed": "[{name}: évérý çhéçk páššéd. ·········]",
   "testFailed": "[{name}: á çhéçk dîd ñöt pášš. ··········]",
   "testCheck": "[{check}: {outcome} ······]",
-  "testError": "[{name} wáš ñöt téštéd: {reason} ···········]",
+  "testError": "[{name} wáš ñöt téštéd. {reason} ···········]",
   "checkDiscovery": "[Prövîdér'š çöñfîgürátîöñ ········]",
   "checkKeySet": "[Prövîdér'š kéýš ····]",
   "checkOk": "[páššéd ·]",
@@ -57,7 +57,7 @@
   "save": "[Šávé ·]",
   "saving": "[Šávîñg… ·]",
   "cancel": "[Çáñçél ·]",
-  "providerFailed": "[Ñöt döñé: {reason} ······]",
+  "providerFailed": "[Thé šîgñ-îñ méthöd wáš ñöt çháñgéd. {reason} ················]",
   "providerChanged": "[Šöméöñé élšé çháñgéd {name} šîñçé ýöü öpéñéd thîš, šö ñöthîñg wáš döñé. Ît îš šhöwñ áš ît îš ñöw: löök ágáîñ, théñ trý ágáîñ. ················································]",
   "providerStale": "[Šöméöñé élšé çháñgéd thîš prövîdér whîlé ýöü wéré héré. Whát ýöü týpéd îš képt: šávé ágáîñ tö répláçé théîrš. ··········································]",
   "losesAdmins": "[Ñöthîñg çháñgéd: áñ örgáñîzátîöñ ádmîñ wöüld hávé ñö wáý tö šîgñ îñ. {reason} ·····························]",
@@ -91,6 +91,6 @@
   "discard": "[Dîšçárd ·]",
   "saveChanges": "[Šávé çháñgéš ···]",
   "saved": "[Šávéd. ·]",
-  "failed": "[Ñöt šávéd: {reason} ······]",
+  "failed": "[Thé šîgñ-îñ šéttîñgš wéré ñöt šávéd. {reason} ················]",
   "stale": "[Šöméöñé élšé çháñgéd thîš tö {value} whîlé ýöü wéré héré. Šávé ágáîñ tö répláçé ît. ································]"
 }

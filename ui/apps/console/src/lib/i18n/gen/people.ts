@@ -47,7 +47,7 @@ export const suspendTitle = (values: { name: string | number }): string => msg("
 export const suspendBody = (values: { name: string | number }): string => msg("people", "suspendBody", "{name} is signed out everywhere at once, and their tokens and agent tokens stop working. Their jobs keep running and keep their owner. You can restore them later.", values);
 export const suspended = (values: { name: string | number }): string => msg("people", "suspended", "{name} is suspended.", values);
 export const restored = (values: { name: string | number }): string => msg("people", "restored", "{name} is active again.", values);
-export const actionFailed = (values: { name: string | number; reason: string | number }): string => msg("people", "actionFailed", "{name} was not changed: {reason}", values);
+export const actionFailed = (values: { name: string | number; reason: string | number }): string => msg("people", "actionFailed", "{name} was not changed. {reason}", values);
 export const emptyTitle = (): string => msg("people", "emptyTitle", "Nobody here yet");
 export const emptyBody = (): string => msg("people", "emptyBody", "Add the people who need access. Each gets a link to set up their sign-in.");
 export const noneMatchTitle = (): string => msg("people", "noneMatchTitle", "Nobody matches");
@@ -109,7 +109,7 @@ export const save = (): string => msg("people", "save", "Save");
 export const saving = (): string => msg("people", "saving", "Saving…");
 export const renamed = (values: { name: string | number }): string => msg("people", "renamed", "Renamed to {name}.", values);
 export const renameStale = (values: { name: string | number }): string => msg("people", "renameStale", "{name} was changed by someone else since you opened the page. The page shows the change now; rename again if you still want to.", values);
-export const renameFailed = (values: { reason: string | number }): string => msg("people", "renameFailed", "The name was not saved: {reason}", values);
+export const renameFailed = (values: { reason: string | number }): string => msg("people", "renameFailed", "The name was not saved. {reason}", values);
 export const teams = (): string => msg("people", "teams", "Teams");
 export const teamsLabel = (values: { name: string | number }): string => msg("people", "teamsLabel", "Teams of {name}", values);
 export const noTeams = (): string => msg("people", "noTeams", "Not in any team.");
@@ -136,7 +136,7 @@ export const resetLink = (values: { name: string | number }): string => msg("peo
 export const resetExpires = (values: { date: string | number }): string => msg("people", "resetExpires", "The link works once, until {date}.", values);
 export const resetSelf = (): string => msg("people", "resetSelf", "You cannot reset your own sign-in here. Change it in My profile, under Sign-in.");
 export const resetOidcOnly = (values: { name: string | number }): string => msg("people", "resetOidcOnly", "{name} signs in with single sign-on, so there is no password or passkey to reset here. Sign them out everywhere or suspend them instead.", values);
-export const actionFailedPerson = (values: { name: string | number; reason: string | number }): string => msg("people", "actionFailedPerson", "That did not work for {name}: {reason}", values);
+export const actionFailedPerson = (values: { name: string | number; reason: string | number }): string => msg("people", "actionFailedPerson", "That did not work for {name}. {reason}", values);
 export const newOwner = (): string => msg("people", "newOwner", "New owner of what they own");
 export const keepOwner = (values: { name: string | number }): string => msg("people", "keepOwner", "Keep {name} as owner", values);
 export const newOwnerHelp = (values: { count: number; name: string | number }): string => plural("people", "newOwnerHelp", {"one":"{count} thing is owned by {name}. Jobs keep running either way.","other":"{count} things are owned by {name}. Jobs keep running either way."} as { other: string }, values);

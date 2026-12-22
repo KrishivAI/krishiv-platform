@@ -397,7 +397,7 @@ test("Revoke asks once, naming the token, then sends the DELETE; a refusal is sa
   expect(sentTo(stubs, "DELETE", `${LIST}/${CI}/tokens/tok_01jde6x3rgf8xsrbaebxn7q3bc`)).toHaveLength(1);
   await page.getByRole("button", { name: "Revoke staging" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
-  await expect(page.getByText(/^staging was not revoked:/)).toBeVisible();
+  await expect(page.getByText(/^staging was not revoked\./)).toBeVisible();
 });
 
 test("a team's service principal links to its page", async ({ page }) => {

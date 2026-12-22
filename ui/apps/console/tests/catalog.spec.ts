@@ -1662,7 +1662,7 @@ test.describe("data in", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Move" }).click();
     await expect(page.getByText("Moved 3 files to archive/")).toBeVisible();
     await page.getByRole("button", { name: "Delete readme.txt" }).click();
-    await expect(page.getByRole("alert")).toHaveText("readme.txt was not deleted: Try again.");
+    await expect(page.getByRole("alert")).toHaveText("readme.txt was not deleted. Try again.");
     await expect(page.getByText("Moved 3 files to archive/")).toHaveCount(0);
   });
 
@@ -1710,7 +1710,7 @@ test.describe("data in", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.getByRole("button", { name: "Restoring…" })).toBeDisabled();
     await expect(page.getByRole("alert")).toHaveText(
-      "readme.txt could not come back: The file changed since you read it. Read it again.",
+      "readme.txt could not come back. The file changed since you read it. Read it again.",
     );
     expect(sentTo(stubs, `${AT}:restore`)).toHaveLength(3);
     await page.getByRole("button", { name: "Show its deleted versions" }).click();

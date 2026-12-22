@@ -218,7 +218,7 @@ test("a theme the server refuses goes back, and says why", async ({ page }) => {
   await page.getByRole("radio", { name: "Light" }).click();
   await expect.poll(() => sent(stubs, "PATCH", "/api/v1/me").length).toBe(1);
   expect(sent(stubs, "PATCH", "/api/v1/me")[0]?.request.postDataJSON()).toEqual({ theme: "light" });
-  await expect(page.getByText("Your theme was not saved: refused")).toBeVisible();
+  await expect(page.getByText("Your theme was not saved. refused")).toBeVisible();
   await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
 });

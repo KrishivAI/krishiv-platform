@@ -22,7 +22,7 @@
   "create": "[Çréáté tökéñ ···]",
   "creating": "[Çréátîñg… ··]",
   "cancel": "[Çáñçél ·]",
-  "createFailed": "[Thé tökéñ wáš ñöt çréátéd: {reason} ············]",
+  "createFailed": "[Thé tökéñ wáš ñöt çréátéd. {reason} ············]",
   "created": "[Tökéñ \"{name}\" çréátéd. Çöpý ît ñöw. Ît îš šhöwñ öñlý öñçé. ······················]",
   "secretLabel": "[Thé tökéñ'š šéçrét ······]",
   "copy": "[Çöpý tökéñ ··]",
@@ -54,7 +54,7 @@
   "revokeName": "[Révöké {name} ····]",
   "revokeTitle": "[Révöké {name}? ····]",
   "revokeBody": "[Åñýthîñg üšîñg ît štöpš wörkîñg át öñçé. Théré îš ñö üñdö: çréáté á ñéw tökéñ îf ýöü ñééd öñé ágáîñ. ······································]",
-  "revokeFailed": "[{name} wáš ñöt révökéd: {reason} ···········]",
+  "revokeFailed": "[{name} wáš ñöt révökéd. {reason} ···········]",
   "revoked": "[{name} îš révökéd. ······]",
   "emptyTitle": "[Ñö tökéñš ··]",
   "emptyBody": "[Çréáté öñé för á BÎ tööl, á šçhédülér ör áñ ágéñt. Yöür láptöp ñéédš ñöñé: rüñ “krîšhîv lögîñ”. ····································]"

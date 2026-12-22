@@ -27,7 +27,7 @@
   "saving": "Saving…",
   "cancel": "Cancel",
   "renameStale": "Someone else changed {name} while you were renaming it. Here it is as it is now; save again to rename it.",
-  "renameFailed": "The workspace was not renamed: {reason}",
+  "renameFailed": "The workspace was not renamed. {reason}",
   "renamed": "Renamed to {name}.",
   "notFoundTitle": "No such workspace",
   "notFoundBody": "It may have been deleted, or the link is wrong.",

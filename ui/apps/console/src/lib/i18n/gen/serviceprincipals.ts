@@ -16,7 +16,7 @@ export const nameRequired = (): string => msg("serviceprincipals", "nameRequired
 export const nameTaken = (values: { name: string | number }): string => msg("serviceprincipals", "nameTaken", "There is already a service principal named {name}. Pick another name.", values);
 export const create = (): string => msg("serviceprincipals", "create", "Create service principal");
 export const creating = (): string => msg("serviceprincipals", "creating", "Creating…");
-export const createFailed = (values: { reason: string | number }): string => msg("serviceprincipals", "createFailed", "The service principal was not created: {reason}", values);
+export const createFailed = (values: { reason: string | number }): string => msg("serviceprincipals", "createFailed", "The service principal was not created. {reason}", values);
 export const cancel = (): string => msg("serviceprincipals", "cancel", "Cancel");
 export const search = (): string => msg("serviceprincipals", "search", "Find a service principal");
 export const searchPlaceholder = (): string => msg("serviceprincipals", "searchPlaceholder", "Service principal name");
@@ -38,7 +38,7 @@ export const madeOn = (values: { date: string | number }): string => msg("servic
 export const rename = (): string => msg("serviceprincipals", "rename", "Rename");
 export const renameLabel = (): string => msg("serviceprincipals", "renameLabel", "New name");
 export const renameStale = (values: { name: string | number }): string => msg("serviceprincipals", "renameStale", "Someone else changed {name} while you were renaming it. Here it is as it is now; save again to rename it.", values);
-export const renameFailed = (values: { reason: string | number }): string => msg("serviceprincipals", "renameFailed", "The service principal was not renamed: {reason}", values);
+export const renameFailed = (values: { reason: string | number }): string => msg("serviceprincipals", "renameFailed", "The service principal was not renamed. {reason}", values);
 export const renamed = (values: { name: string | number }): string => msg("serviceprincipals", "renamed", "Renamed to {name}.", values);
 export const save = (): string => msg("serviceprincipals", "save", "Save");
 export const saving = (): string => msg("serviceprincipals", "saving", "Saving…");
@@ -46,7 +46,7 @@ export const deleteOne = (): string => msg("serviceprincipals", "deleteOne", "De
 export const deleteTitle = (values: { name: string | number }): string => msg("serviceprincipals", "deleteTitle", "Delete the service principal {name}?", values);
 export const deleteBody = (): string => msg("serviceprincipals", "deleteBody", "Its tokens stop working at once, and its roles and grants go with it. This cannot be undone.");
 export const deleteStale = (values: { name: string | number }): string => msg("serviceprincipals", "deleteStale", "Someone else changed {name} since you opened it. Here it is as it is now; delete again if you still mean it.", values);
-export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("serviceprincipals", "deleteFailed", "{name} was not deleted: {reason}", values);
+export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("serviceprincipals", "deleteFailed", "{name} was not deleted. {reason}", values);
 export const tokens = (): string => msg("serviceprincipals", "tokens", "Tokens");
 export const tokensLabel = (values: { name: string | number }): string => msg("serviceprincipals", "tokensLabel", "Tokens of {name}", values);
 export const tokenScopeHelp = (): string => msg("serviceprincipals", "tokenScopeHelp", "Never more than the service principal may do itself. Read is enough for a BI tool.");
@@ -62,10 +62,10 @@ export const suspend = (): string => msg("serviceprincipals", "suspend", "Suspen
 export const suspendTitle = (values: { name: string | number }): string => msg("serviceprincipals", "suspendTitle", "Suspend the service principal {name}?", values);
 export const suspendBody = (): string => msg("serviceprincipals", "suspendBody", "Its tokens are deleted and what uses them stops. Its roles and grants are kept. If you reactivate it later, it needs a new token.");
 export const suspended = (values: { name: string | number }): string => msg("serviceprincipals", "suspended", "{name} is suspended. Its tokens are deleted.", values);
-export const suspendFailed = (values: { name: string | number; reason: string | number }): string => msg("serviceprincipals", "suspendFailed", "{name} was not suspended: {reason}", values);
+export const suspendFailed = (values: { name: string | number; reason: string | number }): string => msg("serviceprincipals", "suspendFailed", "{name} was not suspended. {reason}", values);
 export const reactivate = (): string => msg("serviceprincipals", "reactivate", "Reactivate");
 export const reactivated = (values: { name: string | number }): string => msg("serviceprincipals", "reactivated", "{name} is active again. Give it a new token.", values);
-export const reactivateFailed = (values: { name: string | number; reason: string | number }): string => msg("serviceprincipals", "reactivateFailed", "{name} was not reactivated: {reason}", values);
+export const reactivateFailed = (values: { name: string | number; reason: string | number }): string => msg("serviceprincipals", "reactivateFailed", "{name} was not reactivated. {reason}", values);
 export const access = (): string => msg("serviceprincipals", "access", "Access");
 export const accessLabel = (values: { name: string | number }): string => msg("serviceprincipals", "accessLabel", "Workspace roles of {name}", values);
 export const accessWorkspace = (): string => msg("serviceprincipals", "accessWorkspace", "Workspace");

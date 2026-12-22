@@ -24,7 +24,7 @@
   "save": "Save changes",
   "saving": "Saving…",
   "saved": "Saved.",
-  "failed": "Not saved: {reason}",
+  "failed": "The settings were not saved. {reason}",
   "stale": "Someone else changed this to {value} while you were here. Save again to replace it.",
   "noLimit": "no limit"
 }

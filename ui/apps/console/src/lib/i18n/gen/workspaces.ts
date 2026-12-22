@@ -34,7 +34,7 @@ export const save = (): string => msg("workspaces", "save", "Save name");
 export const saving = (): string => msg("workspaces", "saving", "Saving…");
 export const cancel = (): string => msg("workspaces", "cancel", "Cancel");
 export const renameStale = (values: { name: string | number }): string => msg("workspaces", "renameStale", "Someone else changed {name} while you were renaming it. Here it is as it is now; save again to rename it.", values);
-export const renameFailed = (values: { reason: string | number }): string => msg("workspaces", "renameFailed", "The workspace was not renamed: {reason}", values);
+export const renameFailed = (values: { reason: string | number }): string => msg("workspaces", "renameFailed", "The workspace was not renamed. {reason}", values);
 export const renamed = (values: { name: string | number }): string => msg("workspaces", "renamed", "Renamed to {name}.", values);
 export const notFoundTitle = (): string => msg("workspaces", "notFoundTitle", "No such workspace");
 export const notFoundBody = (): string => msg("workspaces", "notFoundBody", "It may have been deleted, or the link is wrong.");

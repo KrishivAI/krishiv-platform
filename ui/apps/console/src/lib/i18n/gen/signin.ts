@@ -34,7 +34,7 @@ export const removeOf = (values: { name: string | number }): string => msg("sign
 export const testPassed = (values: { name: string | number }): string => msg("signin", "testPassed", "{name}: every check passed.", values);
 export const testFailed = (values: { name: string | number }): string => msg("signin", "testFailed", "{name}: a check did not pass.", values);
 export const testCheck = (values: { check: string | number; outcome: string | number }): string => msg("signin", "testCheck", "{check}: {outcome}", values);
-export const testError = (values: { name: string | number; reason: string | number }): string => msg("signin", "testError", "{name} was not tested: {reason}", values);
+export const testError = (values: { name: string | number; reason: string | number }): string => msg("signin", "testError", "{name} was not tested. {reason}", values);
 export const checkDiscovery = (): string => msg("signin", "checkDiscovery", "Provider's configuration");
 export const checkKeySet = (): string => msg("signin", "checkKeySet", "Provider's keys");
 export const checkOk = (): string => msg("signin", "checkOk", "passed");
@@ -64,7 +64,7 @@ export const issuerInvalid = (): string => msg("signin", "issuerInvalid", "Enter
 export const save = (): string => msg("signin", "save", "Save");
 export const saving = (): string => msg("signin", "saving", "Saving…");
 export const cancel = (): string => msg("signin", "cancel", "Cancel");
-export const providerFailed = (values: { reason: string | number }): string => msg("signin", "providerFailed", "Not done: {reason}", values);
+export const providerFailed = (values: { reason: string | number }): string => msg("signin", "providerFailed", "The sign-in method was not changed. {reason}", values);
 export const providerChanged = (values: { name: string | number }): string => msg("signin", "providerChanged", "Someone else changed {name} since you opened this, so nothing was done. It is shown as it is now: look again, then try again.", values);
 export const providerStale = (): string => msg("signin", "providerStale", "Someone else changed this provider while you were here. What you typed is kept: save again to replace theirs.");
 export const losesAdmins = (values: { reason: string | number }): string => msg("signin", "losesAdmins", "Nothing changed: an organization admin would have no way to sign in. {reason}", values);
@@ -89,5 +89,5 @@ export const unsaved = (values: { count: number }): string => msg("signin", "uns
 export const discard = (): string => msg("signin", "discard", "Discard");
 export const saveChanges = (): string => msg("signin", "saveChanges", "Save changes");
 export const saved = (): string => msg("signin", "saved", "Saved.");
-export const failed = (values: { reason: string | number }): string => msg("signin", "failed", "Not saved: {reason}", values);
+export const failed = (values: { reason: string | number }): string => msg("signin", "failed", "The sign-in settings were not saved. {reason}", values);
 export const stale = (values: { value: string | number }): string => msg("signin", "stale", "Someone else changed this to {value} while you were here. Save again to replace it.", values);
