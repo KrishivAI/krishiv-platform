@@ -515,7 +515,16 @@ async fn the_checks_for_doctor_are_completed() -> Result {
         check.map(|check| check.state)
     };
     assert_eq!(state("engine"), Some(CheckState::Ok));
-    let gvisor = if docker.gvisor {
+    // The check reports what the engine has, whichever runtime this run of the tests asked for.
+    let runtimes = Command::new("docker")
+        .args(["info", "-f", "{{json .Runtimes}}"])
+        .stdin(Stdio::null())
+        .output()
+        .await?;
+    assert!(runtimes.status.success(), "docker info failed");
+    let installed = String::from_utf8(runtimes.stdout)?.contains("\"runsc\"");
+    assert!(installed || !docker.gvisor, "this run needs gVisor");
+    let gvisor = if installed {
         CheckState::Ok
     } else {
         CheckState::Failure
