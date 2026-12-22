@@ -235,6 +235,10 @@
       {#if r.started_at}<li>{m.runStarted({ time: time(r.started_at) })}</li>{/if}
       {#if r.ended_at}<li>{m.runEnded({ time: time(r.ended_at) })}</li>{/if}
       {#if took !== undefined}<li>{m.runTookLine({ took: durationText(took, loc) })}</li>{/if}
+      <!-- The server does not send a run's cost yet; null means a size that ran has no rate. -->
+      {#if r.cost != null}
+        <li>{m.runCostLine({ cost: new Intl.NumberFormat(loc).format(r.cost) })}</li>
+      {/if}
     </ul>
 
     {#if Object.keys(r.parameters).length > 0}

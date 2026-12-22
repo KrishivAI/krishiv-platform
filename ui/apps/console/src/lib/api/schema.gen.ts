@@ -537,6 +537,24 @@ export interface paths {
     patch: operations["update_organization"];
     trace?: never;
   };
+  "/api/v1/org/quotas": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organization's quotas. */
+    get: operations["get_organization_quotas"];
+    /** Sets the organization's quotas (the open edition; elsewhere they are the plan's). */
+    put: operations["set_organization_quotas"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/grants": {
     parameters: {
       query?: never;
@@ -4788,6 +4806,27 @@ export interface components {
      * @example org_01jde6x3rgf8xsrbaebxn7q34x
      */
     OrgId: string;
+    /** @description The body that sets the organization's limits. */
+    OrgQuotaValues: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once; `null` removes the limit.
+       */
+      compute_vcpus: number | null;
+    };
+    /** @description The organization's limits; `null` is no limit. */
+    OrgQuotas: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once, over every workspace.
+       */
+      compute_vcpus: number | null;
+      /**
+       * Format: int64
+       * @description Raised by every change, `0` while nothing is set; the `ETag`.
+       */
+      version: number;
+    };
     /** @description The caller's organization. */
     Organization: {
       /**
@@ -6067,6 +6106,12 @@ export interface components {
      */
     Run: {
       actor?: components["schemas"]["JobPrincipal"] | null;
+      /**
+       * Format: int64
+       * @description What the run's computes cost, at today's rates, in the smallest unit of the operator's currency; `None` while a size
+       *     that ran has no rate. Not served yet: the name follows `cost` of the usage answer.
+       */
+      cost?: number | null;
       /** @description When it ended. */
       ended_at?: string | null;
       /** @description The logical fire time of a cron run. */
@@ -9209,6 +9254,85 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Organization"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OrgQuotaValues"];
+      };
+    };
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

@@ -28,6 +28,8 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's quotas: 64 vCPUs running at once. */
+export const QUOTAS = { compute_vcpus: 64, version: 2 };
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -2103,6 +2105,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/quotas":
+        return QUOTAS;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
@@ -2339,6 +2343,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org/quotas" && method === "PUT")
+    return { ...request.postDataJSON(), version: QUOTAS.version + 1 };
   if (path === "/api/v1/org" && method === "PATCH")
     return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;

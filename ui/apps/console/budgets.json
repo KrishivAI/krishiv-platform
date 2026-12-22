@@ -28,6 +28,7 @@
     "/(app)/org/workspaces": "home-or-list",
     "/(app)/org/workspaces/[ws]": "home-or-list",
     "/(app)/org/settings": "home-or-list",
+    "/(app)/org/quotas": "home-or-list",
     "/(app)/org/agents": "home-or-list",
     "/(app)/org/agents/[agent]": "home-or-list",
     "/(app)/org/flags": "home-or-list",
