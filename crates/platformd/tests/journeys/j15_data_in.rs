@@ -2,7 +2,15 @@
 // Copyright 2026 Krishiv AI
 //! J15 Data in: a person brings data in by volume, upload and an external Postgres that is registered and browsed (not queried in 0.2). Checkpoint: Sat 01-23.
 
-use super::common::{Step, pending};
+use axum::http::{Method, StatusCode};
+use krishiv_platform_catalog::volumes::api::{FileRead, UploadAnswer};
+use krishiv_platform_ext::storage::{PartUrl, checksum};
+use krishiv_platform_ext_tests::http::{get_from, put_to};
+use krishiv_platform_ext_tests::minio::{ENDPOINT_VAR, Minio, REGION};
+use platformd::object_store::{ObjectStoreConfig, StoreKeys};
+use serde_json::json;
+
+use super::common::{Install, Step, pending};
 
 #[test]
 #[ignore = "DI-1"]
@@ -13,13 +21,58 @@ fn s01_a_resumable_upload_survives_a_cut() -> Step {
     )
 }
 
-#[test]
-#[ignore = "DI-1"]
-fn s02_the_file_is_readable() -> Step {
-    pending(
-        "DI-1",
-        "the uploaded file is listed in the volume and readable by a statement",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "DI-1: reading by a statement needs the engine; upload, list and read run"]
+async fn s02_the_file_is_readable() -> Step {
+    let minio = Minio::new().await.map_err(|e| e.to_string())?;
+    let install = Install::start_with(Some(ObjectStoreConfig {
+        endpoint: std::env::var(ENDPOINT_VAR)?,
+        public_endpoint: None,
+        bucket: minio.bucket().to_owned(),
+        make_bucket: false,
+        region: REGION.to_owned(),
+        keys: StoreKeys::Static,
+        access_key_id: minio.root_key().access_key_id.clone(),
+        secret_access_key: minio.root_key().secret_access_key.clone(),
+    }))
+    .await?;
+    let files = install.volume().await?;
+    let bytes = b"id,name\n1,a\n";
+    let upload = json!({"path": "raw/a.csv", "size": bytes.len(),
+        "parts": [{"number": 1, "size": bytes.len(), "sha256": checksum::full_sha256(bytes)}]});
+    let answer: UploadAnswer = serde_json::from_value(
+        install
+            .admin(Method::POST, &format!("{files}:upload"), Some(&upload))
+            .await?
+            .expect(StatusCode::CREATED)?,
+    )?;
+    let part = answer.parts.first().ok_or("one part")?;
+    let url = PartUrl {
+        url: part.url.clone(),
+        headers: part.headers.clone(),
+    };
+    let (status, etag) = put_to(&url, bytes).await.map_err(|e| e.to_string())?;
+    assert_eq!(status, 200);
+    let complete = json!({"handle": answer.handle,
+        "parts": [{"number": 1, "etag": etag.ok_or("no ETag")?}]});
+    install
+        .admin(Method::POST, &format!("{files}:complete"), Some(&complete))
+        .await?
+        .expect(StatusCode::OK)?;
+    let list = install
+        .admin(Method::GET, &files, None)
+        .await?
+        .expect(StatusCode::OK)?;
+    assert!(list.to_string().contains("raw/a.csv"), "{list}");
+    let read: FileRead = serde_json::from_value(
+        install
+            .admin(Method::GET, &format!("{files}/raw%2Fa.csv"), None)
+            .await?
+            .expect(StatusCode::OK)?,
+    )?;
+    let got = get_from(&read.url).await.map_err(|e| e.to_string())?;
+    assert_eq!((got.status, got.body.as_slice()), (200, &bytes[..]));
+    install.stop().await
 }
 
 #[test]

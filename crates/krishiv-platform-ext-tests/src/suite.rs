@@ -153,6 +153,31 @@ pub async fn read_and_put_new<B: StorageBackend, F: Fixture>(
         let empty = backend.read(&key("r/empty")?, max).await?;
         ensure(empty.is_empty(), format!("an empty object: {empty:?}"))?;
     }
+    let etag = backend.stat(&key("r/a")?).await?.map(|s| s.etag);
+    let etag = etag.ok_or("r/a has no stat")?;
+    for (offset, len, want) in [
+        (0, 3, &b"abc"[..]),
+        (1, 1, b"b"),
+        (1, 2, b"bc"),
+        (7, 0, b""),
+    ] {
+        let got = backend.read_range(&key("r/a")?, &etag, offset, len).await?;
+        ensure(got == want, format!("{len} bytes from {offset}: {got:?}"))?;
+    }
+    for (offset, len) in [(0, 4), (2, 2), (3, 1), (9, 1)] {
+        let short = backend.read_range(&key("r/a")?, &etag, offset, len).await;
+        ensure(
+            matches!(short, Err(StorageError::BadResponse { .. })),
+            format!("{len} bytes from {offset} of 3: {short:?}"),
+        )?;
+    }
+    for missing in ["r/b", "r"] {
+        let gone = backend.read_range(&key(missing)?, &etag, 0, 1).await;
+        ensure(
+            matches!(&gone, Err(StorageError::NotFound { key }) if key == missing),
+            format!("a range of a missing key: {gone:?}"),
+        )?;
+    }
     // Under an object and at a folder's name there is no object either.
     for missing in ["r/b", "nothing/b", "r/a/b", "r"] {
         let gone = backend.read(&key(missing)?, 5).await;

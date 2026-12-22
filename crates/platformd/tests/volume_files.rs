@@ -253,7 +253,7 @@ impl World {
         let mut tx = self.db.store.cross_organization().await?;
         sqlx::query(
             "UPDATE queue_tasks SET due_at = now(), lease_expires_at = NULL, holder = NULL \
-             WHERE name IN ('catalog.upload_sweep', 'catalog.staging_sweep')",
+             WHERE name IN ('catalog.upload_sweep', 'catalog.staging_sweep', 'catalog.load_sweep')",
         )
         .execute(&mut *tx)
         .await?;

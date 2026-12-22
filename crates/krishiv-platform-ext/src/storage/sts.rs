@@ -482,6 +482,16 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         self.store.sha256(key, max).await
     }
 
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.store.read_range(key, etag, offset, len).await
+    }
+
     async fn put_new(
         &self,
         request: &KeyRequest,
