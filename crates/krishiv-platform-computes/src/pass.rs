@@ -37,6 +37,7 @@ use crate::member::{
 use crate::operations::{self, OperationEnd, OperationKind};
 use crate::reconcile::{self, Action, Plan, Policy};
 use crate::refusal::{RefusalCauses, start_refusal};
+use crate::resource_groups::MemberGroups;
 use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
 
@@ -134,7 +135,7 @@ pub trait Specs: Send + Sync {
         key: &ComputeKey,
         compute: &ComputeRow,
         member: &MemberRow,
-    ) -> impl Future<Output = Result<Option<serde_json::Value>, BackendError>> + Send {
+    ) -> impl Future<Output = Result<Option<MemberGroups>, BackendError>> + Send {
         let _ = (key, compute, member);
         std::future::ready(Ok(None))
     }

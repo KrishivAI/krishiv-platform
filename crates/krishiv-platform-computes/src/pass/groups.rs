@@ -3,7 +3,7 @@
 //! The pass's [`Action::ApplyGroups`](crate::reconcile::Action::ApplyGroups) (T8 RT2-c): the compute's
 //! resource-group document on a running member.
 //!
-//! The wanted document comes from [`Specs::resource_groups`]; its [`version`] is compared with the member's
+//! The wanted document comes from [`Specs::resource_groups`]; its [`MemberGroups::stamp`] is compared with the member's
 //! `groups_version`, so a member that holds it costs one store read and no call. On a difference the document is
 //! written ([`Specs::apply_groups`], which compares the held content first) and then stamped. A member that replaces
 //! another starts with no stamp, so it gets the document on its first running pass; a change of the compute's limits,
@@ -16,7 +16,7 @@ use tokio::time::error::Elapsed;
 
 use super::{ACTIVITY_BOUND, ComputeBackend, Executor, Specs, Step};
 use crate::claims::{ComputeClaim, MemberRow, Snapshot};
-use crate::resource_groups::version;
+use crate::resource_groups::MemberGroups;
 
 /// What a bounded call answered, or the word its failure is counted under.
 fn answer<T>(called: Result<Result<T, BackendError>, Elapsed>) -> Result<T, &'static str> {
@@ -52,15 +52,15 @@ where
         let Some(asked) = self.guarded(claim, ask).await? else {
             return Ok(Step::Lost);
         };
-        let document = match answer(asked) {
-            Ok(Some(document)) => document,
+        let groups: MemberGroups = match answer(asked) {
+            Ok(Some(groups)) => groups,
             Ok(None) => return Ok(Step::Next),
             Err(reason) => {
                 self.metrics.compute_group_error("read", reason);
                 return Ok(Step::Next);
             }
         };
-        let wanted = version(&document);
+        let wanted = groups.stamp();
         if m.groups_version.as_deref() == Some(wanted.as_str()) {
             return Ok(Step::Next);
         }
@@ -71,7 +71,7 @@ where
         let write = tokio::time::timeout(
             ACTIVITY_BOUND,
             self.specs
-                .apply_groups(&claim.key, &snap.compute, m, &document),
+                .apply_groups(&claim.key, &snap.compute, m, &groups.document),
         );
         let Some(written) = self.guarded(claim, write).await? else {
             return Ok(Step::Lost);

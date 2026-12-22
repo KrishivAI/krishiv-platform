@@ -828,7 +828,10 @@ async fn a_members_groups_hold_its_workspaces_agents_with_the_limits_in_force_an
         compute_id,
     };
     let id = Uuid::new_v4();
-    let document = specs
+    let resource_groups::MemberGroups {
+        document,
+        limits_version,
+    } = specs
         .resource_groups(&key, &compute(local::KIND), &member(id, None, None))
         .await?
         .ok_or("a local compute's member holds groups")?;
@@ -838,6 +841,7 @@ async fn a_members_groups_hold_its_workspaces_agents_with_the_limits_in_force_an
         .await?
         .ok_or("the compute's document")?;
     tx.commit().await?;
+    assert_eq!(limits_version, resource_groups::version(&base));
     let cap = limits.memory_per_query_bytes;
     let workspace = AgentLimits {
         max_queued: Some(7),

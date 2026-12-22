@@ -354,8 +354,8 @@ impl LimitEnforcement {
     /// `time_limit_seconds` when `time_held`: every live member's engine takes it,
     /// [`crate::resource_groups::takes_time_limit`]) are
     /// [`Enforcement::Locked`] where `in_force` (the limits the pass writes) holds the same value: the pass sets them on
-    /// every running member and on each one that replaces it. While `groups_held` is false (a running member has not
-    /// taken a group document yet) they are pending too. Every other limit that is set is
+    /// every running member and on each one that replaces it. While `groups_held` is false (a running member does
+    /// not hold the limits in force yet, [`crate::resource_groups::holds_limits`]) they are pending too. Every other limit that is set is
     /// [`Enforcement::Pending`]; on a `registered` compute, which has no member, [`Enforcement::NotApplicable`].
     #[must_use]
     pub fn of(

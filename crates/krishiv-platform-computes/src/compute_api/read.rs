@@ -31,7 +31,7 @@ use crate::auto::Auto;
 use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
 use crate::home::{REGISTERED_FRESH_SECONDS, page_state, page_word, parsed};
 use crate::member::MemberState;
-use crate::settings::Limits;
+use crate::settings::{Limits, Profile};
 
 /// Every word `state` takes, the filter's closed list.
 pub(super) const STATE_WORDS: [&str; 9] = [
@@ -251,6 +251,16 @@ fn wire(
             .map_err(internal)?;
     let in_force = auto.limits(limits.confirmed_by(&confirmed));
     let in_effect = auto.limits(limits);
+    let profile = Profile::parse(&row.profile).map_err(internal)?;
+    let held = live.iter().all(|m| {
+        m.state != "running"
+            || crate::resource_groups::holds_limits(
+                m.groups_version.as_deref(),
+                profile,
+                in_force,
+                m.engine_version.as_deref(),
+            )
+    });
     let mut compute = Compute {
         id: ComputeId::from_uuid(row.id).to_string(),
         name: row.name,
@@ -261,8 +271,7 @@ fn wire(
             &in_effect,
             &in_force,
             &row.backend,
-            live.iter()
-                .all(|m| m.state != "running" || m.groups_version.is_some()),
+            held,
             !live.is_empty()
                 && live
                     .iter()

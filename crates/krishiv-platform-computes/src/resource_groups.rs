@@ -85,13 +85,56 @@ pub fn writes_groups(backend: &str) -> bool {
     matches!(backend, "local" | "docker")
 }
 
-/// The version the pass stamps on a member that holds `document` (`compute_members.groups_version`): the SHA-256 of
-/// its text, in which `serde_json` orders every object's keys.
+/// The version of `document`: the SHA-256 of its text, in which `serde_json` orders every object's keys.
 #[must_use]
 pub fn version(document: &Value) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(document.to_string().as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a member is to hold: its whole document, and the version of the part that holds the compute's own limits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberGroups {
+    /// The document, with the agents' groups.
+    pub document: Value,
+    /// The [`version`] of the document without the agents' groups.
+    pub limits_version: String,
+}
+
+impl MemberGroups {
+    /// What the pass stamps on a member that holds the document (`compute_members.groups_version`):
+    /// `<version of the document>.<limits_version>`. The second part lets a reader of the compute tell whether the
+    /// member holds its limits ([`holds_limits`]) without reading any agent's.
+    #[must_use]
+    pub fn stamp(&self) -> String {
+        format!("{}.{}", version(&self.document), self.limits_version)
+    }
+}
+
+/// Whether a member stamped `groups_version` holds `in_force`, the limits in force on its compute, as far as its
+/// engine takes them. False for a member with no stamp, and from a change of the limits until the pass wrote it.
+#[must_use]
+pub fn holds_limits(
+    groups_version: Option<&str>,
+    profile: Profile,
+    in_force: Limits,
+    engine_version: Option<&str>,
+) -> bool {
+    groups_version
+        .and_then(|stamp| stamp.split_once('.'))
+        .is_some_and(|(_, held)| {
+            held == version(&document(profile, &taken(in_force, engine_version)))
+        })
+}
+
+/// The part of `limits` a member on `engine_version` takes: the time limit is left out where [`takes_time_limit`]
+/// says no.
+fn taken(mut limits: Limits, engine_version: Option<&str>) -> Limits {
+    if !takes_time_limit(engine_version) {
+        limits.time_limit_seconds = None;
+    }
+    limits
 }
 
 /// The first engine (major, minor) whose groups take `perQueryExecutionTimeLimit` (engine #1323, 0.3.0).
@@ -149,10 +192,7 @@ pub async fn compute_document(
         &row.try_get::<Value, _>("auto_values")?,
     )
     .map_err(|e| refused(&e))?;
-    let mut in_force = auto.limits(limits.confirmed_by(&confirmed));
-    if !takes_time_limit(engine_version) {
-        in_force.time_limit_seconds = None;
-    }
+    let in_force = taken(auto.limits(limits.confirmed_by(&confirmed)), engine_version);
     Ok(Some((document(profile, &in_force), in_force)))
 }
 
@@ -237,6 +277,39 @@ mod tests {
                 "defaultGroup": "root.queries",
             })
         );
+    }
+
+    #[test]
+    fn a_member_holds_the_limits_only_with_the_stamp_of_these_limits() {
+        let stamp = |limits: &Limits| {
+            let base = document(Profile::Sql, limits);
+            let mut with_agents = base.clone();
+            with_agents["selectors"] = json!([]);
+            MemberGroups {
+                document: with_agents,
+                limits_version: version(&base),
+            }
+            .stamp()
+        };
+        let holds = |stamp: Option<&str>, limits, engine| {
+            holds_limits(stamp, Profile::Sql, limits, Some(engine))
+        };
+        let current = stamp(&SET);
+        assert!(holds(Some(&current), SET, "0.4.0"));
+        assert!(!holds(None, SET, "0.4.0"));
+        assert!(!holds(Some("v1"), SET, "0.4.0"), "not a stamp");
+        let edited = Limits {
+            max_queued: Some(1),
+            ..SET
+        };
+        assert!(!holds(Some(&current), edited, "0.4.0"), "an older document");
+        // An engine that takes no time limit holds the limits without it.
+        let untimed = stamp(&Limits {
+            time_limit_seconds: None,
+            ..SET
+        });
+        assert!(holds(Some(&untimed), SET, "0.2.1"));
+        assert!(!holds(Some(&untimed), SET, "0.4.0"));
     }
 
     #[test]

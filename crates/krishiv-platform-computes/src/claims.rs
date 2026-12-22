@@ -269,7 +269,7 @@ pub struct MemberRow {
     /// `trust_version`: the [`trust_version`](krishiv_platform_compute_backend::trust_version) of the material in the
     /// member's files; `None` when not known, which the next pass renews. Written by [`Fenced::trust_renewed`] alone.
     pub trust_version: Option<String>,
-    /// `groups_version`: the [`version`](crate::resource_groups::version) of the group document the member holds;
+    /// `groups_version`: the [`stamp`](crate::resource_groups::MemberGroups::stamp) of the group document the member holds;
     /// `None` when not known, which the next pass writes. Written by [`Fenced::groups_applied`] alone.
     pub groups_version: Option<String>,
     /// `local_uid`: the user of `compute.local_users` the member runs or ran as; `None` without a range and before

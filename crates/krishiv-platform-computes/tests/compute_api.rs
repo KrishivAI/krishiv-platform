@@ -29,6 +29,7 @@ use krishiv_platform_computes::compute_api::{
     Privilege, SetupCompute,
 };
 use krishiv_platform_computes::operations::{self, EndAnswer};
+use krishiv_platform_computes::resource_groups::{self, MemberGroups};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
@@ -358,6 +359,37 @@ impl World {
         .bind(self.ws)
         .bind(compute)
         .bind(endpoints)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The pass wrote every member on `engine_version` the compute's group document of now.
+    async fn hold_limits(&self, compute: Uuid, engine_version: &str) -> TestResult {
+        let key = ComputeKey {
+            org_id: self.org,
+            workspace_id: self.ws,
+            compute_id: compute,
+        };
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let (document, _) = resource_groups::compute_document(&mut tx, &key, Some(engine_version))
+            .await?
+            .ok_or("a local compute takes groups")?;
+        let stamp = MemberGroups {
+            limits_version: resource_groups::version(&document),
+            document,
+        }
+        .stamp();
+        sqlx::query(
+            "UPDATE compute_members SET groups_version = $4 WHERE org_id = $1 AND workspace_id = $2 \
+             AND compute_id = $3 AND engine_version = $5",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(compute)
+        .bind(stamp)
+        .bind(engine_version)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -2061,27 +2093,32 @@ async fn the_limits_are_locked_only_while_every_running_member_holds_them() -> T
         assert_eq!(c["enforcement"][limit], "pending", "no document yet: {c}");
     }
     // The pass wrote it the group document.
-    w.exec(
-        "UPDATE compute_members SET groups_version = 'v1' WHERE org_id = $1 AND workspace_id = $2 \
-         AND compute_id = $3",
-        id,
-    )
-    .await?;
+    w.hold_limits(id, "0.4.0").await?;
     let (_, _, c) = w.read(&uri).await?;
     for limit in ["time_limit_seconds", "max_queued"] {
         assert_eq!(c["enforcement"][limit], "locked", "{c}");
     }
 
+    // A limit is edited: the member holds the older document until the pass writes the new one.
+    let change = serde_json::json!({ "limits": { "max_queued": 5 } });
+    let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    assert_eq!(c["enforcement"]["max_queued"], "pending", "{c}");
+    w.hold_limits(id, "0.4.0").await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["enforcement"]["max_queued"], "locked", "{c}");
+
     // A second live member on 0.2 would refuse the key, so its document leaves the limit out.
     w.running_member(id, r#"{"spark_connect": "db.example:15012"}"#)
         .await?;
     w.exec(
-        "UPDATE compute_members SET engine_version = '0.2.1', groups_version = 'v1' WHERE org_id = $1 AND workspace_id = $2 \
+        "UPDATE compute_members SET engine_version = '0.2.1' WHERE org_id = $1 AND workspace_id = $2 \
          AND id = (SELECT id FROM compute_members WHERE compute_id = $3 \
                    AND client_endpoints->>'spark_connect' = 'db.example:15012')",
         id,
     )
     .await?;
+    w.hold_limits(id, "0.2.1").await?;
     let (_, _, c) = w.read(&uri).await?;
     assert_eq!(c["enforcement"]["time_limit_seconds"], "pending", "{c}");
     assert_eq!(c["enforcement"]["max_queued"], "locked", "{c}");

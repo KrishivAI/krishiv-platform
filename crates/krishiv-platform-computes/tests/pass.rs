@@ -26,6 +26,7 @@ use krishiv_platform_computes::local::users::UserRange;
 use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::refusal::RefusalCauses;
+use krishiv_platform_computes::resource_groups::MemberGroups;
 use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
 use krishiv_platform_computes::start_queue::EndedAs;
 use krishiv_platform_computes::statements::{self, NotRun, Waiting};
@@ -441,12 +442,12 @@ impl Specs for FixedSpecs {
         _key: &ComputeKey,
         _compute: &ComputeRow,
         _member: &MemberRow,
-    ) -> Result<Option<Value>, BackendError> {
+    ) -> Result<Option<MemberGroups>, BackendError> {
         if self.groups_unread.load(Ordering::SeqCst) {
             return Err(refused());
         }
         let n = self.groups.load(Ordering::SeqCst);
-        Ok((n != 0).then(|| groups_document(n)))
+        Ok((n != 0).then(|| member_groups(n)))
     }
 
     async fn apply_groups(
@@ -1434,6 +1435,13 @@ async fn token_minted_at(
 }
 
 /// The group document numbered `n` of [`FixedSpecs::groups`].
+fn member_groups(n: i64) -> MemberGroups {
+    MemberGroups {
+        document: groups_document(n),
+        limits_version: format!("limits-{n}"),
+    }
+}
+
 fn groups_document(n: i64) -> Value {
     let mut root = Map::new();
     root.insert("hardConcurrencyLimit".to_owned(), Value::from(n));
@@ -2170,7 +2178,6 @@ async fn a_token_minted_before_the_claim_was_lost_is_not_written() -> TestResult
 /// same document makes no call; a failed write leaves the stamp and is tried again; a new document is written again.
 #[tokio::test]
 async fn a_running_member_gets_the_group_document_once_per_version() -> TestResult {
-    use krishiv_platform_computes::resource_groups::version;
     let db = TestDb::new().await?;
     let fake = Fake::default();
     let clock = Clock::default();
@@ -2189,7 +2196,7 @@ async fn a_running_member_gets_the_group_document_once_per_version() -> TestResu
     specs.groups.store(4, Ordering::SeqCst);
     pass(&exec, &clock, key, 2).await?;
     assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 1);
-    let first = version(&groups_document(4));
+    let first = member_groups(4).stamp();
     assert_eq!(groups_version_of(&db, key, id).await?, Some(first.clone()));
     pass(&exec, &clock, key, 10).await?;
     assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 1);
@@ -2226,7 +2233,7 @@ async fn a_running_member_gets_the_group_document_once_per_version() -> TestResu
     assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 3);
     assert_eq!(
         groups_version_of(&db, key, id).await?,
-        Some(version(&groups_document(6)))
+        Some(member_groups(6).stamp())
     );
     Ok(())
 }

@@ -39,7 +39,7 @@ use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_computes::local::{self, server_name};
 use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::refusal::RefusalCauses;
-use krishiv_platform_computes::resource_groups;
+use krishiv_platform_computes::resource_groups::{self, MemberGroups};
 use krishiv_platform_computes::settings::Limits;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
@@ -673,7 +673,7 @@ impl Specs for PlatformSpecs {
         key: &ComputeKey,
         _compute: &ComputeRow,
         member: &MemberRow,
-    ) -> Result<Option<Value>, BackendError> {
+    ) -> Result<Option<MemberGroups>, BackendError> {
         let Some(store) = &self.groups else {
             return Ok(None);
         };
@@ -694,9 +694,12 @@ impl Specs for PlatformSpecs {
         let Some((document, agents)) = read.await.map_err(|e| unavailable(error_text(&e)))? else {
             return Ok(None);
         };
-        with_agents(document, resource_groups::ROOT, &agents)
-            .map(Some)
-            .map_err(invalid)
+        let limits_version = resource_groups::version(&document);
+        let document = with_agents(document, resource_groups::ROOT, &agents).map_err(invalid)?;
+        Ok(Some(MemberGroups {
+            document,
+            limits_version,
+        }))
     }
 
     async fn apply_groups(
