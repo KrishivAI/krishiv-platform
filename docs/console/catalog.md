@@ -47,6 +47,9 @@ To let someone read a table, they need two things:
 You can grant on an object if you have `MANAGE` on it. Use its **Grants** tab. A grant can have an end, after which
 it gives nothing.
 
+> **Draft.** The `platformd` binary does not serve grants on catalogs, schemas, tables and volumes yet, only on the
+> workspace itself.
+
 Workspace admins also have the **Access** page:
 
 - **Members**: who is in the workspace and their role. You can add and remove members here.
