@@ -417,7 +417,7 @@ pub static EVENTS: RouteEntry = RouteEntry::new(
 )
 .phase(1)
 .cost(1, 2)
-.lists(&["seq"])
+.lists(&["seq descending", "id"])
 .doc(Doc {
     operation_id: "list_compute_events",
     summary: "What happened to the compute (USE; hidden means absent), newest first.",
@@ -461,7 +461,7 @@ pub static SESSIONS: RouteEntry = RouteEntry::new(
 .lists(&["opened_at", "id"])
 .doc(Doc {
     operation_id: "list_compute_sessions",
-    summary: "The engine sessions open on the compute, newest first (RUN: the caller's own; MANAGE: everybody's).",
+    summary: "The engine sessions open on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's).",
     request: None,
     answers: &[Answer::json(
         200,
@@ -498,7 +498,7 @@ pub static WORKLOAD: RouteEntry = RouteEntry::new(
 )
 .phase(1)
 .cost(1, 2)
-.lists(&["name"])
+.lists(&["the engine's order", "id"])
 .doc(Doc {
     operation_id: "get_compute_workload",
     summary: "The engine's resource groups (USE); what runs in them now with MANAGE only.",

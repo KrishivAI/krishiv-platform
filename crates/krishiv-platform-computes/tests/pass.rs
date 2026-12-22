@@ -259,8 +259,8 @@ impl ComputeBackend for Fake {
 /// activity poll. `cert` numbers the member certificate the issuer holds now (in
 /// the spec and in [`Specs::member_trust`]); `trust_fail` makes both trust calls an error, and `trust_asks` counts
 /// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error. `groups`
-/// numbers the group document [`Specs::resource_groups`] gives (0 for none); `groups_fail` makes
-/// [`Specs::apply_groups`] an error, and `groups_writes` counts its calls. `statement` makes
+/// numbers the group document [`Specs::resource_groups`] gives (0 for none) and
+/// `groups_unread` makes that call an error; `groups_fail` makes [`Specs::apply_groups`] an error, and `groups_writes` counts its calls. `statement` makes
 /// [`Specs::act_as_path`] the statement path, and `statement_specs` counts the specs made for a member on it.
 struct FixedSpecs {
     idle: AtomicBool,
@@ -276,6 +276,7 @@ struct FixedSpecs {
     trust_asks: AtomicI64,
     spec_unavailable: AtomicBool,
     groups: AtomicI64,
+    groups_unread: AtomicBool,
     groups_fail: AtomicBool,
     groups_writes: AtomicI64,
     statement: AtomicBool,
@@ -298,6 +299,7 @@ impl FixedSpecs {
             trust_asks: AtomicI64::new(0),
             spec_unavailable: AtomicBool::new(false),
             groups: AtomicI64::new(0),
+            groups_unread: AtomicBool::new(false),
             groups_fail: AtomicBool::new(false),
             groups_writes: AtomicI64::new(0),
             statement: AtomicBool::new(false),
@@ -440,6 +442,9 @@ impl Specs for FixedSpecs {
         _compute: &ComputeRow,
         _member: &MemberRow,
     ) -> Result<Option<Value>, BackendError> {
+        if self.groups_unread.load(Ordering::SeqCst) {
+            return Err(refused());
+        }
         let n = self.groups.load(Ordering::SeqCst);
         Ok((n != 0).then(|| groups_document(n)))
     }
@@ -2197,6 +2202,26 @@ async fn a_running_member_gets_the_group_document_once_per_version() -> TestResu
     assert_eq!(groups_version_of(&db, key, id).await?, Some(first));
     assert_eq!(one(&members(&db, key).await?)?.1, "running");
     specs.groups_fail.store(false, Ordering::SeqCst);
+    let errors = |step: &str| {
+        format!(
+            "krishiv_platform_compute_group_errors_total{{step=\"{step}\",reason=\"not_supported\"}} 1\n"
+        )
+    };
+    let text = fake.metrics.render();
+    assert!(text.contains(&errors("write")), "{text}");
+    assert!(!text.contains("step=\"read\""), "{text}");
+
+    // The document cannot be read: no write, the stamp stays, and it is counted too.
+    specs.groups_unread.store(true, Ordering::SeqCst);
+    pass(&exec, &clock, key, 10).await?;
+    specs.groups_unread.store(false, Ordering::SeqCst);
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 2);
+    let text = fake.metrics.render();
+    assert!(
+        text.contains(&errors("read")) && text.contains(&errors("write")),
+        "{text}"
+    );
+
     pass(&exec, &clock, key, 10).await?;
     assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 3);
     assert_eq!(
@@ -2367,6 +2392,100 @@ async fn a_resize_drains_the_old_member_then_starts_one_of_the_new_size() -> Tes
         (false, Some("stopped"), true, Some("person")),
         "the old interval closed by the resize's stop, the new one a person's start"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_with_the_router_on_starts_beside_tests_and_switches() -> TestResult {
+    use krishiv_platform_computes::start::{Asked, Outside, ask_resize};
+    let clear = Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: false,
+    };
+    let db = TestDb::new().await?;
+    let key = compute(&db, "beside1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let policy = Policy {
+        router_on: true,
+        ..Policy::default()
+    };
+    let exec = executor(&db, &fake, &clock, policy);
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let old = one(&members(&db, key).await?)?.0;
+    fake.set(old, ObservedState::Running).await;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+
+    assert_eq!(
+        ask_resize(&db.store, &key, "large", &clear).await?,
+        Asked::Changed
+    );
+    // The new member is started beside the serving one, which is not drained.
+    for _ in 0..4 {
+        clock.advance(2);
+        exec.run().await?;
+        for m in members(&db, key).await? {
+            if m.1 == "starting" || m.1 == "pending" {
+                fake.set(m.0, ObservedState::Running).await;
+            }
+        }
+        if members(&db, key).await?.len() == 2 {
+            break;
+        }
+    }
+    let rows = members(&db, key).await?;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].1, "running", "the old member serves on: {rows:?}");
+    assert_eq!(rows[1].3, "upgrade");
+    // The test passes, the switch drains the old member; the new one then serves.
+    for _ in 0..6 {
+        clock.advance(15);
+        exec.run().await?;
+        for m in members(&db, key).await? {
+            if m.1 == "starting" || m.1 == "pending" {
+                fake.set(m.0, ObservedState::Running).await;
+            }
+        }
+    }
+    let rows = members(&db, key).await?;
+    assert_eq!(
+        rows[0].1, "stopped",
+        "the old member ended after its drain: {rows:?}"
+    );
+    assert!(
+        intervals(&db, key)
+            .await?
+            .iter()
+            .any(|i| i.3 == "replace_overlap"),
+        "the old member bills the overlap"
+    );
+    // The new member's own row, before the switch, was the overlap too: not billed, and the switch ended it.
+    assert!(
+        intervals(&db, key)
+            .await?
+            .iter()
+            .any(|i| { i.1.as_deref() == Some("Switched") && !i.2 && i.3 == "replace_overlap" }),
+        "the replacement's start is not billed"
+    );
+    assert_eq!(
+        rows.last().map(|m| m.1.as_str()),
+        Some("running"),
+        "{rows:?}"
+    );
+    assert!(
+        events(&db, key)
+            .await?
+            .iter()
+            .any(|e| e.0 == "UpgradeSwitched"),
+        "{:?}",
+        events(&db, key).await?
+    );
+    assert_eq!(member_sizes(&db, key).await?, ["small", "large"]);
     Ok(())
 }
 

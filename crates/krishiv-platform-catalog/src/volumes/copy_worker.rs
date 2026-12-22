@@ -32,7 +32,10 @@ use krishiv_platform_ext::storage::checksum::full_sha256_digest;
 use krishiv_platform_ext::storage::{
     CopyRequest, ObjectStat, Prefix, StorageBackend, StorageError, TargetCondition,
 };
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::{FileId, PlatformId, VolumeId};
+use serde_json::json;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -639,6 +642,57 @@ impl<B: StorageBackend> Worker<'_, B> {
 
     /// Step 3: the version's row is `copied`; the file's `copied_etag` names the copy, and `head_object` its key
     /// when this version is still the head (or only a rename stands behind it).
+    /// `file.written`: version `seq` of the file is at its path in the store. Appended in the transaction that records
+    /// it, so once per version. Nothing for a version that is not `copied`, or for one whose path this or a later event
+    /// has announced already (for a rename, the adoption of an outside write at its new key).
+    async fn announce(&self, tx: &mut TenantTx, seq: i64) -> Result<(), CopyError> {
+        let found: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+            "SELECT v.object_id, p.path, r.created_by FROM file_versions r \
+             JOIN volume_files f ON f.id = r.file_id \
+             JOIN volumes v ON v.object_id = f.volume_id \
+             CROSS JOIN LATERAL \
+                  (SELECT substr(r.store_key, length(rtrim(v.location, '/')) + 2) AS path) p \
+             WHERE r.file_id = $1 AND r.version_seq = $2 AND r.state = 'copied' \
+               AND NOT EXISTS (SELECT 1 FROM outbox o \
+                   WHERE o.type = 'file.written' AND o.subject_type = 'file' AND o.subject_id = r.file_id \
+                     AND o.seq >= r.version_seq AND o.data->>'path' = p.path)",
+        )
+        .bind(self.file_id)
+        .bind(seq)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some((volume, path, by)) = found else {
+            return Ok(());
+        };
+        let actor = match by {
+            Some(principal) => json!({ "principal_id": principal.to_string() }),
+            // An outside write has no principal.
+            None => json!({ "system": "volumes.copy" }),
+        };
+        let data = json!({
+            "volume_id": VolumeId::from_uuid(volume).to_string(),
+            "file_id": FileId::from_uuid(self.file_id).to_string(),
+            "path": path,
+            "version_seq": seq,
+        });
+        outbox::append(
+            tx,
+            &NewEvent {
+                id: Uuid::new_v4(),
+                kind: "file.written".to_owned(),
+                workspace_id: Some(self.workspace_id),
+                subject_type: "file".to_owned(),
+                subject_id: self.file_id,
+                seq,
+                actor: actor.to_string(),
+                data: data.to_string(),
+                schema: 1,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn record(
         &self,
         version: &Pending,
@@ -691,6 +745,7 @@ impl<B: StorageBackend> Worker<'_, B> {
             .execute(&mut *tx)
             .await?;
         }
+        self.announce(&mut tx, version.seq).await?;
         tx.commit().await?;
         Ok(Step::Copied {
             seq: version.seq,
@@ -731,7 +786,7 @@ impl<B: StorageBackend> Worker<'_, B> {
     /// The adoption's writes, all but the version's own row; `false` when its recheck failed (the caller rolls back).
     async fn adopt_in(
         &self,
-        conn: &mut PgConnection,
+        conn: &mut TenantTx,
         version: &Pending,
         find: &PathFind,
     ) -> Result<bool, CopyError> {
@@ -739,7 +794,7 @@ impl<B: StorageBackend> Worker<'_, B> {
             "SELECT copied_etag, version_seq FROM volume_files WHERE id = $1 FOR UPDATE",
         )
         .bind(self.file_id)
-        .fetch_optional(&mut *conn)
+        .fetch_optional(&mut **conn)
         .await?
         else {
             return Ok(false);
@@ -750,7 +805,7 @@ impl<B: StorageBackend> Worker<'_, B> {
             "SELECT state = 'pending' AND source_etag IS NULL FROM file_versions WHERE id = $1 FOR UPDATE",
         )
         .bind(version.id)
-        .fetch_optional(&mut *conn)
+        .fetch_optional(&mut **conn)
         .await?;
         if file.try_get::<Option<String>, _>("copied_etag")? != version.copied_etag
             || due != Some(true)
@@ -765,12 +820,16 @@ impl<B: StorageBackend> Worker<'_, B> {
         )
         .bind(self.file_id)
         .bind(version.seq)
-        .fetch_optional(&mut *conn)
+        .fetch_optional(&mut **conn)
         .await?;
         match later {
             None => {
                 let next = file.try_get::<i64, _>("version_seq")? + 1;
                 adopt_as_head(conn, self.file_id, next, &version.store_key, find).await?;
+                // The write that overtook a save or a rename is what arrived at the path.
+                if matches!(find, PathFind::OutsideWrite(_)) && version.kind != "delete" {
+                    self.announce(conn, next).await?;
+                }
             }
             Some((later_id, later_kind)) => {
                 let found = match find {
@@ -786,7 +845,7 @@ impl<B: StorageBackend> Worker<'_, B> {
                 .bind(self.file_id)
                 .bind(found.map(|f| f.etag.as_str()))
                 .bind(found.and_then(|f| f.version_id.as_deref()))
-                .execute(&mut *conn)
+                .execute(&mut **conn)
                 .await?;
                 if let (Some(found), "delete") = (found, later_kind.as_str()) {
                     sqlx::query(
@@ -795,7 +854,7 @@ impl<B: StorageBackend> Worker<'_, B> {
                     )
                     .bind(later_id)
                     .bind(&found.etag)
-                    .execute(&mut *conn)
+                    .execute(&mut **conn)
                     .await?;
                 }
             }

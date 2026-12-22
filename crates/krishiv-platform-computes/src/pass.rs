@@ -8,6 +8,8 @@
 //! lost its claim (a fence refused) writes nothing more and stops; the holder that took the compute over plans
 //! again from what is stored.
 
+mod beside;
+
 use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
@@ -153,6 +155,31 @@ pub trait Specs: Send + Sync {
             operation: "resource groups",
         }))
     }
+
+    /// The engine version a member started now would run: the compute's channel and pin, resolved. Asked only when
+    /// the router is on ([`crate::reconcile::Policy::router_on`]), to find a serving member that runs another
+    /// version; `None` (the default) leaves the version out of that decision, so only the size makes a member stale.
+    fn wanted_engine_version(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+    ) -> impl Future<Output = Option<String>> + Send {
+        let _ = (key, compute);
+        async { None }
+    }
+
+    /// The platform's test of a member started beside the serving one, before the switch: the member answers a
+    /// query. An error keeps the switch from happening and the member is stopped
+    /// ([`crate::replace::Probe::Failed`]). Bounded by [`ACTIVITY_BOUND`]. The default passes.
+    fn probe(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send {
+        let _ = (key, compute, member);
+        async { Ok(()) }
+    }
 }
 
 /// A running member's activity (reading CS4).
@@ -241,11 +268,12 @@ pub struct Executor<'a, B, S, C> {
     pub metrics: &'a Metrics,
 }
 
-/// The `bill_reason` of a member's first interval, from's rules in [`billing`]: the pass's starts are not
-/// replacements yet (the replace path, passes `true`). The compute's stop that the start ended is passed as
-/// `None` until the start path records it on the claim row.
-fn first_bill_reason(cause: StartCause) -> &'static str {
-    BillReason::first(billing::start_kind(cause, None), false).as_str()
+/// The `bill_reason` of a member's first interval, from's rules in [`billing`]. A member that is ready and does not
+/// take sessions is a replace's new member (every other start is inserted taking them): its time up to the switch is
+/// an overlap. The compute's stop that the start ended is passed as `None` until the start path records it on the
+/// claim row.
+fn first_bill_reason(cause: StartCause, replacement: bool) -> BillReason {
+    BillReason::first(billing::start_kind(cause, None), replacement)
 }
 
 /// The text of a `local_users_exhausted` end, naming the setting and its range.
@@ -367,10 +395,17 @@ where
         let Some(mut f) = self.fence(&claim).await? else {
             return Ok(Outcome::Lost(key));
         };
-        let Some(snap) = f.snapshot(now).await? else {
+        let Some(mut snap) = f.snapshot(now).await? else {
             f.finish(after(now, TIMER)).await?;
             return Ok(Outcome::Gone(key));
         };
+        if self.policy.router_on {
+            let ask = self.specs.wanted_engine_version(&key, &snap.compute);
+            snap.wanted_engine = tokio::time::timeout(ACTIVITY_BOUND, ask)
+                .await
+                .ok()
+                .flatten();
+        }
         let plan = reconcile::plan(&snap, now, &self.policy);
         // In the transaction that read the snapshot: the claim row is held, so no start path wrote since.
         for a in &plan.actions {
@@ -492,6 +527,15 @@ where
                 self.crash_loop(claim, snap, &message).await
             }
             Action::IdleStop => self.idle_stop(claim, snap).await,
+            Action::StartBeside => self.start_beside(claim, snap).await,
+            Action::Test { new, old } => match (member(new), member(old)) {
+                (Some(new), Some(old)) => self.test_and_switch(claim, snap, new, old).await,
+                _ => Ok(Step::Next),
+            },
+            Action::ResumeOld(id) => match member(id) {
+                Some(m) => self.resume_old(claim, snap, m).await,
+                None => Ok(Step::Next),
+            },
             Action::Launch(id) => match member(id) {
                 Some(m) => self.launch(claim, snap, m).await,
                 None => Ok(Step::Next),
@@ -1629,12 +1673,13 @@ where
         match t.interval {
             IntervalEffect::None => {}
             IntervalEffect::Open => {
+                let reason = first_bill_reason(row.start_cause, !row.accepts_new);
                 f.open_interval(&OpenInterval {
                     member: &row,
                     compute_name: &snap.compute.name,
                     started_at: row.ready_at.unwrap_or(now),
-                    billable: true,
-                    bill_reason: first_bill_reason(row.start_cause),
+                    billable: reason.billable(),
+                    bill_reason: reason.as_str(),
                     first: Some(FirstInterval {
                         start_kind: billing::start_kind(row.start_cause, None).as_str(),
                         start_path: StartRoute::Cold.as_str(),
@@ -1657,6 +1702,21 @@ where
                     (None, _) => "stopped",
                 };
                 f.close_interval(m.id, ended.max(start), word).await?;
+            }
+        }
+        if event == MemberEvent::ResumeServing {
+            // The switch left the old member's drain on a `replace_overlap` row, which is not billed. It serves
+            // again: that row ends now and a billable one opens, as the member's first did.
+            if f.close_interval(m.id, now, "Resumed").await? {
+                f.open_interval(&OpenInterval {
+                    member: &row,
+                    compute_name: &snap.compute.name,
+                    started_at: now,
+                    billable: true,
+                    bill_reason: "normal",
+                    first: None,
+                })
+                .await?;
             }
         }
         if let Some(ComputeEffect::StopCompute(reason)) = t.compute {
@@ -1733,10 +1793,21 @@ mod tests {
 
     #[test]
     fn a_first_interval_is_billed_by_the_billing_rules() {
-        assert_eq!(first_bill_reason(StartCause::CrashRestart), "crash_restart");
+        assert_eq!(
+            first_bill_reason(StartCause::CrashRestart, false).as_str(),
+            "crash_restart"
+        );
         for cause in StartCause::ALL {
             if cause != StartCause::CrashRestart {
-                assert_eq!(first_bill_reason(cause), "normal", "{cause}");
+                assert_eq!(
+                    first_bill_reason(cause, false).as_str(),
+                    "normal",
+                    "{cause}"
+                );
+                // Beside a serving member: the time up to the switch is an overlap, not billed.
+                let beside = first_bill_reason(cause, true);
+                assert_eq!(beside.as_str(), "replace_overlap", "{cause}");
+                assert!(!beside.billable());
             }
         }
     }

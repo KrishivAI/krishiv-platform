@@ -51,6 +51,7 @@ use krishiv_platform_identity::authority::{
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
 use serde_json::Value;
+use sqlx::Row as _;
 
 use crate::log_text::error_text;
 
@@ -439,40 +440,40 @@ async fn workspace_agents(
     .fetch_optional(&mut *conn)
     .await?;
     let defaults = defaults.map(agent_limits).transpose()?.unwrap_or_default();
-    let ids: Vec<(uuid::Uuid,)> = sqlx::query_as(
-        "SELECT a.id FROM agents a \
+    let rows = sqlx::query(concat!(
+        "SELECT a.id, ",
+        limit_columns!("l"),
+        " FROM agents a \
          LEFT JOIN agent_workspace_limits l \
                 ON l.org_id = a.org_id AND l.workspace_id = $2 AND l.agent_id = a.id \
          WHERE a.org_id = $1 \
            AND (EXISTS (SELECT 1 FROM role_bindings b WHERE b.org_id = a.org_id AND b.workspace_id = $2 \
                                                         AND b.principal_id = a.id) \
                 OR l.leaves_at > now()) \
-         ORDER BY a.id",
-    )
+         ORDER BY a.id"
+    ))
     .bind(key.org_id)
     .bind(key.workspace_id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut agents = Vec::with_capacity(ids.len());
-    for (id,) in ids {
-        let own: Option<StoredLimits> = sqlx::query_as(concat!(
-            "SELECT ",
-            limit_columns!("l"),
-            " FROM agent_workspace_limits l WHERE l.org_id = $1 AND l.workspace_id = $2 AND l.agent_id = $3"
-        ))
-        .bind(key.org_id)
-        .bind(key.workspace_id)
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?;
-        let mut limits = own
-            .map(agent_limits)
-            .transpose()?
-            .unwrap_or_default()
-            .or(defaults)
-            .or(AgentLimits::PLATFORM);
+    let mut agents = Vec::with_capacity(rows.len());
+    for row in rows {
+        // An agent with no limits of its own has a null in every column.
+        let own: StoredLimits = (
+            row.try_get(1)?,
+            row.try_get(2)?,
+            row.try_get(3)?,
+            row.try_get(4)?,
+            row.try_get(5)?,
+            row.try_get(6)?,
+            row.try_get(7)?,
+            row.try_get(8)?,
+            row.try_get(9)?,
+            row.try_get(10)?,
+        );
+        let mut limits = agent_limits(own)?.or(defaults).or(AgentLimits::PLATFORM);
         limits.per_query_memory_bytes = capped(limits.per_query_memory_bytes, per_query_cap).0;
-        agents.push((ServicePrincipalId::from_uuid(id), limits));
+        agents.push((ServicePrincipalId::from_uuid(row.try_get(0)?), limits));
     }
     Ok(agents)
 }
@@ -609,6 +610,26 @@ impl Specs for PlatformSpecs {
                 newest_session: None,
             })
         }
+    }
+
+    async fn wanted_engine_version(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+    ) -> Option<String> {
+        Some(self.engine.version.clone())
+    }
+
+    /// The reach of the member's admin endpoint (the same call the idle poll makes). A stand-in: the test query
+    /// the replace design names (`SELECT 1` and a catalog list over the statement API) comes with the router's
+    /// statement path; until then a member that does not answer its admin endpoint is not switched to.
+    async fn probe(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> Result<(), BackendError> {
+        self.activity(key, compute, member).await.map(|_| ())
     }
 
     async fn member_token(

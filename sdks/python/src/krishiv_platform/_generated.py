@@ -485,6 +485,12 @@ class Compute(TypedDict):
     workload: NotRequired[Union[str, None]]
 
 
+class ComputeCapabilities(TypedDict):
+    """The engine views of a compute."""
+
+    views: Required[dict[str, "ComputeView"]]
+
+
 class ComputeCreate(TypedDict):
     """The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields)."""
 
@@ -501,6 +507,23 @@ class ComputeCreate(TypedDict):
     size: Required[str]
     trusts_install_root: NotRequired[Union[bool, None]]
     url: NotRequired[Union[str, None]]
+
+
+class ComputeEvent(TypedDict):
+    """One thing that happened to a compute."""
+
+    actor: NotRequired[Union["ComputePrincipal", None]]
+    at: Required[str]
+    message: Required[str]
+    reason: Required[str]
+    seq: Required[int]
+
+
+class ComputeEventList(TypedDict):
+    """A page of events."""
+
+    items: Required[list["ComputeEvent"]]
+    next_page_token: NotRequired[Union[str, None]]
 
 
 class ComputeLimits(TypedDict):
@@ -549,6 +572,28 @@ class ComputePrincipal(TypedDict):
     name: Required[str]
 
 
+class ComputeSession(TypedDict):
+    """A session open on a compute's engine."""
+
+    catalog: NotRequired[Union[str, None]]
+    client: Required[str]
+    client_detail: NotRequired[Union[str, None]]
+    closable: Required[bool]
+    id: Required[str]
+    idle_since: NotRequired[Union[str, None]]
+    job_run_id: NotRequired[Union[str, None]]
+    opened_at: Required[str]
+    principal: Required["SessionPrincipal"]
+    running: Required[bool]
+
+
+class ComputeSessionList(TypedDict):
+    """A page of a compute's sessions, the oldest first."""
+
+    items: Required[list["ComputeSession"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class ComputeSize(TypedDict):
     """One size."""
 
@@ -572,6 +617,13 @@ class ComputeToken(TypedDict):
 
     expires_at: Required[str]
     token: Required["Secret"]
+
+
+class ComputeView(TypedDict):
+    """Whether the compute's engine has one view."""
+
+    available: Required[bool]
+    since: NotRequired[Union[str, None]]
 
 
 class ContextItem(TypedDict):
@@ -678,6 +730,18 @@ class Credential(TypedDict):
     last_used_at: NotRequired[str]
     name: NotRequired[str]
     remaining: NotRequired[int]
+
+
+class CredentialRename(TypedDict):
+    """`POST /api/v1/me/credentials/{credential}:rename`."""
+
+    name: Required[str]
+
+
+class Credentials(TypedDict):
+    """The caller's credentials."""
+
+    items: Required[list["Credential"]]
 
 
 class Dashboard(TypedDict):
@@ -1666,6 +1730,13 @@ class PasskeyResponse(TypedDict):
     credential: Required[dict[str, Any]]
 
 
+class PasswordChange(TypedDict):
+    """`POST /api/v1/me/credentials/password:change`."""
+
+    current: Required["Secret"]
+    new: Required["Secret"]
+
+
 class PasswordSignIn(TypedDict):
     """`POST /api/v1/auth/password`."""
 
@@ -1804,6 +1875,37 @@ class RenameRequest(TypedDict):
 
     name: Required[str]
     schema_id: NotRequired[Union[str, None]]
+
+
+class ResourceGroup(TypedDict):
+    """A resource group of a compute's engine."""
+
+    clamped: NotRequired[list[str]]
+    group_id: Required[str]
+    hard_concurrency_limit: Required[int]
+    max_queued: Required[int]
+    memory_reserved_bytes: NotRequired[Union[int, None]]
+    parent_id: Required[str]
+    per_query_memory_limit_bytes: NotRequired[Union[int, None]]
+    priority: Required[int]
+    queued: NotRequired[Union[int, None]]
+    running: NotRequired[Union[int, None]]
+    scan_bytes_in_window: NotRequired[Union[int, None]]
+    scan_quota_bytes: NotRequired[Union[int, None]]
+    scan_quota_period_s: NotRequired[Union[int, None]]
+    scan_window_resets_at: NotRequired[Union[str, None]]
+    scheduling_policy: Required[str]
+    scheduling_weight: Required[int]
+    soft_memory_limit_bytes: NotRequired[Union[int, None]]
+    state: Required[str]
+    workload_class: Required[str]
+
+
+class ResourceGroupList(TypedDict):
+    """A page of a compute's resource groups, in the engine's order."""
+
+    items: Required[list["ResourceGroup"]]
+    next_page_token: NotRequired[Union[str, None]]
 
 
 class ResourceRef(TypedDict):
@@ -1951,6 +2053,15 @@ class Session(TypedDict):
     expires_at: Required[str]
     id: Required["SessionId"]
     last_seen_at: Required[str]
+
+
+class SessionPrincipal(TypedDict):
+    """Who a session runs as."""
+
+    agent: Required[bool]
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
 
 
 class Setting(TypedDict):
@@ -2633,15 +2744,21 @@ __all__ = [
     "CompleteRequest",
     "CompletedPart",
     "Compute",
+    "ComputeCapabilities",
     "ComputeCreate",
+    "ComputeEvent",
+    "ComputeEventList",
     "ComputeLimits",
     "ComputeList",
     "ComputeMode",
     "ComputePatch",
     "ComputePrincipal",
+    "ComputeSession",
+    "ComputeSessionList",
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "ComputeView",
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
@@ -2658,6 +2775,8 @@ __all__ = [
     "Credential",
     "CredentialId",
     "CredentialKind",
+    "CredentialRename",
+    "Credentials",
     "Dashboard",
     "DashboardObject",
     "DashboardVersion",
@@ -2797,6 +2916,7 @@ __all__ = [
     "PartReport",
     "PasskeyChallenge",
     "PasskeyResponse",
+    "PasswordChange",
     "PasswordSignIn",
     "Person",
     "PersonId",
@@ -2818,6 +2938,8 @@ __all__ = [
     "Refresh",
     "RegisteredClient",
     "RenameRequest",
+    "ResourceGroup",
+    "ResourceGroupList",
     "ResourceRef",
     "RestoreRequest",
     "RestoreVersion",
@@ -2841,6 +2963,7 @@ __all__ = [
     "ServicePrincipalId",
     "Session",
     "SessionId",
+    "SessionPrincipal",
     "Setting",
     "SettingValue",
     "Setup",
@@ -2931,6 +3054,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
@@ -2967,6 +3092,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
+    "delete_my_credential": ("DELETE", "/api/v1/me/credentials/{credential}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
@@ -2995,6 +3121,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_compute_capabilities": ("GET", "/api/v1/w/{ws}/computes/{compute}/capabilities"),
+    "get_compute_workload": ("GET", "/api/v1/w/{ws}/computes/{compute}/workload"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -3012,6 +3140,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
+    "get_org_setting": ("GET", "/api/v1/org/settings/{key}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
@@ -3028,6 +3157,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
+    "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
@@ -3046,6 +3176,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
+    "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
+    "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
@@ -3058,6 +3190,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
     "list_members": ("GET", "/api/v1/w/{ws}/members"),
+    "list_my_credentials": ("GET", "/api/v1/me/credentials"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -3102,6 +3235,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
+    "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
@@ -3117,6 +3251,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
+    "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
