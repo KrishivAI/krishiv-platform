@@ -59,8 +59,17 @@
   .k-grid.t-rules td.t-claims {
     min-width: 9rem;
   }
+  /* A row of several lines keeps clear of the lines between rows. */
+  .k-grid.t-rules td {
+    padding-block: var(--space-2);
+  }
   .t-rules .t-form-actions {
     flex-wrap: wrap;
+  }
+}
+@media (min-width: 1280px) {
+  .t-rules .t-form-actions {
+    flex-wrap: nowrap;
   }
 }
 .k-grid td.t-claims {

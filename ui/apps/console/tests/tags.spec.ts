@@ -3,7 +3,6 @@
 // Governed tags (`/w/{ws}/settings/tags`): the list and its search; New, Edit and Delete with what each sends; an
 // edit sends only what was changed; a 403, 404, 409 and a lost answer said in the page's words.
 import { expect, test, type Page } from "@playwright/test";
-import { TAGS_SERVED } from "../src/lib/tags/served";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, NOW, runningClock, stubApi, TAGS, type Overrides } from "./stubs";
 
@@ -20,9 +19,6 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, key: string) => page.getByRole("region", { name: "Tags" }).getByRole("row", { name: key });
-
-// The page's own tests run once its routes are served; until then its address is not found (`tags-unserved.spec.ts`).
-test.skip(!TAGS_SERVED, "the tags routes are not served yet");
 
 test("the settings lead to the list, which shows each tag's values, owner and last change", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));

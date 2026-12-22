@@ -7,8 +7,9 @@
      admins only: anyone else has no menu entry and reads "not found" (X8). What a plan sets (retention) has no route
      in phase 1 and is not shown. -->
 <script lang="ts">
+  import { COMPUTE_POLICIES_SERVED } from "#lib/compute-policies/served.ts";
   import { SECRETS_SERVED } from "#lib/secrets/served.ts";
-  import { TAGS_SERVED } from "#lib/tags/served.ts";
+  import { WEBHOOKS_SERVED } from "#lib/webhooks/served.ts";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -244,20 +245,26 @@
         <h1>{m.title()}</h1>
         <p class="sub">{m.intro({ ws })}</p>
       </div>
-      {#if SECRETS_SERVED || TAGS_SERVED}
-        <div class="actions">
-          {#if TAGS_SERVED}
-            <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>
-              <Icon name="layers" />{m.openTags()}
-            </a>
-          {/if}
-          {#if SECRETS_SERVED}
-            <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
-              <Icon name="key" />{m.openSecrets()}
-            </a>
-          {/if}
-        </div>
-      {/if}
+      <div class="actions">
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>
+          <Icon name="layers" />{m.openTags()}
+        </a>
+        {#if SECRETS_SERVED}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
+            <Icon name="key" />{m.openSecrets()}
+          </a>
+        {/if}
+        {#if WEBHOOKS_SERVED}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/webhooks", { ws })}>
+            <Icon name="bell" />{m.openWebhooks()}
+          </a>
+        {/if}
+        {#if COMPUTE_POLICIES_SERVED}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/compute-policies", { ws })}>
+            <Icon name="sliders" />{m.openPolicies()}
+          </a>
+        {/if}
+      </div>
     </div>
     {#if settings.isPending || workspace.isPending}
       <Loading lines={5} />

@@ -1,1 +1,1 @@
-- Internal: the console has the page for trust rules (sign in from a CI job or a Kubernetes workload without a stored secret); it stays hidden until the server answers their routes.
+- Added: a service principal's page in the console has its trust rules: sign in from a CI job or a Kubernetes workload without a stored secret.

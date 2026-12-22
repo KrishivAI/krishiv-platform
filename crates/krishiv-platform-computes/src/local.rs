@@ -270,6 +270,8 @@ pub struct LocalBackend<P> {
     /// The base URL members reach `platformd`'s compute-internal listener at ([`COMPUTE_INTERNAL_URL`];
     /// [`LocalBackend::with_compute_internal`]); `None` refuses a spec that names it.
     compute_internal: Option<String>,
+    /// [`LocalBackend::with_events_drain`].
+    events_drain: Option<Arc<dyn events::DrainEvents>>,
 }
 
 /// A half-object sweep's result.
@@ -409,6 +411,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
             start_sweep: Sweep::default(),
             cgroups,
             compute_internal: None,
+            events_drain: None,
         };
         backend.start_sweep = backend.sweep_half_objects(HALF_OBJECT_GRACE)?;
         backend.sweep_cgroups()?;
@@ -423,6 +426,13 @@ impl<P: ReadyProbe> LocalBackend<P> {
     #[must_use]
     pub fn with_compute_internal(mut self, url: impl Into<String>) -> Self {
         self.compute_internal = Some(url.into());
+        self
+    }
+
+    /// Asks `drain` in `delete` before the directory of a member without a user goes.
+    #[must_use]
+    pub fn with_events_drain(mut self, drain: Arc<dyn events::DrainEvents>) -> Self {
+        self.events_drain = Some(drain);
         self
     }
 
@@ -1158,23 +1168,25 @@ impl<P: ReadyProbe> LocalBackend<P> {
             args.push("--conf".to_owned());
             args.push(format!("{key}={}", path.display()));
         }
-        // A member with a user writes its event file in its own directory, bounded by the engine, and the
-        // collector reads it through the helper (`local/events.rs`); the spec cannot move it elsewhere.
-        let own_events = match (spec.run_as, &self.config.local_users) {
-            (Some(_), Some(users)) => {
-                Some(Self::member_dir(users, spec.member_id).join(events::DIR))
-            }
-            _ => None,
-        };
-        if let Some(dir) = &own_events {
-            for setting in [
-                format!("{}={}", events::PATH_KEY, dir.join(events::STEM).display()),
-                format!("{}={}", events::MAX_BYTES_KEY, events::MAX_BYTES),
-                format!("{}={}", events::MAX_FILES_KEY, events::MAX_FILES),
-            ] {
-                args.push("--conf".to_owned());
-                args.push(setting);
-            }
+        // The member writes its event file, bounded by the engine, in its own directory (with a user) or in its
+        // data directory; the spec cannot move it elsewhere. With a user the collector reads it through the
+        // helper (`local/events.rs`), else `platformd` reads it itself.
+        let events_dir = match (spec.run_as, &self.config.local_users) {
+            (Some(_), Some(users)) => Self::member_dir(users, spec.member_id),
+            _ => self.dir(spec.member_id),
+        }
+        .join(events::DIR);
+        for setting in [
+            format!(
+                "{}={}",
+                events::PATH_KEY,
+                events_dir.join(events::STEM).display()
+            ),
+            format!("{}={}", events::MAX_BYTES_KEY, events::MAX_BYTES),
+            format!("{}={}", events::MAX_FILES_KEY, events::MAX_FILES),
+        ] {
+            args.push("--conf".to_owned());
+            args.push(setting);
         }
         // The engine replaces this file when the compute's limits change; the spec cannot name another one.
         if spec.resource_groups.is_some() {
@@ -1200,13 +1212,12 @@ impl<P: ReadyProbe> LocalBackend<P> {
             key == TLS_CERT_KEY
                 || key == TLS_KEY_KEY
                 || (spec.resource_groups.is_some() && key == GROUPS_FILE_KEY)
-                || (own_events.is_some()
-                    && [
-                        events::PATH_KEY,
-                        events::MAX_BYTES_KEY,
-                        events::MAX_FILES_KEY,
-                    ]
-                    .contains(&key))
+                || [
+                    events::PATH_KEY,
+                    events::MAX_BYTES_KEY,
+                    events::MAX_FILES_KEY,
+                ]
+                .contains(&key)
         };
         let client_ca = identity.join(CLIENT_CA_FILE).display().to_string();
         let token = identity.join(TOKEN_FILE).display().to_string();
@@ -1356,6 +1367,19 @@ impl<P: ReadyProbe> LocalBackend<P> {
         // The member's processes are gone, so its pipe has ended: the writer drains it and exits, or is ended.
         self.end_writer(m, writer).await?;
         self.writer_used(m);
+        // The processes are gone, so the event file is whole: its records are posted before it goes.
+        let events = self.dir(m).join(events::DIR);
+        if run_as.is_none()
+            && let Some(drain) = &self.events_drain
+            && events.is_dir()
+        {
+            drain
+                .drain(m, &events)
+                .await
+                .map_err(|reason| BackendError::Unavailable {
+                    reason: format!("member {m}: its records are not all posted: {reason}"),
+                })?;
+        }
         // A member's own directories before its data directory (`local/as_user.rs`, "Order at the end").
         self.remove_user_dirs(m, run_as).await?;
         remove_dir_off_runtime(self.dir(m)).await?;
@@ -1497,7 +1521,7 @@ impl<P: ReadyProbe> ComputeBackend for LocalBackend<P> {
         let subs: &[&str] = if users.is_some() {
             &[]
         } else {
-            &["work", "home"]
+            &["work", "home", events::DIR]
         };
         make_dir(&dir).map_err(|e| unavailable("member directory", &e))?;
         for sub in subs {

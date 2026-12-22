@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 
@@ -40,36 +41,6 @@ const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
-  // Trust rules: `trustrules/served.ts` keeps them off the service principal's page.
-  "ID2-1": [
-    "GET /org/service-principals/{}/trust-rules",
-    "POST /org/service-principals/{}/trust-rules",
-    "DELETE /org/service-principals/{}/trust-rules/{}",
-  ],
-  // Closed in the menu (`WORKSPACE_PAGES`).
-  "JB1-5": [
-    "GET /w/{}/jobs",
-    "POST /w/{}/jobs",
-    "GET /w/{}/jobs/fires",
-    "GET /w/{}/jobs/fires/preview",
-    "GET /w/{}/jobs/{}",
-    "PATCH /w/{}/jobs/{}",
-    "POST /w/{}/jobs/{}:pause",
-    "POST /w/{}/jobs/{}:resume",
-    "POST /w/{}/jobs/{}:run",
-    "GET /w/{}/jobs/{}/versions",
-    "GET /w/{}/runs",
-    "GET /w/{}/runs/{}",
-    "POST /w/{}/runs/{}:cancel",
-    "GET /w/{}/runs/{}/tasks",
-  ],
-  "JB1-10": [
-    "GET /w/{}/projects",
-    "GET /w/{}/projects/{}/targets/{}",
-    "GET /w/{}/projects/{}/targets/{}/deployments",
-    "GET /w/{}/projects/{}/targets/{}/deployments/{}",
-    "GET /w/{}/projects/{}/targets/{}/deployments/{}/bundle",
-  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
@@ -95,17 +66,6 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
-  // Governed tags: `tags/served.ts` keeps the pages out of reach.
-  "ID2-3a": [
-    "GET /w/{}/tags",
-    "POST /w/{}/tags",
-    "GET /w/{}/tags/{}",
-    "PATCH /w/{}/tags/{}",
-    "DELETE /w/{}/tags/{}",
-    "GET /w/{}/tags/{}/assignments",
-    "PUT /w/{}/objects/{}/{}/tags/{}",
-    "DELETE /w/{}/objects/{}/{}/tags/{}",
-  ],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",
@@ -116,7 +76,7 @@ const WAITING: Record<string, readonly string[]> = {
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
-const CLOSED_PAGES = ["jobs", "projects", "notebooks", "files"];
+const CLOSED_PAGES = ["jobs", "notebooks", "files"];
 
 /** What each part of a compute's page calls. */
 const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
@@ -131,7 +91,10 @@ const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
 };
 
 describe("the routes the console calls", () => {
-  const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as { paths: Record<string, object> };
+  const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as {
+    paths: Record<string, object>;
+    components: { schemas: Record<string, { properties?: object }> };
+  };
   const served = new Set(
     Object.entries(description.paths).flatMap(([path, verbs]) =>
       Object.keys(verbs).map((verb) => `${verb.toUpperCase()} ${route(path)}`),
@@ -162,6 +125,12 @@ describe("the routes the console calls", () => {
       ).toEqual([]);
       expect(SERVED[part], part).toBe(routes.every((c) => served.has(c)));
     }
+  });
+
+  it("offer to register a database exactly when a new catalog can name a connection", () => {
+    const fields = description.components.schemas["CatalogCreate"]?.properties ?? {};
+    expect(fields).toHaveProperty("name");
+    expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
   it("belong to no page the menu opens while they wait", () => {

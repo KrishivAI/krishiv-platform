@@ -3,7 +3,6 @@
 // One governed tag (`/w/{ws}/settings/tags/{tag}`): the data it is on; putting it on more, changing a value and taking
 // it off with what each sends; a name that means nothing, or several things; refusals; and every width.
 import { expect, test, type Page } from "@playwright/test";
-import { TAGS_SERVED } from "../src/lib/tags/served";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, NOW, runningClock, stubApi, TAGGED, TAGS, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -41,8 +40,6 @@ async function assigning(page: Page) {
   await expect(form.getByLabel("Name")).toBeFocused();
   return { form, submit: () => form.getByRole("button", { name: "Put on data" }).click() };
 }
-
-test.skip(!TAGS_SERVED, "the tags routes are not served yet");
 
 test("a tag's key leads to its page, which shows its values, owner and the data it is on", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));

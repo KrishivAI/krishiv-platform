@@ -5,11 +5,8 @@
 // a private key least of all; Delete asks once; a deactivated one gets no new rule.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { TRUST_RULES_SERVED } from "../src/lib/trustrules/served";
 import { ERROR } from "./auth-helpers";
 import { NOW, SERVICE_PRINCIPALS, stubApi, TRUST_RULES, type Overrides } from "./stubs";
-
-test.skip(!TRUST_RULES_SERVED, "this release's server does not answer the trust-rule routes yet");
 
 const CI = SERVICE_PRINCIPALS.items[0]!.id;
 const RULES = `/api/v1/org/service-principals/${CI}/trust-rules`;
