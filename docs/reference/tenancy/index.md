@@ -75,6 +75,6 @@ Its computes drain and its schedules stop. Only an organization admin can still 
 *(design)*. The name was free while the workspace was deleted. If another workspace took it, restore answers
 `409 conflict`. Send the request again with a `name` that passes the naming rules.
 
-**Purge.** When the grace period ends, the workspace's files, rows and the workspace itself are removed. A legal
-hold on the organization holds the purge. Audit and usage records are kept for their own retention period. In the open edition audit records are kept for 90
-days by default.
+**Purge.** When the grace period ends, the workspace's files, rows and the workspace itself are removed. A legal hold
+on the organization holds the purge. Audit and usage records are kept for their own retention period. In the open
+edition audit records are kept for 90 days by default.

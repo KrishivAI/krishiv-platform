@@ -503,6 +503,9 @@ async fn record_hold(
 /// # Errors
 /// [`StoreError::Refused`] for a blank reason, a workspace transaction or a `who` with no principal;
 /// [`StoreError::Database`] when a statement fails (an `id` used before).
+//
+// Keep the order: `legal_holds` before any records table. A partition drop takes its locks in that order, so a
+// caller that writes an audit record earlier in the same transaction can deadlock with it.
 pub async fn place_hold(
     tx: &mut TenantTx,
     id: Uuid,
@@ -554,6 +557,8 @@ pub async fn place_hold(
 ///
 /// # Errors
 /// As [`place_hold`]'s.
+//
+// The same lock order as `place_hold`'s.
 pub async fn lift_hold(
     tx: &mut TenantTx,
     id: Uuid,
