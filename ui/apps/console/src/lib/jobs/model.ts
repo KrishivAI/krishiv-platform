@@ -193,6 +193,7 @@ export function waitReasonText(reason: string): string {
     overlap: m.waitOverlap,
     concurrency: m.waitConcurrency,
     small_job_group_full: m.waitSmallJobGroupFull,
+    compute_refused: m.waitComputeRefused,
     upstream: m.waitUpstream,
     approval: m.waitApproval,
     compute_unreachable: m.waitComputeUnreachable,

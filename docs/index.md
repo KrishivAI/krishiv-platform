@@ -8,6 +8,11 @@ These pages ship with the features they describe. A page about a part that the `
 serve yet starts with a **Draft** note. A Draft page may describe code that is merged but not served, code still
 in review, or the design; its note says which, and values that are only design are marked *(design)*.
 
+- [Quickstart](quickstart.md): install, first sign-in, first compute, sample data, a query and PySpark.
+- [Architecture](concepts/architecture.md): control plane, computes, storage and PostgreSQL, and what runs where.
+- [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
+- [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
+- [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
@@ -19,6 +24,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Signing in and principals](reference/identity/index.md): the setup link, passwords, single sign-on, people, teams and service principals.
 - [Tokens and drivers](reference/identity/tokens.md): which token for what, revocation and its bounds, BI tools and drivers.
 - [Access model](reference/identity/access.md): verbs, grants, roles, and finding out why you cannot do something.
+- [SQL tasks](reference/jobs/sql-tasks.md): how a job's SQL statements run, what a retry repeats, and outcomes that are not known.
 - [What an install starts](reference/install.md): the containers, where computes run and what is not separated.
 - [Behind a reverse proxy](reference/reverse-proxy.md): the settings that give `platformd` the caller's address, and why sign-in needs them.
 - [Organizations and workspaces](reference/tenancy/index.md): what each owns, naming rules, deleting and restoring.
