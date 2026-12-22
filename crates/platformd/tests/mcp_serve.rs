@@ -114,6 +114,7 @@ fn config(
                 version: "0.3.1".into(),
                 member_id: false,
                 catalogs: false,
+                access_check: false,
             },
             local: LocalConfig {
                 root: base.join("computes"),

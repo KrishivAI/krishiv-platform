@@ -493,6 +493,10 @@ impl ServeConfig {
                 computes.selector()
             )));
         }
+        if let Some(computes) = &computes {
+            let listening = var(LISTEN_COMPUTE_INTERNAL).is_some_and(|a| !a.is_empty());
+            computes.check_access_check(listening)?;
+        }
         let published = published_on_loopback(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
@@ -861,6 +865,9 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
+    }
+    if let Some(computes) = &config.computes {
+        computes.check_access_check(config.compute_internal.is_some())?;
     }
     // Before the store is written to: a wrong secrets directory stops the start with nothing changed.
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);

@@ -56,7 +56,7 @@ use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::{error_text, log_error};
-use crate::serve::{ServeError, log};
+use crate::serve::{LISTEN_COMPUTE_INTERNAL, ServeError, log};
 use crate::signer_keys::{Missing, SignerKeys};
 
 /// The engine binary `local` members run; set, `serve` runs the compute loop.
@@ -72,6 +72,12 @@ pub const LOCAL_ENGINE_MEMBER_ID: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_MEMBER_I
 /// refuses those keys at start: its members declare no catalog. Unlike [`LOCAL_ENGINE_MEMBER_ID`] it has a
 /// default, since `false` on a newer engine only leaves the catalogs out.
 pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS";
+/// `true` when the binary asks `platformd` before it opens a session (engine need MCP-E3, both of its PRs: the
+/// `krishiv.platform.accessCheck.*` and the `krishiv.auth.program.*` settings), so every new session of a member is
+/// checked for `RUN`; `false` or unset for an older one, which refuses those keys at start: its members do not ask.
+/// `true` needs the compute-internal listener ([`crate::serve::LISTEN_COMPUTE_INTERNAL`]); without it the start is
+/// refused, so a check that was asked for is never left out.
+pub const LOCAL_ENGINE_ACCESS_CHECK: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_ACCESS_CHECK";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
 /// The ports members take, `first-last`, two each (required with the engine).
@@ -147,6 +153,10 @@ impl LocalComputes {
             None => false,
             Some(text) => boolean(LOCAL_ENGINE_CATALOGS, &text)?,
         };
+        let access_check = match set(LOCAL_ENGINE_ACCESS_CHECK) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_ACCESS_CHECK, &text)?,
+        };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
             ServeError::Config(format!(
@@ -178,6 +188,7 @@ impl LocalComputes {
                 version: required(LOCAL_ENGINE_VERSION)?,
                 member_id,
                 catalogs,
+                access_check,
             },
             local: LocalConfig {
                 root: PathBuf::from(required(LOCAL_ROOT)?),
@@ -253,8 +264,9 @@ impl KubernetesComputes {
                     KUBERNETES_ENGINE_MEMBER_ID,
                     &required(KUBERNETES_ENGINE_MEMBER_ID)?,
                 )?,
-                // The operator takes no compute-internal URL yet, so there is nothing to declare them at.
+                // The operator takes no compute-internal URL yet, so there is nothing to declare them at, nor to ask.
                 catalogs: false,
+                access_check: false,
             },
             kubernetes: KubernetesConfig {
                 namespace,
@@ -308,6 +320,21 @@ impl Computes {
             Self::Local(_) => LOCAL_ENGINE,
             Self::Kubernetes(_) => KUBERNETES_NAMESPACE,
         }
+    }
+
+    /// Refuses members that are to ask `platformd` before they open a session when there is no listener they can
+    /// ask at (`listening` is `false`): they would have to run unchecked, or not at all.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] naming both variables.
+    pub fn check_access_check(&self, listening: bool) -> Result<(), ServeError> {
+        if self.engine().access_check && !listening {
+            return Err(ServeError::Config(format!(
+                "{LOCAL_ENGINE_ACCESS_CHECK} is true but {LISTEN_COMPUTE_INTERNAL} is not set: members ask at that \
+                 listener before they open a session"
+            )));
+        }
+        Ok(())
     }
 
     fn engine(&self) -> &MemberEngine {
@@ -468,6 +495,7 @@ pub(crate) async fn run(
     };
     let engine = computes.engine().clone();
     let engine_catalogs = engine.catalogs;
+    let engine_access_check = engine.access_check;
     let specs = PlatformSpecs::new(
         engine,
         SizeList::open_default(),
@@ -493,6 +521,14 @@ pub(crate) async fn run(
             specs
         }
     };
+    log(
+        "compute_loop",
+        if engine_access_check {
+            "members ask before they open a session"
+        } else {
+            "members open sessions without asking: no engine with the session-open check"
+        },
+    );
     match backend {
         Backend::Local(backend) => {
             execute(
@@ -830,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_ports_hosts_and_member_id_flags_are_refused() {
+    fn malformed_ports_hosts_and_member_id_flags_are_refused() -> Result<(), String> {
         let base = [
             (LOCAL_ENGINE, "/bin/krishiv"),
             (LOCAL_ENGINE_VERSION, "0.3.1"),
@@ -893,5 +929,29 @@ mod tests {
             LocalComputes::from_vars(&vars(&on)),
             Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_CATALOGS)
         ));
+        on.pop();
+        for (text, asks) in [("true", true), ("false", false), ("", false)] {
+            on.push((LOCAL_ENGINE_ACCESS_CHECK, text));
+            let computes = Computes::from_vars(&vars(&on))
+                .map_err(|e| e.to_string())?
+                .ok_or("no engine was read")?;
+            assert_eq!(computes.engine().access_check, asks, "{text:?}");
+            // Members that are to ask need a listener to ask at: without one the start is refused.
+            assert!(computes.check_access_check(true).is_ok(), "{text:?}");
+            match computes.check_access_check(false) {
+                Err(ServeError::Config(e)) if asks => assert!(
+                    e.contains(LOCAL_ENGINE_ACCESS_CHECK) && e.contains(LISTEN_COMPUTE_INTERNAL),
+                    "{e}"
+                ),
+                answer => assert!(!asks && answer.is_ok(), "{text:?}: {answer:?}"),
+            }
+            on.pop();
+        }
+        on.push((LOCAL_ENGINE_ACCESS_CHECK, "yes"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_ACCESS_CHECK)
+        ));
+        Ok(())
     }
 }
