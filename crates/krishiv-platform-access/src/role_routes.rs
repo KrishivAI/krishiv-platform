@@ -16,7 +16,10 @@
 //!
 //! **The organization admins** (`org_role_bindings`): a `PUT` with `["org_admin"]` or `[]`, for a person of the
 //! organization that is not `deactivated` (`400` on `principal` otherwise). The call locks every `org_admin` row
-//! first; removing the last active organization admin is `409 KRISHIV_LAST_ADMIN` and changes nothing. A change
+//! first; removing the last active organization admin is `409 KRISHIV_LAST_ADMIN` and changes nothing. A new
+//! admin who is `active` needs a credential that the organization's `sign_in.methods` accepts, or the `PUT` is `409`
+//! [`ADMINS_WOULD_LOSE_ACCESS`] with `details.admins` naming them (section 6a rule 1a, [`ways_in`]) *(mine)*; a
+//! `pending` person is let through, since accepting the invitation enrols what the setting asks for. A change
 //! writes one `org_role_binding.set` organization record and one `role.changed` event with no workspace (subject
 //! the principal, its sequence the principal's `event_seq` raised by one), on which the cache drops the
 //! organization's decisions. No workspace permission version is raised (an organization transaction sees no
@@ -52,9 +55,12 @@ use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind as RecordKind, RecordTable,
     write_record,
 };
+use krishiv_platform_store::ways_in::{self, ADMINS_WOULD_LOSE_ACCESS};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId as _,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -403,10 +409,7 @@ async fn set_roles(
         }
         Scope::Organization => {
             if kind != "person" || state == "deactivated" {
-                return Err(ApiError::invalid_fields(
-                    "Only a person of the organization who is not deactivated is an organization admin.",
-                    vec![problem("principal", "not an active or pending person")],
-                ));
+                return Err(not_a_person());
             }
             let is_admin = admins.iter().any(|(id, _)| *id == target);
             let others = admins
@@ -420,6 +423,9 @@ async fn set_roles(
                 )
                 .with_class(LAST_ADMIN, None)
                 .with_hint("Make another person an organization admin first."));
+            }
+            if !is_admin && !wanted.is_empty() {
+                keeps_a_way_in(tx, caller.org_id, target).await?;
             }
         }
     }
@@ -443,6 +449,43 @@ async fn set_roles(
         roles: wanted.iter().copied().collect(),
     };
     Ok((StatusCode::OK, axum::Json(answer)).into_response())
+}
+
+/// The `400` of an organization role for a principal that cannot hold one.
+fn not_a_person() -> ApiError {
+    ApiError::invalid_fields(
+        "Only a person of the organization who is not deactivated is an organization admin.",
+        vec![problem("principal", "not an active or pending person")],
+    )
+}
+
+/// Refuses to make `person` an organization admin when they are active and have no way to sign in under the
+/// organization's `sign_in.methods` (module doc), with the locks of [`ways_in::lock_person`] held in `tx`.
+async fn keeps_a_way_in(tx: &mut TenantTx, org_id: Uuid, person: Uuid) -> Result<(), ApiError> {
+    let db = |e: sqlx::Error| failure(&StoreError::from(e));
+    let state = ways_in::lock_person(tx, org_id, person).await.map_err(db)?;
+    if state.is_none_or(|s| s == "deactivated") {
+        return Err(not_a_person());
+    }
+    let methods = ways_in::methods(tx, org_id).await.map_err(db)?;
+    let without = ways_in::without(tx, org_id, &methods, Some(person))
+        .await
+        .map_err(db)?;
+    let Some((id, name)) = without.into_iter().next() else {
+        return Ok(());
+    };
+    let mut facts = serde_json::Map::new();
+    facts.insert(
+        "admins".to_owned(),
+        serde_json::json!([{ "id": PersonId::from_uuid(id).to_string(), "name": name }]),
+    );
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        "The person would be an organization admin with no way to sign in; `details.admins` names them.",
+    )
+    .with_class(ADMINS_WOULD_LOSE_ACCESS, None)
+    .with_hint("Have them enrol a credential the sign-in setting accepts first.")
+    .with_facts(facts))
 }
 
 /// One `(principal, name, roles)` a principal, `size + 1` at most, after `after`.

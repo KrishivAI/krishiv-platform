@@ -139,9 +139,10 @@ pub(crate) async fn issue(
     ApiForm(form): ApiForm<McpTokenRequest>,
 ) -> Result<Response, HttpError> {
     let from = From::of(&headers, peer);
-    if let Err(refused) = api.limits().peer(auth::MCP_TOKEN.path, from.address) {
-        return Ok(refused.into_response());
-    }
+    let counted = match api.limits().peer(auth::MCP_TOKEN.path, from.address) {
+        Ok(counted) => counted,
+        Err(refused) => return Ok(refused.into_response()),
+    };
     let asked = Asked::of(&form)?;
     let unknown = || grant_error(UNKNOWN_CLIENT, "This client is not registered here.");
     let client: McpClientId = required("client_id", form.client_id.as_deref())?
@@ -294,7 +295,7 @@ pub(crate) async fn issue(
         .map_err(|e| store_failure(&e))?;
     commit(tx).await?;
     // A good request is bounded by its code or its refresh token, and many people may share an address.
-    api.limits().peer_refund(auth::MCP_TOKEN.path, from.address);
+    api.limits().peer_refund(counted);
     Ok(ApiJson(McpToken {
         access_token: Secret::new(token),
         token_type: "Bearer".to_owned(),

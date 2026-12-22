@@ -34,6 +34,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 mod common;
+mod loads;
 mod records;
 
 use common::{Folder, TestResult, Vol, volume};
@@ -586,6 +587,16 @@ impl StorageBackend for Racing<'_> {
     }
     async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
         self.inner().sha256(key, max).await
+    }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.inner().read_range(key, etag, offset, len).await
     }
     async fn put_new(
         &self,

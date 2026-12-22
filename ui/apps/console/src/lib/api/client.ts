@@ -99,22 +99,28 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-C's (BP4 statements).
   "POST /api/v1/w/{ws}/statements",
   "POST /api/v1/w/{ws}/samples:install",
-  // The catalog pages' (draft shapes until served): an undrop restores one object, an upload
-  // start, end or abort changes one file once (the files API requires the key on all three).
+  // The catalog pages' (draft shapes until served): an undrop restores one object.
   "POST /api/v1/w/{ws}/objects/{id}:undrop",
   "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
   "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
+  // Files: an upload's start, end or abort changes one file once (the server requires the key on all three), a
+  // move or a restore moves or restores once.
   "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:restore",
   // External databases (draft shapes until served): each makes one thing.
   "POST /api/v1/w/{ws}/connections",
   "POST /api/v1/w/{ws}/catalogs",
   // Branches (draft shapes until served): a create makes one branch.
   "POST /api/v1/w/{ws}/branches",
-  // A job, and Run now.
+  // A job, Run now, Backfill, and a finished run's Repair and Replay.
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:run",
+  "POST /api/v1/w/{ws}/jobs/{job}:backfill",
+  "POST /api/v1/w/{ws}/runs/{run}:repair",
+  "POST /api/v1/w/{ws}/runs/{run}:replay",
   // An alert, and Evaluate now.
   "POST /api/v1/w/{ws}/alerts",
   "POST /api/v1/w/{ws}/alerts/{alert}:evaluate",
@@ -122,6 +128,8 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/w/{ws}/dashboards",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
+  // A compute policy: a create makes one policy.
+  "POST /api/v1/w/{ws}/compute-policies",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);

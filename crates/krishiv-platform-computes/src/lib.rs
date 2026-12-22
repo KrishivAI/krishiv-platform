@@ -32,6 +32,7 @@ pub mod local;
 pub mod member;
 pub mod operations;
 pub mod pass;
+pub mod policy;
 pub mod quota;
 pub mod reconcile;
 pub mod refusal;
@@ -70,6 +71,7 @@ pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
     kind: "'compute'",
     owner: "owner_principal",
     touch: "generation = generation + 1, updated_at = now()",
+    live: "deleted_at IS NULL",
 }];
 
 /// A stored word that names no known value.

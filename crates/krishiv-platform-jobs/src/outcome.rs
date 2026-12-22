@@ -25,10 +25,12 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::definition::JobDefinition;
+use crate::jobs::KRISHIV_JOB_RUN_AS_NOT_ALLOWED;
 use crate::metrics::{RunEnd, seconds};
 use crate::model::{AttemptState, RunIf, RunState, TaskKind, TriggerKind};
 use crate::scheduler::{
-    Actor, AttemptKey, HeldTx, Holder, Next, RUN_READY, after_attempt, event, stored,
+    Actor, AttemptKey, HeldTx, Holder, Next, RUN_READY, STATEMENT_ENDED, after_attempt, event,
+    stored,
 };
 
 /// How an attempt ended.
@@ -42,8 +44,8 @@ pub enum End {
     TimedOut(Failure),
     /// The run's cancel reached the task.
     Cancelled,
-    /// The work is gone and no statement of it has a recorded outcome. The task ends `failed` instead
-    /// when it was lost [`crate::scheduler::MAX_LOST`] times before.
+    /// The work is gone and no statement of it was sent. The task ends `failed` instead when one was, or when it was
+    /// lost [`crate::scheduler::MAX_LOST`] times before.
     Lost(Failure),
 }
 
@@ -164,8 +166,37 @@ pub(crate) struct Written {
     pub(crate) run_end: Option<RunEnd>,
 }
 
+/// The number of the attempt's last statement when it was sent and has no recorded end: it may have taken effect, or may
+/// still do so.
+async fn unsettled<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    key: &AttemptKey,
+) -> Result<Option<i32>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT cardinality(a.query_ids) FROM task_attempts a \
+         WHERE a.org_id = $6 AND a.workspace_id = $7 AND a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4 \
+           AND cardinality(a.query_ids) > 0 \
+           AND NOT EXISTS (SELECT 1 FROM job_run_events e WHERE e.run_id = a.run_id AND e.kind = $5 \
+                             AND e.org_id = a.org_id AND e.workspace_id = a.workspace_id \
+                             AND e.detail->>'query_id' = a.query_ids[cardinality(a.query_ids)])",
+    )
+    .bind(key.run_id)
+    .bind(&key.task_key)
+    .bind(stored(key.repair_pass))
+    .bind(stored(key.attempt))
+    .bind(STATEMENT_ENDED)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
 /// Writes the outcome `end` of the attempt `key` and what follows from it. The caller checked its fence and holds the
 /// locks of the run and the attempt.
+///
+/// **An attempt with a statement whose end is not known gets no retry**, however it ended and whatever the task asks
+/// for: the retry could write the same rows beside it.
 pub(crate) async fn write<T: HeldTx>(
     tx: &mut T,
     holder: &Holder,
@@ -178,11 +209,15 @@ pub(crate) async fn write<T: HeldTx>(
     let definition = definition(tx, holder, run.version).await?;
     let over = run.state.is_some_and(RunState::is_final);
     let (failed, lost) = earlier(tx, holder, key).await?;
+    let unsettled = match end.failure() {
+        Some(_) => unsettled(tx, holder, key).await?,
+        None => None,
+    };
     let next = match definition
         .as_ref()
         .and_then(|d| d.tasks.iter().find(|t| t.key == key.task_key))
     {
-        Some(task) if !run.cancel && !over => after_attempt(
+        Some(task) if !run.cancel && !over && unsettled.is_none() => after_attempt(
             end.state(),
             task.retries,
             failed,
@@ -196,7 +231,17 @@ pub(crate) async fn write<T: HeldTx>(
         (AttemptState::Lost, Next::TaskEnds) => AttemptState::Failed,
         (state, _) => state,
     };
-    let failure = end.failure();
+    let failure = end.failure().map(|f| Failure {
+        class: f.class.clone(),
+        message: match unsettled {
+            Some(n) => format!(
+                "{}. Statement {n} was sent and its end is not known: it may have taken effect or may still do so, so \
+                 the task is not tried again by itself",
+                f.message
+            ),
+            None => f.message.clone(),
+        },
+    });
     sqlx::query(
         "UPDATE task_attempts SET state = $5, error_class = $6, error_message = $7, ended_at = now(), \
                                   lease_expires_at = NULL \
@@ -208,14 +253,14 @@ pub(crate) async fn write<T: HeldTx>(
     .bind(stored(key.repair_pass))
     .bind(stored(key.attempt))
     .bind(state.as_str())
-    .bind(failure.map(|f| f.class.as_str()))
-    .bind(failure.map(|f| f.message.as_str()))
+    .bind(failure.as_ref().map(|f| f.class.as_str()))
+    .bind(failure.as_ref().map(|f| f.message.as_str()))
     .bind(holder.org_id)
     .bind(holder.workspace_id)
     .execute(&mut **tx)
     .await?;
     let mut detail = attempt_detail(key, state);
-    if let Some(failure) = failure {
+    if let Some(failure) = &failure {
         detail["error_class"] = json!(failure.class);
     }
     event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
@@ -392,20 +437,22 @@ fn repair_set(
 
 /// Cancels the run `id`: what has not started ends now, and the run with it when nothing of it runs; else it is
 /// `cancelling` until the holders of its running attempts, which read the mark when they renew, have stopped them.
-/// A run that is over, or cancelled before, is left as it is. It starts with the run's lock.
+/// A run that is over, or cancelled before, is left as it is. It starts with the run's lock. Answers whether this call
+/// is the one that cancelled the run.
 pub(crate) async fn cancel<T: HeldTx>(
     tx: &mut T,
     holder: &Holder,
     actor: Actor,
     id: Uuid,
-) -> Result<Option<RunEnd>, StoreError> {
+) -> Result<(bool, Option<RunEnd>), StoreError> {
     let Some(mut run) = lock_run(tx, holder, id).await? else {
-        return Ok(None);
+        return Ok((false, None));
     };
     if run.state.is_some_and(RunState::is_final) {
-        return Ok(None);
+        return Ok((false, None));
     }
-    if !run.cancel {
+    let first = !run.cancel;
+    if first {
         sqlx::query("UPDATE runs SET cancel_requested_at = now() WHERE org_id = $2 AND workspace_id = $3 AND id = $1")
             .bind(id)
             .bind(holder.org_id)
@@ -416,7 +463,7 @@ pub(crate) async fn cancel<T: HeldTx>(
     }
     let end = run_level(tx, holder, actor, &run, None).await?;
     wake_dispatch(tx).await?;
-    Ok(end)
+    Ok((first, end))
 }
 
 /// Ends the run `id` as `timed_out` when it is `running` and its job's timeout has passed since it started: its running
@@ -552,6 +599,51 @@ pub(crate) async fn end_deleted<T: HeldTx>(
         RunState::Cancelled
     };
     set_run(tx, holder, actor, id, state, Some("job_deleted")).await
+}
+
+/// Ends the run `id` `failed` with `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`, its attempts with it: its run-as identity is
+/// refused a compute (`by` says by what), so it never starts. It starts with the run's lock; a run that is over or to
+/// be cancelled is left as it is.
+pub(crate) async fn end_refused<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    id: Uuid,
+    by: &str,
+) -> Result<Option<RunEnd>, StoreError> {
+    let Some(run) = lock_run(tx, holder, id).await? else {
+        return Ok(None);
+    };
+    if run.cancel || run.state.is_none_or(RunState::is_final) {
+        return Ok(None);
+    }
+    let class = KRISHIV_JOB_RUN_AS_NOT_ALLOWED;
+    let rows = sqlx::query(
+        "UPDATE task_attempts SET state = 'failed', error_class = $4, error_message = $5, wait_reason = NULL, \
+                                  ended_at = now() \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND state IN ('pending', 'waiting') \
+         RETURNING task_key, repair_pass, attempt",
+    )
+    .bind(id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .bind(class)
+    .bind(by)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in rows {
+        let key = AttemptKey {
+            run_id: id,
+            task_key: row.try_get("task_key")?,
+            repair_pass: number(row.try_get("repair_pass")?)?,
+            attempt: number(row.try_get("attempt")?)?,
+        };
+        let mut detail = attempt_detail(&key, AttemptState::Failed);
+        detail["error_class"] = json!(class);
+        event(tx, holder, actor, id, "task_attempt.state", detail).await?;
+    }
+    let reason = Some("run_as_not_allowed");
+    set_run(tx, holder, actor, id, RunState::Failed, reason).await
 }
 
 /// The tasks of the pass that get their first attempt now, by index in `definition`, with its state; `last` gets them

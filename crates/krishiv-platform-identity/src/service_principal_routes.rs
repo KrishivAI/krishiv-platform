@@ -32,6 +32,10 @@
 //! `token.create` with details `kind` `service`, `scope` and `service_principal`; a delete's is `token.delete`.
 //! A list and a delete of another principal's token answer like no token (`404`).
 //!
+//! **Its trust rules** (`GET`/`POST .../{service_principal}/trust-rules`, `DELETE .../trust-rules/{rule}`;
+//! [`org::TRUST_RULES`], [`org::TRUST_RULE_CREATE`], [`org::TRUST_RULE_DELETE`]) are handled in
+//! [`crate::trust_rule_routes`].
+//!
 //! **Managed service principals** (`principals.managed_by`, phase 3) do not exist yet, so no handler refuses one.
 
 use std::net::SocketAddr;
@@ -66,6 +70,7 @@ use crate::own::{
 use crate::routes::{AuthApi, commit, internal, store_failure};
 use crate::service_principal::{self, Refused};
 use crate::token;
+use crate::trust_rule_routes;
 
 /// The class of `409` when a deleted service principal still holds grants, role bindings or memberships.
 pub const PRINCIPAL_IN_USE: &str = "KRISHIV_PRINCIPAL_IN_USE";
@@ -89,6 +94,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &org::SERVICE_TOKENS,
         &org::SERVICE_TOKEN_CREATE,
         &org::SERVICE_TOKEN_DELETE,
+        &org::TRUST_RULES,
+        &org::TRUST_RULE_CREATE,
+        &org::TRUST_RULE_DELETE,
     ]
 }
 
@@ -112,7 +120,10 @@ where
         .mount(&org::SERVICE_PRINCIPAL_DELETE, delete)?
         .mount(&org::SERVICE_TOKENS, list_tokens)?
         .mount(&org::SERVICE_TOKEN_CREATE, create_token)?
-        .mount(&org::SERVICE_TOKEN_DELETE, delete_token)
+        .mount(&org::SERVICE_TOKEN_DELETE, delete_token)?
+        .mount(&org::TRUST_RULES, trust_rule_routes::list)?
+        .mount(&org::TRUST_RULE_CREATE, trust_rule_routes::create)?
+        .mount(&org::TRUST_RULE_DELETE, trust_rule_routes::delete)
 }
 
 /// The service principal of the path; `404` for one that is not a service principal id.
