@@ -308,7 +308,8 @@
   const writeRun = createQuery(() => loadQuery(ws, writeId));
 
   /** What a load puts where: this version of the file, into this table (names compare without case). */
-  const placeOf = (of: string | undefined, to: readonly string[]) => JSON.stringify([of, ...to]).toLowerCase();
+  const placeOf = (of: string | undefined, to: readonly string[]) =>
+    JSON.stringify([of, ...to.map((t) => t.toLowerCase())]);
   // The loads whose outcome nobody knows. The same rows into the same table are not offered again, whatever the
   // columns, compute or mode: they could be there already. Another table, or starting over, is a new load.
   let unknown = $state<string[]>([]);
@@ -645,21 +646,22 @@
       </button>
     </div>
   {:else if step === 3}
+    <!-- While a load runs its table and mode stay as sent: what it says at its end is about them. -->
     <section class="k-panel">
       <div class="k-panel-body n-options">
         <div class="k-field">
           <label for="nt-cat">{m.catalog()}</label>
-          <input id="nt-cat" class="k-input" bind:value={targetCatalog} />
+          <input id="nt-cat" class="k-input" bind:value={targetCatalog} disabled={busyWriting} />
         </div>
         <div class="k-field">
           <label for="nt-sch">{m.schema()}</label>
-          <input id="nt-sch" class="k-input" bind:value={targetSchema} />
+          <input id="nt-sch" class="k-input" bind:value={targetSchema} disabled={busyWriting} />
         </div>
         <div class="k-field">
           <label for="nt-tbl">{m.table()}</label>
-          <input id="nt-tbl" class="k-input" bind:value={targetTable} />
+          <input id="nt-tbl" class="k-input" bind:value={targetTable} disabled={busyWriting} />
         </div>
-        <fieldset class="n-wide n-modes">
+        <fieldset class="n-wide n-modes" disabled={busyWriting}>
           <legend class="k-label">{m.mode()}</legend>
           {#each ["create", "append"] as const as value (value)}
             <label class="k-check">

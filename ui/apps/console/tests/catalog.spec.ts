@@ -2116,6 +2116,23 @@ test.describe("Table from a file", () => {
     expect(runs).toHaveLength(2);
   });
 
+  test("the table and mode stay as sent while a load runs, so its end is said about them", async ({ page }) => {
+    await openPage(page, failedWrite({ class: "KRISHIV_LOAD_OUTCOME_UNKNOWN", message: "The outcome is unknown." }));
+    await toTarget(page, EMPTY);
+    let over = false;
+    await page.route(
+      (u) => u.pathname === `${W}/operations/op_write`,
+      (route) => (over ? route.fallback() : route.fulfill({ json: { ...RUN, id: "op_write", state: "running" } })),
+    );
+    await page.getByRole("button", { name: "Create the table" }).click();
+    for (const name of ["Catalog", "Schema", "Table"])
+      await expect(page.getByRole("textbox", { name, exact: true })).toBeDisabled();
+    await expect(page.getByLabel("Create a new table")).toBeDisabled();
+    over = true;
+    await expect(page.getByRole("alert")).toContainText("It is not known whether the rows reached main.raw.orders.");
+    await expect(page.getByLabel("Table", { exact: true })).toBeEnabled();
+  });
+
   test("a column of a type a load cannot write is shown, named as left out, and not sent", async ({ page }) => {
     const { runs } = await openPage(page, {
       [`GET ${W}/table-loads/op_read/preview`]: {
