@@ -119,7 +119,7 @@ const ROWS: [(&str, &str); 68] = tables![
 ];
 
 /// The catalog tree and what hangs on it, each before the tables it refers to: emptied when no object has files.
-const TREE: [(&str, &str); 20] = tables![
+const TREE: [(&str, &str); 21] = tables![
     "branch_tables",
     "branches",
     "commit_log",
@@ -134,6 +134,7 @@ const TREE: [(&str, &str); 20] = tables![
     "volumes",
     "tables",
     "views",
+    "metric_views",
     "functions",
     "secret_versions" whole,
     "secrets",
