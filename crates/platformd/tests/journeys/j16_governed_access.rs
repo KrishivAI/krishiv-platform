@@ -11,7 +11,7 @@ use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use axum::body::{Body, Bytes};
 use axum::extract::connect_info::ConnectInfo;
-use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{SignedDuration, Timestamp};
@@ -23,7 +23,9 @@ use krishiv_platform_identity::org::Named;
 use krishiv_platform_identity::own::{self, OwnPrincipal};
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::service_principal;
+use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::token_exchange::JWT_TYPE;
+use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::{OutboundError, Response};
 use krishiv_platform_testkit::ManualClock;
 use krishiv_platform_types::{OrgId, PersonId, PlatformId as _};
@@ -31,14 +33,169 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use super::common::{Acme, CONSOLE_URL, Step, pending};
+use super::common::{CONSOLE_URL, Install, Step, pending};
 
 const GITHUB: &str = "https://token.actions.githubusercontent.com";
 
+/// The organization Acme, served, with the empty schema `main.sales` in its workspace.
+struct Acme {
+    install: Install,
+    catalog: Uuid,
+    schema: Uuid,
+}
+
+impl Acme {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let install = Install::start().await?;
+        let (org, ws, asha) = (install.org, install.workspace, install.person);
+        let (catalog, schema) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = install.db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, $3, 'main', 'main', 'managed', $4, $4)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(catalog)
+        .bind(asha)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 'sales', 'sales', $5, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(schema)
+        .bind(catalog)
+        .bind(asha)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Self {
+            install,
+            catalog,
+            schema,
+        })
+    }
+
+    async fn stop(self) -> Step {
+        self.install.stop().await
+    }
+
+    /// An active person who is a member of the workspace and holds no role or grant in it.
+    async fn person(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::now_v7();
+        let key = name.to_lowercase();
+        let mut tx = self.install.db.store.organization(self.install.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', $3, $4, $5, $5, 'active')",
+        )
+        .bind(self.install.org)
+        .bind(id)
+        .bind(name)
+        .bind(&key)
+        .bind(format!("{key}@example.com"))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self
+            .install
+            .db
+            .store
+            .workspace(self.install.org, self.install.workspace)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.install.org)
+        .bind(self.install.workspace)
+        .bind(id)
+        .bind(self.install.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A table `main.sales.<name>` of Asha's: its id.
+    async fn table(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::now_v7();
+        let mut tx = self
+            .install
+            .db
+            .store
+            .workspace(self.install.org, self.install.workspace)
+            .await?;
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, $3, $4, 'table', 'relation', $5, $5, $6, $6)",
+        )
+        .bind(self.install.org)
+        .bind(self.install.workspace)
+        .bind(id)
+        .bind(self.schema)
+        .bind(name)
+        .bind(self.install.person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+             VALUES ($1, $2, $3, 'iceberg', $4, true, $5)",
+        )
+        .bind(self.install.org)
+        .bind(self.install.workspace)
+        .bind(id)
+        .bind(format!("s3://b/{name}"))
+        .bind(self.install.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A new personal `write` token of `person`.
+    async fn token(&self, person: Uuid) -> Result<String, Box<dyn Error>> {
+        let mut tx = self.install.db.store.organization(self.install.org).await?;
+        let created = token::create(
+            &mut tx,
+            self.install.org,
+            &NewRow {
+                kind: TokenKind::Personal,
+                principal_id: person,
+                name: "cli",
+                scope: TokenScope::Write,
+                expiry: Expiry::Longest,
+                workspaces: &[],
+            },
+        )
+        .await?
+        .map_err(|r| format!("the token is made: {r:?}"))?;
+        tx.commit().await?;
+        Ok(created.text.expose().to_owned())
+    }
+
+    /// One request under the workspace's path as the holder of `token`: the status and the JSON answer (`Null` when
+    /// it has no body).
+    async fn call(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let path = format!("/api/v1/w/{}{path}", self.install.ws);
+        let answer = self.install.call(token, method, &path, body, None).await?;
+        Ok((answer.status, answer.body))
+    }
+}
+
 /// Creates the tag `key`: its id.
 async fn tag(acme: &Acme, asha: &str, key: &str) -> Result<String, Box<dyn Error>> {
-    let body = json!({ "key": key }).to_string();
-    let (status, made) = acme.call(asha, "POST", "/tags", &body).await?;
+    let body = json!({ "key": key });
+    let (status, made) = acme.call(asha, Method::POST, "/tags", Some(&body)).await?;
     assert_eq!(status, 201, "{made}");
     Ok(made["id"].as_str().ok_or("a tag without an id")?.to_owned())
 }
@@ -47,7 +204,7 @@ async fn tag(acme: &Acme, asha: &str, key: &str) -> Result<String, Box<dyn Error
 async fn put_on(acme: &Acme, asha: &str, tag: &str, table: Uuid, column: Option<&str>) -> Step {
     let body = column.map_or_else(|| json!({}), |c| json!({ "column": c }));
     let path = format!("/objects/table/{table}/tags/{tag}");
-    let (status, said) = acme.call(asha, "PUT", &path, &body.to_string()).await?;
+    let (status, said) = acme.call(asha, Method::PUT, &path, Some(&body)).await?;
     assert_eq!(status, 200, "{said}");
     Ok(())
 }
@@ -56,7 +213,7 @@ async fn put_on(acme: &Acme, asha: &str, tag: &str, table: Uuid, column: Option<
 async fn grant(acme: &Acme, asha: &str, object: &str, verb: &str, grantee: &str) -> Step {
     let body = json!({"object": object, "grantee": grantee, "verbs": [verb]});
     let (status, said) = acme
-        .call(asha, "POST", "/grants", &body.to_string())
+        .call(asha, Method::POST, "/grants", Some(&body))
         .await?;
     assert_eq!(status, 200, "{said}");
     Ok(())
@@ -82,17 +239,19 @@ async fn ravi(acme: &Acme, asha: &str) -> Result<(String, String), Box<dyn Error
 }
 
 /// The status the holder of `token` gets for the table.
-async fn read(acme: &Acme, token: &str, table: Uuid) -> Result<u16, Box<dyn Error>> {
+async fn read(acme: &Acme, token: &str, table: Uuid) -> Result<StatusCode, Box<dyn Error>> {
     let path = format!("/objects/{table}");
-    Ok(acme.call(token, "GET", &path, "").await?.0)
+    Ok(acme.call(token, Method::GET, &path, None).await?.0)
 }
 
 #[tokio::test]
 async fn s01_a_tag_is_created() -> Step {
     let acme = Acme::new().await?;
-    let asha = acme.token(acme.asha).await?;
+    let asha = acme.install.admin.clone();
     let pii = tag(&acme, &asha, "pii").await?;
-    let (status, read) = acme.call(&asha, "GET", &format!("/tags/{pii}"), "").await?;
+    let (status, read) = acme
+        .call(&asha, Method::GET, &format!("/tags/{pii}"), None)
+        .await?;
     assert_eq!(status, 200, "{read}");
     assert_eq!(read["key"], "pii", "{read}");
     assert_eq!(read["owner"]["name"], "Asha Rao", "{read}");
@@ -102,7 +261,7 @@ async fn s01_a_tag_is_created() -> Step {
 #[tokio::test]
 async fn s02_a_tag_is_put_on_objects() -> Step {
     let acme = Acme::new().await?;
-    let asha = acme.token(acme.asha).await?;
+    let asha = acme.install.admin.clone();
     let orders = acme.table("orders").await?;
     let customers = acme.table("customers").await?;
     let pii = tag(&acme, &asha, "pii").await?;
@@ -110,7 +269,12 @@ async fn s02_a_tag_is_put_on_objects() -> Step {
     put_on(&acme, &asha, &pii, customers, Some("email")).await?;
 
     let (status, list) = acme
-        .call(&asha, "GET", &format!("/tags/{pii}/assignments"), "")
+        .call(
+            &asha,
+            Method::GET,
+            &format!("/tags/{pii}/assignments"),
+            None,
+        )
         .await?;
     assert_eq!(status, 200, "{list}");
     let mut on: Vec<_> = list["items"]
@@ -133,7 +297,7 @@ async fn s02_a_tag_is_put_on_objects() -> Step {
 #[tokio::test]
 async fn s03_a_tag_grant_reaches_the_objects() -> Step {
     let acme = Acme::new().await?;
-    let asha = acme.token(acme.asha).await?;
+    let asha = acme.install.admin.clone();
     let (ravi_id, ravi) = ravi(&acme, &asha).await?;
     let orders = acme.table("orders").await?;
     let customers = acme.table("customers").await?;
@@ -159,7 +323,7 @@ async fn s03_a_tag_grant_reaches_the_objects() -> Step {
 #[tokio::test]
 async fn s04_removing_the_tag_removes_access() -> Step {
     let acme = Acme::new().await?;
-    let asha = acme.token(acme.asha).await?;
+    let asha = acme.install.admin.clone();
     let (ravi_id, ravi) = ravi(&acme, &asha).await?;
     let orders = acme.table("orders").await?;
     let customers = acme.table("customers").await?;
@@ -171,7 +335,7 @@ async fn s04_removing_the_tag_removes_access() -> Step {
     }
 
     let path = format!("/objects/table/{orders}/tags/{pii}");
-    let (status, said) = acme.call(&asha, "DELETE", &path, "").await?;
+    let (status, said) = acme.call(&asha, Method::DELETE, &path, None).await?;
     assert_eq!(status, 204, "{said}");
     assert_eq!(read(&acme, &ravi, orders).await?, 404);
     assert_eq!(read(&acme, &ravi, customers).await?, 200);
@@ -190,7 +354,7 @@ fn s05_a_time_bound_grant_ends() -> Step {
 #[tokio::test]
 async fn s06_no_grant_is_not_found() -> Step {
     let acme = Acme::new().await?;
-    let asha = acme.token(acme.asha).await?;
+    let asha = acme.install.admin.clone();
     let (_, ravi) = ravi(&acme, &asha).await?;
     let orders = acme.table("orders").await?;
     let pii = tag(&acme, &asha, "pii").await?;
@@ -199,15 +363,43 @@ async fn s06_no_grant_is_not_found() -> Step {
 
     // The answer for a table Ravi may not see is that of one that does not exist.
     let (hidden, body) = acme
-        .call(&ravi, "GET", &format!("/objects/{orders}"), "")
+        .call(&ravi, Method::GET, &format!("/objects/{orders}"), None)
         .await?;
     let (absent, none) = acme
-        .call(&ravi, "GET", &format!("/objects/{}", Uuid::now_v7()), "")
+        .call(
+            &ravi,
+            Method::GET,
+            &format!("/objects/{}", Uuid::now_v7()),
+            None,
+        )
         .await?;
-    assert_eq!((hidden, absent), (404, 404), "{body} {none}");
+    assert_eq!(
+        (hidden, absent),
+        (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND),
+        "{body} {none}"
+    );
     assert_eq!(body["error"]["code"], "not_found", "{body}");
     for field in ["code", "message"] {
         assert_eq!(body["error"][field], none["error"][field], "{body} {none}");
+    }
+
+    // The same without tags: a principal with no grant has nothing, and a plain grant is what changes that.
+    let (outsider, token) = acme.install.service_principal("outsider").await?;
+    let (status, said) = acme
+        .call(&token, Method::GET, "/saved-queries", None)
+        .await?;
+    assert_eq!(status, 404, "{said}");
+    let workspace = format!("workspace/{}", acme.install.ws);
+    let asked = json!({ "principal": outsider, "verb": "USE", "object": workspace });
+    for allowed in [false, true] {
+        let (status, said) = acme
+            .call(&asha, Method::POST, "/access:explain", Some(&asked))
+            .await?;
+        assert_eq!(status, 200, "{said}");
+        assert_eq!(said["allowed"], allowed, "{said}");
+        if !allowed {
+            grant(&acme, &asha, &workspace, "USE", &outsider).await?;
+        }
     }
     acme.stop().await
 }
@@ -215,7 +407,7 @@ async fn s06_no_grant_is_not_found() -> Step {
 #[tokio::test]
 async fn s07_changes_are_audited() -> Step {
     let acme = Acme::new().await?;
-    let asha = acme.token(acme.asha).await?;
+    let asha = acme.install.admin.clone();
     let ravi = PersonId::from_uuid(acme.person("Ravi").await?);
     let orders = acme.table("orders").await?;
     let pii = tag(&acme, &asha, "pii").await?;
@@ -223,15 +415,15 @@ async fn s07_changes_are_audited() -> Step {
     put_on(&acme, &asha, &pii, orders, None).await?;
     let taken = json!({"object": format!("tag/{pii}"), "grantee": ravi, "verbs": ["READ"]});
     for (path, body) in [
-        (format!("/objects/table/{orders}/tags/{pii}"), String::new()),
-        ("/grants".to_owned(), taken.to_string()),
-        (format!("/tags/{pii}"), String::new()),
+        (format!("/objects/table/{orders}/tags/{pii}"), None),
+        ("/grants".to_owned(), Some(&taken)),
+        (format!("/tags/{pii}"), None),
     ] {
-        let (status, said) = acme.call(&asha, "DELETE", &path, &body).await?;
+        let (status, said) = acme.call(&asha, Method::DELETE, &path, body).await?;
         assert_eq!(status, 204, "{path}: {said}");
     }
 
-    let person = PersonId::from_uuid(acme.asha).to_string();
+    let person = PersonId::from_uuid(acme.install.person).to_string();
     for action in [
         "tag.create",
         "grant.create",
@@ -241,7 +433,7 @@ async fn s07_changes_are_audited() -> Step {
         "tag.delete",
     ] {
         let path = format!("/audit?action={action}");
-        let (status, found) = acme.call(&asha, "GET", &path, "").await?;
+        let (status, found) = acme.call(&asha, Method::GET, &path, None).await?;
         assert_eq!(status, 200, "{found}");
         let items = found["items"].as_array().ok_or("no items")?;
         assert_eq!(items.len(), 1, "{action}: {found}");
@@ -313,10 +505,14 @@ async fn exchange(
     body: &Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
     let clock = Arc::new(ManualClock::at(now));
-    let api = AuthApi::new(acme.db.store.clone(), "console.krishiv.test", "0.1.0")
-        .with_origin(CONSOLE_URL)
-        .with_clock(clock.clone())
-        .with_exchange_keys(Arc::new(OutboundExchangeKeys::new(Arc::new(issuer), clock)));
+    let api = AuthApi::new(
+        acme.install.db.store.clone(),
+        "console.krishiv.test",
+        "0.1.0",
+    )
+    .with_origin(CONSOLE_URL)
+    .with_clock(clock.clone())
+    .with_exchange_keys(Arc::new(OutboundExchangeKeys::new(Arc::new(issuer), clock)));
     let mut entries = routes::entries();
     entries.extend(own::entries());
     let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
@@ -349,14 +545,14 @@ async fn exchange(
 #[tokio::test]
 async fn s08_a_github_token_is_exchanged() -> Step {
     let acme = Acme::new().await?;
-    let asha = acme.token(acme.asha).await?;
+    let asha = acme.install.admin.clone();
     let orders = acme.table("orders").await?;
     let payroll = acme.table("payroll").await?;
-    let mut tx = acme.db.store.organization(acme.org).await?;
+    let mut tx = acme.install.db.store.organization(acme.install.org).await?;
     let named = Named {
         name: "deployer".to_owned(),
     };
-    let deployer = service_principal::create(&mut tx, acme.org, &named)
+    let deployer = service_principal::create(&mut tx, acme.install.org, &named)
         .await?
         .map_err(|r| format!("made: {r:?}"))?
         .id;
@@ -365,19 +561,24 @@ async fn s08_a_github_token_is_exchanged() -> Step {
          VALUES ($1, $2, $3, 'github', $4, $5, 'read', $6) \
          RETURNING (extract(epoch FROM created_at) * 1000000)::bigint",
     )
-    .bind(acme.org)
+    .bind(acme.install.org)
     .bind(Uuid::new_v4())
     .bind(deployer.as_uuid())
     .bind(GITHUB)
     .bind(json!({"repository": "acme/app"}))
-    .bind(acme.asha)
+    .bind(acme.install.person)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
     // Its role in the workspace, and the grants.
     let binding = format!("/role-bindings/{deployer}");
     let (status, said) = acme
-        .call(&asha, "PUT", &binding, r#"{"roles":["viewer"]}"#)
+        .call(
+            &asha,
+            Method::PUT,
+            &binding,
+            Some(&json!({"roles": ["viewer"]})),
+        )
         .await?;
     assert_eq!(status, 200, "{said}");
     grant_use(&acme, &asha, &deployer.to_string()).await?;
@@ -387,7 +588,7 @@ async fn s08_a_github_token_is_exchanged() -> Step {
 
     // Past the rule's own time, since a token from before the rule is refused.
     let now = Timestamp::from_microsecond(made_us)? + SignedDuration::from_secs(2);
-    let audience = format!("{CONSOLE_URL}/org/{}", OrgId::from_uuid(acme.org));
+    let audience = format!("{CONSOLE_URL}/org/{}", OrgId::from_uuid(acme.install.org));
     let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING)?;
     let job = |repository: &str| {
         json!({"iss": GITHUB, "aud": audience, "sub": format!("repo:{repository}:ref:refs/heads/main"),
@@ -410,7 +611,12 @@ async fn s08_a_github_token_is_exchanged() -> Step {
     assert_eq!(read(&acme, issued, orders).await?, 200);
     assert_eq!(read(&acme, issued, payroll).await?, 404);
     let (status, said) = acme
-        .call(issued, "POST", "/tags", r#"{"key":"other"}"#)
+        .call(
+            issued,
+            Method::POST,
+            "/tags",
+            Some(&json!({"key": "other"})),
+        )
         .await?;
     assert_eq!(status, 403, "{said}");
     acme.stop().await
