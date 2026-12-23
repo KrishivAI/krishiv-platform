@@ -4,13 +4,17 @@
 
 use std::error::Error;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::backend::EngineArtifact;
+use krishiv_platform_computes::local::LocalConfig;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -20,10 +24,13 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
+use platformd::compute_loop::{Computes, LocalComputes};
+use platformd::compute_specs::MemberEngine;
 use platformd::object_store::ObjectStoreConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -57,6 +64,122 @@ impl Answer {
     }
 }
 
+/// The folder of an install that runs computes. Its members outlive a stopped `serve`, so they are stopped when it is
+/// dropped.
+struct ComputeFiles(PathBuf);
+
+impl ComputeFiles {
+    fn new() -> std::io::Result<Self> {
+        let base = std::env::temp_dir().join(format!("platformd-journey-{}", Uuid::new_v4()));
+        std::fs::create_dir(&base)?;
+        Ok(Self(base))
+    }
+
+    /// The process ids of the members whose end is not recorded.
+    fn members(&self) -> Vec<i32> {
+        let Ok(folders) = std::fs::read_dir(self.0.join("computes")) else {
+            return Vec::new();
+        };
+        folders
+            .filter_map(|folder| {
+                let state = std::fs::read(folder.ok()?.path().join("state.json")).ok()?;
+                let state: Value = serde_json::from_slice(&state).ok()?;
+                if !state["finished_at"].is_null() {
+                    return None;
+                }
+                i32::try_from(state["pid"].as_i64()?).ok()
+            })
+            .filter(|pid| *pid > 1)
+            .collect()
+    }
+}
+
+impl Drop for ComputeFiles {
+    fn drop(&mut self) {
+        let members = self.members();
+        for pid in &members {
+            signal("-TERM", *pid);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for pid in members {
+            while runs(pid) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if runs(pid) {
+                signal("-KILL", pid);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Sends `name` to the process group of the member `pid`, which leads it.
+fn signal(name: &str, pid: i32) {
+    let _ = std::process::Command::new("kill")
+        .args([name, "--", &format!("-{pid}")])
+        .status();
+}
+
+/// Whether the process `pid` runs: a member that ended stays as a zombie of this process until it is reaped.
+fn runs(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        // The state follows the command's name, which is in parentheses and can hold any character.
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X']))
+    })
+}
+
+/// The running `serve` of an install, and the folder of its computes.
+struct Serving {
+    /// `serve` stops when this is sent to or dropped.
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<Result<(), ServeError>>,
+    computes: Option<ComputeFiles>,
+}
+
+impl Drop for Serving {
+    /// Also when a step fails, `serve` ends before its members are stopped: until then it can start another.
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if self.computes.is_some() && !self.task.is_finished() {
+            let ended = tokio::task::block_in_place(|| {
+                Handle::current().block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), &mut self.task).await
+                })
+            });
+            if ended.is_err() {
+                eprintln!("serve did not stop in 30 s: a member it starts now is left running");
+            }
+        }
+    }
+}
+
+/// Members of the engine binary `engine`, as processes of this machine under `base`.
+fn local_computes(
+    engine: &str,
+    base: &Path,
+    ports: RangeInclusive<u16>,
+) -> Result<Computes, Box<dyn Error>> {
+    Ok(Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary(engine.into()),
+            version: "0.3.1".into(),
+            member_id: false,
+            catalogs: false,
+            statements: false,
+        },
+        local: LocalConfig {
+            root: base.join("computes"),
+            ports,
+            host: "127.0.0.1".parse()?,
+            advertised_host: Some("localhost".into()),
+            cgroup: None,
+            local_users: None,
+            log_writer: None,
+        },
+    }))
+}
+
 /// An install with one organization, one workspace and its admin, and a running `serve`.
 pub(crate) struct Install {
     pub(crate) db: TestDb,
@@ -73,8 +196,7 @@ pub(crate) struct Install {
     /// The workspace's public id.
     pub(crate) ws: String,
     public: SocketAddr,
-    stop: oneshot::Sender<()>,
-    task: JoinHandle<Result<(), ServeError>>,
+    serving: Serving,
 }
 
 impl Install {
@@ -83,10 +205,27 @@ impl Install {
         Self::start_with(None).await
     }
 
+    /// [`Install::start`] with computes: members of the engine binary that `KRISHIV_PLATFORM_TEST_ENGINE` names, on
+    /// `ports`. Tests run beside each other, so each caller has its own ports.
+    pub(crate) async fn start_with_engine(
+        ports: RangeInclusive<u16>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let engine = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")
+            .map_err(|e| format!("KRISHIV_PLATFORM_TEST_ENGINE: {e}"))?;
+        Self::configured(None, Some((engine, ports))).await
+    }
+
     /// [`Install::start`] with an object store. The test's store is on loopback, which serves a console opened on this
     /// machine only.
     pub(crate) async fn start_with(
         object_store: Option<ObjectStoreConfig>,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::configured(object_store, None).await
+    }
+
+    async fn configured(
+        object_store: Option<ObjectStoreConfig>,
+        engine: Option<(String, RangeInclusive<u16>)>,
     ) -> Result<Self, Box<dyn Error>> {
         let origin = if object_store.is_some() {
             "http://localhost:8470"
@@ -130,6 +269,14 @@ impl Install {
         .map_err(|r| format!("the token is made: {r:?}"))?;
         tx.commit().await?;
 
+        let (files, computes) = match engine {
+            Some((binary, ports)) => {
+                let files = ComputeFiles::new()?;
+                let computes = local_computes(&binary, &files.0, ports)?;
+                (Some(files), Some(computes))
+            }
+            None => (None, None),
+        };
         let any: SocketAddr = "127.0.0.1:0".parse()?;
         let started = start(&ServeConfig {
             app: db.options(Role::App),
@@ -144,8 +291,8 @@ impl Install {
             console_url: origin.to_owned(),
             programs_socket: None,
             compute_internal: None,
-            authority_dir: None,
-            computes: None,
+            authority_dir: files.as_ref().map(|files| files.0.join("authority")),
+            computes,
             storage_root: None,
             samples_dir: None,
             admission: Admission::default(),
@@ -169,8 +316,11 @@ impl Install {
             admin: created.text.expose().to_owned(),
             ws: WorkspaceId::from_uuid(ws).to_string(),
             public,
-            stop,
-            task,
+            serving: Serving {
+                stop: Some(stop),
+                task,
+                computes: files,
+            },
         };
         let signed_in = install
             .send(
@@ -258,9 +408,9 @@ impl Install {
     }
 
     /// Stops `serve`.
-    pub(crate) async fn stop(self) -> Step {
-        let _ = self.stop.send(());
-        tokio::time::timeout(Duration::from_secs(30), self.task).await???;
+    pub(crate) async fn stop(mut self) -> Step {
+        drop(self.serving.stop.take());
+        tokio::time::timeout(Duration::from_secs(30), &mut self.serving.task).await???;
         Ok(())
     }
 
@@ -374,5 +524,28 @@ impl Install {
             .expect(StatusCode::CREATED)?;
         let text = token["secret"].as_str().ok_or("a token text")?.to_owned();
         Ok((id, text))
+    }
+
+    /// A service principal that is a member of the workspace with the role `operator`: it makes jobs and runs them.
+    /// Answers its id and a token.
+    pub(crate) async fn operator(&self, name: &str) -> Result<(String, String), Box<dyn Error>> {
+        let (id, token) = self.service_principal(name).await?;
+        self.console(
+            Method::POST,
+            &format!("/api/v1/w/{}/members", self.ws),
+            Some(&json!({ "principal": id })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+        self.console(
+            Method::PUT,
+            &format!("/api/v1/w/{}/role-bindings/{id}", self.ws),
+            Some(&json!({ "roles": ["operator"] })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+        Ok((id, token))
     }
 }
