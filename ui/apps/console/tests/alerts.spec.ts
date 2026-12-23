@@ -4,7 +4,8 @@
 // changes one, with each refusal it can meet.
 import { expect, test, type Page } from "@playwright/test";
 import { ALERTS, alertPages, DOCUMENT, held, LATE, LATE_PAGE, QUERY, query, text, WS } from "./alerts-stubs";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { MEERA } from "./dashboards-stubs";
+import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/alerts/${LATE}`;
@@ -36,6 +37,7 @@ test("the list says each alert's state, its last evaluation and its owner", asyn
   const row = (name: string) => page.getByRole("row").filter({ hasText: name });
   await expect(row("Late orders")).toContainText("Triggered");
   await expect(row("Late orders")).toContainText("You");
+  await expect(row("Empty shops")).toContainText("Meera Shah");
   await expect(row("Empty shops")).toContainText("OK");
   await expect(row("Refunds above the limit")).toContainText("Error");
   await expect(row("No orders from a shop")).toContainText("No data");
@@ -45,6 +47,37 @@ test("the list says each alert's state, its last evaluation and its owner", asyn
   await expect(page.getByText("6 alerts shown")).toBeVisible();
   await page.getByRole("link", { name: "Late orders" }).click();
   await expect(page).toHaveURL(LATE_PAGE);
+});
+
+test("a person who may create alerts is offered one", async ({ page }) => {
+  const offered = page.getByRole("link", { name: "New alert" });
+  await open(page, "/w/acme/alerts");
+  await expect(offered).toBeVisible();
+  await page.goto("/w/acme/alerts/new");
+  await expect(create(page)).toBeVisible();
+});
+
+test("a person who may not create alerts is offered none, and the form's page says why", async ({ page }) => {
+  await open(page, "/w/acme/alerts", {
+    ...alertPages(),
+    [`GET ${WS}/me/capabilities`]: {
+      json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, alert: [] }, pages: [...CAPABILITIES.pages, "alerts"] },
+    },
+  });
+  await expect(page.getByText("6 alerts shown")).toBeVisible();
+  await expect(page.getByRole("link", { name: "New alert" })).toHaveCount(0);
+  await page.goto("/w/acme/alerts/new");
+  await expect(page.getByText("You cannot create alerts in this workspace.")).toBeVisible();
+  await expect(create(page)).toHaveCount(0);
+});
+
+test("every alert page says that alerts are not checked on a schedule yet", async ({ page }) => {
+  await open(page, "/w/acme/alerts");
+  const said = page.getByText("Alerts are not checked on a schedule yet. Until they are");
+  for (const path of ["/w/acme/alerts", "/w/acme/alerts/new", LATE_PAGE, `${LATE_PAGE}/edit`]) {
+    await page.goto(path);
+    await expect(said, path).toBeVisible();
+  }
 });
 
 test("only the caller's own alerts, and a way back when none is", async ({ page }) => {
@@ -73,7 +106,7 @@ test("an alert says its condition, what it runs, what that costs and how it went
   await expect(title(page, "Late orders")).toBeVisible();
   const condition = page.getByRole("region", { name: "Condition" });
   await expect(condition).toContainText("Triggers when the highest value of late is above 100.");
-  await expect(condition).toContainText("Every 5 minutes");
+  await expect(condition).toContainText("Every 5 minutes, not running yet");
   await expect(condition).toContainText("The condition has held for 10 minutes");
   await expect(condition).toContainText("A panel of sales");
   await expect(page.getByRole("region", { name: "Query", exact: true }).last()).toContainText("FROM sales.orders");
@@ -134,7 +167,11 @@ test("turning off and on names the version read, and somebody else's change is r
   const { sent, bodies } = await open(page, LATE_PAGE, overrides);
   overrides[`GET ${ONE}`] = { json: off };
   await page.getByRole("button", { name: "Turn off" }).click();
-  await expect(page.getByText("This alert is off: it is not evaluated until you turn it on.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "This alert is off. Once alerts are checked on a schedule, this one is left out until you turn it on.",
+    ),
+  ).toBeVisible();
   expect(bodies("PATCH", ONE)).toEqual([{ enabled: false }]);
   expect(sent("PATCH", ONE)[0]?.match).toContain("3");
 
@@ -146,9 +183,23 @@ test("turning off and on names the version read, and somebody else's change is r
 });
 
 test("an alert that runs as somebody else cannot be turned on by the caller", async ({ page }) => {
-  await open(page, LATE_PAGE, alertPages({ enabled: false, run_as: { kind: "person", id: "asha" } }));
-  await expect(page.getByText("It runs with the rights of asha, so only they can turn it on.")).toBeVisible();
+  await open(page, LATE_PAGE, alertPages({ enabled: false, run_as: MEERA }));
+  await expect(page.getByText("It runs with the rights of Meera Shah, so only they can turn it on.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Turn on" })).toHaveCount(0);
+});
+
+test("somebody who may only read an alert gets no control the server would refuse", async ({ page }) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await open(page, LATE_PAGE, alertPages({ privileges: ["READ"] }));
+  await expect(button("Evaluate now")).toBeVisible();
+  await expect(button("Turn off")).toHaveCount(0);
+  await expect(button("Delete")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+  await page.goto(`${LATE_PAGE}/edit`);
+  await expect(page.getByText("You cannot change this alert")).toBeVisible();
+  await expect(save(page)).toHaveCount(0);
+  await page.getByRole("link", { name: "Open the alert" }).click();
+  await expect(page).toHaveURL(LATE_PAGE);
 });
 
 test("deleting asks first and goes back to the list", async ({ page }) => {

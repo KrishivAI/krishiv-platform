@@ -3,15 +3,16 @@
 // The audit trail's search: its filters, the address that holds them, and the query they ask. A search of other
 // people's records leaves a record itself, so a search has a fixed end (`asOf`) and runs when a person asks for it.
 import type { components, operations } from "#lib/api/schema.gen.ts";
+import { type AuditFilters, type AuditTime, TEXT } from "#lib/audit/search.ts";
 import * as m from "#lib/i18n/gen/audit.ts";
+
+export * from "#lib/audit/search.ts";
 
 export type AuditEntry = components["schemas"]["AuditEntry"];
 export type AuditParty = components["schemas"]["AuditParty"];
 type AuditQuery = NonNullable<operations["search_audit"]["parameters"]["query"]>;
 export type AuditPage = { items: AuditEntry[]; next_page_token?: string | null };
 
-export const TIMES = ["1h", "24h", "7d", "30d", "dates"] as const;
-export type AuditTime = (typeof TIMES)[number];
 export const OUTCOMES = ["allowed", "denied", "failed"] as const;
 
 const HOUR = 3_600_000;
@@ -23,63 +24,6 @@ const SPAN: Record<Exclude<AuditTime, "dates">, number> = {
 };
 /** The most days one search may cover: calendar days, as 31 days last an hour longer when summer time ends. */
 const MAX_DAYS = 31;
-
-/** A search as the form holds it; "" is "not set". `from` and `to` are days (`2026-12-01`), used with `dates`. */
-export type AuditFilters = {
-  principal: string;
-  actor: string;
-  action: string;
-  object_kind: string;
-  object_id: string;
-  outcome: string;
-  time: AuditTime;
-  from: string;
-  to: string;
-};
-
-export const NO_FILTERS: AuditFilters = {
-  principal: "",
-  actor: "",
-  action: "",
-  object_kind: "",
-  object_id: "",
-  outcome: "",
-  time: "24h",
-  from: "",
-  to: "",
-};
-
-const TEXT = ["principal", "actor", "action", "object_kind", "object_id", "outcome"] as const;
-
-export function filtersOf(search: URLSearchParams): AuditFilters {
-  const f = { ...NO_FILTERS };
-  for (const k of TEXT) f[k] = (search.get(k) ?? "").trim();
-  const time = search.get("time");
-  f.time = TIMES.find((t) => t === time) ?? NO_FILTERS.time;
-  if (f.time === "dates") {
-    f.from = search.get("from") ?? "";
-    f.to = search.get("to") ?? "";
-  }
-  return f;
-}
-
-/** The address's query string (`?…`, or "" for the default search). */
-export function searchOf(f: AuditFilters): string {
-  const q = new URLSearchParams();
-  for (const k of TEXT) if (f[k].trim()) q.set(k, f[k].trim());
-  if (f.time !== NO_FILTERS.time) q.set("time", f.time);
-  if (f.time === "dates") {
-    if (f.from) q.set("from", f.from);
-    if (f.to) q.set("to", f.to);
-  }
-  const s = q.toString();
-  return s ? `?${s}` : "";
-}
-
-/** One object's history: the search any object's page may link to. */
-export function objectHistory(kind: string, id: string): AuditFilters {
-  return { ...NO_FILTERS, object_kind: kind, object_id: id, time: "30d" };
-}
 
 /** The start of a day in the reader's zone, `plus` days later; NaN for a text that is no day. */
 function dayStart(day: string, plus = 0): number {
