@@ -156,6 +156,8 @@ fn ids<'a>(
         user_id,
         groups: groups(SessionMode::Write),
         mode: SessionMode::Write,
+        // An attempt has no signed assertion: on a member that asks for one, its catalog calls are refused.
+        assertion: None,
         observed,
     }
 }
@@ -244,7 +246,7 @@ impl ConnectSessions {
         let member = serving_member(&mut tx, &key).await?;
         tx.commit().await?;
         Ok(match (wanted, member) {
-            (Some(true), Some((id, address))) => (id, Place::At(address)),
+            (Some(true), Some(member)) => (member.member_id, Place::At(member.address)),
             (Some(true), None) => (Uuid::nil(), Place::Unknown),
             _ => (Uuid::nil(), Place::Ended),
         })

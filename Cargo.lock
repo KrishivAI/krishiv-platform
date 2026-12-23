@@ -3812,6 +3812,7 @@ dependencies = [
  "hyper-util",
  "jiff 0.2.46",
  "krishiv-platform-access",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-catalog",
  "krishiv-platform-collector",

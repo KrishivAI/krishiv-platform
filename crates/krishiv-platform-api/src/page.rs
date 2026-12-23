@@ -133,6 +133,13 @@ pub fn decode(
     Ok(body.k)
 }
 
+/// The refusal of a token this server wrote whose list cannot go on, for example because what it was read from is gone.
+#[must_use]
+pub fn no_longer_valid() -> ApiError {
+    refused("The page token is no longer valid.", "is no longer valid")
+        .with_hint("Start the list again without a page token.")
+}
+
 fn refused(message: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         message,
