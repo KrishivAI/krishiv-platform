@@ -40233,6 +40233,16 @@
             }
           },
           {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -40245,6 +40255,18 @@
         "responses": {
           "204": {
             "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The tag changed since the version in `If-Match`.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -40275,7 +40297,7 @@
             }
           }
         },
-        "summary": "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it.",
+        "summary": "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it. `If-Match` takes the `version` the caller read.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
