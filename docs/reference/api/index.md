@@ -132,8 +132,8 @@ A `POST` may carry `Idempotency-Key: <key>` to make a retry safe. The key is 1 t
 An install can limit how fast its API is called. The limits are off unless the admin turns them on
 (`[limits]` in the [settings file](../install.md)). With them on, a call costs points:
 
-- A read costs 1 point and a change costs 5. To run or cancel a SQL statement costs 1. `GET /api/v1/limits` costs
-  nothing.
+- A read costs 1 point and a change costs 5. To run or cancel a SQL statement costs 1, and so does a batch of the
+  console's own usage events. `GET /api/v1/limits` costs nothing.
 - A person or a service principal gets 600 points a minute and can save up 60, over all their sessions and tokens.
 - An organization gets 3,000 points a minute over everyone in it, and can save up a tenth of that.
 

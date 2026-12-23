@@ -26,7 +26,7 @@
 //!
 //! The layer runs **outside** the access check and the `Idempotency-Key`: a refused `POST` does not use up its key.
 //! Only a request with a [`Caller`] on a route of the public listener is counted; sign-in has its own limits, and the
-//! catalog, statement and workspace protocols are not routes of the table.
+//! catalog, statement, workspace and MCP protocols are not routes of the table.
 //!
 //! Off unless the admin turns it on ([`RequestLimits::enabled`]): then no request reads or writes a budget.
 
