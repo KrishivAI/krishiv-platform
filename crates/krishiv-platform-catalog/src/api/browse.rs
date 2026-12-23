@@ -1018,6 +1018,31 @@ pub(super) async fn seen(
     }
 }
 
+/// The binds of the list queries: the parent's id, an object kind, the key and id the round starts after, and the rows
+/// of the round. The names go by their bytes (`COLLATE "C"`), as in the lists of the Iceberg REST catalog and in the
+/// indexes that serve both.
+const LIST_CATALOGS: &str = catalogs!(
+    "AND $1::uuid IS NULL AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (c.name_key COLLATE \"C\", c.id) > ($3, $4::uuid)) \
+     ORDER BY c.name_key COLLATE \"C\", c.id LIMIT $5"
+);
+
+/// One round of a catalog's schemas; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_SCHEMAS: &str = schemas!(
+    "AND s.catalog_id = $1 AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (s.name_key COLLATE \"C\", s.id) > ($3, $4::uuid)) \
+     ORDER BY s.name_key COLLATE \"C\", s.id LIMIT $5"
+);
+
+/// One round of a schema's objects; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_OBJECTS: &str = objects!(
+    list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
+     AND ($3::text IS NULL OR (o.name_key COLLATE \"C\", o.id) > ($3, $4::uuid)) \
+     ORDER BY o.name_key COLLATE \"C\", o.id LIMIT $5"
+);
+
 /// One round of a list: the rows after `after`, one more than [`ROUND_ROWS`] at most.
 async fn round(
     tx: &mut TenantTx,
@@ -1025,30 +1050,9 @@ async fn round(
     after: Option<&(String, Uuid)>,
 ) -> Result<Vec<Row>, Stop> {
     let (sql, parent) = match request.of {
-        Of::Catalogs => (
-            catalogs!(
-                "AND $1::uuid IS NULL AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (c.name_key, c.id) > ($3, $4::uuid)) \
-                 ORDER BY c.name_key, c.id LIMIT $5"
-            ),
-            None,
-        ),
-        Of::Schemas(id) => (
-            schemas!(
-                "AND s.catalog_id = $1 AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (s.name_key, s.id) > ($3, $4::uuid)) \
-                 ORDER BY s.name_key, s.id LIMIT $5"
-            ),
-            Some(id),
-        ),
-        Of::Objects(id) => (
-            objects!(
-                list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
-                 AND ($3::text IS NULL OR (o.name_key, o.id) > ($3, $4::uuid)) \
-                 ORDER BY o.name_key, o.id LIMIT $5"
-            ),
-            Some(id),
-        ),
+        Of::Catalogs => (LIST_CATALOGS, None),
+        Of::Schemas(id) => (LIST_SCHEMAS, Some(id)),
+        Of::Objects(id) => (LIST_OBJECTS, Some(id)),
     };
     Ok(sqlx::query_as(sql)
         .bind(parent)
