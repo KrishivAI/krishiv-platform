@@ -365,12 +365,16 @@ impl Decoder<'_> {
                     .ok_or(AvroError::Malformed("a union branch that does not exist"))?;
                 self.decode(branch, c, depth + 1)?
             }
-            Node::Record(fields) => Value::Record(
-                fields
-                    .iter()
-                    .map(|f| self.decode(f.node, c, depth + 1))
-                    .collect::<Result<_>>()?,
-            ),
+            // A plain loop, with the room taken once: a `collect` here is inlined or not as the rest of the crate
+            // changes, and a manifest read costs a tenth more when it is not. The cap bounds what a file's own
+            // schema can ask for at each level of nesting.
+            Node::Record(fields) => {
+                let mut values = Vec::with_capacity(fields.len().min(64));
+                for f in fields {
+                    values.push(self.decode(f.node, c, depth + 1)?);
+                }
+                Value::Record(values)
+            }
         })
     }
 }

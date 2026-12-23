@@ -37,9 +37,9 @@ use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
     ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
-    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, RunId,
-    SavedQueryId, ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TagId, TeamId,
-    TokenId, VolumeId, WorkspaceId,
+    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId,
+    RunId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TagId,
+    TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -60,7 +60,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("type", "object"),
     ],
     // Agents.
-    &[("agent", "agent")],
+    &[("agent", "agent"), ("proposal", "proposal")],
     // Catalog.
     &[
         ("branch", "branch"),
@@ -414,6 +414,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
+        "proposal" => id::<ProposalId>(text),
         "provider" => id::<OidcProviderId>(text),
         "run" => id::<RunId>(text),
         "saved_query" => id::<SavedQueryId>(text),

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // How a Python cell's rich output is shown: the richest form of a
 // `display_data` / `execute_result` bundle that the page renders, in Jupyter's order: a table
-// (`application/vnd.dataresource+json`, the console's proposal for result tables), a PNG image, Markdown, then plain
+// (`application/vnd.dataresource+json`, the stored form of a result table), a PNG image, Markdown, then plain
 // text. HTML and JavaScript outputs never run on the console's origin: without another form they show a note
 // (the sandboxed frame is an open design question). Pure functions, no DOM.
 import { type Block, markdown } from "./markdown.ts";

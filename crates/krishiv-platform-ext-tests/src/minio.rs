@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use krishiv_platform_ext::storage::policy::PolicyDialect;
 use krishiv_platform_ext::storage::sigv4::{self, Credentials, HttpRequest, Method, Scope};
 use krishiv_platform_ext::storage::{
-    HttpResponse, KEY_TTL_FLOOR, S3Store, S3Transport, StaticBackend, StsBackend, VendedKey,
+    HttpResponse, KEY_TTL_FLOOR, KeyCut, KeyRecorder, RecordError, S3Store, S3Transport,
+    StaticBackend, StsBackend, VendedKey,
 };
 
 use crate::http::TcpTransport;
@@ -31,6 +32,16 @@ pub const REGION: &str = "us-east-1";
 
 /// The root folder inside each test bucket (so every key the backends send carries a root).
 pub const ROOT: &str = "lake/";
+
+/// Takes the record of every key and keeps none: the records have tests of their own.
+#[derive(Debug, Clone, Copy)]
+pub struct Unkept;
+
+impl KeyRecorder for Unkept {
+    async fn record(&self, _: KeyCut) -> Result<(), RecordError> {
+        Ok(())
+    }
+}
 
 /// A test's own bucket on the MinIO of [`ENDPOINT_VAR`].
 #[derive(Debug)]
@@ -139,7 +150,7 @@ impl Minio {
     ///
     /// # Errors
     /// As [`Minio::store`].
-    pub fn sts_backend(&self) -> Result<StsBackend<TcpTransport>, Error> {
+    pub fn sts_backend(&self) -> Result<StsBackend<TcpTransport, Unkept>, Error> {
         self.sts_backend_in(PolicyDialect::Minio)
     }
 
@@ -150,11 +161,29 @@ impl Minio {
     pub fn sts_backend_in(
         &self,
         dialect: PolicyDialect,
-    ) -> Result<StsBackend<TcpTransport>, Error> {
+    ) -> Result<StsBackend<TcpTransport, Unkept>, Error> {
         Ok(
-            StsBackend::new(self.store()?, &self.endpoint, None, KEY_TTL_FLOOR)?
+            StsBackend::with_recorder(self.store()?, &self.endpoint, None, KEY_TTL_FLOOR, Unkept)?
                 .with_dialect(dialect),
         )
+    }
+
+    /// As [`Minio::sts_backend`], with `recorder`.
+    ///
+    /// # Errors
+    /// As [`Minio::store`].
+    pub fn sts_backend_with<R: KeyRecorder>(
+        &self,
+        recorder: R,
+    ) -> Result<StsBackend<TcpTransport, R>, Error> {
+        let backend = StsBackend::with_recorder(
+            self.store()?,
+            &self.endpoint,
+            None,
+            KEY_TTL_FLOOR,
+            recorder,
+        )?;
+        Ok(backend.with_dialect(PolicyDialect::Minio))
     }
 
     /// Sends a request signed with `key` on `key_in_bucket` (`""` for the bucket itself).
