@@ -284,7 +284,7 @@ impl Inner {
             .await
             .map_err(TryError::Agent)?;
         // After the connection, so that the files are fresh and the owner's access is checked as late as can be.
-        let files = match self.parts.identities.files(row, self.now()).await {
+        let files = match self.identity(row).await {
             Ok(files) => files,
             Err(IdentityError::Refused) => return Err(TryError::Refused),
             Err(error) => return Err(TryError::Identity(error)),
