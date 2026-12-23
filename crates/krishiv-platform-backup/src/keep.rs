@@ -9,7 +9,7 @@ use krishiv_platform_ext::storage::{BACKUPS_FOLDER, ObjectEntry};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::place::MANIFEST;
+use crate::place::{MANIFEST, Place};
 
 /// How long the files of a backup without a manifest stay: a look at what went wrong, and any clock difference.
 const LEFTOVERS: SignedDuration = SignedDuration::from_hours(24);
@@ -106,7 +106,8 @@ impl KeepRecord {
 }
 
 /// The backups of `installation_id` among `files` that have no manifest and were started over a day before `now`.
-/// `running` is never one of them. Names this crate does not write are left alone.
+/// `running` is never one of them. A folder that holds a name this crate does not write is left alone: the whole
+/// folder would be deleted.
 #[must_use]
 pub fn abandoned(
     files: &[ObjectEntry],
@@ -115,7 +116,7 @@ pub fn abandoned(
     now: Timestamp,
 ) -> Vec<Uuid> {
     let folder = format!("{BACKUPS_FOLDER}/{installation_id}/");
-    let mut finished: BTreeMap<Uuid, bool> = BTreeMap::new();
+    let mut kept: BTreeMap<Uuid, bool> = BTreeMap::new();
     for file in files {
         let Some((id, name)) = file
             .key
@@ -128,11 +129,10 @@ pub fn abandoned(
         let Some(id) = Uuid::try_parse(id).ok().filter(|u| u.to_string() == id) else {
             continue;
         };
-        *finished.entry(id).or_default() |= name == MANIFEST;
+        *kept.entry(id).or_default() |= name == MANIFEST || !Place::writes(name);
     }
-    finished
-        .into_iter()
-        .filter(|(id, has_manifest)| !has_manifest && Some(*id) != running)
+    kept.into_iter()
+        .filter(|(id, kept)| !kept && Some(*id) != running)
         .filter(|(id, _)| started_at(*id).is_some_and(|at| now.duration_since(at) > LEFTOVERS))
         .map(|(id, _)| id)
         .collect()

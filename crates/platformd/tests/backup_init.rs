@@ -9,7 +9,9 @@ use krishiv_platform_identity::authority::KEYS_FILE;
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
-use platformd::backup::db::{INSTALLATION_ID_KEY, KEYS_FINGERPRINT_KEY, KIT_AUTHORITY_KEY, Ledger};
+use platformd::backup::db::{
+    INSTALLATION_ID_KEY, KEYS_FINGERPRINT_KEY, KIT_AUTHORITY_KEY, Ledger, Recorded,
+};
 use platformd::backup::init::{init, kit};
 use platformd::serve::{APP_URL_FILE, AUTHORITY_DIR, XORG_URL_FILE};
 use sqlx::{ConnectOptions as _, PgConnection};
@@ -66,11 +68,20 @@ impl Host {
             .await
     }
 
-    /// Whether the schedule is on, and whether its next time is within the coming day.
-    async fn schedule(&mut self) -> Result<(bool, Option<bool>), sqlx::Error> {
+    async fn now(&mut self) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar("SELECT now()::text")
+            .fetch_one(&mut self.admin)
+            .await
+    }
+
+    /// Whether the schedule is on, and whether its next time is within a day after `since`. Not after now: that time
+    /// may just have passed.
+    async fn schedule(&mut self, since: &str) -> Result<(bool, Option<bool>), sqlx::Error> {
         sqlx::query_as(
-            "SELECT enabled, next_at > now() AND next_at <= now() + interval '1 day' FROM backup_schedule",
+            "SELECT enabled, next_at > $1::text::timestamptz AND next_at <= now() + interval '1 day'
+             FROM backup_schedule",
         )
+        .bind(since)
         .fetch_one(&mut self.admin)
         .await
     }
@@ -173,6 +184,25 @@ async fn a_new_kit_has_the_present_authority_and_the_same_keys() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_kit_of_keys_replaced_meanwhile_is_not_recorded() -> TestResult {
+    let mut host = Host::new(TestDb::new().await?).await?;
+    host.set_up().await?;
+    init(host.var(), false).await?;
+    let before = host.setting(KIT_AUTHORITY_KEY).await?;
+
+    let mut ledger = Ledger::connect(&host.db.options(Role::CrossOrg)).await?;
+    let renewed = ledger
+        .renew_kit(&Recorded {
+            keys_fingerprint: "of the keys before".to_owned(),
+            authority_fingerprint: "another".to_owned(),
+        })
+        .await?;
+    assert!(!renewed);
+    assert_eq!(host.setting(KIT_AUTHORITY_KEY).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_kit_of_other_keys_or_of_another_install_is_refused() -> TestResult {
     let host = Host::new(TestDb::new().await?).await?;
     host.set_up().await?;
@@ -218,16 +248,17 @@ async fn a_backup_role_that_cannot_log_in_is_named() -> TestResult {
 async fn the_first_keys_turn_the_schedule_on_and_later_ones_leave_it_alone() -> TestResult {
     let mut host = Host::new(TestDb::new().await?).await?;
     host.set_up().await?;
-    assert_eq!(host.schedule().await?, (false, None));
+    let began = host.now().await?;
+    assert_eq!(host.schedule(&began).await?, (false, None));
     init(host.var(), false).await?;
-    assert_eq!(host.schedule().await?, (true, Some(true)));
+    assert_eq!(host.schedule(&began).await?, (true, Some(true)));
 
     sqlx::query("UPDATE backup_schedule SET enabled = false, next_at = NULL")
         .execute(&mut host.admin)
         .await?;
     init(host.var(), true).await?;
     assert_eq!(
-        host.schedule().await?,
+        host.schedule(&began).await?,
         (false, None),
         "the admin turned it off"
     );

@@ -17,7 +17,7 @@ use crate::StoreError;
 /// The tables read here. The policies are forced on the owner, who reads every organization's rows.
 const READ: &str = "tables,volumes,volume_files,objects,schemas,catalogs";
 
-/// A managed table that has been committed to.
+/// A managed table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableFiles {
     /// Its id.
@@ -28,7 +28,7 @@ pub struct TableFiles {
     pub location: String,
     /// Its current metadata file; `None` before its first commit.
     pub metadata: Option<String>,
-    /// That file's number.
+    /// That file's number; `None` before its first commit.
     pub version: Option<i64>,
 }
 
@@ -175,7 +175,7 @@ pub async fn checked(
         sqlx::query(
             "UPDATE tables t SET reconciling = true \
              FROM unnest($1::uuid[], $2::bigint[]) AS n (id, highest), restore_epoch e \
-             WHERE t.object_id = n.id AND t.metadata_version < n.highest \
+             WHERE t.object_id = n.id AND coalesce(t.metadata_version, 0) < n.highest \
                AND e.released_at IS NULL AND n.id <> ALL (e.accepted)",
         )
         .bind(ids)

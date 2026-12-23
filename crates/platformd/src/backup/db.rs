@@ -282,6 +282,34 @@ impl Ledger {
         tx.commit().await
     }
 
+    /// Writes down the authority of a new kit with the same keys. `false`: the recorded keys are others by now, and
+    /// nothing was written.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn renew_kit(&mut self, kit: &Recorded) -> Result<bool, sqlx::Error> {
+        let mut tx = self.conn.begin().await?;
+        // Locked, so that new keys wait until this is written, and are seen when they came first.
+        let same =
+            sqlx::query("SELECT FROM install_settings WHERE key = $1 AND value = $2 FOR UPDATE")
+                .bind(KEYS_FINGERPRINT_KEY)
+                .bind(&kit.keys_fingerprint)
+                .fetch_optional(&mut *tx)
+                .await?
+                .is_some();
+        if same {
+            sqlx::query(
+                "UPDATE install_settings SET value = $2, version = version + 1, set_at = now() WHERE key = $1",
+            )
+            .bind(KIT_AUTHORITY_KEY)
+            .bind(&kit.authority_fingerprint)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(same)
+    }
+
     /// Whether the install has a complete backup.
     ///
     /// # Errors
@@ -480,6 +508,60 @@ impl Ledger {
             .into_iter()
             .map(|(id, target)| Complete { id, target })
             .collect())
+    }
+
+    /// The newest backups the table has as failed after a start. A store may have taken the manifest of one after all.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn failed_ones(&mut self) -> Result<Vec<Complete>, sqlx::Error> {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, target FROM backups
+             WHERE state = 'failed' AND started_at IS NOT NULL AND platform_version IS NOT NULL
+             ORDER BY requested_at DESC, id DESC LIMIT 100",
+        )
+        .fetch_all(&mut self.conn)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, target)| Complete { id, target })
+            .collect())
+    }
+
+    /// Records that a failed backup is complete after all, with `size` bytes; `false` when it is not failed any more.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn complete_late(
+        &mut self,
+        backup: &Complete,
+        size: u64,
+    ) -> Result<bool, sqlx::Error> {
+        let size = i64::try_from(size).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+        let mut tx = self.conn.begin().await?;
+        let found: Option<Uuid> = sqlx::query_scalar(
+            "UPDATE backups SET state = 'complete', size_bytes = $2, reason = NULL
+             WHERE id = $1 AND state = 'failed' AND started_at IS NOT NULL AND platform_version IS NOT NULL
+             RETURNING id",
+        )
+        .bind(backup.id)
+        .bind(size)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if found.is_none() {
+            return Ok(false);
+        }
+        audit(
+            &mut tx,
+            "backup.finish",
+            backup.id,
+            &backup.target,
+            "allowed",
+            None,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// How many backups the schedule says to keep.

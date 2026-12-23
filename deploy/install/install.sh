@@ -198,6 +198,10 @@ if [ "$mode" = reuse ]; then
   if [ -n "$form_given" ] && [ "$form_given" != "$mform" ]; then
     fail "cannot reuse the install at $dir: it is the $mform form (nothing was changed)" 3
   fi
+  # A restore stops the install and switches its database: a start in the middle of one would undo the stop.
+  if [ -f "$dir/.restore" ] && [ "$(sed -n 's/^step=//p' "$dir/.restore" | head -n 1)" != held ]; then
+    fail "cannot reuse the install at $dir: a restore of it is not finished; run it again, or: krishiv-host restore --undo (nothing was changed)" 3
+  fi
   form=$mform
 fi
 # --replace never deletes a folder this script did not make, nor HOME or /: checked before asking.

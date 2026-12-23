@@ -780,6 +780,7 @@ fn only_old_backups_of_this_installation_without_a_manifest_are_abandoned() {
     };
     let (ours, other) = (Uuid::now_v7(), Uuid::now_v7());
     let (old, running, whole, young, foreign) = (made(25), made(26), made(27), made(23), made(28));
+    let shared = made(30);
     let file = |installation: Uuid, backup: &str, name: &str| ObjectEntry {
         key: format!("_krishiv_backups/{installation}/{backup}/{name}"),
         size: 1,
@@ -792,6 +793,9 @@ fn only_old_backups_of_this_installation_without_a_manifest_are_abandoned() {
         file(ours, &whole.to_string(), "manifest.json"),
         file(ours, &young.to_string(), "part-00001"),
         file(other, &foreign.to_string(), "part-00001"),
+        // Someone else's file is in the folder.
+        file(ours, &shared.to_string(), "part-00001"),
+        file(ours, &shared.to_string(), "part-1.txt"),
         // Not written here: another spelling, no version 7 id, no id at all.
         file(ours, &made(29).to_string().to_uppercase(), "part-00001"),
         file(ours, &Uuid::from_u128(5).to_string(), "part-00001"),

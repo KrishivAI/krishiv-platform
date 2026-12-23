@@ -140,6 +140,8 @@ pub struct Restorer {
     pub settings: BackupSettings,
     /// The installation's own object store.
     pub install: Option<ObjectStoreConfig>,
+    /// The authority folder that [`put_authority`] will change, if this machine has one.
+    pub authority: Option<PathBuf>,
 }
 
 impl fmt::Debug for Restorer {
@@ -166,6 +168,7 @@ impl Restorer {
                 .into(),
             settings: Settings::from_vars(&var)?.backup,
             install: ObjectStoreConfig::from_vars(&var)?,
+            authority: authority_folder(&var).ok(),
         })
     }
 
@@ -246,6 +249,9 @@ impl Restorer {
                 place.backup_id
             )));
         }
+        if let Some(folder) = &self.authority {
+            set_aside(folder, place.backup_id)?;
+        }
         Ok(report)
     }
 
@@ -263,7 +269,11 @@ impl Restorer {
         }
         let mut looked = Vec::new();
         for target in names {
-            let Some(store) = self.settings.store(&target.name, self.install.as_ref())? else {
+            let Some(store) = self
+                .settings
+                .open(&target.name, self.install.as_ref())
+                .await?
+            else {
                 continue;
             };
             match fetch_manifest(&store, kit, place).await {
@@ -284,7 +294,11 @@ impl Restorer {
 
     /// Checks that the authority in the kit is the one the restored rows belong to: with another, no compute or
     /// member of the installation is trusted and `serve` does not start.
-    async fn same_authority(&self, conn: &mut PgConnection, kit: &Kit) -> Result<(), ServeError> {
+    async fn same_authority(
+        &self,
+        conn: &mut PgConnection,
+        kit: &Arc<Kit>,
+    ) -> Result<(), ServeError> {
         let setting = |rows: &[(String, String)], key: &str| {
             rows.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
         };
@@ -302,24 +316,10 @@ impl Restorer {
                 "the backup is of an installation that was not set up yet".to_owned(),
             ));
         };
-        // `Authority::open` refuses a folder that others may read, and a plain `tempdir` follows the umask.
-        let folder = tempfile::Builder::new()
-            .permissions(Permissions::from_mode(0o700))
-            .tempdir()
-            .map_err(|e| ServeError::Config(format!("a temporary folder: {e}")))?;
-        write_owner_only(&folder.path().join(KEYS_FILE), keys_of(kit)?)?;
-        let opened = match Authority::open(folder.path(), &install, SystemTime::now()) {
-            // `serve` renews it when it starts. It was valid when the kit was made.
-            Err(e) if e.is_renewable_issuer() => {
-                Authority::open(folder.path(), &install, kit.made_at().into())
-            }
-            opened => opened,
-        }?;
-        if opened.root_sha256()? == recorded && kit.authority_fingerprint() == recorded {
-            Ok(())
-        } else {
-            Err(other_authority())
-        }
+        let kit = Arc::clone(kit);
+        tokio::task::spawn_blocking(move || holds(&kit, &install, &recorded))
+            .await
+            .map_err(|e| ServeError::Config(format!("reading the kit's authority: {e}")))?
     }
 
     /// Writes to the running installation that the backup can be restored. On a clean machine there is no row.
@@ -419,6 +419,18 @@ pub fn put_authority(
     replace(&file, keys)
 }
 
+/// Renames the copy that an earlier, finished restore of the same backup left, so that [`put_authority`] keeps the
+/// present authority and an undo does not bring back the older one. It is a private key, so it is not deleted.
+fn set_aside(folder: &Path, backup: Uuid) -> Result<(), ServeError> {
+    let before = before(folder, backup);
+    let mut aside = before.clone().into_os_string();
+    aside.push(format!(".{}", Timestamp::now().as_microsecond()));
+    match std::fs::rename(&before, &aside) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(at(&before, &e)),
+        _ => Ok(()),
+    }
+}
+
 /// Puts back the authority that [`put_authority`] kept, if it kept one.
 ///
 /// # Errors
@@ -432,6 +444,28 @@ pub fn undo_authority(
     match std::fs::rename(&before, folder.join(KEYS_FILE)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(at(&before, &e)),
         _ => Ok(()),
+    }
+}
+
+/// Whether the kit's authority opens for the organization `install` and is the `recorded` one. It works on files.
+fn holds(kit: &Kit, install: &str, recorded: &str) -> Result<(), ServeError> {
+    // `Authority::open` refuses a folder that others may read, and a plain `tempdir` follows the umask.
+    let folder = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| ServeError::Config(format!("a temporary folder: {e}")))?;
+    write_owner_only(&folder.path().join(KEYS_FILE), keys_of(kit)?)?;
+    let opened = match Authority::open(folder.path(), install, SystemTime::now()) {
+        // `serve` renews it when it starts. It was valid when the kit was made.
+        Err(e) if e.is_renewable_issuer() => {
+            Authority::open(folder.path(), install, kit.made_at().into())
+        }
+        opened => opened,
+    }?;
+    if opened.root_sha256()? == recorded && kit.authority_fingerprint() == recorded {
+        Ok(())
+    } else {
+        Err(other_authority())
     }
 }
 
@@ -651,6 +685,16 @@ mod tests {
             assert_eq!(std::fs::read(&file)?, b"present");
         }
         assert_eq!(std::fs::read_dir(&folder)?.count(), 1);
+
+        // Restored and released, then new keys, then the same backup again: the undo brings back the new keys.
+        put_authority(var, backup, &kit)?;
+        std::fs::write(&file, b"newer")?;
+        set_aside(&folder, backup)?;
+        put_authority(var, backup, &kit)?;
+        undo_authority(var, backup)?;
+        assert_eq!(std::fs::read(&file)?, b"newer");
+        assert_eq!(std::fs::read_dir(&folder)?.count(), 2);
+        set_aside(&folder, backup)?;
         Ok(())
     }
 }

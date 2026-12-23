@@ -41,6 +41,14 @@ impl Place {
         self.file(MANIFEST)
     }
 
+    /// Whether `name` is one this crate gives a file of a backup.
+    pub(crate) fn writes(name: &str) -> bool {
+        name == MANIFEST
+            || name.strip_prefix("part-").is_some_and(|number| {
+                number.len() >= 5 && number.bytes().all(|b| b.is_ascii_digit())
+            })
+    }
+
     /// Part `number`, from 1.
     pub(crate) fn part(&self, number: usize) -> Result<Prefix, StorageError> {
         self.file(&format!("part-{number:05}"))

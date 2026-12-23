@@ -27,6 +27,10 @@ use crate::serve::{
     ACQUIRE_TIMEOUT, APP_URL_FILE, AUTHORITY_DIR, ServeError, XORG_URL_FILE, database_url,
 };
 
+/// Said of a kit whose keys are no longer the install's.
+const REPLACED: &str =
+    "the kit is of keys this install has replaced: give the kit made with the present ones";
+
 /// The two texts of a new pair of keys. Each is shown once and kept nowhere here.
 pub struct NewKeys {
     /// The worker's key file, one line without its end.
@@ -160,23 +164,26 @@ pub async fn kit(
         ));
     }
     if old.fingerprint().as_str() != recorded.keys_fingerprint {
-        return Err(ServeError::Config(
-            "the kit is of keys this install has replaced: give the kit made with the present ones"
-                .to_owned(),
-        ));
+        return Err(ServeError::Config(REPLACED.to_owned()));
     }
     let new = old
         .with_authority(Timestamp::now(), host.authority, host.authority_fingerprint)
         .map_err(|e| unusable(&e))?;
     let text = new.to_text().map_err(|e| unusable(&e))?;
-    host.ledger
-        .record_kit(&Recorded {
+    // `init --replace` may have run since the look above: this kit would open none of the later backups.
+    let same = host
+        .ledger
+        .renew_kit(&Recorded {
             authority_fingerprint: new.authority_fingerprint().to_owned(),
             ..recorded
         })
         .await
         .map_err(database)?;
-    Ok(text)
+    if same {
+        Ok(text)
+    } else {
+        Err(ServeError::Config(REPLACED.to_owned()))
+    }
 }
 
 impl Host {

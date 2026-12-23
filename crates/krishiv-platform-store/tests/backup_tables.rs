@@ -140,8 +140,29 @@ async fn a_backup_role_with_other_rights_is_a_fault() -> TestResult {
             "may grant pg_read_all_data",
         ),
         (
-            "GRANT pg_write_all_data TO krishiv_platform_backup",
+            "GRANT pg_monitor TO krishiv_platform_backup",
             "a member of a role other than pg_read_all_data",
+        ),
+        (
+            "CREATE TABLE owned (id int); ALTER TABLE owned OWNER TO krishiv_platform_backup; \
+             REVOKE ALL ON owned FROM krishiv_platform_backup",
+            "owns objects",
+        ),
+        (
+            "GRANT INSERT ON backup_schedule TO krishiv_platform_backup",
+            "may write to a table or a sequence",
+        ),
+        (
+            "GRANT UPDATE (keep) ON backup_schedule TO krishiv_platform_backup",
+            "may write to a table or a sequence",
+        ),
+        (
+            "GRANT DELETE ON backup_schedule TO PUBLIC",
+            "may write to a table or a sequence",
+        ),
+        (
+            "GRANT USAGE ON SEQUENCE outbox_position TO krishiv_platform_backup",
+            "may write to a table or a sequence",
         ),
     ] {
         let mut tx = admin.begin().await?;

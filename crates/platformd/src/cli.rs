@@ -110,12 +110,7 @@ async fn backup_init(
 /// `backup kit`: the old kit on standard input, the new one on standard output.
 async fn backup_kit(var: impl Fn(&str) -> Option<String>) -> Result<(), crate::serve::ServeError> {
     // Read to its end before anything is locked or connected. A kit holds a private key, so its text is wiped.
-    let mut old = zeroize::Zeroizing::new(Vec::new());
-    std::io::Read::read_to_end(
-        &mut std::io::Read::take(std::io::stdin().lock(), KIT_BYTES),
-        &mut old,
-    )
-    .map_err(|e| crate::serve::ServeError::Config(format!("the old kit: {e}")))?;
+    let old = kit_text("the old kit").await?;
     print(&crate::backup::init::kit(var, &old).await?)
 }
 
@@ -142,14 +137,18 @@ async fn restore(rest: &[String]) -> ExitCode {
                 keep_tokens: options.contains(&"--keep-tokens"),
             };
             async {
-                let kit = read_kit()?;
+                let kit = read_kit().await?;
                 let report = Restorer::from_vars(var)?.prepare(&wanted, kit).await?;
                 print(report.to_string().as_bytes())
             }
             .await
         }
         ["authority", backup] => {
-            id(backup).and_then(|backup| work::put_authority(var, backup, &read_kit()?))
+            async {
+                let backup = id(backup)?;
+                work::put_authority(var, backup, &read_kit().await?)
+            }
+            .await
         }
         ["authority", "--undo", backup] => {
             id(backup).and_then(|backup| work::undo_authority(var, backup))
@@ -198,15 +197,29 @@ async fn restore(rest: &[String]) -> ExitCode {
 }
 
 /// The kit on standard input. Its text holds private keys and is wiped.
-fn read_kit() -> Result<krishiv_platform_backup::Kit, crate::serve::ServeError> {
-    let mut text = zeroize::Zeroizing::new(Vec::new());
-    std::io::Read::read_to_end(
-        &mut std::io::Read::take(std::io::stdin().lock(), KIT_BYTES),
-        &mut text,
-    )
-    .map_err(|e| crate::serve::ServeError::Config(format!("the kit: {e}")))?;
+async fn read_kit() -> Result<krishiv_platform_backup::Kit, crate::serve::ServeError> {
+    let text = kit_text("the kit").await?;
     krishiv_platform_backup::Kit::parse(&text)
         .map_err(|e| crate::serve::ServeError::Config(e.to_string()))
+}
+
+/// Standard input to its end, read off the runtime: whoever types or pipes it may take a while. `what` names it in an
+/// error.
+async fn kit_text(
+    what: &'static str,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, crate::serve::ServeError> {
+    tokio::task::spawn_blocking(|| {
+        let mut text = zeroize::Zeroizing::new(Vec::new());
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(std::io::stdin().lock(), KIT_BYTES),
+            &mut text,
+        )
+        .map(|_| text)
+    })
+    .await
+    .map_err(std::io::Error::other)
+    .and_then(|read| read)
+    .map_err(|e| crate::serve::ServeError::Config(format!("{what}: {e}")))
 }
 
 /// The most a kit may be long: one is some kilobytes.

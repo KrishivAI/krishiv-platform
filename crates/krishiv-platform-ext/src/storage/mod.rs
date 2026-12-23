@@ -477,7 +477,7 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
 /// the backend's**: [`Caller::Client`] does not tell `platformd` from a person (ST-T15g brings the callers that
 /// do). A volume root's own key carries the denies (`policy.rs`).
 ///
-/// No client key of any mode reaches the installation's backups ([`Place::Backups`]).
+/// No client key of any mode reaches the installation's backups ([`Prefix::is_backups`]).
 ///
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
@@ -493,7 +493,8 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
         return Ok(());
     }
     let refused = match request.prefix.place() {
-        Place::AboveVolumes | Place::Backups => true,
+        _ if request.prefix.is_backups() => true,
+        Place::AboveVolumes => true,
         Place::VolumeReserved(folder) => {
             request.prefix.is_folder()
                 || !match request.mode {

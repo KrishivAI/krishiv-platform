@@ -316,11 +316,16 @@ pub(super) fn pg_env(options: &PgConnectOptions) -> Option<Vec<(&'static str, St
     if let Some(password) = url.password() {
         env.push(("PGPASSWORD", decoded(password)?));
     }
-    let root = url
-        .query_pairs()
-        .find(|(name, _)| name == "sslrootcert" || name == "ssl-root-cert");
-    if let Some((_, file)) = root {
-        env.push(("PGSSLROOTCERT", file.into_owned()));
+    for (name, value) in url.query_pairs() {
+        let variable = match &*name {
+            "sslrootcert" => "PGSSLROOTCERT",
+            "sslcert" => "PGSSLCERT",
+            "sslkey" => "PGSSLKEY",
+            // libpq would take the address before the socket.
+            "hostaddr" if options.get_socket().is_none() => "PGHOSTADDR",
+            _ => continue,
+        };
+        env.push((variable, value.into_owned()));
     }
     Some(env)
 }
@@ -368,6 +373,31 @@ mod tests {
         assert_eq!(value("PGSSLMODE"), Some("require"));
         let shown = Source::new(options, PathBuf::from("pg_dump")).map(|s| format!("{s:?}"));
         assert!(shown.is_ok_and(|text| !text.contains("p@ss") && !text.contains("p%40ss")));
+    }
+
+    #[test]
+    fn the_address_and_the_certificates_of_the_url_reach_pg_dump() {
+        let of = |query: &str| {
+            let url = format!("postgres://krishiv_platform_backup@db/platform?{query}");
+            let options = PgConnectOptions::from_str(&url).unwrap_or_default();
+            pg_env(&options).unwrap_or_default()
+        };
+        let env =
+            of("hostaddr=10.0.0.7&sslrootcert=/c/ca.pem&sslcert=/c/own.pem&sslkey=/c/own.key");
+        for (name, value) in [
+            ("PGHOST", "db"),
+            ("PGHOSTADDR", "10.0.0.7"),
+            ("PGSSLROOTCERT", "/c/ca.pem"),
+            ("PGSSLCERT", "/c/own.pem"),
+            ("PGSSLKEY", "/c/own.key"),
+        ] {
+            assert!(env.contains(&(name, value.to_owned())), "{name}: {env:?}");
+        }
+        assert!(
+            of("hostaddr=10.0.0.7&host=/run/postgresql")
+                .iter()
+                .all(|(name, _)| *name != "PGHOSTADDR")
+        );
     }
 
     #[test]

@@ -242,18 +242,36 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
 async fn readers_of_events_are_sent_past_every_position_they_can_hold() -> TestResult {
     let db = TestDb::new().await?;
     let mut admin = db.connect_admin().await?;
-    let before: i64 = sqlx::query_scalar("SELECT last_value FROM outbox_position")
-        .fetch_one(&mut admin)
-        .await?;
     let mut owner = db.connect(Role::Owner).await?;
-    restore::begin(&mut owner, times()?).await?;
+    let first = times()?;
+    restore::begin(&mut owner, first).await?;
     let (removed, removing, next): (i64, i64, i64) = sqlx::query_as(
         "SELECT removed_through, removing_through, nextval('outbox_position') FROM outbox_floor",
     )
     .fetch_one(&mut admin)
     .await?;
-    assert_eq!(removed, before + 1_000_000_000);
+    assert_eq!(removed, first.restored_at.as_microsecond());
     assert_eq!((removing, next), (removed, removed + 1));
+
+    // The same backup again, with the position it holds: past what was given out since the first restore.
+    let backup = "SELECT setval('outbox_position', 1)::text";
+    let floor = "SELECT removed_through::text FROM outbox_floor";
+    let forget = "DELETE FROM restore_epoch";
+    text(&mut admin, backup).await?;
+    sqlx::query(forget).execute(&mut admin).await?;
+    let second = Restored {
+        restored_at: first.restored_at.checked_add(1.hours())?,
+        ..first
+    };
+    restore::begin(&mut owner, second).await?;
+    let again: i64 = text(&mut admin, floor).await?.parse()?;
+    assert_eq!(again, second.restored_at.as_microsecond());
+
+    // A clock that went back: still higher.
+    sqlx::query(forget).execute(&mut admin).await?;
+    restore::begin(&mut owner, first).await?;
+    let back: i64 = text(&mut admin, floor).await?.parse()?;
+    assert_eq!(back, again + 1_000_000_000);
     Ok(())
 }
 

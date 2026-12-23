@@ -4,8 +4,8 @@
 //!
 //! A backup holds no files, so after a restore the two can disagree. The check tells
 //! - a **lost** table: its current metadata file is gone, so it cannot be read;
-//! - a table that was **committed to after the backup**: a metadata file with a higher number than its row's. While
-//!   the install is held, a check makes it wait: its commits are refused until `accept`, which later checks respect
+//! - a table that was **committed to after the backup**: a metadata file with a higher number than its row's, where
+//!   a row that names no file counts as 0. While the install is held, a check makes it wait: its commits are refused until `accept`, which later checks respect
 //!   ([`krishiv_platform_store::restore::files`]);
 //! - a volume's files that are gone, or have another size than their row says;
 //! - folders of tables and volumes that no row names: made after the backup, or left of something dropped.
@@ -177,12 +177,20 @@ pub async fn compare(
             "the database has managed tables, and {STORAGE_ROOT} does not say where they lie"
         )));
     }
-    let mut found = Found::default();
-    let mut there = BTreeSet::new();
-    if let Some(root) = root {
-        tables(root, &named.tables, &mut found)?;
-        folders(root.folder(), &mut Vec::new(), &mut there)?;
-    }
+    let (mut found, mut there) = match root {
+        Some(root) => {
+            let (root, rows) = (root.clone(), named.tables.clone());
+            tokio::task::spawn_blocking(move || {
+                let (mut found, mut there) = (Found::default(), BTreeSet::new());
+                tables(&root, &rows, &mut found)?;
+                folders(root.folder(), &mut Vec::new(), &mut there)?;
+                Ok::<_, ServeError>((found, there))
+            })
+            .await
+            .map_err(|e| ServeError::Config(format!("reading the storage folder: {e}")))??
+        }
+        None => Default::default(),
+    };
     let objects = match (bucket, root) {
         (Some(bucket), _) => {
             let store = own_store(bucket)?;
@@ -231,19 +239,20 @@ pub async fn compare(
 /// Compares each table's row with its metadata folder.
 fn tables(root: &StorageRoot, rows: &[TableFiles], found: &mut Found) -> Result<(), ServeError> {
     for table in rows {
-        let (Some(current), Some(version)) = (&table.metadata, table.version) else {
-            continue;
-        };
+        let version = table.version.unwrap_or(0);
         let mut lost = |why| found.lost.push((table.name.clone(), table.id, why));
         let within = |url: &str| {
             url.strip_prefix(root.url())
                 .map(|key| root.folder().join(key))
         };
-        let (Some(file), Some(location)) = (within(current), within(&table.location)) else {
+        let file = table.metadata.as_deref().map(within);
+        let (Some(location), None | Some(Some(_))) = (within(&table.location), &file) else {
             lost("its files lie outside this installation's storage root");
             continue;
         };
-        if !file.try_exists().map_err(|e| at(&file, &e))? {
+        if let Some(file) = file.flatten()
+            && !file.try_exists().map_err(|e| at(&file, &e))?
+        {
             // Its commits fail without a mark: they read that file first.
             lost("its current metadata file is gone");
             continue;

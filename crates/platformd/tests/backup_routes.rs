@@ -257,6 +257,10 @@ async fn the_schedule_is_replaced_by_who_read_it() -> TestResult {
     let on = w.put(Some(&etag), &daily()).await?;
     assert_eq!(on.status, StatusCode::OK, "{}", on.body);
     assert_eq!(on.body["version"], 3);
+    // The same again changes nothing: no new version, and (below) no record.
+    let same = w.put(on.etag.as_deref(), &daily()).await?;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+    assert_eq!((&same.body, &same.etag), (&on.body, &on.etag));
     let next = on.body["next_at"].as_str().ok_or("no next time")?;
     assert!(next.ends_with("T02:00:00Z"), "{next}");
 

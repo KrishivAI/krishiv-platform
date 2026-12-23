@@ -123,8 +123,6 @@ pub enum Place {
     VolumeRoot,
     /// Inside a volume's `.staging/` or `.versions/` folder (the folder itself, a folder in it, or a key in it).
     VolumeReserved(Reserved),
-    /// [`BACKUPS_FOLDER`] itself or anything in it: only the backup worker reads and writes there.
-    Backups,
     /// Anywhere else: tables (`c/<catalog>/t/<id>/`, `users/<principal>/t/<id>/`), folders and files inside a
     /// volume (a user folder named `v/` or `.staging/` deeper in a volume included), paths outside the layout.
     Other,
@@ -169,14 +167,18 @@ const VOLUME_LAYOUTS: [&[Option<&str>]; 3] = [
 ];
 
 impl Prefix {
+    /// Whether this path is [`BACKUPS_FOLDER`] itself or in it: only the backup worker reads and writes there.
+    /// [`Prefix::place`] says [`Place::Other`] of it.
+    #[must_use]
+    pub fn is_backups(&self) -> bool {
+        self.0.split('/').next() == Some(BACKUPS_FOLDER)
+    }
+
     /// Where this path, relative to the store's root, sits in the volume layout.
     #[must_use]
     pub fn place(&self) -> Place {
         let parts: Vec<&str> = self.0.trim_end_matches('/').split('/').collect();
         let n = parts.len();
-        if parts.first() == Some(&BACKUPS_FOLDER) {
-            return Place::Backups;
-        }
         let fits = |layout: &[Option<&str>], upto: usize| {
             parts
                 .iter()
@@ -241,22 +243,21 @@ mod tests {
     use crate::storage::StorageError;
 
     #[test]
-    fn the_backups_folder_is_a_place_of_its_own() {
-        use super::Place;
+    fn the_backups_folder_is_known_by_its_first_part() {
         for (path, want) in [
-            ("_krishiv_backups/", Place::Backups),
-            ("_krishiv_backups/i/b/", Place::Backups),
-            ("_krishiv_backups2/", Place::Other),
-            ("o/a/w/b/v/vol/_krishiv_backups/", Place::Other),
+            ("_krishiv_backups/", true),
+            ("_krishiv_backups/i/b/", true),
+            ("_krishiv_backups2/", false),
+            ("o/a/w/b/v/vol/_krishiv_backups/", false),
         ] {
-            assert_eq!(Prefix::folder(path).unwrap().place(), want, "{path}");
+            assert_eq!(Prefix::folder(path).unwrap().is_backups(), want, "{path}");
         }
         for (key, want) in [
-            ("_krishiv_backups/i/b/manifest.json", Place::Backups),
-            ("_krishiv_backups", Place::Backups),
-            ("o/a/w/b/v/vol/_krishiv_backups/x", Place::Other),
+            ("_krishiv_backups/i/b/manifest.json", true),
+            ("_krishiv_backups", true),
+            ("o/a/w/b/v/vol/_krishiv_backups/x", false),
         ] {
-            assert_eq!(Prefix::key(key).unwrap().place(), want, "{key}");
+            assert_eq!(Prefix::key(key).unwrap().is_backups(), want, "{key}");
         }
     }
 

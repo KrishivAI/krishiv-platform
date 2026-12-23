@@ -488,9 +488,46 @@ async fn a_backup_whose_row_was_opened_again_stays_as_it_is() -> TestResult {
     Ok(())
 }
 
+/// A store can take the manifest after the worker stopped waiting for its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_backup_whose_manifest_came_late_is_complete() -> TestResult {
+    let mut install = Install::new().await?;
+    let late = install.back_up("schedule").await?;
+    let missing = install.queue("schedule").await?;
+    for (id, change) in [
+        (
+            late,
+            "UPDATE backups SET state = 'failed', reason = 'timeout', size_bytes = NULL WHERE id = $1",
+        ),
+        (
+            missing,
+            "UPDATE backups SET state = 'failed', reason = 'timeout', started_at = now(), finished_at = now(), \
+                 platform_version = '0.3.0' WHERE id = $1",
+        ),
+    ] {
+        sqlx::query(change)
+            .bind(id)
+            .execute(&mut install.admin)
+            .await?;
+    }
+    let worker = install.worker("exit 1")?;
+    install.run_until(worker, late, "complete").await?;
+    install.is_whole(late).await?;
+    assert_eq!(install.row(missing).await?, failed("timeout"));
+    assert_eq!(
+        install.audited("backup.finish", late).await?,
+        ["allowed", "allowed"]
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missed_time_is_made_up_for_by_one_backup() -> TestResult {
     let mut install = Install::new().await?;
+    // Not the time of the look below: the next time may pass between the two.
+    let began: String = sqlx::query_scalar("SELECT now()::text")
+        .fetch_one(&mut install.admin)
+        .await?;
     sqlx::query("UPDATE backup_schedule SET enabled = true, next_at = now() - interval '3 days'")
         .execute(&mut install.admin)
         .await?;
@@ -518,9 +555,11 @@ async fn a_missed_time_is_made_up_for_by_one_backup() -> TestResult {
     let _ = stop.send(());
     timeout(PATIENCE, running).await???;
     assert_eq!(made??, [("schedule".to_owned(), "complete".to_owned())]);
-    let ahead: bool = sqlx::query_scalar("SELECT next_at > now() FROM backup_schedule")
-        .fetch_one(&mut install.admin)
-        .await?;
+    let ahead: bool =
+        sqlx::query_scalar("SELECT next_at > $1::text::timestamptz FROM backup_schedule")
+            .bind(&began)
+            .fetch_one(&mut install.admin)
+            .await?;
     assert!(ahead);
     Ok(())
 }

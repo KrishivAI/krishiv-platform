@@ -199,6 +199,7 @@ pub static UPDATE_SCHEDULE: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .versioned(VersionField::Version)
+.needs_version()
 .doc(Doc {
     operation_id: "update_backup_schedule",
     summary: "Self-hosted installs only: replaces the schedule. `If-Match` is required. `409` `backup_not_set_up` \
@@ -529,6 +530,10 @@ async fn update(
         if body.enabled && !keys_are_made(attempt.tx()).await? {
             return Err(no_keys());
         }
+        // Nothing to change: the version stays, so nobody else's copy goes stale, and there is nothing to record.
+        if changes.is_empty() {
+            return Ok(None);
+        }
         let same_times =
             old.enabled && old.cron == body.cron && old.timezone == body.timezone;
         // A due time that has passed stays: the worker takes that backup when it is back.
@@ -561,11 +566,11 @@ async fn update(
         recorder
             .record(attempt.tx(), &UPDATE_SCHEDULE, &on)
             .await?;
-        Ok(new)
+        Ok(Some(new))
     }
     .await;
     let new = attempt.end(recorder, &UPDATE_SCHEDULE, &on, made).await?;
-    Ok(tagged(api.view(new)))
+    Ok(tagged(api.view(new.unwrap_or(old))))
 }
 
 fn word(value: bool) -> &'static str {

@@ -197,9 +197,16 @@ backup_init() {
   fi
   new_kit_file "$kit" || return 1
   # Nothing below may leave an empty file that looks like a kit.
-  trap 'rm -f "$kit" "$key.new"; exit 1' INT TERM HUP
-  if ! backup_role; then
+  trap 'rm -f "$kit"; exit 1' INT TERM HUP
+  # A name nothing else has: the person may have named the kit anything.
+  if ! new_key=$(mktemp "$key.XXXXXX"); then
     rm -f "$kit"
+    say_err "backup init: cannot write beside $key"
+    return 1
+  fi
+  trap 'rm -f "$kit" "$new_key"; exit 1' INT TERM HUP
+  if ! backup_role; then
+    rm -f "$kit" "$new_key"
     say_err 'backup init: the backup role could not be made (is the install running?)'
     return 1
   fi
@@ -212,14 +219,14 @@ backup_init() {
   kit_text=$(printf '%s\n' "$keys" | sed 1d)
   unset keys
   if [ -z "$worker_key" ] || [ -z "$kit_text" ]; then
-    rm -f "$kit"
+    rm -f "$kit" "$new_key"
     [ ! -e "$key" ] || worker_start
     say_err 'backup init: no keys were made'
     return 1
   fi
   # The kit first: a worker must not seal a backup that no kit on disk opens.
-  if ! printf '%s\n' "$kit_text" >"$kit" || ! { printf '%s' "$worker_key" >"$key.new" && chmod 644 "$key.new" && mv -f "$key.new" "$key"; }; then
-    rm -f "$kit" "$key.new"
+  if ! printf '%s\n' "$kit_text" >"$kit" || ! { printf '%s' "$worker_key" >"$new_key" && chmod 644 "$new_key" && mv -f "$new_key" "$key"; }; then
+    rm -f "$kit" "$new_key"
     say_err "backup init: the kit or the worker's key could not be written; run it again with --replace"
     return 1
   fi

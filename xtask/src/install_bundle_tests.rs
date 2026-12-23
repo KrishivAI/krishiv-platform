@@ -1148,6 +1148,30 @@ fn replace_refuses_without_a_terminal_and_deletes_nothing() {
 }
 
 #[test]
+fn reuse_does_not_start_an_install_in_the_middle_of_a_restore() {
+    let m = Machine::new("ao1-reuse-restore");
+    assert_eq!(code(&m.install(&[])), 0);
+    let restore = m.dir().join(".restore");
+    let begun = "backup=b\nnew=n\nold=o\nkit=k\n";
+    ok(std::fs::write(&restore, begun));
+    ok(std::fs::remove_file(m.stub.join("docker.log")));
+    let o = m.install(&["--reuse"]);
+    assert_eq!(code(&o), 3, "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("a restore of it is not finished"),
+        "{}",
+        stderr(&o)
+    );
+    let started = std::fs::read_to_string(m.stub.join("docker.log")).unwrap_or_default();
+    assert!(!started.contains(" up -d"), "{started}");
+
+    // The data is back and only the release is left: the install may start.
+    ok(std::fs::write(&restore, format!("{begun}step=held\n")));
+    let o = m.install(&["--reuse"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+}
+
+#[test]
 fn reuse_keeps_the_secrets_and_data_and_runs_no_second_init() {
     let m = Machine::new("ao1-reuse");
     assert_eq!(code(&m.install(&[])), 0);

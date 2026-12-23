@@ -37,8 +37,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const PATIENCE: Duration = Duration::from_secs(120);
 
-/// `pg_dump` and `pg_restore`; `None` when the machine has none and need not.
-fn programs() -> Result<Option<(PathBuf, PathBuf)>, Box<dyn Error>> {
+/// `pg_dump` and `pg_restore`. A machine without them fails these tests: a test that did not run is not one that
+/// passed.
+fn programs() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let find = |var: &str, name: &str| {
         let program = std::env::var_os(var).map_or_else(|| PathBuf::from(name), PathBuf::from);
         Command::new(&program)
@@ -51,12 +52,10 @@ fn programs() -> Result<Option<(PathBuf, PathBuf)>, Box<dyn Error>> {
         find("KRISHIV_PG_DUMP", "pg_dump"),
         find("KRISHIV_PG_RESTORE", "pg_restore"),
     ) {
-        (Some(dump), Some(restore)) => Ok(Some((dump, restore))),
-        _ if std::env::var_os("CI").is_some() => Err("CI needs pg_dump and pg_restore".into()),
-        _ => {
-            eprintln!("not run: this machine has no pg_dump and pg_restore");
-            Ok(None)
-        }
+        (Some(dump), Some(restore)) => Ok((dump, restore)),
+        _ => Err(
+            "this test needs pg_dump and pg_restore (KRISHIV_PG_DUMP, KRISHIV_PG_RESTORE)".into(),
+        ),
     }
 }
 
@@ -223,6 +222,7 @@ impl Install {
             program: self.program.clone(),
             settings: BackupSettings::default(),
             install: Some(self.own_store()?),
+            authority: None,
         };
         let wanted = Wanted {
             backup: self.backup.to_string(),
@@ -245,9 +245,7 @@ impl Install {
 /// Section 10, test 3: a backup of this schema is one that this schema's restore accepts.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dry_run_accepts_a_backup_made_now_and_the_install_notes_it() -> TestResult {
-    let Some(programs) = programs()? else {
-        return Ok(());
-    };
+    let programs = programs()?;
     let mut install = Install::new(programs).await?;
     assert!(!install.verified().await?);
     let (done, new) = install.restore(install.kit()?, true).await?;
@@ -264,9 +262,7 @@ async fn a_dry_run_accepts_a_backup_made_now_and_the_install_notes_it() -> TestR
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restored_database_is_held_and_lists_its_own_backup_as_complete() -> TestResult {
-    let Some(programs) = programs()? else {
-        return Ok(());
-    };
+    let programs = programs()?;
     let mut install = Install::new(programs).await?;
     // Written after the backup: the running installation is not touched, and the new database does not have it.
     sqlx::query("INSERT INTO install_settings (key, value) VALUES ('after', 'x')")
@@ -325,9 +321,7 @@ async fn tables(db: &TestDb) -> Result<i64, Box<dyn Error>> {
 /// Section 10, test 4: each is refused with its own words, and leaves no rows behind.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_backup_that_is_not_the_kits_or_was_changed_is_refused() -> TestResult {
-    let Some(programs) = programs()? else {
-        return Ok(());
-    };
+    let programs = programs()?;
     let install = Install::new(programs).await?;
     let own = install.kit()?;
     let other = |installation: Uuid| {

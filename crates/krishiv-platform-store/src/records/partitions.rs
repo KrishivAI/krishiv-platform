@@ -111,11 +111,15 @@ async fn ensure_key_months(store: &Store) -> Result<i32, StoreError> {
 /// # Errors
 /// The database refused the connection or a call; the drops already committed stay.
 pub async fn run(store: &Store) -> Result<PartitionRun, StoreError> {
-    let made = ensure(store).await?;
-    // While the install is held after a restore, days are made and none is dropped.
     let mut tx = store.cross_organization().await?;
     let held = crate::restore::held(&mut tx).await?;
     tx.rollback().await?;
+    run_while(store, held).await
+}
+
+/// As [`run`]; `held` is whether the install is held after a restore. Then days are made and none is dropped.
+async fn run_while(store: &Store, held: bool) -> Result<PartitionRun, StoreError> {
+    let made = ensure(store).await?;
     if held {
         return Ok(PartitionRun {
             made,
@@ -235,11 +239,13 @@ impl Work for Partitions {
 
     fn run<'a>(
         &'a self,
-        _tx: &'a mut CrossOrgTx,
+        tx: &'a mut CrossOrgTx,
         _now: Timestamp,
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
-            let report = run(&self.store).await?;
+            // In the loop's transaction: a second one would take another connection of the same pool.
+            let held = crate::restore::held(tx).await?;
+            let report = run_while(&self.store, held).await?;
             self.counters.with(|c| {
                 for (candidate, answer) in &report.tried {
                     let map = match answer {

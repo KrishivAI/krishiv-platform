@@ -215,6 +215,7 @@ impl Worker {
             if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
                 // After a restore the rows do not know the backups made since, so none of their files is left over.
                 if !ledger.held().await.map_err(database)? {
+                    self.complete_late(&mut ledger, &install).await?;
                     self.sweep(&install).await;
                     swept = Some(Instant::now());
                 }
@@ -281,7 +282,8 @@ impl Worker {
                 Some(size) => Ok(size),
                 None => Err((failed.reason, failed.detail)),
             },
-            // The last part may still be on its way, so its files wait for the sweep.
+            // The last part, or the manifest, may still be on its way: the files wait for the next look at the stores,
+            // which finds out whether it is a backup after all.
             Some(Err(_)) => Err((Reason::Timeout, "it took longer than 24 hours".to_owned())),
             None => Err((Reason::Interrupted, "the worker was stopped".to_owned())),
         };
@@ -305,7 +307,7 @@ impl Worker {
     }
 
     async fn back_up(&self, install: &Install, job: &Job) -> Result<u64, Failed> {
-        let store = self.store(&job.target).map_err(|detail| Failed {
+        let store = self.store(&job.target).await.map_err(|detail| Failed {
             reason: Reason::TargetUnreachable,
             detail,
         })?;
@@ -329,12 +331,43 @@ impl Worker {
     }
 
     /// The store of `target`, or why there is none.
-    fn store(&self, target: &str) -> Result<S3Store<StoreTransport>, String> {
-        match self.settings.store(target, self.install.as_ref()) {
+    async fn store(&self, target: &str) -> Result<S3Store<StoreTransport>, String> {
+        match self.settings.open(target, self.install.as_ref()).await {
             Ok(Some(store)) => Ok(store),
             Ok(None) => Err(format!("the settings file has no target `{target}`")),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// Finds the failed backups whose manifest reached the store after all. They are complete, and as such they count
+    /// and expire like the others; as failed ones their files would stay for ever.
+    async fn complete_late(
+        &self,
+        ledger: &mut Ledger,
+        install: &Install,
+    ) -> Result<(), ServeError> {
+        for backup in ledger.failed_ones().await.map_err(database)? {
+            match self.manifest(install, backup.id, &backup.target).await {
+                Ok(manifest) => {
+                    if let Some(size) = manifest.size_bytes()
+                        && ledger
+                            .complete_late(&backup, size)
+                            .await
+                            .map_err(database)?
+                    {
+                        log("backup.complete", &backup.id.to_string());
+                    }
+                }
+                // As it should be: the backup failed.
+                Err(failed) if failed.absent => {}
+                Err(failed) => log(
+                    "backup.not_counted",
+                    &format!("{}: {}", backup.id, failed.detail),
+                ),
+            }
+            ledger.ping().await.map_err(database)?;
+        }
+        Ok(())
     }
 
     /// Deletes the backups that are no longer kept: the files first, so a row that is gone has none. Only a backup
@@ -387,7 +420,7 @@ impl Worker {
             installation_id: install.id,
             backup_id: id,
         };
-        let store = self.store(target).map_err(|detail| Unsigned {
+        let store = self.store(target).await.map_err(|detail| Unsigned {
             absent: false,
             detail,
         })?;
@@ -424,7 +457,7 @@ impl Worker {
             installation_id: install.id,
             backup_id: id,
         };
-        match self.store(target) {
+        match self.store(target).await {
             Ok(store) => match remove(&store, place).await {
                 Ok(()) => true,
                 Err(e) => {
@@ -442,7 +475,7 @@ impl Worker {
     /// Deletes, in every store, what backups of this installation left that were never finished.
     async fn sweep(&self, install: &Install) {
         for target in self.settings.names(self.install.is_some()) {
-            let store = match self.store(&target.name) {
+            let store = match self.store(&target.name).await {
                 Ok(store) => store,
                 Err(why) => {
                     log("backup.sweep_failed", &format!("{}: {why}", target.name));

@@ -228,6 +228,22 @@ async fn a_table_committed_to_after_the_backup_waits_until_it_is_accepted() -> T
     Ok(())
 }
 
+/// Its first commit may have come after the backup.
+#[tokio::test]
+async fn a_table_without_a_commit_in_the_backup_is_checked_too() -> TestResult {
+    let mut rig = Rig::new().await?;
+    let begun = rig.table("begun", &[1]).await?;
+    let empty = rig.table("empty", &[]).await?;
+    sqlx::query("UPDATE tables SET metadata_location = NULL, metadata_version = NULL")
+        .execute(&mut rig.admin)
+        .await?;
+    let found = compare(&mut rig.owner, Some(&rig.root), None).await?;
+    assert_eq!(found.newer, [("lake.s.begun".to_owned(), begun, 0, 1)]);
+    assert!(found.lost.is_empty(), "{found}");
+    assert!(rig.waits(begun).await? && !rig.waits(empty).await?);
+    Ok(())
+}
+
 /// The restore checks by itself at once; a person may put a table's folder back only after that.
 #[tokio::test]
 async fn a_table_whose_files_come_back_after_the_first_check_waits_too() -> TestResult {

@@ -141,6 +141,21 @@ impl BackupSettings {
         )?;
         client(&setting, &address, &target.region, &target.bucket, key).map(Some)
     }
+
+    /// [`Self::store`] for async code: the credentials file is read on a thread that may wait.
+    ///
+    /// # Errors
+    /// Those of [`Self::store`].
+    pub async fn open(
+        &self,
+        name: &str,
+        install: Option<&ObjectStoreConfig>,
+    ) -> Result<Option<S3Store<StoreTransport>>, ServeError> {
+        let (settings, name, install) = (self.clone(), name.to_owned(), install.cloned());
+        tokio::task::spawn_blocking(move || settings.store(&name, install.as_ref()))
+            .await
+            .map_err(|e| ServeError::Config(format!("reading the store's settings: {e}")))?
+    }
 }
 
 /// The installation's own store.

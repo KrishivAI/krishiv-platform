@@ -239,9 +239,14 @@ pub const RULES: &[TableRule] = &[
     ]),
     // A reader may hold a position from the lost time. The numbers jump past any it can hold, so it is told to load
     // again and never misses an event in silence.
+    // A reader may hold a position given out after the backup, also one from an earlier restore of the same backup, so
+    // the new floor is the time in microseconds: it rises faster than events are written. The other branch is for a
+    // clock that went back.
     table("outbox_floor", Rule::Drop).restore(&[
         "UPDATE outbox_floor SET removed_through = p.at, removing_through = p.at FROM (SELECT \
-         setval('outbox_position', last_value + 1000000000) AS at FROM outbox_position) p",
+         setval('outbox_position', CASE WHEN t.micros > s.last_value THEN t.micros ELSE \
+         s.last_value + 1000000000 END) AS at FROM outbox_position s, (SELECT (extract(epoch FROM \
+         restored_at) * 1000000)::bigint AS micros FROM restore_epoch WHERE released_at IS NULL) t) p",
     ]),
     // After `outbox_floor`, whose new position it takes.
     table("webhook_endpoints", Rule::Drop).restore(&[

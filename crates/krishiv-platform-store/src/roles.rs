@@ -68,7 +68,7 @@ pub const BOOTSTRAP_SQL: &str = include_str!("bootstrap_roles.sql");
 /// exist has no line here (the missing-role check names one of the five; the backup role may be absent).
 ///
 /// The backup role has its own rule: it must bypass row security and be a member of `pg_read_all_data` alone,
-/// inheriting it and not able to grant it on.
+/// inheriting it and not able to grant it on. It owns nothing and may write to no table of the connection's database.
 ///
 /// # Errors
 /// The database refused the catalog read.
@@ -113,7 +113,15 @@ const BACKUP_ROLE_FAULTS_SQL: &str = "\
         (EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid AND m.admin_option \
             AND m.roleid = 'pg_read_all_data'::regrole), 'may grant pg_read_all_data'), \
         (EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid \
-            AND m.roleid <> 'pg_read_all_data'::regrole), 'a member of a role other than pg_read_all_data') \
+            AND m.roleid <> 'pg_read_all_data'::regrole), 'a member of a role other than pg_read_all_data'), \
+        (EXISTS (SELECT 1 FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass \
+            AND d.refobjid = r.oid AND d.deptype = 'o'), 'owns objects'), \
+        (NOT r.rolsuper AND EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+            WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND CASE \
+            WHEN c.relkind = 'S' THEN has_sequence_privilege(r.oid, c.oid, 'USAGE, UPDATE') \
+            WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f') THEN has_table_privilege(r.oid, c.oid, \
+                'DELETE, TRUNCATE') OR has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE') \
+            ELSE false END), 'may write to a table or a sequence') \
     ) AS f(bad, fault) \
     WHERE r.rolname = $1 AND f.bad ORDER BY 1";
 
