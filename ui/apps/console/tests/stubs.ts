@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
 // capability report and the version. A route that no row serves yet has no answer here, as on the server, so a page
-// that calls one fails its tests (src/lib/api/served.test.ts holds the list). `settled` waits for the frame's reads
+// that calls one fails its tests (src/lib/api/served.test.ts holds the list); the setup read has one, all steps done, so Home stays Home. `settled` waits for the frame's reads
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
@@ -11,6 +11,7 @@ import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
+import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
 export const ME = {
   id: "m-1",
@@ -1674,6 +1675,16 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
+const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
+
+/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default, so Home stays Home. */
+export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
+  sample: { state: extra.sample ?? "absent", operation: null },
+  dismissed: extra.dismissed ?? false,
+});
+
 /** Every request to the API, in order, for the tests that check what was sent. */
 /** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
  * session, and the relay's read of it (the console's proposed envelope, `#lib/notebooks/calls.ts`). */
@@ -2012,6 +2023,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let quietSince = Date.now();
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
+  const decisions: Decisions = new Map();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -2165,7 +2177,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         return;
       }
     }
-    const json = answerFor(method, url, route.request());
+    const json = answerFor(method, url, route.request(), decisions);
     if (json === undefined) {
       await route.fulfill({
         status: 404,
@@ -2208,7 +2220,7 @@ function servicePrincipalConflict(method: string, path: string, request: Request
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
 }
 
-function answerFor(method: string, url: URL, request: Request): unknown {
+function answerFor(method: string, url: URL, request: Request, decisions: Decisions): unknown {
   const path = url.pathname;
   if (method === "GET") {
     switch (path) {
@@ -2235,6 +2247,9 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
+        return onboarding();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -2383,6 +2398,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
+  const proposal = proposalAnswer(method, path, decisions);
+  if (proposal) return proposal;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",

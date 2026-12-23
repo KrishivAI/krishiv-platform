@@ -68,16 +68,26 @@ pub struct PartitionRun {
     pub made: i32,
     /// Each candidate tried, with its answer, in the candidates' order.
     pub tried: Vec<(Candidate, DropAnswer)>,
+    /// `vended_keys`' months that ended a year ago, one answer a drop tried: the last is [`DropAnswer::Absent`] when
+    /// none is left and [`DropAnswer::Busy`] when the table's lock was not free.
+    pub key_months: Vec<DropAnswer>,
     /// Candidates not tried because their table answered `busy` earlier in the run.
     pub skipped: Vec<Candidate>,
 }
 
-/// `records_partition_ensure()` in its own transaction: the missing day partitions from today − 8 through
-/// today + 8. `platformd` calls it at start, before `/readyz` answers ready, and every run calls it first.
+/// `records_partition_ensure()`, then `vended_keys_partition_ensure()`, each in a transaction of its own and both
+/// called whatever the other answers: the missing day partitions from today − 8 through today + 8, and `vended_keys`'
+/// months from last month through two ahead (`storage.md` section 4.4). `platformd` calls it at start, before `/readyz` answers ready, and every run calls it first.
 ///
 /// # Errors
-/// The database refused the connection or the call.
+/// The database refused the connection or a call; what the other call made stays.
 pub async fn ensure(store: &Store) -> Result<i32, StoreError> {
+    let days = ensure_days(store).await;
+    let months = ensure_key_months(store).await;
+    Ok(days? + months?)
+}
+
+async fn ensure_days(store: &Store) -> Result<i32, StoreError> {
     let mut tx = store.partition_housekeeping().await?;
     let made = sqlx::query_scalar!(r#"SELECT records_partition_ensure() AS "made!""#)
         .fetch_one(&mut *tx)
@@ -86,7 +96,17 @@ pub async fn ensure(store: &Store) -> Result<i32, StoreError> {
     Ok(made)
 }
 
-/// One run: ensure, the candidates, then a drop of each in the candidates' order, one transaction a call.
+async fn ensure_key_months(store: &Store) -> Result<i32, StoreError> {
+    let mut tx = store.partition_housekeeping().await?;
+    let made = sqlx::query_scalar!(r#"SELECT vended_keys_partition_ensure() AS "made!""#)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(made)
+}
+
+/// One run: ensure, the candidates, then a drop of each in the candidates' order, then of `vended_keys`' old months,
+/// one transaction a call.
 ///
 /// # Errors
 /// The database refused the connection or a call; the drops already committed stay.
@@ -121,7 +141,28 @@ pub async fn run(store: &Store) -> Result<PartitionRun, StoreError> {
         }
         report.tried.push((candidate, answer));
     }
-    Ok(report)
+    loop {
+        let answer = drop_key_month(store).await?;
+        report.key_months.push(answer);
+        if answer != DropAnswer::Dropped {
+            return Ok(report);
+        }
+    }
+}
+
+/// `vended_keys_partition_drop()` in its own transaction: the oldest month of `vended_keys` that ended a year ago or
+/// longer, dropped with its record ([`DropAnswer::Absent`]: none is due). A month with a key of an
+/// organization under a legal hold is left out until the hold is lifted.
+///
+/// # Errors
+/// The database refused the connection or the call, or the function answered a word this crate does not know.
+pub async fn drop_key_month(store: &Store) -> Result<DropAnswer, StoreError> {
+    let mut tx = store.partition_housekeeping().await?;
+    let answer = sqlx::query_scalar!(r#"SELECT vended_keys_partition_drop() AS "answer!""#)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    DropAnswer::parse(&answer)
 }
 
 /// `records_partition_drop(table, day)` in its own transaction.
@@ -193,6 +234,9 @@ impl Work for Partitions {
                         _ => continue,
                     };
                     add(map, table_label(&candidate.table), 1);
+                }
+                if report.key_months.contains(&DropAnswer::Busy) {
+                    add(&mut c.partition_busy, "vended_keys", 1);
                 }
             });
             Ok(Step::Done)
