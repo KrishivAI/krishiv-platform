@@ -1,21 +1,61 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A table's History tab: its commits, newest first, and Restore as a statement to copy. Its own chunk. -->
+<!-- A table's History tab: how fresh and how large the table is, then its commits, newest first, with the rows each
+     one wrote and removed, and Restore as a statement to copy. Its own chunk. -->
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as t from "#lib/i18n/gen/tablestats.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import { commitsQuery, type CommitItem } from "./objects.ts";
+  import StatsView from "./StatsView.svelte";
+  import { statsQuery, type StatsItem } from "./tablestats.ts";
 
   let { ws, id, name, dateText }: { ws: string; id: string; name: string; dateText: (iso: string) => string } =
     $props();
 
   const commits = createInfiniteQuery(() => commitsQuery(ws, id));
   const commitItems = $derived(commits.data?.pages.flatMap((p) => p.items) ?? []);
+  // The numbers of the same commits: read apart, so a person who may not read them still sees the commits.
+  const stats = createInfiniteQuery(() => statsQuery(ws, id));
+  const statItems = $derived(stats.data?.pages.flatMap((p) => p.items) ?? []);
+  const statOf = $derived(new Map(statItems.map((s) => [s.id, s])));
+  const older = {
+    get error() {
+      return commits.error;
+    },
+    get hasNextPage() {
+      return commits.hasNextPage;
+    },
+    get isFetchingNextPage() {
+      return commits.isFetchingNextPage;
+    },
+    get isFetchNextPageError() {
+      return commits.isFetchNextPageError;
+    },
+    fetchNextPage() {
+      if (stats.hasNextPage && !stats.isFetchingNextPage) void stats.fetchNextPage();
+      return commits.fetchNextPage();
+    },
+  };
+
+  /**
+   * What a commit did to the rows, in words; empty when its summary does not say. The counts are those of the files
+   * it added and removed: a delete that rewrites files writes the surviving rows again, so never "added".
+   */
+  function changes(s: StatsItem | undefined): string[] {
+    if (!s) return [];
+    if (s.moved != null) return [s.moved === "forward" ? t.forward() : t.rollback()];
+    return [
+      ...(s.added_records ? [t.added({ count: s.added_records })] : []),
+      ...(s.deleted_records ? [t.deleted({ count: s.deleted_records })] : []),
+      ...(s.inconsistent ? [t.inconsistent()] : []),
+    ];
+  }
 
   let restoreOpen = $state(false);
   let restoring = $state<CommitItem | undefined>();
@@ -37,6 +77,22 @@
   }
 </script>
 
+<section class="o-stats" aria-label={t.title()}>
+  {#if stats.isPending}
+    <Loading />
+  {:else if stats.isError && !stats.isFetchNextPageError}
+    <ErrorState read error={stats.error} onRetry={() => stats.refetch()} />
+  {:else if statItems.length === 0}
+    <Empty title={t.none()} body={t.noneBody()} icon="db" />
+  {:else}
+    <StatsView items={statItems} more={stats.hasNextPage} {dateText} />
+    <!-- The commits' button reads both lists; this one is for a failed page, and for numbers older than the commits. -->
+    {#if stats.isFetchNextPageError || (stats.hasNextPage && !commits.isPending && !commits.hasNextPage)}
+      <More list={stats} label={t.older()} />
+    {/if}
+  {/if}
+</section>
+
 {#if copied}<p role="status">{m.restoreCopied()}</p>{/if}
 {#if commits.isPending}
   <Loading />
@@ -53,13 +109,14 @@
         <span>
           {c.snapshot_id == null ? m.historyNoSnapshot() : m.historySnapshot({ id: c.snapshot_id })}
         </span>
+        {#each changes(statOf.get(c.id)) as change (change)}<span>{change}</span>{/each}
         {#if c.restore_statement}
           <button class="k-btn k-btn--sm" type="button" onclick={() => askRestore(c)}>{m.restore()}</button>
         {/if}
       </li>
     {/each}
   </ol>
-  <More list={commits} label={m.historyMore()} />
+  <More list={older} label={m.historyMore()} />
 {/if}
 
 <Confirm
@@ -73,6 +130,9 @@
 </Confirm>
 
 <style>
+  .o-stats {
+    margin-bottom: var(--space-6);
+  }
   .o-history {
     display: grid;
     gap: var(--space-2);

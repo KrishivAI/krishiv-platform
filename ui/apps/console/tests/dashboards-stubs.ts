@@ -129,8 +129,9 @@ export const panelState = (id: string, more: object): Overrides => ({
 /** The Sales dashboard, its document changed by `change`; its Margin panel fails. */
 export function salesPage(change: object = {}): Overrides {
   const document = { ...DOCUMENT, ...change };
+  const verbs = { ...CAPABILITIES.verbs, dashboard: ["CREATE"] };
   const out: Overrides = {
-    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "dashboards"] } },
+    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, verbs, pages: [...CAPABILITIES.pages, "dashboards"] } },
     [`GET ${WS}/dashboards`]: { json: DASHBOARDS },
     [`GET ${WS}/dashboards/${SALES}`]: {
       json: {
