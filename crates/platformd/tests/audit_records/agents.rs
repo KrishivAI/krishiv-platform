@@ -23,7 +23,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 10] = [
+const OPERATIONS: [&str; 12] = [
     "admit_agent",
     "create_agent",
     "create_agent_credential",
@@ -34,6 +34,8 @@ const OPERATIONS: [&str; 10] = [
     "suspend_agent",
     "transfer_agent",
     "update_agent",
+    "update_agent_limits",
+    "update_agent_settings",
 ];
 
 /// No failing call here, and why.
