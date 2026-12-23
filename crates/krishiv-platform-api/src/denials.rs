@@ -38,8 +38,7 @@ use krishiv_platform_types::{
     AccessRequestId, AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId,
     ErrorCode, HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId,
     OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId, RunId, SavedQueryId,
-    ServicePrincipalId,
-    SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    ServicePrincipalId, SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
