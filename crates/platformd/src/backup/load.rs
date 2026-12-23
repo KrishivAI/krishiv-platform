@@ -40,7 +40,7 @@ pub(super) async fn has_tables(conn: &mut PgConnection) -> Result<bool, sqlx::Er
 /// Each part's sum is checked as it is read, so the database is to be thrown away when this fails.
 ///
 /// # Errors
-/// [`ServeError::Config`] with the backup's fault or the end of what `pg_restore` said.
+/// [`ServeError::Config`] with the backup's fault or the errors that `pg_restore` named.
 pub(super) async fn load<V: Vault + Send + 'static>(
     owner: &PgConnectOptions,
     name: &str,
@@ -101,8 +101,23 @@ pub(super) async fn load<V: Vault + Send + 'static>(
         Ok(facts)
     } else {
         Err(ServeError::Config(format!(
-            "pg_restore ended with {status}: {said}"
+            "pg_restore ended with {status}: {}",
+            without_rows(&said)
         )))
+    }
+}
+
+/// The errors in what `pg_restore` said, without the lines that quote the failed statement or a row: those can hold
+/// anything the database holds, and this text ends up in a terminal or a log.
+fn without_rows(said: &str) -> String {
+    let errors: Vec<&str> = said
+        .lines()
+        .filter(|line| line.starts_with("pg_restore:"))
+        .collect();
+    if errors.is_empty() {
+        "it named no error of its own".to_owned()
+    } else {
+        errors.join("\n")
     }
 }
 
@@ -203,6 +218,22 @@ pub(super) async fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_restore_quotes_no_row_and_no_statement() {
+        let said = "pg_restore: error: COPY failed for table \"tokens\": ERROR:  duplicate key value\n\
+                    DETAIL:  Key (hash)=(secret-1) already exists.\n\
+                    CONTEXT:  COPY tokens, line 1\n\
+                    Command was: INSERT INTO tokens\nVALUES ('secret-2');";
+        assert_eq!(
+            without_rows(said),
+            "pg_restore: error: COPY failed for table \"tokens\": ERROR:  duplicate key value"
+        );
+        assert_eq!(
+            without_rows("VALUES ('secret-3');"),
+            "it named no error of its own"
+        );
+    }
 
     #[test]
     fn a_table_that_differs_or_is_on_one_side_only_is_named() {
