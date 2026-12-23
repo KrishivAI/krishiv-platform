@@ -7,7 +7,7 @@
 //! A caller asks for a sandbox, [keeps](SandboxService::keep) it while it wants it, and stops it. Nothing a caller
 //! does or fails to do leaves a sandbox behind: one that is not kept ends with its lease.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -49,6 +49,50 @@ pub struct SandboxKey {
     pub id: SandboxId,
 }
 
+/// One attempt of a run's task.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TaskAttempt {
+    /// The job.
+    pub job: JobId,
+    /// The run.
+    pub run: RunId,
+    /// The task's key in the job.
+    pub task: String,
+    /// The repair pass, 0 for the run itself. Attempts count from 1 again in each pass.
+    pub repair_pass: u32,
+    /// The attempt in the pass, from 1.
+    pub attempt: u32,
+}
+
+/// A host outside the cell and the one port it is reached on, over TLS.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceHost {
+    /// Its exact name.
+    pub name: String,
+    /// The port.
+    pub port: u16,
+}
+
+/// An interface of the run's compute, reached through the router's port for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ComputeRoute {
+    /// Spark Connect.
+    SparkConnect,
+    /// Flight SQL.
+    FlightSql,
+}
+
+impl ComputeRoute {
+    /// The name of its in-cell endpoint.
+    #[must_use]
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::SparkConnect => "connect",
+            Self::FlightSql => "flight-sql",
+        }
+    }
+}
+
 /// The object a sandbox was made for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RequestedBy {
@@ -78,6 +122,26 @@ pub enum RequestedBy {
         /// The port it is reached on, over TLS.
         port: u16,
     },
+    /// One attempt of a task that reads a source outside the cell. It reaches the source's hosts and nothing else:
+    /// no compute, no endpoint of the cell, and no token of the platform is ever put into it.
+    Ingest {
+        /// The attempt.
+        attempt: TaskAttempt,
+        /// The hosts of the connector's manifest, at most [`MAX_SOURCE_HOSTS`]. The workspace's network has to allow
+        /// every one.
+        hosts: BTreeSet<SourceHost>,
+    },
+    /// One attempt of a task that sends its work to its compute, as dbt and a pipeline's Python graph do. Inside the
+    /// cell it reaches the routes it names and nothing else.
+    Route {
+        /// The attempt.
+        attempt: TaskAttempt,
+        /// The interfaces of the compute it uses, at least one.
+        routes: BTreeSet<ComputeRoute>,
+        /// Whether it may also reach the package hosts an admin has listed, as far as the workspace's network allows
+        /// them. Without it, or with none listed, it reaches nothing outside the cell.
+        packages: bool,
+    },
 }
 
 /// The most a request's secret files may hold, names and contents together. They all go in one frame of the control
@@ -87,6 +151,9 @@ pub const MAX_SECRET_FILES: usize = 128 * 1024;
 /// How many secret files one request may have. Each has JSON of its own around it, which [`MAX_SECRET_FILES`] does not
 /// count; with both limits the files always fit one frame.
 pub const MAX_SECRET_FILE_COUNT: usize = 64;
+
+/// How many hosts one ingest may name. They are kept with the sandbox and go to the egress proxy.
+pub const MAX_SOURCE_HOSTS: usize = 64;
 
 /// A request for a sandbox.
 #[derive(Debug, Clone)]
@@ -100,7 +167,7 @@ pub struct CreateSandbox {
     /// Whose rights its code has.
     pub owner: SandboxOwner,
     /// The compute its workspace token is good at, and no other. [`SandboxService::set_compute`] changes it. A
-    /// notebook and a run must have one; a Git operation must not, and gets no workspace token.
+    /// notebook, a run and a route must have one; a Git operation and an ingest must not, and get no workspace token.
     pub compute: Option<ComputeId>,
     /// What it is for.
     pub requested_by: RequestedBy,

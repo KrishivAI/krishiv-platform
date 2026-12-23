@@ -122,15 +122,18 @@ pub enum Table {
     OrgAuditRecords,
     /// `install_audit_records`.
     InstallAuditRecords,
+    /// `lineage_events`.
+    LineageEvents,
 }
 
 impl Table {
     /// The record tables, in the order a turn stamps them.
-    pub const RECORDS: [Table; 4] = [
+    pub const RECORDS: [Table; 5] = [
         Table::QueryHistory,
         Table::AuditRecords,
         Table::OrgAuditRecords,
         Table::InstallAuditRecords,
+        Table::LineageEvents,
     ];
 
     /// The table's name in the database.
@@ -142,6 +145,7 @@ impl Table {
             Table::AuditRecords => "audit_records",
             Table::OrgAuditRecords => "org_audit_records",
             Table::InstallAuditRecords => "install_audit_records",
+            Table::LineageEvents => "lineage_events",
         }
     }
 }
@@ -401,6 +405,7 @@ pub async fn stamp(
         Table::AuditRecords => stamp_rows!(tx, batch, "audit_records", "at", days),
         Table::OrgAuditRecords => stamp_rows!(tx, batch, "org_audit_records", "at", days),
         Table::InstallAuditRecords => stamp_rows!(tx, batch, "install_audit_records", "at", days),
+        Table::LineageEvents => stamp_rows!(tx, batch, "lineage_events", "day", days),
     };
     if let (Table::Outbox, Some(last)) = (table, last) {
         sqlx::query!(

@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+
+//! Grants, roles, members and governed tags.
+
+use std::error::Error;
+
+use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, TeamId};
+use serde_json::json;
+use uuid::Uuid;
+
+use super::{Area, Run, TestResult, World, leaves_its_records, text, to, with};
+
+pub(crate) const AREA: Area = Area {
+    name: "access",
+    operations: &OPERATIONS,
+    without_allowed: &[],
+    without_failed: &WITHOUT_FAILED,
+    elsewhere: &[],
+};
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        tags(run).await?;
+        let home = run.w.home();
+        walk(run, &home).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 14] = [
+    "add_grants",
+    "add_member",
+    "add_org_grants",
+    "assign_tag",
+    "create_tag",
+    "delete_tag",
+    "explain_access",
+    "remove_grants",
+    "remove_member",
+    "remove_org_grants",
+    "set_org_role_binding",
+    "set_role_binding",
+    "unassign_tag",
+    "update_tag",
+];
+
+/// No failing call here, and why.
+const WITHOUT_FAILED: [&str; 5] = [
+    // `400` for a value the tag does not take, before the write begins; else only an error of ours.
+    "assign_tag",
+    // `404` for a tag that is not there or hidden; else only an error of ours.
+    "delete_tag",
+    // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
+    "explain_access",
+    // `404` for one who is not a member; else only an error of ours.
+    "remove_member",
+    // `404` for a tag that is not on the object; else only an error of ours.
+    "unassign_tag",
+];
+
+/// A governed tag: a second tag of the key is refused, and so is a change that removes a value in use.
+async fn tags(run: &mut Run<'_>) -> TestResult {
+    let pii = json!({"key": "pii", "allowed_values": ["email", "phone"]});
+    let tag = run.made("create_tag", with("", pii.clone())).await?;
+    let tag = text(&tag, "id")?;
+    run.fails("create_tag", with("", pii)).await?;
+    run.made(
+        "update_tag",
+        with(&tag, json!({"description": "Personal data."})),
+    )
+    .await?;
+    let on = format!("catalog/{}/{tag}", tagged_catalog(run.w).await?);
+    run.made("assign_tag", with(&on, json!({"value": "phone"})))
+        .await?;
+    run.fails(
+        "update_tag",
+        with(&tag, json!({"allowed_values": ["email"]})),
+    )
+    .await?;
+    run.made("unassign_tag", to(&on)).await?;
+    run.made("delete_tag", to(&tag)).await?;
+    Ok(())
+}
+
+/// Who may do what, for Ravi and the team Data, neither of them in the workspace.
+async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
+    let mut admin = run.w.db.connect_admin().await?;
+    let (ravi, data) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) VALUES \
+         ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com', 'active'), \
+         ($1, $3, 'team', 'Data', 'data', NULL, NULL, 'active')",
+    )
+    .bind(run.w.org)
+    .bind(ravi)
+    .bind(data)
+    .execute(&mut admin)
+    .await?;
+    let person = PersonId::from_uuid(ravi).to_string();
+    let team = TeamId::from_uuid(data).to_string();
+    // His id as a service principal's, which he is not.
+    let nobody = ServicePrincipalId::from_uuid(ravi).to_string();
+    let grant = |object: &str, grantee: &str, verb: &str| {
+        with(
+            "",
+            json!({"object": object, "grantee": grantee, "verbs": [verb]}),
+        )
+    };
+    // A member for a moment: the grants below need no membership, and the refused role needs its absence.
+    let member = || with("", json!({"principal": person}));
+    run.made("add_member", member()).await?;
+    run.fails("add_member", member()).await?;
+    run.made("remove_member", to(&person)).await?;
+    let here = format!("workspace/{home}");
+    run.made("add_grants", grant(&here, &person, "USE")).await?;
+    run.fails("add_grants", grant(&here, &nobody, "USE"))
+        .await?;
+    run.made(
+        "explain_access",
+        with(
+            "",
+            json!({"principal": person, "verb": "USE", "object": here}),
+        ),
+    )
+    .await?;
+    run.made("remove_grants", grant(&here, &person, "USE"))
+        .await?;
+    run.fails("remove_grants", grant(&here, &nobody, "USE"))
+        .await?;
+    let the_team = format!("team/{team}");
+    run.made("add_org_grants", grant(&the_team, &person, "MANAGE"))
+        .await?;
+    run.fails("add_org_grants", grant(&the_team, &nobody, "MANAGE"))
+        .await?;
+    run.made("remove_org_grants", grant(&the_team, &person, "MANAGE"))
+        .await?;
+    run.fails("remove_org_grants", grant(&the_team, &nobody, "MANAGE"))
+        .await?;
+    run.made(
+        "set_role_binding",
+        with(&team, json!({"roles": ["viewer"]})),
+    )
+    .await?;
+    // Only a member of the workspace has a role there.
+    run.fails(
+        "set_role_binding",
+        with(&person, json!({"roles": ["viewer"]})),
+    )
+    .await?;
+    // A new admin of the organization needs a credential the sign-in setting accepts.
+    run.fails(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+         VALUES ($1, $2, $3, 'passkey', '\\x00', uuid_send($2))",
+    )
+    .bind(run.w.org)
+    .bind(Uuid::new_v4())
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    run.made(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    // Only a person is an admin of the organization.
+    run.fails(
+        "set_org_role_binding",
+        with(&team, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A catalog of the caller's, for a tag to go on.
+async fn tagged_catalog(w: &World) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'tagged', 'tagged', 'managed', $3, $3) RETURNING id",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.person)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}

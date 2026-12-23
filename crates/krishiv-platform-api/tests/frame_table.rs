@@ -92,7 +92,10 @@ fn app_as(caller: Option<Caller>) -> Result<(RouteTable, Router), Box<dyn Error>
 /// from, so an entry added to the table cannot be left unmounted in one of them.
 fn mount_frame(router: ApiRouter<()>) -> Result<ApiRouter<()>, Box<dyn Error>> {
     let router = mount_operations(
-        router.mount_version()?.mount_audit_actions()?,
+        router
+            .mount_version()?
+            .mount_audit_actions()?
+            .mount_product_events()?,
         &Operations::new(lazy_store()),
     )?;
     let router = mount_home(router, &Home::new(lazy_store()))?;

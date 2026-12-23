@@ -32,6 +32,7 @@ use serde::Serialize;
 
 use crate::access::{AccessCheck, Gate, gate, stage};
 use crate::denials::Denials;
+use crate::emit::{self, BeaconBatch, Events, PRODUCT_EVENTS, Sender};
 use crate::extract::ApiJson;
 use crate::idempotency::{Idempotency, idempotency};
 use crate::internal::{Check, InternalAuth, check};
@@ -102,6 +103,7 @@ pub fn frame_entries() -> Vec<&'static RouteEntry> {
     entries.extend(crate::health::health_entries());
     entries.extend(crate::usage::usage_entries());
     entries.extend(crate::limits::limits_entries());
+    entries.push(&PRODUCT_EVENTS);
     entries
 }
 
@@ -226,6 +228,8 @@ pub struct ApiRouter<S> {
     limits_after_mount: bool,
     /// The protocol routers inside the frame, by root ([`ApiRouter::protocol`]).
     protocols: Vec<Protocol>,
+    /// The product events of the public entries ([`ApiRouter::events`]).
+    events: Option<Arc<Events>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
@@ -247,6 +251,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             limits: None,
             limits_after_mount: false,
             protocols: Vec::new(),
+            events: None,
         }
     }
 
@@ -379,6 +384,27 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         self.limits.as_ref()
     }
 
+    /// Records the product events of every public entry mounted after this call ([`crate::emit`]).
+    #[must_use]
+    pub fn events(mut self, events: Option<Arc<Events>>) -> Self {
+        self.events = events;
+        self
+    }
+
+    /// Mounts [`PRODUCT_EVENTS`]; call [`ApiRouter::events`] first.
+    ///
+    /// # Errors
+    /// What [`ApiRouter::mount`] refuses.
+    pub fn mount_product_events(self) -> Result<Self, MountError> {
+        let events = self.events.clone();
+        self.mount(
+            &PRODUCT_EVENTS,
+            move |extensions: axum::http::Extensions, ApiJson(batch): ApiJson<BeaconBatch>| {
+                emit::take(events.clone(), Sender::of(&extensions), batch)
+            },
+        )
+    }
+
     /// Mounts `handler` for `entry`.
     ///
     /// # Errors
@@ -462,6 +488,16 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                     auth: Arc::clone(auth),
                 },
                 check,
+            ));
+        }
+        // Outside every check, so a refused call of a signed-in caller is counted; the events route is not.
+        if entry.listener == Listener::Public
+            && !std::ptr::eq(entry, &PRODUCT_EVENTS)
+            && let Some(events) = &self.events
+        {
+            single = single.route_layer(axum::middleware::from_fn_with_state(
+                (entry, Arc::clone(events)),
+                emit::observe,
             ));
         }
         // Outermost, so a refusal of the checks above says it too.
