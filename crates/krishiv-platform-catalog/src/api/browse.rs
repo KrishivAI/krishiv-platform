@@ -334,6 +334,10 @@ enum Of {
 /// Where a list goes on: after the key and id of a row, the key `None` for a hidden row (module doc).
 type After = (Option<String>, Uuid);
 
+/// The first value of a list token's key: the list was in the order of its names' bytes. A token from before that order
+/// has only the key and id, and going on from it could skip rows without a word, so it is refused.
+const BYTE_ORDER: &str = "bytes";
+
 /// `?page_size=&page_token=`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -510,7 +514,7 @@ impl BrowseRoutes {
         }
         tx.commit().await?;
         let next = next.filter(|_| more).map(|(key, id)| {
-            let key = vec![key.into(), id.to_string().into()];
+            let key = vec![BYTE_ORDER.into(), key.into(), id.to_string().into()];
             page::encode(key, &request.filters, self.clock.now())
         });
         Ok((kept, next))
@@ -1215,9 +1219,16 @@ pub(super) fn bad_token() -> ApiError {
     refused("page_token", "is not valid")
 }
 
-/// The key of a list's token; one this list did not write is refused.
+/// The key of a list's token; one this list did not write is refused, and so is one from before [`BYTE_ORDER`].
 fn after_of(key: &[Value]) -> Result<After, ApiError> {
-    let (name, id) = match key {
+    match key {
+        [Value::String(order), row @ ..] if order == BYTE_ORDER && row.len() == 2 => row_of(row),
+        _ => Err(row_of(key).map_or_else(|e| e, |_| page::no_longer_valid())),
+    }
+}
+
+fn row_of(row: &[Value]) -> Result<After, ApiError> {
+    let (name, id) = match row {
         [Value::Null, Value::String(id)] => (None, id),
         [Value::String(name), Value::String(id)] if !name.contains('\0') => (Some(name), id),
         _ => return Err(bad_token()),
@@ -1750,16 +1761,30 @@ mod tests {
     fn a_token_of_another_list_is_refused() {
         let id = Uuid::from_u128(7).to_string();
         let key = |k: Value| after_of(k.as_array().map_or(&[][..], Vec::as_slice));
-        assert!(key(serde_json::json!(["a", id])).is_ok_and(|a| a.0.as_deref() == Some("a")));
-        assert!(key(serde_json::json!([null, id])).is_ok_and(|a| a.0.is_none()));
+        let named = key(serde_json::json!(["bytes", "a", id]));
+        assert!(named.is_ok_and(|a| a.0.as_deref() == Some("a")));
+        assert!(key(serde_json::json!(["bytes", null, id])).is_ok_and(|a| a.0.is_none()));
         for bad in [
             serde_json::json!([]),
+            serde_json::json!(["bytes"]),
+            serde_json::json!(["bytes", 1, id]),
+            serde_json::json!(["bytes", "a", "b"]),
+            serde_json::json!(["bytes", "a\0", id]),
+            serde_json::json!(["bytes", "a", id, id]),
+            serde_json::json!(["other", "a", id]),
             serde_json::json!([1, id]),
             serde_json::json!(["a", "b"]),
-            serde_json::json!(["a\0", id]),
-            serde_json::json!(["a", id, id]),
         ] {
-            assert!(key(bad).is_err());
+            assert!(key(bad).is_err_and(|e| e == bad_token()));
+        }
+    }
+
+    #[test]
+    fn a_token_from_before_the_order_by_bytes_says_to_start_again() {
+        let id = Uuid::from_u128(7).to_string();
+        for name in [Value::Null, "a".into(), "bytes".into()] {
+            let old = after_of(&[name, id.clone().into()]);
+            assert!(old.is_err_and(|e| e == page::no_longer_valid()));
         }
     }
 }
