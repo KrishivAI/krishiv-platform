@@ -55,8 +55,9 @@ const WHY: Readonly<Record<string, () => string>> = {
   KRISHIV_ALERT_QUERY_INVALID: m.errQueryInvalid,
   KRISHIV_ALERT_RUN_AS_REFUSED: m.errRunAsRefused,
   KRISHIV_ALERT_TIMED_OUT: m.errTimedOut,
+  KRISHIV_COMPUTE_NOT_FOUND: m.errComputeNotFound,
 };
-/** Why an evaluation ended in an error: in words when the class is one of an alert's, else the class itself. */
+/** Why an evaluation ended in an error: in words when the class is one that alerts often end in, else the class itself. */
 export const whyText = (errorClass: string): string => WHY[errorClass]?.() ?? errorClass;
 
 /** The parameters an alert gives its query, `region = north, days = 7`. */

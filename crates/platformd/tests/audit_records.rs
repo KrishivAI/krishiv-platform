@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 162;
+const OPERATIONS: usize = 167;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -586,8 +586,9 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
-/// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 16] = [
+/// second step, a running compute, an engine that answers a statement, a loaded signer and a workspace that could not be
+/// made. The tests of their crates make them.
+const WITHOUT_ALLOWED: [&str; 17] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
@@ -599,6 +600,8 @@ const WITHOUT_ALLOWED: [&str; 16] = [
     "delete_flag_rule",
     // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
     "delete_my_credential",
+    // Needs an engine that answers a statement; the dashboards crate's tests have one.
+    "evaluate_alert",
     // Needs a deployment, which no route makes yet; the projects crate's `route/reads.rs` holds its record.
     "get_project_deployment_bundle",
     // Needs an uploaded tar, which these calls do not send; the projects crate's `route/plan.rs` holds its records.
@@ -1420,6 +1423,13 @@ async fn every_operation_leaves_records() -> TestResult {
         let body = json!({"number": 1});
         run.made(restore, with(&id, body.clone())).await?;
         run.fails_with(412, restore, stale(&id, body)).await?;
+        if create == "create_dashboard" {
+            run.made("run_dashboard", with(&id, json!({}))).await?;
+            // A variable the dashboard does not have.
+            let body = json!({"variables": {"nobody": "1"}});
+            run.fails_with(400, "run_dashboard", with(&id, body))
+                .await?;
+        }
         run.fails_with(412, delete, stale(&id, Value::Null)).await?;
         run.made(delete, to(&id)).await?;
     }
@@ -1669,6 +1679,34 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("delete_flag", stale("old.flag", Value::Null))
         .await?;
     run.made("delete_flag", to("old.flag")).await?;
+
+    // An alert on a saved query whose compute its user stopped: it does not start for a statement.
+    let off = json!({"name": "off", "size": "XS"});
+    run.made("create_compute", with("", off)).await?;
+    run.made("start_compute", to("off")).await?;
+    run.made("stop_compute", to("off")).await?;
+    let mut document = query("SELECT 1");
+    document["compute"] = json!("off");
+    let body = json!({"name": "orders", "document": document});
+    let orders = run.made("create_saved_query", with("", body)).await?;
+    let document = json!({
+        "version": 1, "title": "Too few orders", "saved_query": "orders",
+        "condition": {"type": "any_rows"}, "every_minutes": 60
+    });
+    let body = json!({"name": "few", "document": document, "saved_query_version": 1});
+    let few = run.made("create_alert", with("", body.clone())).await?;
+    let few = text(&few, "id")?;
+    run.fails_with(409, "create_alert", with("", body)).await?;
+    let body = json!({"enabled": false});
+    run.made("update_alert", with(&few, body.clone())).await?;
+    run.fails_with(412, "update_alert", stale(&few, body))
+        .await?;
+    run.fails("evaluate_alert", to(&few)).await?;
+    run.fails_with(412, "delete_alert", stale(&few, Value::Null))
+        .await?;
+    run.made("delete_alert", to(&few)).await?;
+    run.made("delete_saved_query", to(&text(&orders, "id")?))
+        .await?;
 
     jobs(&mut run).await?;
 
