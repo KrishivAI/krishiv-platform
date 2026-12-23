@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Notices (`identity-access.md` section 8): a person is told once, in the transaction of the change, with an event
+//! Notices: a person is told once, in the transaction of the change, with an event
 //! of its own; they read and dismiss their own notices only; and only a workspace's members are reached in it.
 
 use std::error::Error;

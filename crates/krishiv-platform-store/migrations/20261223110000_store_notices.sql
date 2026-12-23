@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
--- Notices (`api.md` section 3; `identity-access.md` section 6): what a person is told of a change that concerns
+-- Notices: what a person is told of a change that concerns
 -- them. A module writes one in the transaction of the change it reports. A new table only.
 SET lock_timeout = '5s';
 
