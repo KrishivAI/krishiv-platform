@@ -18,7 +18,7 @@ use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::{LoadPlan, LoadStep};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId};
 use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
@@ -89,10 +89,12 @@ pub struct LoadPlace {
     pub may_write: bool,
 }
 
-/// The compute `name` of the workspace, once the caller's `RUN` on it is decided and recorded.
+/// The compute `name` of the workspace, once the caller's `RUN` on it is decided. A refusal has been recorded, also
+/// of a compute the caller may not see: a load's route records its own refusals.
 ///
 /// # Errors
-/// As the statements route: `404` with no such compute, `403` with the decision's chain.
+/// As the statements route: `404` with no such compute, `403` with the decision's chain; `503` when the refusal
+/// could not be recorded.
 pub async fn load_place(
     api: &StatementApi,
     caller: &Caller,
@@ -100,8 +102,25 @@ pub async fn load_place(
     workspace_id: Uuid,
     name: &str,
 ) -> Result<LoadPlace, HttpError> {
-    let allowed = super::run::allowed(api, caller, recorder, workspace_id, name).await?;
-    Ok(allowed.load_place())
+    match super::run::allowed(api, caller, recorder, workspace_id, name).await {
+        Ok(allowed) => Ok(allowed.load_place()),
+        Err(refused) => {
+            if let Some(id) = hidden_compute(&refused.0) {
+                api.access
+                    .record_hidden(caller, recorder, workspace_id, id)
+                    .await
+                    .map_err(HttpError)?;
+            }
+            Err(refused)
+        }
+    }
+}
+
+/// The compute that the `404` `refused` hides.
+fn hidden_compute(refused: &ApiError) -> Option<Uuid> {
+    let object = refused.hides()?.object.as_ref()?;
+    let id = object.id.parse::<ComputeId>().ok()?;
+    Some(id.as_uuid())
 }
 
 /// Whether the load `id` was ever given to a compute's member, whoever asked for it. A row names its member before

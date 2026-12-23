@@ -25,8 +25,8 @@ pub type Answer<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The computes, as a load sees them.
 pub trait LoadRunner: Send + Sync + 'static {
-    /// Whether `caller` may run on the compute named `compute`, and its seat there. A denial is recorded here,
-    /// as a statement's is.
+    /// Whether `caller` may run on the compute named `compute`, and its seat there. A refusal is recorded here,
+    /// also of a compute the caller may not see.
     ///
     /// The answer is the refusal otherwise: `404`, or `403` with its chain.
     fn admit<'a>(
