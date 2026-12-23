@@ -4,7 +4,146 @@
 //! with retries, a signed webhook, the Terraform provider and one deprecation, each step on a real `platformd serve`
 //! over the shared stack. Checkpoint: Sat 01-02 (01-09 if JB-1 lands late).
 
-use super::common::{Step, pending};
+use std::error::Error;
+use std::time::{Duration, Instant};
+
+use axum::http::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use super::common::{Install, Step, pending};
+
+/// The service identity of the journey and its token, in one install.
+struct Robot<'a> {
+    install: &'a Install,
+    id: String,
+    token: String,
+}
+
+impl<'a> Robot<'a> {
+    async fn new(install: &'a Install) -> Result<Self, Box<dyn Error>> {
+        let (id, token) = install.operator("nightly-loader").await?;
+        Ok(Self { install, id, token })
+    }
+
+    /// One request of the service identity under the workspace's path.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        expected: StatusCode,
+    ) -> Result<Value, Box<dyn Error>> {
+        let path = format!("/api/v1/w/{}{path}", self.install.ws);
+        self.install
+            .call(&self.token, method, &path, body, None)
+            .await?
+            .expect(expected)
+    }
+
+    async fn get(&self, path: &str) -> Result<Value, Box<dyn Error>> {
+        self.call(Method::GET, path, None, StatusCode::OK).await
+    }
+
+    /// Makes the job `nightly`.
+    async fn create(&self, definition: &Value) -> Result<Value, Box<dyn Error>> {
+        let job = json!({ "name": "nightly", "definition": definition });
+        self.call(Method::POST, "/jobs", Some(&job), StatusCode::CREATED)
+            .await
+    }
+
+    /// Starts the job `nightly` by hand; answers the run's id.
+    async fn run(&self) -> Result<String, Box<dyn Error>> {
+        let run = self
+            .call(
+                Method::POST,
+                "/jobs/nightly:run",
+                Some(&json!({})),
+                StatusCode::ACCEPTED,
+            )
+            .await?;
+        Ok(run["id"].as_str().ok_or("a run id")?.to_owned())
+    }
+
+    /// Waits until the run of `id` ends; answers it. The first run also waits for its compute.
+    async fn ended(&self, id: &str) -> Result<Value, Box<dyn Error>> {
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let run = self.get(&format!("/runs/{id}")).await?;
+            if !matches!(run["state"].as_str(), Some("queued" | "running")) {
+                return Ok(run);
+            }
+            if Instant::now() > deadline {
+                return Err(format!("the run has not ended after 180 s: {run}").into());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// The attempts of a run that sent a statement, as `(repair pass, task, state)`, in the order they were tried.
+    async fn attempts(&self, run: &str) -> Result<Vec<(u64, String, String)>, Box<dyn Error>> {
+        let page = self.get(&format!("/runs/{run}/tasks")).await?;
+        let mut attempts = Vec::new();
+        for item in items(&page)?.iter().filter(|item| !never_sent(item)) {
+            attempts.push((
+                item["repair_pass"].as_u64().ok_or("a repair pass")?,
+                item["task_key"].as_str().ok_or("a task")?.to_owned(),
+                item["attempt"].as_u64().ok_or("an attempt")?,
+                item["state"].as_str().ok_or("a state")?.to_owned(),
+            ));
+        }
+        attempts.sort();
+        Ok(attempts
+            .into_iter()
+            .map(|(pass, task, _, state)| (pass, task, state))
+            .collect())
+    }
+
+    /// Repairs a run. The engine confirms the end of the failed attempts' sessions a moment after the run ends; until
+    /// then a repair is refused.
+    async fn repair(&self, run: &str) -> Step {
+        let path = format!("/api/v1/w/{}/runs/{run}:repair", self.install.ws);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let answer = self
+                .install
+                .call(&self.token, Method::POST, &path, Some(&json!({})), None)
+                .await?;
+            let open = answer.body.to_string().contains("KRISHIV_JOB_SESSION_OPEN");
+            if !open || Instant::now() > deadline {
+                answer.expect(StatusCode::ACCEPTED)?;
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// The workspace's audit records of one action, as its admin reads them.
+    async fn audit(&self, action: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+        let path = format!("/api/v1/w/{}/audit?action={action}", self.install.ws);
+        let page = self
+            .install
+            .admin(Method::GET, &path, None)
+            .await?
+            .expect(StatusCode::OK)?;
+        Ok(items(&page)?.clone())
+    }
+}
+
+fn items(page: &Value) -> Result<&Vec<Value>, Box<dyn Error>> {
+    page["items"]
+        .as_array()
+        .ok_or_else(|| format!("no items: {page}").into())
+}
+
+/// An attempt that ended `lost` before it sent a statement. The platform repeats it for free, and the first task of a
+/// run has one or two while the start of its compute still waits for its turn. No other end is left out.
+fn never_sent(attempt: &Value) -> bool {
+    attempt["state"] == "lost" && attempt["query_ids"].as_array().is_none_or(Vec::is_empty)
+}
+
+fn sql_task(key: &str, statement: &str, after: &[&str]) -> Value {
+    json!({ "key": key, "kind": "sql", "statements": [statement], "after": after })
+}
 
 #[test]
 #[ignore = "ID-1: service identities and their tokens (T3)"]
@@ -24,49 +163,178 @@ fn s02_the_python_sdk_lists_the_workspaces_with_that_token() -> Step {
     )
 }
 
-#[test]
-#[ignore = "JB-1: jobs_core, cron and manual triggers"]
-fn s03_a_sql_job_with_a_cron_schedule_is_created_through_the_sdk() -> Step {
-    pending(
-        "JB-1",
-        "create a SQL job with run-as the service identity and a cron schedule; GET returns it",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SD-1: the call through the SDK; the same call to the API runs"]
+async fn s03_a_sql_job_with_a_cron_schedule_is_created_through_the_sdk() -> Step {
+    let install = Install::start().await?;
+    let robot = Robot::new(&install).await?;
+    let made = robot
+        .create(&json!({
+            "tasks": [sql_task("load", "SELECT 1", &[])],
+            "triggers": [{ "kind": "cron", "expression": "0 2 * * *", "time_zone": "Europe/Berlin" }],
+        }))
+        .await?;
+    let id = made["id"].as_str().ok_or("a job id")?;
+
+    let read = robot.get(&format!("/jobs/{id}")).await?;
+    assert_eq!(read["name"], "nightly", "{read}");
+    assert_eq!(read["run_as"]["id"], robot.id.as_str(), "{read}");
+    assert_eq!(read["run_as"]["kind"], "service", "{read}");
+    assert_eq!(read["paused"], false, "{read}");
+    let trigger = &read["definition"]["triggers"][0];
+    assert_eq!(trigger["expression"], "0 2 * * *", "{read}");
+    assert_eq!(trigger["time_zone"], "Europe/Berlin", "{read}");
+    assert_eq!(
+        read["definition"]["tasks"][0]["statements"],
+        json!(["SELECT 1"]),
+        "{read}"
+    );
+    install.stop().await
 }
 
-#[test]
-#[ignore = "JB-1: scheduler, job computes, history and logs"]
-fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> Step {
-    pending(
-        "JB-1",
-        "trigger a run; it reaches SUCCESS; history lists it; the log holds the statement's output",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "JB-1: no route reads a run's log; the run and its history run with a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> Step {
+    let install = Install::start_with_engine(21_530..=21_539).await?;
+    let robot = Robot::new(&install).await?;
+    let job = robot
+        .create(&json!({ "tasks": [sql_task("load", "SELECT 40 + 2 AS answer", &[])] }))
+        .await?;
+    let job = job["id"].as_str().ok_or("a job id")?;
+    let id = robot.run().await?;
+    let run = robot.ended(&id).await?;
+    let events = robot.get(&format!("/runs/{id}/events")).await?;
+    assert_eq!(run["state"], "succeeded", "{run}: {events}");
+    assert_eq!(run["trigger_kind"], "manual", "{run}");
+    assert_eq!(run["actor"]["id"], robot.id.as_str(), "{run}");
+    assert!(!items(&events)?.is_empty(), "{events}");
+
+    let history = robot.get(&format!("/runs?job={job}")).await?;
+    let listed: Vec<&Value> = items(&history)?.iter().map(|run| &run["id"]).collect();
+    assert_eq!(listed, [&json!(id)], "{history}");
+    let tasks = robot.get(&format!("/runs/{id}/tasks")).await?;
+    let sent: Vec<&Value> = items(&tasks)?.iter().filter(|t| !never_sent(t)).collect();
+    let [task] = sent.as_slice() else {
+        return Err(format!("not one attempt that sent its statement: {tasks}").into());
+    };
+    assert_eq!(task["state"], "succeeded", "{tasks}");
+    assert_eq!(
+        task["query_ids"].as_array().map(Vec::len),
+        Some(1),
+        "{tasks}"
+    );
+    install.stop().await
 }
 
-#[test]
-#[ignore = "JB-1: retries and repair"]
-fn s05_a_failing_task_retries_then_a_repair_run_fixes_it() -> Step {
-    pending(
-        "JB-1",
-        "a bad statement retries N times and fails; a repair run after the fix reruns only the failed task",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn s05_a_failing_task_retries_then_a_repair_run_fixes_it() -> Step {
+    let install = Install::start_with_engine(21_540..=21_549).await?;
+    let robot = Robot::new(&install).await?;
+    let definition = |statement: &str| {
+        let mut second = sql_task("transform", statement, &["load"]);
+        second["retries"] = json!(2);
+        second["retry_backoff_seconds"] = json!(1);
+        json!({ "tasks": [sql_task("load", "SELECT 1", &[]), second] })
+    };
+    let job = robot
+        .create(&definition("SELECT * FROM no_such_table"))
+        .await?;
+    let id = robot.run().await?;
+    let run = robot.ended(&id).await?;
+    assert_eq!(run["state"], "failed", "{run}");
+    let attempt = |pass, task: &str, state: &str| (pass, task.to_owned(), state.to_owned());
+    let first = [
+        attempt(0, "load", "succeeded"),
+        attempt(0, "transform", "failed"),
+        attempt(0, "transform", "failed"),
+        attempt(0, "transform", "failed"),
+    ];
+    assert_eq!(robot.attempts(&id).await?, first);
+
+    let version = job["version"].as_i64().ok_or("a version")?;
+    let path = format!("/api/v1/w/{}/jobs/nightly", install.ws);
+    install
+        .call(
+            &robot.token,
+            Method::PATCH,
+            &path,
+            Some(&json!({ "definition": definition("SELECT 2") })),
+            Some(&format!("\"{version}\"")),
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+    robot.repair(&id).await?;
+    let run = robot.ended(&id).await?;
+    assert_eq!(run["state"], "succeeded", "{run}");
+    assert_eq!(run["repair_pass"], 1, "{run}");
+    // `load` keeps its result: the repair ran the failed task only.
+    let mut both = first.to_vec();
+    both.push(attempt(1, "transform", "succeeded"));
+    assert_eq!(robot.attempts(&id).await?, both);
+    install.stop().await
 }
 
-#[test]
-#[ignore = "JB-1: auto-pause after N failures (CG-2)"]
-fn s06_a_job_that_keeps_failing_pauses_itself() -> Step {
-    pending(
-        "JB-1",
-        "after N consecutive failures the job is paused and the run list says why",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn s06_a_job_that_keeps_failing_pauses_itself() -> Step {
+    let install = Install::start_with_engine(21_550..=21_559).await?;
+    let robot = Robot::new(&install).await?;
+    // Every 10 seconds; a fire while a run is active is skipped, and does not count.
+    let job = robot
+        .create(&json!({
+            "tasks": [sql_task("load", "SELECT * FROM no_such_table", &[])],
+            "triggers": [{ "kind": "cron", "expression": "*/10 * * * * *", "time_zone": "UTC" }],
+            "pause_after_failures": 2,
+        }))
+        .await?;
+    let job = job["id"].as_str().ok_or("a job id")?;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while robot.get("/jobs/nightly").await?["paused"] != true {
+        if Instant::now() > deadline {
+            let runs = robot.get(&format!("/runs?job={job}")).await?;
+            return Err(format!("the job is not paused after 300 s: {runs}").into());
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let failed = robot.get(&format!("/runs?job={job}&state=failed")).await?;
+    assert!(items(&failed)?.len() >= 2, "{failed}");
+    assert!(
+        items(&failed)?
+            .iter()
+            .all(|run| run["trigger_kind"] == "cron"),
+        "{failed}"
+    );
+    // The reason is in the audit trail.
+    let pauses = robot.audit("job.pause").await?;
+    let [pause] = pauses.as_slice() else {
+        return Err(format!("not one pause: {pauses:?}").into());
+    };
+    let details = pause["details"].to_string();
+    assert!(details.contains("consecutive_failures"), "{pause}");
+    install.stop().await
 }
 
-#[test]
-#[ignore = "JB-1: run-as and the audit trail (with ID-1)"]
-fn s07_every_run_is_audited_as_the_service_identity() -> Step {
-    pending(
-        "JB-1",
-        "the audit log names the service identity as actor and the person who created the job",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "JB-1: the record of a scheduled run names the scheduler, not the service identity; a run by hand runs"]
+async fn s07_every_run_is_audited_as_the_service_identity() -> Step {
+    let install = Install::start().await?;
+    let robot = Robot::new(&install).await?;
+    let job = robot
+        .create(&json!({ "tasks": [sql_task("load", "SELECT 1", &[])] }))
+        .await?;
+    assert_eq!(job["owner"]["id"], robot.id.as_str(), "{job}");
+    robot.run().await?;
+    for action in ["job.create", "job.run"] {
+        let records = robot.audit(action).await?;
+        let [record] = records.as_slice() else {
+            return Err(format!("not one {action}: {records:?}").into());
+        };
+        assert_eq!(record["principal"]["id"], robot.id.as_str(), "{record}");
+        assert_eq!(record["principal"]["kind"], "service", "{record}");
+        assert_eq!(record["outcome"], "allowed", "{record}");
+    }
+    install.stop().await
 }
 
 #[test]
