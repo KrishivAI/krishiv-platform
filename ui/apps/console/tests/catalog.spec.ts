@@ -1930,7 +1930,7 @@ test("while the server cannot load a file, Table from a file is not found and as
   const stubs = await stubApi(page);
   await page.goto("/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv");
   await expect(page.getByRole("heading", { name: "Not found", level: 1 })).toBeVisible();
-  await stubs.settled();
+  await stubs.idle();
   expect(stubs.sent.filter((s) => /\/(table-loads|lookup|volumes)/.test(s.path))).toEqual([]);
 });
 
