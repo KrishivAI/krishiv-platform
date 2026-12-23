@@ -56,6 +56,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
   "POST /api/v1/w/{ws}/compute-policies",
   "POST /api/v1/w/{ws}/computes",
+  "POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}:close",
   "POST /api/v1/w/{ws}/computes/{compute}/statement-tokens",
   "POST /api/v1/w/{ws}/computes/{compute}/tokens",
   "POST /api/v1/w/{ws}/computes/{compute}:resize",

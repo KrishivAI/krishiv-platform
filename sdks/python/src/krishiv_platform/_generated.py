@@ -617,6 +617,12 @@ class Compute(TypedDict):
     workload: NotRequired[Union[str, None]]
 
 
+class ComputeCapabilities(TypedDict):
+    """The engine views of a compute."""
+
+    views: Required[dict[str, "ComputeView"]]
+
+
 class ComputeComplianceList(TypedDict):
     """The computes that break their owner's policy."""
 
@@ -639,6 +645,23 @@ class ComputeCreate(TypedDict):
     size: Required[str]
     trusts_install_root: NotRequired[Union[bool, None]]
     url: NotRequired[Union[str, None]]
+
+
+class ComputeEvent(TypedDict):
+    """One thing that happened to a compute."""
+
+    actor: NotRequired[Union["ComputePrincipal", None]]
+    at: Required[str]
+    message: Required[str]
+    reason: Required[str]
+    seq: Required[int]
+
+
+class ComputeEventList(TypedDict):
+    """A page of events."""
+
+    items: Required[list["ComputeEvent"]]
+    next_page_token: NotRequired[Union[str, None]]
 
 
 class ComputeLimits(TypedDict):
@@ -749,6 +772,28 @@ class ComputeResize(TypedDict):
     size: Required[str]
 
 
+class ComputeSession(TypedDict):
+    """A session open on a compute's engine."""
+
+    catalog: NotRequired[Union[str, None]]
+    client: Required[str]
+    client_detail: NotRequired[Union[str, None]]
+    closable: Required[bool]
+    id: Required[str]
+    idle_since: NotRequired[Union[str, None]]
+    job_run_id: NotRequired[Union[str, None]]
+    opened_at: Required[str]
+    principal: Required["SessionPrincipal"]
+    running: Required[bool]
+
+
+class ComputeSessionList(TypedDict):
+    """A page of a compute's sessions, the oldest first."""
+
+    items: Required[list["ComputeSession"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class ComputeSize(TypedDict):
     """One size."""
 
@@ -772,6 +817,13 @@ class ComputeToken(TypedDict):
 
     expires_at: Required[str]
     token: Required["Secret"]
+
+
+class ComputeView(TypedDict):
+    """Whether the compute's engine has one view."""
+
+    available: Required[bool]
+    since: NotRequired[Union[str, None]]
 
 
 class ConditionAnyRows(TypedDict):
@@ -2353,6 +2405,37 @@ class ResourceBody(TypedDict):
     spec: Required[dict[str, Any]]
 
 
+class ResourceGroup(TypedDict):
+    """A resource group of a compute's engine."""
+
+    clamped: NotRequired[list[str]]
+    group_id: Required[str]
+    hard_concurrency_limit: Required[int]
+    max_queued: Required[int]
+    memory_reserved_bytes: NotRequired[Union[int, None]]
+    parent_id: Required[str]
+    per_query_memory_limit_bytes: NotRequired[Union[int, None]]
+    priority: Required[int]
+    queued: NotRequired[Union[int, None]]
+    running: NotRequired[Union[int, None]]
+    scan_bytes_in_window: NotRequired[Union[int, None]]
+    scan_quota_bytes: NotRequired[Union[int, None]]
+    scan_quota_period_s: NotRequired[Union[int, None]]
+    scan_window_resets_at: NotRequired[Union[str, None]]
+    scheduling_policy: Required[str]
+    scheduling_weight: Required[int]
+    soft_memory_limit_bytes: NotRequired[Union[int, None]]
+    state: Required[str]
+    workload_class: Required[str]
+
+
+class ResourceGroupList(TypedDict):
+    """A page of a compute's resource groups, in the engine's order."""
+
+    items: Required[list["ResourceGroup"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
@@ -2552,6 +2635,15 @@ class Session(TypedDict):
     expires_at: Required[str]
     id: Required["SessionId"]
     last_seen_at: Required[str]
+
+
+class SessionPrincipal(TypedDict):
+    """Who a session runs as."""
+
+    agent: Required[bool]
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
 
 
 class Setting(TypedDict):
@@ -3369,8 +3461,11 @@ __all__ = [
     "CompleteRequest",
     "CompletedPart",
     "Compute",
+    "ComputeCapabilities",
     "ComputeComplianceList",
     "ComputeCreate",
+    "ComputeEvent",
+    "ComputeEventList",
     "ComputeLimits",
     "ComputeList",
     "ComputeMode",
@@ -3382,9 +3477,12 @@ __all__ = [
     "ComputePolicyPatch",
     "ComputePrincipal",
     "ComputeResize",
+    "ComputeSession",
+    "ComputeSessionList",
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "ComputeView",
     "Condition",
     "ConditionAnyRows",
     "ConditionThreshold",
@@ -3604,6 +3702,8 @@ __all__ = [
     "RepairRun",
     "RepairVersion",
     "ResourceBody",
+    "ResourceGroup",
+    "ResourceGroupList",
     "ResourceRef",
     "RestoreRequest",
     "RestoreVersion",
@@ -3632,6 +3732,7 @@ __all__ = [
     "ServicePrincipalId",
     "Session",
     "SessionId",
+    "SessionPrincipal",
     "Setting",
     "SettingValue",
     "Setup",
@@ -3740,6 +3841,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_access_request": ("POST", "/api/v1/w/{ws}/access-requests"),
     "create_agent": ("POST", "/api/v1/org/agents"),
@@ -3821,7 +3923,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_compute_capabilities": ("GET", "/api/v1/w/{ws}/computes/{compute}/capabilities"),
     "get_compute_policy": ("GET", "/api/v1/w/{ws}/compute-policies/{policy}"),
+    "get_compute_workload": ("GET", "/api/v1/w/{ws}/computes/{compute}/workload"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -3862,6 +3966,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
+    "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
@@ -3883,8 +3988,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
+    "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
+    "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
