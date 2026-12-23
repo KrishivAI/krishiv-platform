@@ -69,11 +69,11 @@ impl Started {
         self.programs.is_some()
     }
 
-    /// `platformd`'s program certificate for the engine calls ([`AUTHORITY_DIR`]); `None` without the directory or
+    /// `platformd`'s program certificate for the engine calls ([`AUTHORITY_DIR`](super::AUTHORITY_DIR)); `None` without the directory or
     /// before `init`. Read at the first call after `init` when the start found no install, then kept.
     ///
     /// # Errors
-    /// As [`InstallAuthority::program_certificate`].
+    /// As [`InstallAuthority::program_certificate`](crate::install_authority::InstallAuthority::program_certificate).
     pub async fn program_certificate(&self) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
         match &self.authority {
             Some(authority) => authority.program_certificate().await,

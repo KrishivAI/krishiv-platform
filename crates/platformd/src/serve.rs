@@ -5,7 +5,7 @@
 //! **Start order** ([`start`]): the OIDC client ([`oidc_client`]: a set
 //! [`krishiv_platform_identity::secret_ref::SECRETS_DIR`] must be a directory), then
 //! [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
-//! the schema's compatibility row ([`migrate::schema_compat`]: this binary's [`RELEASE`] must be one the schema
+//! the schema's compatibility row ([`migrate::schema_compat`](krishiv_platform_store::migrate::schema_compat): this binary's [`RELEASE`] must be one the schema
 //! admits), then [`partitions::ensure`] on the housekeeping role's connection, then the install authority is
 //! read or made ([`AUTHORITY_DIR`], optional; [`crate::install_authority`]), then both routers are built, then
 //! the ops and public addresses are bound. Any failure before the bind ends the process with no port open; each
@@ -327,7 +327,7 @@ pub struct Started {
     engine: Arc<dyn StatementEngine>,
     /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
     computes: Option<Computes>,
-    /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
+    /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.

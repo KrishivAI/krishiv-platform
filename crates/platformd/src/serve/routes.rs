@@ -53,7 +53,7 @@ pub(super) fn identity_entries() -> Vec<&'static RouteEntry> {
     entries
 }
 
-/// The public listener's entries: the frame's and every mounted module's. [`start`] leaves out the volumes' files
+/// The public listener's entries: the frame's and every mounted module's. [`start`](super::start) leaves out the volumes' files
 /// when the install has no store for them ([`crate::volume_files`]).
 #[must_use]
 pub fn public_entries() -> Vec<&'static RouteEntry> {

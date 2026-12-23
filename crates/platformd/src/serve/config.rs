@@ -64,7 +64,7 @@ pub const LISTEN_NOT_IP: &str = "listen_not_ip";
 pub const CONSOLE_DIR: &str = "KRISHIV_CONSOLE_DIR";
 
 /// The program-internal Unix socket's path; optional (unset or empty: no program-internal listener). Its directory
-/// must give others no access ([`bind_unix`]).
+/// must give others no access ([`bind_unix`](krishiv_platform_api::serve::bind_unix)).
 pub const LISTEN_PROGRAMS: &str = "KRISHIV_LISTEN_PROGRAMS";
 
 /// The compute-internal listener's address ([`crate::compute_internal`]); unset or empty: no such listener. A
@@ -80,7 +80,7 @@ pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
 pub const AUTHORITY_DIR: &str = "KRISHIV_AUTHORITY_DIR";
 
 /// The sample bundle's folder (`deploy/samples/build.sh`'s output: `<dir>/<table>/*.parquet`); optional. Set, it
-/// must open ([`DirBundle::open`]) and needs [`STORAGE_ROOT`], or the start stops; unset or empty, the console's
+/// must open ([`DirBundle::open`](krishiv_platform_catalog::samples::bundle::DirBundle::open)) and needs [`STORAGE_ROOT`], or the start stops; unset or empty, the console's
 /// "Load sample data" ends `failed` (no files) and nothing else changes.
 pub const SAMPLES_DIR: &str = "KRISHIV_SAMPLES_DIR";
 
@@ -122,7 +122,7 @@ pub struct ServeConfig {
     pub console_dir: Option<PathBuf>,
     /// The public listener's forwarded-address rule; `None`: the TCP peer is the caller's address.
     pub forwarded: Option<Forwarded>,
-    /// The console's origin ([`CONSOLE_URL`], read by [`console_url`]): the one origin a cookie session's
+    /// The console's origin ([`CONSOLE_URL`](crate::config::CONSOLE_URL), read by [`console_url`]): the one origin a cookie session's
     /// state-changing request is admitted from, and the sign-in routes' host.
     pub console_url: String,
     /// The program-internal socket's path ([`LISTEN_PROGRAMS`]); `None`: no program-internal listener.
@@ -171,7 +171,7 @@ impl fmt::Debug for ServeConfig {
 impl ServeConfig {
     /// Reads the configuration through `var` (the process environment in `main`): each database URL from the
     /// file its `*_URL_FILE` variable names (a mounted secret), each address from its variable, and the object
-    /// store's settings ([`ObjectStoreConfig::from_vars`]) and the console's origin ([`CONSOLE_URL`]).
+    /// store's settings ([`ObjectStoreConfig::from_vars`]) and the console's origin ([`CONSOLE_URL`](crate::config::CONSOLE_URL)).
     ///
     /// # Errors
     /// [`ServeError::Config`] naming the variable that is missing, unreadable or malformed.
