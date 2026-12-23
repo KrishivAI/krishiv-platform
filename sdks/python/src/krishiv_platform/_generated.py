@@ -2248,6 +2248,30 @@ class ProjectTargetPerson(TypedDict):
     person: Required["ProjectPrincipal"]
 
 
+class Proposal(TypedDict):
+    """A proposal as a list shows it."""
+
+    created_at: Required[str]
+    decided_by: NotRequired[Union["PrincipalRef", None]]
+    error_class: NotRequired[Union[str, None]]
+    expires_at: Required[str]
+    id: Required["ProposalId"]
+    kind: Required["ProposalKind"]
+    object_id: Required[str]
+    object_type: Required[str]
+    proposer: Required["PrincipalRef"]
+    state: Required["ProposalState"]
+    summary: Required[str]
+    target: Required[str]
+    verb: Required[str]
+
+
+class ProposalDetail(Proposal):
+    """`GET /w/{ws}/proposals/{proposal}`: with everything the person decides on."""
+
+    payload: Required["ProposalPayload"]
+
+
 class ProviderCheck(TypedDict):
     """One check of a provider's test."""
 
@@ -3275,6 +3299,14 @@ PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", 
 
 Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
 
+ProposalId: TypeAlias = str
+
+ProposalKind: TypeAlias = Union[Literal["api", "diff"], str]
+
+ProposalPayload: TypeAlias = dict[str, Any]
+
+ProposalState: TypeAlias = Union[Literal["open", "approved", "applying", "applied", "failed", "rejected", "withdrawn", "expired"], str]
+
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
@@ -3641,6 +3673,12 @@ __all__ = [
     "ProjectTarget",
     "ProjectTargetItem",
     "ProjectTargetPerson",
+    "Proposal",
+    "ProposalDetail",
+    "ProposalId",
+    "ProposalKind",
+    "ProposalPayload",
+    "ProposalState",
     "ProviderCheck",
     "ProviderTest",
     "PurgeAnswer",
@@ -3779,6 +3817,7 @@ __all__ = [
 OPERATIONS: dict[str, tuple[str, str]] = {
     "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
     "accept_invitation": ("POST", "/api/v1/auth/invitations/{code}:accept"),
+    "accept_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:accept"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
     "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
@@ -3904,6 +3943,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
     "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
     "get_project_target": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}"),
+    "get_proposal": ("GET", "/api/v1/w/{ws}/proposals/{proposal}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
@@ -3969,6 +4009,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
     "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
+    "list_proposals": ("GET", "/api/v1/w/{ws}/proposals"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
@@ -4010,6 +4051,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "reject_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:reject"),
     "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "remove_agent": ("DELETE", "/api/v1/w/{ws}/agents/{agent}"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
@@ -4084,4 +4126,5 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
+    "withdraw_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:withdraw"),
 }
