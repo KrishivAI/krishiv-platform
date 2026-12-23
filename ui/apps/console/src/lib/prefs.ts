@@ -2,14 +2,16 @@
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
-// workspace (file paths, never a query's text), and the one-reload flag of a missing chunk. Storage may be off (a
-// private window, a policy), so every call survives an exception.
+// workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, and
+// the one-reload flag of a missing chunk. Storage may be off (a private window, a policy), so every call survives an
+// exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
 const CHUNK_RELOADED = "krishiv.chunkReloaded";
 const COMPUTE = "krishiv.compute.";
 const SQL_TABS = "krishiv.sqlTabs.";
 const SQL_SIDE = "krishiv.sqlSide";
+const SHARE_LEVEL = "krishiv.shareLevel.";
 
 function read(store: () => Storage, key: string): string | null {
   try {
@@ -69,6 +71,15 @@ export function sqlSideOpen(narrow: boolean): boolean {
 
 export function rememberSqlSide(open: boolean): void {
   write(local, SQL_SIDE, open ? "open" : "closed");
+}
+
+/** The level the person last gave in the Share dialog on an object of `kind`. */
+export function shareLevel(kind: string): string | null {
+  return read(local, SHARE_LEVEL + kind);
+}
+
+export function rememberShareLevel(kind: string, level: string): void {
+  write(local, SHARE_LEVEL + kind, level);
 }
 
 /**

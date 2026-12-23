@@ -26,6 +26,17 @@ function partProblems(part: Locator): Promise<string[]> {
     const wide = document.documentElement;
     if (wide.scrollWidth > wide.clientWidth) out.push(`scrolls sideways: ${wide.scrollWidth} > ${wide.clientWidth}`);
     const texts: { el: Element; r: DOMRect }[] = [];
+    /** The top and bottom of `el` that show beside `other`: a part that scrolls hides the rest from what is outside it. */
+    const shown = (el: Element, r: DOMRect, other: Element) => {
+      let { top, bottom } = r;
+      for (let up = el.parentElement; up && root.contains(up) && !up.contains(other); up = up.parentElement) {
+        if (!["auto", "scroll"].includes(getComputedStyle(up).overflowY)) continue;
+        const box = up.getBoundingClientRect();
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+      return { top, bottom };
+    };
     for (const el of [root, ...root.querySelectorAll("*")]) {
       const r = el.getBoundingClientRect();
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
@@ -41,12 +52,9 @@ function partProblems(part: Locator): Promise<string[]> {
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) {
         for (const t of texts) {
           if (t.el.contains(el)) continue;
-          if (
-            t.r.left < r.right - 0.5 &&
-            r.left < t.r.right - 0.5 &&
-            t.r.top < r.bottom - 0.5 &&
-            r.top < t.r.bottom - 0.5
-          )
+          if (t.r.left >= r.right - 0.5 || r.left >= t.r.right - 0.5) continue;
+          const [a, b] = [shown(t.el, t.r, el), shown(el, r, t.el)];
+          if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)
             out.push(`overlap: "${t.el.textContent?.trim().slice(0, 30)}" / ${name}`);
         }
         texts.push({ el, r });
@@ -56,12 +64,15 @@ function partProblems(part: Locator): Promise<string[]> {
   });
 }
 
-/** `modal`: a dialog, which must also be whole between the top and the bottom of the screen, and in its middle. */
-export async function fitsEverywhere(page: Page, part: Locator, { modal = false } = {}): Promise<void> {
+/** `modal`: a dialog, which must also be whole between the top and the bottom of the screen, and in its middle.
+ *  `from`: the narrowest screen the part is on. The page is left at the size it had. */
+export async function fitsEverywhere(page: Page, part: Locator, { modal = false, from = 0 } = {}): Promise<void> {
   const inks = new Set<string>();
+  const before = page.viewportSize();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     for (const [width, height] of SIZES) {
+      if (width < from) continue;
       const at = `${colorScheme} ${width}x${height}`;
       await page.setViewportSize({ width, height });
       await expect(part, at).toBeVisible();
@@ -84,5 +95,6 @@ export async function fitsEverywhere(page: Page, part: Locator, { modal = false 
       colorScheme,
     ).toEqual([]);
   }
+  if (before) await page.setViewportSize(before);
   expect(inks.size, "light and dark are drawn differently").toBe(2);
 }

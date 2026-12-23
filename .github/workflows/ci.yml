@@ -414,6 +414,11 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s deploy/compose
+      - name: kernel bridge
+        # The bridge's ledger (deploy/kernel-bridge): executions, numbering, the unstored buffer. Standard library only.
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -I -m unittest discover -s deploy/kernel-bridge
       # Node (for npx) comes from the action, pinned to the console's version, not from the runner host: on
       # a self-hosted runner `npx` was not on PATH and this step failed on every PR and on main (run 47522249665).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
