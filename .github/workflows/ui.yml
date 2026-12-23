@@ -105,6 +105,10 @@ jobs:
         run: pnpm build
       - name: Playwright in the pinned image (policy, U6 pages, screenshots), shard ${{ matrix.shard }} of 3
         run: ./scripts/e2e-container.sh --project chromium --fully-parallel --shard=${{ matrix.shard }}/3
+      # The Git panel is off in releases (`GIT_SERVED`); its tests run on a build of their own with it on.
+      - name: Git panel tests (a build with the panel on)
+        if: matrix.shard == 1
+        run: ./scripts/e2e-container.sh -c playwright.git.config.ts
       # A cancelled or timed-out job kills the docker client, not the container; stop it before the next job
       # checks out into this workspace. Only once checkout has put the script here (a failed checkout would add a
       # second red step).
