@@ -45,7 +45,7 @@ const WAITING: Record<string, readonly string[]> = {
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   // Backfill: the same file keeps its button and its progress off the job page.
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
-  // Access requests: `requests/served.ts` keeps the link to their list off the pages of shares.
+  // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
   "ACC-S": [
     "GET /w/{}/access-requests",
     "POST /w/{}/access-requests",

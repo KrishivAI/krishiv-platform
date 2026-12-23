@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import { askedLevel, requestLevels, VERBS_OF } from "#lib/share/levels.ts";
 import { lengthOf } from "./queries.ts";
-import { offerOf, REQUESTABLE } from "./offer.ts";
+import { offerOf, readOffer, REQUESTABLE } from "./offer.ts";
+import { ACCESS_REQUESTS_SERVED } from "./served.ts";
 
 const AT = {
   object: "notebook/nb_1",
@@ -17,23 +18,28 @@ const refused = (status: number, details: unknown) =>
 describe("a refused open", () => {
   it("may be asked for when the server names the item and its owner", () => {
     const offer = { object: "notebook/nb_1", name: "fleet-health", owner: "Priya Shah" };
-    expect(offerOf(refused(403, { access_request: AT }))).toEqual(offer);
-    expect(offerOf(refused(403, { access_request: { ...AT, owner: { id: "usr_1" } } }))?.owner).toBe("usr_1");
+    expect(readOffer(refused(403, { access_request: AT }))).toEqual(offer);
+    expect(readOffer(refused(403, { access_request: { ...AT, owner: { id: "usr_1" } } }))?.owner).toBe("usr_1");
+  });
+
+  it("is shown as one only once the request routes are served", () => {
+    const error = refused(403, { access_request: AT });
+    expect(offerOf(error)).toEqual(ACCESS_REQUESTS_SERVED ? readOffer(error) : undefined);
   });
 
   it("stays a refusal with anything else", () => {
     for (const at of [undefined, null, "x", [], {}, { ...AT, name: "" }, { ...AT, name: 1 }, { ...AT, owner: null }])
-      expect(offerOf(refused(403, { access_request: at })), JSON.stringify(at)).toBeUndefined();
+      expect(readOffer(refused(403, { access_request: at })), JSON.stringify(at)).toBeUndefined();
     // Nothing to ask for on these, or a kind this console does not know.
     for (const object of ["compute/cmp_1", "secret/sec_1", "something_new/x", "notebook", "files", "notebook/", "/x"])
-      expect(offerOf(refused(403, { access_request: { ...AT, object } })), object).toBeUndefined();
-    expect(offerOf(refused(403, [{ field: "x", problem: "y" }]))).toBeUndefined();
-    expect(offerOf(refused(403, undefined))).toBeUndefined();
+      expect(readOffer(refused(403, { access_request: { ...AT, object } })), object).toBeUndefined();
+    expect(readOffer(refused(403, [{ field: "x", problem: "y" }]))).toBeUndefined();
+    expect(readOffer(refused(403, undefined))).toBeUndefined();
     // A 404 must not tell a hidden item from none at all.
-    expect(offerOf(refused(404, { access_request: AT }))).toBeUndefined();
-    expect(offerOf(refused(500, { access_request: AT }))).toBeUndefined();
-    expect(offerOf(new Error("offline"))).toBeUndefined();
-    expect(offerOf(undefined)).toBeUndefined();
+    expect(readOffer(refused(404, { access_request: AT }))).toBeUndefined();
+    expect(readOffer(refused(500, { access_request: AT }))).toBeUndefined();
+    expect(readOffer(new Error("offline"))).toBeUndefined();
+    expect(readOffer(undefined)).toBeUndefined();
   });
 });
 
