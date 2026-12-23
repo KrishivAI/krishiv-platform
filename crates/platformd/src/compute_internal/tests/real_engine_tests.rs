@@ -532,7 +532,12 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
-        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
+        let access = SessionAccess::new(
+            db.store.clone(),
+            Arc::new(SystemClock),
+            None,
+            Arc::default(),
+        );
         let ingest = IngestService::new(db.store.clone(), Arc::default());
         let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;

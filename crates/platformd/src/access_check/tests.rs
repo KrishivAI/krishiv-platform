@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::{AccessRequest, confirmed_program, program_fields, proven};
+use super::{AccessReason, AccessRequest, confirmed_program, program_fields, proven};
 
 const STATEMENTS: &str = "spiffe://o1/platformd/statements";
 
@@ -20,6 +20,20 @@ fn request(fields: &Value) -> Result<AccessRequest, serde_json::Error> {
         body.extend(fields.clone());
     }
     serde_json::from_value(body)
+}
+
+#[test]
+fn a_reason_is_counted_under_the_word_the_answer_gives() -> Result<(), serde_json::Error> {
+    for reason in [
+        AccessReason::NoRun,
+        AccessReason::UnknownSubject,
+        AccessReason::TokenNotLive,
+        AccessReason::ActorMismatch,
+        AccessReason::ProgramNotAllowed,
+    ] {
+        assert_eq!(serde_json::to_value(reason)?, reason.as_str());
+    }
+    Ok(())
 }
 
 #[test]

@@ -1251,8 +1251,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         .protocol(iceberg)?
         .finish(public_state, frame.clone())?;
     let keys = PlatformKeys::new();
-    let exchange_metrics = Arc::clone(&metrics);
-    let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
+    let programs_router =
+        programs_router(&store, Arc::clone(&engine), mcp_reads, Arc::clone(&metrics)).await?;
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
@@ -1294,13 +1294,18 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             log("compute_internal", &bound.to_string());
             let parts = compute_internal::Parts {
                 state: iceberg_state,
-                access: SessionAccess::new(store.clone(), Arc::new(SystemClock), authority.clone()),
+                access: SessionAccess::new(
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    authority.clone(),
+                    Arc::clone(&metrics),
+                ),
                 ingest: &ingest,
                 store: store.clone(),
                 keys: keys.clone(),
                 signer: signer.clone(),
                 assertions: &assertions,
-                metrics: exchange_metrics,
+                metrics,
             };
             let router = compute_internal::router_at(bound, parts)?;
             Some((listener, router))

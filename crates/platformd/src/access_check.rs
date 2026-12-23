@@ -19,7 +19,8 @@
 //! **A refusal** is `200` with `allowed: false` and a `reason`. One for `RUN` is counted and recorded as the statement
 //! route's is (`crate::statement_access`); a refusal that cannot be recorded is `503`, which a compute never reads
 //! as allowed. A compute hidden from the principal is `no_run` too, recorded with no chain, as the statement route's
-//! access check records it. Every refusal's reason goes to the compute, never to a person.
+//! access check records it. Every refusal's reason goes to the compute, never to a person. The other refusals leave no
+//! audit record; every one is counted by reason in `krishiv_platform_access_check_refused_total`.
 //!
 //! `groups` is empty: the store has no groups of a principal yet. The role is always `user`.
 
@@ -37,6 +38,7 @@ use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision};
 use krishiv_platform_identity::authority::ROLE_STATEMENTS;
 use krishiv_platform_mcp::internal::MCP_ROLE;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, OrgId, PlatformId as _, WorkspaceId};
@@ -167,6 +169,19 @@ pub enum AccessReason {
     ProgramNotAllowed,
 }
 
+impl AccessReason {
+    /// The reason as the answer writes it, for the counter's label.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoRun => "no_run",
+            Self::UnknownSubject => "unknown_subject",
+            Self::TokenNotLive => "token_not_live",
+            Self::ActorMismatch => "actor_mismatch",
+            Self::ProgramNotAllowed => "program_not_allowed",
+        }
+    }
+}
+
 /// The principal of a `program` session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AccessPrincipal {
@@ -222,20 +237,23 @@ pub(crate) struct SessionAccess {
     store: Store,
     decisions: DecisionStatements,
     authority: Option<Arc<InstallAuthority>>,
+    metrics: Arc<Metrics>,
 }
 
 impl SessionAccess {
     /// Over `store`, with denials counted in the minutes of `clock`, trusting the statements program
-    /// of `authority` to act for principals; without one no certificate does.
+    /// of `authority` to act for principals; without one no certificate does. Refusals are counted in `metrics`.
     pub(crate) fn new(
         store: Store,
         clock: Arc<dyn Clock>,
         authority: Option<Arc<InstallAuthority>>,
+        metrics: Arc<Metrics>,
     ) -> Self {
         Self {
             decisions: DecisionStatements::new(store.clone(), clock),
             store,
             authority,
+            metrics,
         }
     }
 
@@ -357,11 +375,14 @@ pub(crate) async fn check_access(
     recorder: Recorder,
     ApiJson(request): ApiJson<AccessRequest>,
 ) -> Result<ApiJson<AccessAnswer>, HttpError> {
-    state
+    let answer = state
         .check(&caller, &recorder, &request)
         .await
-        .map(ApiJson)
-        .map_err(HttpError)
+        .map_err(HttpError)?;
+    if let Some(reason) = answer.reason {
+        state.metrics.access_check_refused(reason.as_str());
+    }
+    Ok(ApiJson(answer))
 }
 
 /// The compute's name on the wire, as in its tokens' audience and its `krishiv.compute.id`.
