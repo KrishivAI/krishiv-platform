@@ -18,6 +18,7 @@ import {
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
+  CRM,
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
@@ -68,7 +69,7 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Home", controls: 17 },
+  { path: "/w/acme", ready: "Home", controls: 20 },
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
   { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 26, part: ".bu-list > li:nth-child(2) .bu-alerts" },
@@ -317,6 +318,14 @@ const PAGES: {
     longReady: /c3c3c3c3c3c3/,
     controls: 20,
   },
+  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
+  {
+    path: "/w/acme/queries/q_7f3a91",
+    ready: "Which devices reported late yesterday?",
+    longReady: "Which devices reported late yesterday?",
+    controls: 18,
+  },
+  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 19, overrides: CRM },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 // The other supported screens, from the narrowest phone to 32:9. Colours and names do not change with the size, so axe
