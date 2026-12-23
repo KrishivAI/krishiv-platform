@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
@@ -71,6 +71,8 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
+  // Table from a file: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
+  "WR1-e2": ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the page out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",
@@ -195,6 +197,12 @@ describe("the routes the console calls", () => {
     const fields = description.components.schemas["CatalogCreate"]?.properties ?? {};
     expect(fields).toHaveProperty("name");
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
+  });
+
+  it("lead to Table from a file exactly when the server loads one", () => {
+    const routes = ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"];
+    expect(routes.filter((c) => !called.has(c))).toEqual([]);
+    expect(TABLE_LOADS_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("belong to no page the menu opens while they wait", () => {
