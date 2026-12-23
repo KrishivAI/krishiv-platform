@@ -8472,14 +8472,21 @@
         "type": "object"
       },
       "OnboardingSampleState": {
-        "description": "Where the workspace's sample stands.",
-        "enum": [
-          "absent",
-          "installing",
-          "installed",
-          "failed"
+        "anyOf": [
+          {
+            "enum": [
+              "absent",
+              "installing",
+              "installed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
         ],
-        "type": "string",
+        "description": "Where the workspace's sample stands.",
         "x-krishiv-open": true
       },
       "OnboardingStep": {
@@ -8515,15 +8522,22 @@
         "type": "object"
       },
       "OnboardingStepName": {
-        "description": "A setup step's name.",
-        "enum": [
-          "installed",
-          "organization",
-          "mcp_connected",
-          "data_connected",
-          "first_query"
+        "anyOf": [
+          {
+            "enum": [
+              "installed",
+              "organization",
+              "mcp_connected",
+              "data_connected",
+              "first_query"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
         ],
-        "type": "string",
+        "description": "A setup step's name.",
         "x-krishiv-open": true
       },
       "OneUseCode": {

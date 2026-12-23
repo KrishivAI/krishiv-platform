@@ -464,7 +464,8 @@ async fn hiding_the_setup_page_is_one_members_and_can_be_undone() -> TestResult 
     let mut tx = db.store.organization(org).await?;
     for who in [me, other, outsider] {
         sqlx::query(
-            "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'person', $3, $3)",
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@example.com', $3 || '@example.com')",
         )
         .bind(org)
         .bind(who)

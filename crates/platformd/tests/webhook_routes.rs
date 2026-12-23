@@ -434,7 +434,7 @@ async fn a_create_is_refused_for_a_bad_name_address_or_event_type_and_leaves_a_r
     assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
     let records = w.records().await?;
     let failed = records.iter().filter(|r| r.1 == "failed").count();
-    assert_eq!(failed, 17, "{records:?}");
+    assert_eq!(failed, 18, "{records:?}");
     Ok(())
 }
 

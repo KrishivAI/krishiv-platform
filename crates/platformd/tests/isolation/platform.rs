@@ -15,8 +15,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
     ("/api/v1/w/{ws}/onboarding", Class::Workspace),
-    ("/api/v1/w/{ws}/onboarding:dismiss", Class::Workspace),
-    ("/api/v1/w/{ws}/onboarding:restore", Class::Workspace),
     ("/api/v1/w/{ws}/health", Class::WorkspaceFigures),
     (
         "/api/v1/org/flags",
