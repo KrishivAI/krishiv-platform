@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { figures, fixPieces, spanText, systemPart, systemReason } from "./system";
+import { figures, spanText, systemPart, systemReason } from "./system";
 
 const rows = (counts: Record<string, number>, state = "ok") =>
   figures({ state, counts }, "en").map((f) => [f.name, f.value]);
@@ -17,6 +17,17 @@ describe("names and reasons", () => {
     expect(systemReason({ reason: "timeout" })).toContain("did not end in time");
     expect(systemReason({ reason: "moved" as "slow" })).toBe("Reason: moved");
     expect(systemReason({})).toBeUndefined();
+  });
+
+  it("has the backups' own words for the reasons other parts share", () => {
+    expect(systemPart("backup")).toBe("Backups");
+    const said = (reason: string) => systemReason({ part: "backup", reason });
+    expect(said("not_configured")).toBe("Backups are not set up.");
+    expect(said("not_running")).toBe("The backup worker is not running.");
+    expect(said("failures")).toBe("The last backups failed.");
+    expect(said("overdue")).toBe("A backup is overdue.");
+    expect(said("kit_outdated")).toBe("The recovery kit is out of date.");
+    expect(systemReason({ part: "collector", reason: "not_running" })).not.toBe(said("not_running"));
   });
 });
 
@@ -55,12 +66,4 @@ describe("figures", () => {
 it("a span is rounded down to whole units", () => {
   expect(spanText(172_799, "en")).toBe("1 day");
   expect(spanText(3599, "en")).toBe("59 minutes");
-});
-
-it("the server's advice marks its commands, and an odd backtick is text", () => {
-  expect(fixPieces("run `platformd migrate`")).toEqual([
-    { text: "run ", code: false },
-    { text: "platformd migrate", code: true },
-  ]);
-  expect(fixPieces("a ` b")).toEqual([{ text: "a ` b", code: false }]);
 });

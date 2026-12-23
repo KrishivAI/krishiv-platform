@@ -37,7 +37,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PersonId, PlatformId as _, TeamId, WorkspaceId};
 use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
-use platformd::object_store::ObjectStoreConfig;
+use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::serve::{
     CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
 };
@@ -477,6 +477,7 @@ async fn serves_a_console_directory_and_refuses_a_broken_one() -> TestResult {
         bucket: "krishiv".to_owned(),
         make_bucket: false,
         region: "us-east-1".to_owned(),
+        keys: StoreKeys::Static,
         access_key_id: "id".to_owned(),
         secret_access_key: "secret".to_owned(),
     });
