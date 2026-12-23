@@ -79,6 +79,8 @@ pub enum Label {
     State,
     /// The kind of trigger that started a run.
     Trigger,
+    /// The step of a repeated operation that failed, a word of a closed list.
+    Step,
 }
 
 impl Label {
@@ -98,6 +100,7 @@ impl Label {
             Self::Knob => "knob",
             Self::State => "state",
             Self::Trigger => "trigger",
+            Self::Step => "step",
         }
     }
 }
@@ -165,6 +168,15 @@ pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
     labels: &[],
     help: "Engine sessions the platform ended because the agent they ran as, or for, is suspended or removed. \
            Sessions opened with a token from before the suspension; such tokens last 15 minutes at most.",
+};
+
+/// Product-analytics events that were not written.
+pub static PRODUCT_EVENTS_DROPPED: MetricDef = MetricDef {
+    name: "krishiv_platform_product_events_dropped_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Product-analytics events this process dropped: its queue was full, or the event sink did not take their \
+           batch. A request is never slowed for an event.",
 };
 
 /// Snapshot summaries' counts that did not read as a number.
@@ -316,6 +328,28 @@ pub static JOBS_LEASES_TAKEN_OVER: MetricDef = MetricDef {
     help: "Task attempts this copy took over after their lease lapsed, those a stopped copy gave back among them.",
 };
 
+/// Statement token exchanges refused by a rate limit.
+pub static STATEMENT_EXCHANGES_LIMITED: MetricDef = MetricDef {
+    name: "krishiv_platform_statement_exchanges_limited_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Statement token exchanges (`POST /internal/compute/v1/statement/token`) this process refused by a rate \
+           limit, by `reason`: `peer_address` (too many unverified assertions from one address) or `member` (too \
+           many verified assertions of one engine member). A refused exchange writes no audit record; this counts \
+           them instead.",
+};
+
+/// Resource-group documents that did not reach a member.
+pub static COMPUTE_GROUP_ERRORS: MetricDef = MetricDef {
+    name: "krishiv_platform_compute_group_errors_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Step, Label::Reason],
+    help: "Passes of this process that could not put a compute's resource-group document on a running member; the \
+           member keeps the groups it has (none when it is new, so no limit) and the next pass tries again. `step` \
+           is `read` (the document could not be made) or `write` (the member did not take it); `reason` is \
+           `timeout`, `unavailable`, `invalid`, `not_found`, `not_supported` or `foreign_ref`.",
+};
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -323,6 +357,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
     &AGENT_SESSIONS_ENDED,
+    &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
     &START_SLOTS,
     &STARTS_QUEUED,
@@ -338,6 +373,8 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &JOBS_TRIGGER_LAG,
     &JOBS_LEASES_LOST,
     &JOBS_LEASES_TAKEN_OVER,
+    &STATEMENT_EXCHANGES_LIMITED,
+    &COMPUTE_GROUP_ERRORS,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -437,9 +474,13 @@ pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
     agent_sessions_ended: AtomicU64,
+    product_events_dropped: AtomicU64,
     starts: Mutex<Starts>,
     jobs: Mutex<JobSeries>,
     auto: Mutex<AutoCounts>,
+    exchanges_limited: Mutex<BTreeMap<&'static str, u64>>,
+    /// By step and reason.
+    group_errors: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
 }
 
 /// What Auto's loop counted.
@@ -490,6 +531,12 @@ impl Metrics {
     pub fn agent_sessions_ended(&self, sessions: u64) {
         self.agent_sessions_ended
             .fetch_add(sessions, Ordering::Relaxed);
+    }
+
+    /// Counts product-analytics events that were not written.
+    pub fn product_events_dropped(&self, events: u64) {
+        self.product_events_dropped
+            .fetch_add(events, Ordering::Relaxed);
     }
 
     /// Counts one answered request: its route template, method and code, and how long it took.
@@ -545,6 +592,26 @@ impl Metrics {
     /// Counts one step of Auto's that failed.
     pub fn auto_step_failed(&self) {
         self.auto().failed += 1;
+    }
+
+    /// Counts one statement token exchange a rate limit refused, by reason.
+    pub fn statement_exchange_limited(&self, reason: &'static str) {
+        *self
+            .exchanges_limited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(reason)
+            .or_default() += 1;
+    }
+
+    /// Counts one pass that could not put a compute's resource-group document on a member, by step and reason.
+    pub fn compute_group_error(&self, step: &'static str, reason: &'static str) {
+        *self
+            .group_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry((step, reason))
+            .or_default() += 1;
     }
 
     fn jobs(&self) -> MutexGuard<'_, JobSeries> {
@@ -623,6 +690,12 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {ended}", def.name);
         }
+        let dropped = self.product_events_dropped.load(Ordering::Relaxed);
+        if dropped > 0 {
+            let def = &PRODUCT_EVENTS_DROPPED;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {dropped}", def.name);
+        }
         let unreadable = UNREADABLE_COUNTS.load(Ordering::Relaxed);
         if unreadable > 0 {
             let def = &SNAPSHOT_COUNTS_UNREADABLE;
@@ -666,6 +739,32 @@ impl Metrics {
         }
         let jobs = self.jobs().clone();
         render_jobs(&mut out, &jobs);
+        let limited = self
+            .exchanges_limited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if !limited.is_empty() {
+            let def = &STATEMENT_EXCHANGES_LIMITED;
+            header(&mut out, def);
+            for (reason, count) in &limited {
+                let labels = label_text(def.labels, &[reason]);
+                line(&mut out, def.name, &labels, &count.to_string());
+            }
+        }
+        let group_errors = self
+            .group_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if !group_errors.is_empty() {
+            let def = &COMPUTE_GROUP_ERRORS;
+            header(&mut out, def);
+            for ((step, reason), count) in &group_errors {
+                let labels = label_text(def.labels, &[step, reason]);
+                line(&mut out, def.name, &labels, &count.to_string());
+            }
+        }
         out
     }
 
@@ -1083,6 +1182,38 @@ mod tests {
             "krishiv_platform_auto_decisions_total{knob=\"idle_timeout\",reason=\"idle_unused\"} 2",
             "# TYPE krishiv_platform_auto_step_errors_total counter",
             "krishiv_platform_auto_step_errors_total 1",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_group_document_errors_render() {
+        let metrics = Metrics::new();
+        metrics.compute_group_error("write", "timeout");
+        metrics.compute_group_error("read", "unavailable");
+        metrics.compute_group_error("write", "timeout");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_compute_group_errors_total counter",
+            "krishiv_platform_compute_group_errors_total{step=\"read\",reason=\"unavailable\"} 1",
+            "krishiv_platform_compute_group_errors_total{step=\"write\",reason=\"timeout\"} 2",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_limited_statement_exchanges_render() {
+        let metrics = Metrics::new();
+        metrics.statement_exchange_limited("member");
+        metrics.statement_exchange_limited("peer_address");
+        metrics.statement_exchange_limited("peer_address");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_statement_exchanges_limited_total counter",
+            "krishiv_platform_statement_exchanges_limited_total{reason=\"member\"} 1",
+            "krishiv_platform_statement_exchanges_limited_total{reason=\"peer_address\"} 2",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

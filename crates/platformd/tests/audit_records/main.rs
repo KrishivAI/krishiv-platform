@@ -4,9 +4,10 @@
 //! an allowed call leaves as many as the registry says ([`AuditRecords`]), a refused call one `denied` and a failed
 //! call one `failed`.
 //!
-//! Each area of the platform has a file here with the calls of its operations, how many it has, and the operations
-//! with no request, named in a list whose length is part of its type, so a longer list is a visible change. A new
-//! operation changes the file of its area only; the tests here hold that the areas together have every operation.
+//! Each area of the platform has a file here with the names of its operations, one test with their calls, on a server
+//! of its own, and the operations with no request. Each is a list whose length is part of its type, so a longer list
+//! is a visible change. A new operation changes the file of its area only: the area's test holds that each operation
+//! it names has its calls, and `the_areas_together_are_the_registry` that no served operation is in no area.
 //!
 //! Not here: the sign-in routes, which have no caller yet (the identity crate's tests), and the modules `platformd
 //! serve` does not mount yet.
@@ -61,11 +62,11 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
 
-/// The operations of one area. A new one is called by the area's walk too, or named in one of its lists.
+/// The operations of one area. A new one is called by the area's test too, or named in one of its lists.
 struct Area {
     name: &'static str,
-    /// How many served operations it has that record and need a caller.
-    operations: usize,
+    /// Its served operations that record and need a caller, sorted.
+    operations: &'static [&'static str],
     /// Those with no allowed call here.
     without_allowed: &'static [&'static str],
     /// Those with no failing call here.
@@ -201,6 +202,11 @@ impl World {
         };
         world.new_records().await?;
         Ok(world)
+    }
+
+    /// The id of the first workspace, as a path names it.
+    fn home(&self) -> String {
+        WorkspaceId::from_uuid(self.ws).to_string()
     }
 
     async fn stop(self) -> TestResult {
@@ -439,9 +445,7 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
     let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
-    let all = operations();
-    assert_eq!(all.len(), AREAS.iter().map(|a| a.operations).sum::<usize>());
-    for (n, (operation, entry)) in all.into_iter().enumerate() {
+    for (n, (operation, entry)) in operations().into_iter().enumerate() {
         // A read token may read a file, so this caller is not refused it.
         if operation == "read_file" {
             continue;
@@ -485,16 +489,47 @@ struct Call<'a> {
 struct Run<'a> {
     w: &'a mut World,
     who: As<'a>,
-    /// The name of the area whose calls these are.
-    area: &'static str,
-    /// The operations each area called.
-    called: BTreeMap<&'static str, BTreeSet<&'static str>>,
+    /// The caller's session, which makes the calls unless an area says otherwise.
+    session: &'a str,
+    /// A write token of the caller's.
+    token: &'a str,
     allowed: BTreeSet<&'static str>,
     failed: BTreeSet<&'static str>,
+    /// Whether a call started an operation, which ends with a record of its own.
+    starts: bool,
     wrong: Vec<String>,
 }
 
 impl Run<'_> {
+    /// Sends a call: its route, its path, the status and the body.
+    async fn ask(
+        &mut self,
+        operation: &'static str,
+        call: &Call<'_>,
+    ) -> Result<(&'static RouteEntry, String, u16, Value), Box<dyn Error>> {
+        let entry = *operations().get(operation).ok_or(operation)?;
+        let path = self.w.path(entry, call.last);
+        let method = entry.method.as_str();
+        let (status, body) = self
+            .w
+            .send(method, &path, Some(self.who), call.extra, &call.body)
+            .await?;
+        let records = audit_action(action(entry)).map(|a| a.records);
+        self.starts |= (200..300).contains(&status)
+            && matches!(records, Some(AuditRecords::AcceptAndEnd { .. }));
+        Ok((entry, path, status, body))
+    }
+
+    /// A call of another area's, made for what it leaves behind: that area's test holds its records.
+    async fn given(&mut self, operation: &'static str, call: Call<'_>) -> TestResult {
+        let (_, path, status, body) = self.ask(operation, &call).await?;
+        if !(200..300).contains(&status) {
+            return Err(format!("{operation} {path}: {status} {body}").into());
+        }
+        self.w.new_records().await?;
+        Ok(())
+    }
+
     async fn call(
         &mut self,
         operation: &'static str,
@@ -502,19 +537,7 @@ impl Run<'_> {
         outcome: &str,
         answer: Option<u16>,
     ) -> Result<Value, Box<dyn Error>> {
-        self.called.entry(self.area).or_default().insert(operation);
-        let entry = *operations().get(operation).ok_or(operation)?;
-        let path = self.w.path(entry, call.last);
-        let (status, body) = self
-            .w
-            .send(
-                entry.method.as_str(),
-                &path,
-                Some(self.who),
-                call.extra,
-                &call.body,
-            )
-            .await?;
+        let (entry, path, status, body) = self.ask(operation, &call).await?;
         let left = self.w.of_the_call().await?;
         let action = action(entry);
         let records = audit_action(action).ok_or(action)?.records;
@@ -530,7 +553,12 @@ impl Run<'_> {
             | AuditRecords::ReadOfOthers
             | AuditRecords::EachObject
             | AuditRecords::AcceptAndEnd { .. } => {
-                vec![(action.to_owned(), outcome.to_owned())]
+                let mut records = vec![(action.to_owned(), outcome.to_owned())];
+                // An accept applies the change in the same call, and says how that went on a record of its own.
+                if action == "proposal.accept" && outcome == "allowed" {
+                    records.push(("proposal.apply".to_owned(), outcome.to_owned()));
+                }
+                records
             }
         };
         if !good || left != expected {
@@ -604,20 +632,45 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
         .to_owned())
 }
 
+/// No operation is in no area, in two, or in one after its route is gone, and an area's lists name operations of its
+/// own only. Needs no database.
+#[test]
+fn the_areas_together_are_the_registry() {
+    for area in AREAS {
+        assert!(area.operations.is_sorted(), "{}: not sorted", area.name);
+        let lists = [area.without_allowed, area.without_failed];
+        for operation in lists.iter().chain(area.elsewhere).copied().flatten() {
+            assert!(
+                area.operations.contains(operation),
+                "{operation} is not of the area {}",
+                area.name
+            );
+        }
+    }
+    let mut named: Vec<_> = AREAS.iter().flat_map(|a| a.operations).copied().collect();
+    named.sort_unstable();
+    assert_eq!(named, operations().into_keys().collect::<Vec<_>>());
+}
+
+/// Makes the calls of `area` on a server of its own, and holds that each of its operations left the records the
+/// registry says, for an allowed call and for a failed one, or is in the area's list of those without.
+///
 /// A thread of its own with a big stack: the run starts the whole server in a debug build, and the frames of that
 /// start-up outgrow a test thread's 2 MiB whenever the server gains a mount.
-#[test]
-fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+fn leaves_its_records(
+    area: &'static Area,
+    calls: impl AsyncFnOnce(&mut Run<'_>) -> TestResult + Send + 'static,
+) -> TestResult {
     let run = std::thread::Builder::new()
-        .name("every-operation".to_owned())
+        .name(area.name.to_owned())
         .stack_size(64 << 20)
-        .spawn(|| -> Result<(), String> {
+        .spawn(move || -> Result<(), String> {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime
-                .block_on(Box::pin(every_operation_leaves_records()))
+                .block_on(Box::pin(run_area(area, calls)))
                 .map_err(|e| e.to_string())
         })?;
     run.join()
@@ -625,72 +678,51 @@ fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .map_err(Into::into)
 }
 
-async fn every_operation_leaves_records() -> TestResult {
+async fn run_area(area: &Area, calls: impl AsyncFnOnce(&mut Run<'_>) -> TestResult) -> TestResult {
     let mut w = World::new().await?;
-    let cookie = w.session().await?;
-    let current = w.token(TokenScope::Write).await?;
-    let home = WorkspaceId::from_uuid(w.ws).to_string();
+    let session = w.session().await?;
+    let token = w.token(TokenScope::Write).await?;
     let mut run = Run {
         w: &mut w,
-        who: As::Session(&cookie),
-        area: "",
-        called: BTreeMap::new(),
+        who: As::Session(&session),
+        session: &session,
+        token: &token,
         allowed: BTreeSet::new(),
         failed: BTreeSet::new(),
+        starts: false,
         wrong: Vec::new(),
     };
-    identity::own(&mut run, &cookie, &current, &home).await?;
-    organization::settings(&mut run, &home).await?;
-    agents::walk(&mut run).await?;
-    cost::walk(&mut run).await?;
-    organization::people(&mut run).await?;
-    computes::walk(&mut run, &home).await?;
-    notebooks::walk(&mut run, "bi").await?;
-    computes::policies(&mut run).await?;
-    catalog::context(&mut run).await?;
-    access::tags(&mut run).await?;
-    dashboards::walk(&mut run).await?;
-    catalog::objects(&mut run).await?;
-    let ravi = access::walk(&mut run, &home).await?;
-    records::trail(&mut run, ravi).await?;
-    platform::webhook(&mut run, ravi).await?;
-    records::alert_rule(&mut run).await?;
-    platform::flag(&mut run, ravi).await?;
-    computes::stopped(&mut run, "off").await?;
-    dashboards::alert(&mut run, "off").await?;
-    jobs::walk(&mut run).await?;
-    // Last: a deleted workspace takes no other call, and a revoked session makes none.
-    organization::last(&mut run, &home).await?;
-    identity::last(&mut run).await?;
+    calls(&mut run).await?;
 
     assert!(run.wrong.is_empty(), "{}", run.wrong.join("\n"));
-    for area in AREAS {
-        let mut all = run.called.remove(area.name).unwrap_or_default();
-        all.extend(area.without_allowed);
-        all.extend(area.without_failed);
-        all.extend(area.elsewhere.iter().copied().flatten());
-        assert_eq!(all.len(), area.operations, "{}: {all:?}", area.name);
+    let (allowed, failed, starts) = (run.allowed, run.failed, run.starts);
+    for operation in allowed.union(&failed) {
+        assert!(
+            area.operations.contains(operation),
+            "{operation} is not of the area {}",
+            area.name
+        );
+        assert!(
+            !area.elsewhere.iter().any(|all| all.contains(operation)),
+            "{operation} has a call here, so it is not elsewhere"
+        );
     }
-    assert!(run.called.is_empty(), "no such area: {:?}", run.called);
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
-        operations()
-            .into_keys()
+        area.operations
+            .iter()
+            .copied()
             .filter(|o| !called.contains(o))
-            .filter(|o| {
-                !AREAS
-                    .iter()
-                    .any(|a| a.elsewhere.iter().any(|all| all.contains(o)))
-            })
+            .filter(|o| !area.elsewhere.iter().any(|all| all.contains(o)))
             .collect()
     };
-    let named = |list: fn(&Area) -> &'static [&'static str]| -> Vec<&str> {
-        let mut all: Vec<_> = AREAS.iter().flat_map(list).copied().collect();
+    let sorted = |list: &[&'static str]| -> Vec<&str> {
+        let mut all = list.to_vec();
         all.sort_unstable();
         all
     };
-    assert_eq!(without(&run.allowed), named(|a| a.without_allowed));
-    assert_eq!(without(&run.failed), named(|a| a.without_failed));
-    ends(&w).await?;
+    assert_eq!(without(&allowed), sorted(area.without_allowed));
+    assert_eq!(without(&failed), sorted(area.without_failed));
+    ends(&w, starts).await?;
     w.stop().await
 }
 
@@ -793,8 +825,8 @@ async fn a_hidden_object_is_recorded_and_answers_as_one_that_is_not_there() -> T
 }
 
 /// Each accept record of an action that starts an operation has one record of the operation's end, of the action the
-/// registry names, and no other record names an operation's end.
-async fn ends(w: &World) -> TestResult {
+/// registry names, and no other record names an operation's end. There is at least one when a call `starts` one.
+async fn ends(w: &World, starts: bool) -> TestResult {
     let mut admin = w.db.connect_admin().await?;
     let end_of = |r: &Record| match audit_action(&r.action).map(|a| a.records) {
         Some(AuditRecords::AcceptAndEnd { end }) => end,
@@ -818,7 +850,7 @@ async fn ends(w: &World) -> TestResult {
                 ends.iter().map(|r| (&r.operation, r.action.as_str())).collect();
             accepted.sort_unstable();
             ended.sort_unstable();
-            if accepted == ended && !accepted.is_empty() {
+            if accepted == ended && accepted.is_empty() != starts {
                 return Ok::<_, Box<dyn Error>>(());
             }
             println!("accepted {accepted:?}\nended {ended:?}");

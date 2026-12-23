@@ -12,12 +12,13 @@ publish = false
 [dependencies]
 hmac = { workspace = true }
 jiff = { workspace = true }
+krishiv-platform-types = { workspace = true }
 rustix = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time"] }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["std", "v7"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]

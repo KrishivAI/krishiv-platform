@@ -1,0 +1,19 @@
+{
+  "title": "Quotas",
+  "intro": "Limits over every workspace of the organization. Only an organization admin can change them.",
+  "formLabel": "Organization quotas",
+  "compute": "Compute",
+  "vcpus": "vCPUs running at once",
+  "vcpusHelp": "Leave empty for no limit. A start or a larger size that would go past the limit is refused. Computes that already run go on.",
+  "none": "No limit",
+  "invalid": "Enter a whole number, 0 or more, or leave it empty for no limit.",
+  "unsaved": "Unsaved changes",
+  "discard": "Discard",
+  "save": "Save changes",
+  "saving": "Saving…",
+  "saved": "Saved.",
+  "failed": "Not saved: {reason}",
+  "stale": "Someone else changed this to {value} while you were here. Save again to replace it.",
+  "staleNone": "Someone else removed the limit while you were here. Save again to replace it.",
+  "refused": "Not saved. Either your plan sets the quotas, or you are not an organization admin."
+}

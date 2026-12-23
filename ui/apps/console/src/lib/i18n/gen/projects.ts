@@ -62,3 +62,4 @@ export const crumbJobs = (): string => msg("projects", "crumbJobs", "Jobs");
 export const notDeployedByYou = (): string => msg("projects", "notDeployedByYou", "You have not deployed it");
 export const currentBy = (values: { who: string | number; time: string | number }): string => msg("projects", "currentBy", "Deployed by {who}, {time}", values);
 export const currentRunAs = (values: { who: string | number }): string => msg("projects", "currentRunAs", "Jobs run as {who}", values);
+export const seeDrift = (): string => msg("projects", "seeDrift", "Changes outside the project");

@@ -63,5 +63,6 @@
   "crumbJobs": "[Jöbš ·]",
   "notDeployedByYou": "[Yöü hávé ñöt déplöýéd ît ········]",
   "currentBy": "[Déplöýéd bý {who}, {time} ········]",
-  "currentRunAs": "[Jöbš rüñ áš {who} ·····]"
+  "currentRunAs": "[Jöbš rüñ áš {who} ·····]",
+  "seeDrift": "[Çháñgéš öütšîdé thé pröjéçt ·········]"
 }
