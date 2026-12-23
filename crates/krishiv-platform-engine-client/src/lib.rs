@@ -27,8 +27,8 @@ pub mod proto;
 
 pub use admin::{AdminClient, GroupConfig, Version};
 pub use client::{
-    APPLIED, CERTIFICATE_NAME, CERTIFICATE_REFUSED, CLIENT_TYPE, CallError, EngineClient,
-    EngineError, ErrorKept, Ids, NO_PATHS, OperationState, READ_ONLY, Release, SessionMode,
-    TlsMaterial, is_query,
+    ACT_AS_TOKEN, APPLIED, CERTIFICATE_NAME, CERTIFICATE_REFUSED, CLIENT_TYPE, CallError,
+    EngineClient, EngineError, ErrorKept, Ids, NO_PATHS, OperationState, READ_ONLY, Release,
+    SessionMode, TlsMaterial, is_query,
 };
 pub use params::{ParamType, ParamValue, Parameters, SqlProto, TypeProto, ValueProto};

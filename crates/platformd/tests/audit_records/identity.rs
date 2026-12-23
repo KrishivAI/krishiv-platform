@@ -5,15 +5,43 @@
 
 use serde_json::{Value, json};
 
-use super::{Area, As, CONSOLE_URL, Run, TestResult, stale, text, to, with};
+use super::{Area, As, CONSOLE_URL, Run, TestResult, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "identity",
-    operations: 15,
+    operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        let home = run.w.home();
+        own(run, &home).await?;
+        last(run).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 15] = [
+    "add_passkey_begin",
+    "add_passkey_finish",
+    "approve_device_request",
+    "change_my_password",
+    "create_my_token",
+    "decide_client_consent",
+    "delete_my_credential",
+    "delete_my_current_token",
+    "delete_my_session",
+    "delete_my_token",
+    "deny_device_request",
+    "regenerate_my_recovery_codes",
+    "rename_my_credential",
+    "revoke_my_sessions",
+    "update_me",
+];
 
 /// No allowed call here: they need an authenticator or a second step. The tests of their crate make them.
 const WITHOUT_ALLOWED: [&str; 4] = [
@@ -41,13 +69,7 @@ const WITHOUT_FAILED: [&str; 6] = [
 ];
 
 /// The caller's own: the settings, a token, a passkey, a device and a client.
-pub(crate) async fn own<'a>(
-    run: &mut Run<'a>,
-    cookie: &'a str,
-    current: &'a str,
-    home: &str,
-) -> TestResult {
-    run.area = AREA.name;
+async fn own(run: &mut Run<'_>, home: &str) -> TestResult {
     run.made("update_me", with("", json!({"theme": "dark"})))
         .await?;
     run.fails("update_me", stale("", json!({"theme": "light"})))
@@ -62,9 +84,9 @@ pub(crate) async fn own<'a>(
     run.fails("create_my_token", with("", late)).await?;
     run.made("delete_my_token", to(&text(&made["token"], "id")?))
         .await?;
-    run.who = As::Token(current);
+    run.who = As::Token(run.token);
     run.made("delete_my_current_token", to("")).await?;
-    run.who = As::Session(cookie);
+    run.who = As::Session(run.session);
     // A session is no token.
     run.fails("delete_my_current_token", to("")).await?;
     // There is no second step the codes would replace.
@@ -119,8 +141,7 @@ pub(crate) async fn own<'a>(
 }
 
 /// The credentials, the password and the sessions. Last of all: a revoked session makes no other call.
-pub(crate) async fn last(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn last(run: &mut Run<'_>) -> TestResult {
     let (_, credentials) = run
         .w
         .send(

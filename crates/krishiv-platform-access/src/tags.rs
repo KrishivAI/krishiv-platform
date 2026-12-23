@@ -13,7 +13,7 @@
 //! needs `USE` on the tag and holds only the objects the caller sees.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
-use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry};
+use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 use krishiv_platform_types::{PageToken, PrincipalRef, TagAssignmentId};
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,8 @@ pub struct Tag {
     /// When it last changed.
     #[schema(format = DateTime)]
     pub updated_at: String,
+    /// Its version, which each change raises: the `ETag`, for `If-Match`.
+    pub version: u64,
 }
 
 /// The body of `POST /api/v1/w/{ws}/tags`.
@@ -118,9 +120,10 @@ pub static TAG: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(2)
+.versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "get_tag",
-    summary: "One governed tag; needs `USE` on it.",
+    summary: "One governed tag; needs `USE` on it. `ETag` is the `version`.",
     request: None,
     answers: &[Answer::json(200, "The tag.", schema::<Tag>)],
 });
@@ -133,13 +136,18 @@ pub static TAG_UPDATE: RouteEntry = RouteEntry::new(
     Audit::Action("tag.update"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .records_own_denials()
 .doc(Doc {
     operation_id: "update_tag",
     summary: "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment \
-              uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`.",
+              uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. \
+              `If-Match` takes the `version` the change is based on.",
     request: Some(schema::<TagPatch>),
-    answers: &[Answer::json(200, "The tag.", schema::<Tag>)],
+    answers: &[
+        Answer::json(200, "The tag.", schema::<Tag>),
+        Answer::empty(412, "The tag changed since the version in `If-Match`."),
+    ],
 });
 
 /// `DELETE /api/v1/w/{ws}/tags/{tag}`.
@@ -150,12 +158,17 @@ pub static TAG_DELETE: RouteEntry = RouteEntry::new(
     Audit::Action("tag.delete"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .records_own_denials()
 .doc(Doc {
     operation_id: "delete_tag",
-    summary: "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it.",
+    summary: "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it. `If-Match` takes \
+              the `version` the caller read.",
     request: None,
-    answers: &[Answer::empty(204, "Deleted.")],
+    answers: &[
+        Answer::empty(204, "Deleted."),
+        Answer::empty(412, "The tag changed since the version in `If-Match`."),
+    ],
 });
 
 /// A tag on an object or one of its columns.

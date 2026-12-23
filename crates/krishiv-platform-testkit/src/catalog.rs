@@ -755,7 +755,10 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         &["org_id", "id", "principal_id", "expires_at"],
     ),
     ("oauth_clients", &["org_id", "id", "registered_at"]),
-    ("oauth_consents", &["org_id", "principal_id", "expires_at"]),
+    (
+        "oauth_consents",
+        &["org_id", "workspace_id", "principal_id", "expires_at"],
+    ),
     ("oauth_refresh_tokens", &["org_id", "consent_id"]),
     (
         "invitations",

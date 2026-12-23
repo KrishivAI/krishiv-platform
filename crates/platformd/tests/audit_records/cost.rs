@@ -5,19 +5,31 @@
 
 use serde_json::{Value, json};
 
-use super::{Area, Run, TestResult, stale, text, to, with};
+use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "cost",
-    operations: 4,
+    operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &[],
     elsewhere: &[],
 };
 
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, walk)
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 4] = [
+    "create_budget",
+    "declare_cost_tags",
+    "delete_budget",
+    "update_budget",
+];
+
 /// The declared tag keys and a budget.
-pub(crate) async fn walk(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn walk(run: &mut Run<'_>) -> TestResult {
     let keys = |key: &str| json!({"keys": [{"key": key}]});
     run.made("declare_cost_tags", with("", keys("team")))
         .await?;

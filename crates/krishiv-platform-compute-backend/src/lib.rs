@@ -440,6 +440,18 @@ impl BackendError {
     pub fn is_retryable(&self) -> bool {
         matches!(self, Self::Unavailable { .. })
     }
+
+    /// The failure as one word of a closed list, for a metric's label.
+    #[must_use]
+    pub const fn class(&self) -> &'static str {
+        match self {
+            Self::Invalid { .. } => "invalid",
+            Self::NotFound(_) => "not_found",
+            Self::NotSupported { .. } => "not_supported",
+            Self::ForeignRef { .. } => "foreign_ref",
+            Self::Unavailable { .. } => "unavailable",
+        }
+    }
 }
 
 /// A compute backend. Entitlement checks sit above it.
