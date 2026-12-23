@@ -45,10 +45,10 @@ today). The PR that serves an operation adds it. The file is read before any tes
 name stops the run at once. For a subset run (`-k`, `-m`, a node id) switch the gate off with an empty value:
 `CONFORMANCE_EXPECTED= ./run.sh -k test_x` (unset takes `expected/krishiv.txt`).
 
-Against main, every operation in `expected/krishiv.txt` passes. Two tests fail as expected:
-`test_vended_credentials_on_load` (no vended keys before CT-T3b part 2) and `test_register_table_from_metadata` (a
-managed catalog refuses `registerTable` with `KRISHIV_REGISTER_NOT_ALLOWED`, a decision of the catalog; the test stays
-as the client view of the difference).
+Against main, every operation in `expected/krishiv.txt` passes and no test fails. A test of an operation that main does
+not serve is skipped. That includes `test_vended_credentials_on_load`, which needs `loadCredentials` (CT-T3b part 2).
+`test_register_table_from_metadata` is skipped as well: a managed catalog refuses `registerTable` with
+`KRISHIV_REGISTER_NOT_ALLOWED`, by decision. Against a catalog that allows it, the test runs.
 
 Without `S3_ENDPOINT`, `run.sh` points PyIceberg at a closed local port and skips the write test
 (`CONFORMANCE_NO_STORE`). Set `S3_ENDPOINT` to a store the catalog's keys are good for to run that test.
