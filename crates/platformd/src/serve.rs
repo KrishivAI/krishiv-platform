@@ -194,6 +194,7 @@ use crate::statement_access::DecisionStatements;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
+use crate::view_lineage::{ComputePlans, ViewLineage};
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -799,6 +800,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The loop that finds out what the views read.
+    view_lineage: ViewLineage,
 }
 
 impl fmt::Debug for Started {
@@ -1069,6 +1072,15 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
+    // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
+    let view_lineage = ViewLineage {
+        store: store.clone(),
+        plans: Arc::new(ComputePlans {
+            store: store.clone(),
+            statements: Arc::clone(&statements),
+            access: DecisionStatements::new(store.clone(), Arc::clone(&clock)),
+        }),
+    };
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     let job_loops = match (&config.computes, &authority) {
@@ -1312,6 +1324,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         ingest,
         admission: config.admission,
         job_loops,
+        view_lineage,
     })
 }
 
@@ -1770,6 +1783,7 @@ impl Started {
                 }
             }
         });
+        let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1834,6 +1848,9 @@ impl Started {
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut view_lineage).await {
+            log("view_lineage_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

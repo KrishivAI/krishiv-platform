@@ -50,6 +50,7 @@ pub mod system_health;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;
+mod view_lineage;
 pub mod volume_access;
 pub mod volume_files;
 pub mod webhook_routes;

@@ -27,7 +27,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::statement_api::{
-    McpRefused, McpStatement, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
+    McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
     run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE};
@@ -229,7 +229,8 @@ async fn default_compute(store: &Store, org: Uuid, ws: Uuid) -> Result<Option<Uu
 /// The route's answer for a statement the runner refused or that failed.
 fn refused(refused: McpRefused, compute: &ComputeRef) -> ApiError {
     match refused {
-        McpRefused::Starting => compute_starting(),
+        // Only an analysis is refused for a compute that serves nothing now; a tool call waits for its start.
+        McpRefused::Starting | McpRefused::NotServing => compute_starting(),
         McpRefused::NotReadOnly => read_only_unavailable(&compute.id),
         McpRefused::NotAllowed(failure) => statement_not_allowed(&failure.message),
         // `conflict`, as the console's result read of a failed statement: the record says `failed`, not `refused`.
@@ -320,7 +321,9 @@ impl StatementComputes for StoreComputes {
                 org_id,
                 workspace_id,
                 principal,
-                jti: request.jti.clone(),
+                read_for: ReadFor::Tool {
+                    jti: request.jti.clone(),
+                },
                 compute_id,
                 text: request.sql.clone(),
                 outside: self.access.outside_of(org_id).await?,

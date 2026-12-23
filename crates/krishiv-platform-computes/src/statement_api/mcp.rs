@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 
-//! The runner of the platform MCP's `run_query`: one statement in a read-only engine session of its own, answered in
-//! one call with at most the caller's rows, bytes and seconds.
+//! The runner of the platform MCP's `run_query` and of a view's lineage analysis ([`ReadFor`]): one statement in a
+//! read-only engine session of its own, answered in one call with at most the caller's rows, bytes and seconds.
 //!
 //! Who may run on the compute is decided by the caller, before. The statement is a row of `console_statements` with
-//! origin `mcp`: the public statement routes never show it, and nothing is kept to read later.
+//! origin `mcp` or `lineage`: the public statement routes never show it, and nothing is kept to read later.
+//!
+//! `run_query` asks for the compute's start and waits for it. An analysis does not: on a compute that serves nothing at
+//! that moment it answers [`McpRefused::NotServing`] and leaves no row open.
 //!
 //! The work is a task of its own, so a client that hangs up stops nothing half way. Every end does the same three
 //! things: cancel what still runs, write the row's end, release the engine session. Rows read so far are answered
@@ -44,7 +47,24 @@ use crate::statements::{
 /// the answer still has to arrive.
 const PAGE_SLACK: Duration = Duration::from_secs(2);
 
-/// One `run_query`, already decided.
+/// What a statement is read for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadFor {
+    /// The platform MCP's `run_query`.
+    Tool {
+        /// The token's `jti`.
+        jti: String,
+    },
+    /// The analysis of a view for its lineage. It never starts a compute.
+    Lineage {
+        /// The view's catalog, the session's current one.
+        catalog: String,
+        /// The view's schema, the session's current one.
+        schema: String,
+    },
+}
+
+/// One statement, already decided.
 #[derive(Clone)]
 pub struct McpStatement {
     /// The organization.
@@ -53,8 +73,8 @@ pub struct McpStatement {
     pub workspace_id: Uuid,
     /// Whom it runs as.
     pub principal: Uuid,
-    /// The token's `jti`.
-    pub jti: String,
+    /// What it is read for.
+    pub read_for: ReadFor,
     /// The compute.
     pub compute_id: Uuid,
     /// The statement.
@@ -65,7 +85,8 @@ pub struct McpStatement {
     pub max_rows: u32,
     /// Bytes of rows read at most.
     pub max_bytes: u64,
-    /// The time for everything: the compute's start, the submit and the rows.
+    /// The time for everything: the compute's start, the submit and the rows. Less than
+    /// [`MCP_LIFE`](crate::statements::MCP_LIFE), at which the housekeeping ends the statement.
     pub time: Duration,
 }
 
@@ -115,6 +136,8 @@ impl std::fmt::Debug for McpRows {
 pub enum McpRefused {
     /// The compute was still starting at the statement's time: never submitted. The start goes on.
     Starting,
+    /// The compute serves no statement now and was not asked to start ([`ReadFor::Lineage`]): never submitted.
+    NotServing,
     /// The engine did not confirm a read-only session: nothing ran.
     NotReadOnly,
     /// The read-only session refused the statement.
@@ -234,6 +257,10 @@ impl Work {
                 return;
             }
         };
+        let (catalog, schema) = match &self.statement.read_for {
+            ReadFor::Tool { .. } => (None, None),
+            ReadFor::Lineage { catalog, schema } => (Some(catalog.clone()), Some(schema.clone())),
+        };
         let submission = Submission {
             target: Target {
                 member_id,
@@ -245,8 +272,8 @@ impl Work {
                 mode: SessionMode::Read,
             },
             text: self.statement.text.clone(),
-            catalog: None,
-            schema: None,
+            catalog,
+            schema,
             parameters: Parameters::default(),
         };
         let mut submit = self.api.engine.submit(&submission);
@@ -302,8 +329,9 @@ impl Work {
         let now = api.clock.now();
         let new = NewStatement {
             id: self.id,
-            origin: Origin::Mcp {
-                jti: self.statement.jti.clone(),
+            origin: match &self.statement.read_for {
+                ReadFor::Tool { jti } => Origin::Mcp { jti: jti.clone() },
+                ReadFor::Lineage { .. } => Origin::Lineage,
             },
             compute_id: self.statement.compute_id,
             session_id: self.session_id,
@@ -323,80 +351,12 @@ impl Work {
             Err(StatementError::TooManyAtOnce) => return Err(McpRefused::api(too_many_at_once())),
             Err(StatementError::Store(e)) => return Err(McpRefused::store(e)),
         }
-        match statements::start_for_statement(
-            &self.api.store,
-            &self.compute,
-            &self.statement.outside,
-            &self.api.admission,
-        )
-        .await
-        {
-            Ok(_) => {}
-            Err(AskError::Refused(refusal)) => {
-                self.end_unsubmitted(&End::Failed {
-                    class: refusal.error_class().to_owned(),
-                    error: Some(ErrorDetail::Platform(refusal_message(refusal))),
-                })
-                .await;
-                return Err(McpRefused::api(gate_error(refusal)));
+        let (member_id, address) = match &self.statement.read_for {
+            ReadFor::Tool { .. } => {
+                self.ask_start().await?;
+                self.member(answer).await?
             }
-            Err(AskError::Quota(over)) => {
-                self.end_unsubmitted(&End::Failed {
-                    class: crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED.to_owned(),
-                    error: Some(ErrorDetail::Platform(
-                        "the organization's vCPU quota is full: it did not run and is safe to run again",
-                    )),
-                })
-                .await;
-                return Err(McpRefused::api(over.error()));
-            }
-            Err(AskError::Full(full)) => {
-                full.count(
-                    &self.api.metrics,
-                    crate::start::AskedStart::Statement.class(),
-                );
-                self.not_run_with(NotRun::QueueFull).await;
-                return Err(McpRefused::api(full.statement_error()));
-            }
-            Err(AskError::NotFound) => {
-                self.not_run().await;
-                return Err(McpRefused::api(ApiError::not_found()));
-            }
-            Err(AskError::NotRunning) => {
-                self.not_run().await;
-                return Err(McpRefused::api(internal(crate::start::STOPPED).0));
-            }
-            Err(AskError::Store(e)) => {
-                self.not_run().await;
-                return Err(McpRefused::store(e));
-            }
-        }
-        let (member_id, address) = loop {
-            let waiting =
-                statements::waiting_for_start(&api.store, &self.compute, &self.statement.outside)
-                    .await;
-            if matches!(waiting, Ok(Waiting::Off(_))) {
-                self.not_run().await;
-                return Err(McpRefused::api(
-                    ApiError::new(
-                        ErrorCode::NotReady,
-                        "The compute was stopped before the statement was submitted: it did not run.",
-                    )
-                    .with_class(NOT_RUN, None),
-                ));
-            }
-            if answer.is_closed() || Instant::now() >= self.until {
-                self.end_unsubmitted(&End::NotStarted).await;
-                return Err(McpRefused::Starting);
-            }
-            if let Ok(Waiting::Serving { member_id, address }) = waiting {
-                break (member_id, address);
-            }
-            // A store error is retried at the next poll; the time bounds the retries.
-            tokio::select! {
-                () = sleep(api.start_poll) => {}
-                () = self.over(answer) => {}
-            }
+            ReadFor::Lineage { .. } => self.member_now().await?,
         };
         // From here the row names its member: a row that ended meanwhile is never submitted.
         match statements::submitting(
@@ -419,6 +379,102 @@ impl Work {
                 Err(McpRefused::store(e))
             }
         }
+    }
+
+    /// Asks for the compute's start. A row whose start is refused ends here.
+    async fn ask_start(&self) -> Result<(), McpRefused> {
+        match statements::start_for_statement(
+            &self.api.store,
+            &self.compute,
+            &self.statement.outside,
+            &self.api.admission,
+        )
+        .await
+        {
+            Ok(_) => Ok(()),
+            Err(AskError::Refused(refusal)) => {
+                self.end_unsubmitted(&End::Failed {
+                    class: refusal.error_class().to_owned(),
+                    error: Some(ErrorDetail::Platform(refusal_message(refusal))),
+                })
+                .await;
+                Err(McpRefused::api(gate_error(refusal)))
+            }
+            Err(AskError::Quota(over)) => {
+                self.end_unsubmitted(&End::Failed {
+                    class: crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED.to_owned(),
+                    error: Some(ErrorDetail::Platform(
+                        "the organization's vCPU quota is full: it did not run and is safe to run again",
+                    )),
+                })
+                .await;
+                Err(McpRefused::api(over.error()))
+            }
+            Err(AskError::Full(full)) => {
+                full.count(
+                    &self.api.metrics,
+                    crate::start::AskedStart::Statement.class(),
+                );
+                self.not_run_with(NotRun::QueueFull).await;
+                Err(McpRefused::api(full.statement_error()))
+            }
+            Err(AskError::NotFound) => {
+                self.not_run().await;
+                Err(McpRefused::api(ApiError::not_found()))
+            }
+            Err(AskError::NotRunning) => {
+                self.not_run().await;
+                Err(McpRefused::api(internal(crate::start::STOPPED).0))
+            }
+            Err(AskError::Store(e)) => {
+                self.not_run().await;
+                Err(McpRefused::store(e))
+            }
+        }
+    }
+
+    /// Waits for a member until the statement's time, or until the client hangs up.
+    async fn member(&self, answer: &mut Answer) -> Result<(Uuid, String), McpRefused> {
+        loop {
+            let waiting = self.waiting().await;
+            if matches!(waiting, Ok(Waiting::Off(_))) {
+                self.not_run().await;
+                return Err(McpRefused::api(
+                    ApiError::new(
+                        ErrorCode::NotReady,
+                        "The compute was stopped before the statement was submitted: it did not run.",
+                    )
+                    .with_class(NOT_RUN, None),
+                ));
+            }
+            if answer.is_closed() || Instant::now() >= self.until {
+                self.end_unsubmitted(&End::NotStarted).await;
+                return Err(McpRefused::Starting);
+            }
+            if let Ok(Waiting::Serving { member_id, address }) = waiting {
+                return Ok((member_id, address));
+            }
+            // A store error is retried at the next poll; the time bounds the retries.
+            tokio::select! {
+                () = sleep(self.api.start_poll) => {}
+                () = self.over(answer) => {}
+            }
+        }
+    }
+
+    /// The member that serves now, for a statement that may start nothing.
+    async fn member_now(&self) -> Result<(Uuid, String), McpRefused> {
+        let refused = match self.waiting().await {
+            Ok(Waiting::Serving { member_id, address }) => return Ok((member_id, address)),
+            Ok(Waiting::Starting | Waiting::Queued | Waiting::Off(_)) => McpRefused::NotServing,
+            Err(e) => McpRefused::store(e),
+        };
+        self.end_unsubmitted(&End::NotStarted).await;
+        Err(refused)
+    }
+
+    async fn waiting(&self) -> Result<Waiting, krishiv_platform_store::StoreError> {
+        statements::waiting_for_start(&self.api.store, &self.compute, &self.statement.outside).await
     }
 
     /// The statement's time is up, or the client hung up.
@@ -669,6 +725,13 @@ fn size(row: &[Value]) -> u64 {
 fn request_hash(statement: &McpStatement) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(statement.compute_id.as_bytes());
+    if let ReadFor::Lineage { catalog, schema } = &statement.read_for {
+        // Each with its length, so two pairs of names never read as one.
+        for name in [catalog, schema] {
+            hash.update(u64::try_from(name.len()).unwrap_or(u64::MAX).to_be_bytes());
+            hash.update(name.as_bytes());
+        }
+    }
     hash.update(statement.text.as_bytes());
     hash.finalize().into()
 }

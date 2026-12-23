@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle FROM console_statements s LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'pending' AND s.origin <> 'mcp' AND s.created_at <= to_timestamp($3::bigint / 1000000.0) ORDER BY s.created_at, s.id LIMIT $4",
+  "query": "DELETE FROM console_statements s WHERE (s.org_id, s.workspace_id, s.id) IN ( SELECT org_id, workspace_id, id FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL AND expires_at <= to_timestamp($3::bigint / 1000000.0) LIMIT $4) RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, (SELECT m.address FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "mcp!",
+        "name": "one_call!",
         "type_info": "Bool",
         "origin": "Expression"
       },
@@ -74,12 +74,7 @@
         "ordinal": 7,
         "name": "address?",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "compute_members",
-            "name": "address"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 8,
@@ -153,7 +148,7 @@
       null,
       false,
       true,
-      true,
+      null,
       false,
       false,
       false,
@@ -161,5 +156,5 @@
       true
     ]
   },
-  "hash": "13ebc4f6d9a735633ce91042aef32187e0b6a483e5d45efdfe242a5dcd6227aa"
+  "hash": "71a81d78c01ea67cbaf5e0a3de79278c5163f29fd384160aefa15132e9eb531a"
 }

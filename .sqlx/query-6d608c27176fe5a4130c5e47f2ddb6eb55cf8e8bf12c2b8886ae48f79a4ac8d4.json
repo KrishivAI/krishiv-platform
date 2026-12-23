@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM console_statements s WHERE (s.org_id, s.workspace_id, s.id) IN ( SELECT org_id, workspace_id, id FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL AND expires_at <= to_timestamp($3::bigint / 1000000.0) LIMIT $4) RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, (SELECT m.address FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+  "query": "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle FROM console_statements s LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) AND s.origin NOT IN ('mcp', 'lineage') AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) ORDER BY s.updated_at, s.id LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "mcp!",
+        "name": "one_call!",
         "type_info": "Bool",
         "origin": "Expression"
       },
@@ -74,7 +74,12 @@
         "ordinal": 7,
         "name": "address?",
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "address"
+          }
+        }
       },
       {
         "ordinal": 8,
@@ -137,6 +142,7 @@
         "Uuid",
         "Uuid",
         "Int8",
+        "Int8",
         "Int8"
       ]
     },
@@ -148,7 +154,7 @@
       null,
       false,
       true,
-      null,
+      true,
       false,
       false,
       false,
@@ -156,5 +162,5 @@
       true
     ]
   },
-  "hash": "8e4117cd8d326f4a298ca5e6de2d442a9c1c6385ccb1d14035c14302783c269c"
+  "hash": "6d608c27176fe5a4130c5e47f2ddb6eb55cf8e8bf12c2b8886ae48f79a4ac8d4"
 }

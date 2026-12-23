@@ -864,15 +864,25 @@ impl Reattach for Stops {
 #[tokio::test]
 async fn an_mcp_row_left_open_is_ended_and_stopped_after_its_life_and_never_followed() -> TestResult
 {
+    let origin = Origin::Mcp {
+        jti: "j".to_owned(),
+    };
+    left_open_is_ended_after_its_life("mcplife", origin).await
+}
+
+#[tokio::test]
+async fn a_lineage_row_left_open_is_ended_as_an_mcp_row_is() -> TestResult {
+    left_open_is_ended_after_its_life("lineagelife", Origin::Lineage).await
+}
+
+async fn left_open_is_ended_after_its_life(label: &str, origin: Origin) -> TestResult {
     let db = TestDb::new().await?;
-    let k = compute(&db, "mcplife").await?;
+    let k = compute(&db, label).await?;
     let o = owner(&k, Uuid::new_v4());
     let m = member(&db, &k, "running").await?;
     let t0 = at(0)?;
     let mcp = |key: &str| NewStatement {
-        origin: Origin::Mcp {
-            jti: "j".to_owned(),
-        },
+        origin: origin.clone(),
         ..new_statement(&k, key, 1, t0)
     };
     let (waiting, submitting, running, ended) = (

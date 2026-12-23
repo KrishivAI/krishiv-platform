@@ -107,6 +107,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The view lineage loop's list of the due views of every organization (LI-1e): ids only, limited; each claim and
+    // write opens the view's own workspace. Its start registers the loop as a writer of lineage, an install-wide row.
+    (
+        "crates/krishiv-platform-records/src/view_lineage.rs",
+        ".cross_organization()",
+    ),
     // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
     // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
     (
