@@ -20,6 +20,5 @@
   "laterTitle": "Coming in a later release",
   "laterBody": "This part of the console is not available on this server yet.",
   "notFoundTitle": "Not found",
-  "notFoundBody": "This page does not exist, or you cannot see it.",
-  "partial": "{part} is not available here: {reason}"
+  "notFoundBody": "This page does not exist, or you cannot see it."
 }
