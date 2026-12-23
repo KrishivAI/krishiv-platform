@@ -258,7 +258,13 @@ async fn records_ingest_takes_a_collectors_batch_and_no_compute_token() -> TestR
         ("collector", StatusCode::OK),
         ("compute", StatusCode::FORBIDDEN),
     ] {
-        let app = router(&w.db.store, fixed(&w, kind), FrameConfig::default(), None)?;
+        let app = router(
+            &w.db.store,
+            fixed(&w, kind),
+            FrameConfig::default(),
+            None,
+            Arc::default(),
+        )?;
         let request = HttpRequest::builder()
             .method("POST")
             .uri("/internal/compute/v1/records:ingest")
