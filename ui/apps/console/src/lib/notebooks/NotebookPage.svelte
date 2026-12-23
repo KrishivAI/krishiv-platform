@@ -473,7 +473,7 @@
 
   /** The server ended the session (its compute restarted): the page opens a new one, whose kernel starts at a run. */
   async function renewSession(old: string): Promise<void> {
-    const c = compute?.name ?? session?.compute;
+    const c = compute?.name ?? session?.compute ?? undefined;
     try {
       const s = await openSession(ws, file, c);
       if (!gone && session?.id === old) session = s;

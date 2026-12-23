@@ -4424,7 +4424,7 @@ export interface components {
     /** @description Asks for a ticket. */
     NotebookTicketRequest: {
       /** @description The notebook's catalog file id: a rename or move keeps it. */
-      file_id: string;
+      file_id?: string;
       /** @description With `run`: the kernel the socket is for (the caller's own). */
       kernel_id?: string | null;
       /**
@@ -4434,6 +4434,8 @@ export interface components {
       right: "read" | "edit" | "run";
       /** @description With `edit`: take editing over from the person holding it. */
       take_over?: boolean | null;
+      /** @description Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). Not yet served. */
+      git_copy_id?: string | null;
     };
     NotebookTicket: {
       /** @description Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel socket; never with the cookie. */

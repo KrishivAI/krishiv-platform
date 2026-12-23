@@ -22152,9 +22152,13 @@
           "take_over": {
             "description": "With `edit`: take editing over from the person holding it.",
             "type": ["boolean", "null"]
+          },
+          "git_copy_id": {
+            "type": ["string", "null"],
+            "description": "Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). Not yet served."
           }
         },
-        "required": ["file_id", "right"],
+        "required": ["right"],
         "type": "object"
       },
       "NotebookTicket": {
