@@ -36,6 +36,7 @@ use krishiv_platform_store::owned::OwnedKind;
 /// The catalog's owned kinds (each module registers its owned kinds): catalogs,
 /// schemas and the objects in them (`objects.kind` is the kind word), each with its `owner_id`; a change of owner
 /// raises the row's `version` like any other change (TA4.15).
+/// The system's own schemas and volumes (names under [`names::RESERVED_PREFIX`]) are nobody's: never listed or moved.
 pub const OWNED_KINDS: &[OwnedKind] = &[
     OwnedKind {
         table: "catalogs",
@@ -49,13 +50,13 @@ pub const OWNED_KINDS: &[OwnedKind] = &[
         kind: "'schema'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
-        live: "deleted_at IS NULL",
+        live: "deleted_at IS NULL AND NOT starts_with(name, '__')",
     },
     OwnedKind {
         table: "objects",
         kind: "kind",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
-        live: "deleted_at IS NULL",
+        live: "deleted_at IS NULL AND NOT starts_with(name, '__')",
     },
 ];

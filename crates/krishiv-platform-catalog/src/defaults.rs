@@ -150,7 +150,7 @@ const MISSING: &str = "\
     OR EXISTS ( \
         SELECT 1 FROM catalogs c \
         JOIN schemas s ON s.org_id = c.org_id AND s.workspace_id = c.workspace_id AND s.catalog_id = c.id \
-            AND s.name_key = '__workspace' AND s.deleted_at IS NULL \
+            AND s.name_key = $5 AND s.deleted_at IS NULL \
         CROSS JOIN unnest($4::text[]) AS v (name_key) \
         WHERE c.org_id = w.org_id AND c.workspace_id = w.id AND c.role = 'system' AND c.deleted_at IS NULL \
             AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.org_id = c.org_id AND o.workspace_id = c.workspace_id \
@@ -194,6 +194,7 @@ impl Backfill {
                 .bind(after.1)
                 .bind(BATCH)
                 .bind(WORKSPACE_VOLUMES.map(|volume| volume.name))
+                .bind(HIDDEN_WORKSPACE_SCHEMA)
                 .fetch_all(&mut *tx)
                 .await?;
             tx.rollback().await?;

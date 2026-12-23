@@ -5,9 +5,11 @@
 use std::error::Error;
 
 use krishiv_platform_api::catalog_names::{CatalogNames, WorkspaceMade};
+use krishiv_platform_catalog::OWNED_KINDS;
 use krishiv_platform_catalog::defaults::{Backfill, Workspace, create_default_catalogs};
 use krishiv_platform_catalog::volumes::hidden::WORKSPACE_VOLUMES;
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
+use krishiv_platform_store::owned;
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
 
@@ -181,6 +183,23 @@ async fn a_new_workspace_gets_the_four_catalogs_and_their_schemas() -> TestResul
     assert_eq!(create(&db, w, "Acme").await?, 0);
     assert_eq!(catalogs(&db, w).await?, all_four(w.owner));
     assert_eq!(volumes(&db, w).await?, hidden_volumes());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_hidden_schema_and_volumes_are_not_among_what_a_person_owns() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, organization(&db).await?, "Acme").await?;
+    create(&db, w, "Acme").await?;
+
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let held = owned::owned(&mut tx, OWNED_KINDS, w.org, w.ws, w.owner).await?;
+    let mut names: Vec<&str> = held.iter().map(|one| one.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Acme", "admin", "shared", "system", "users"]);
+    let to = Uuid::new_v4();
+    let moved = owned::reassign(&mut tx, OWNED_KINDS, w.org, w.ws, w.owner, to).await?;
+    assert_eq!(moved, held);
     Ok(())
 }
 
