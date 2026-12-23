@@ -10,6 +10,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
     RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, SandboxState, SandboxView, StopReason,
+    TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{Endpoint, Profile, SandboxRef, SandboxSize};
 use krishiv_platform_store::StoreError;
@@ -95,6 +96,12 @@ pub struct Row {
 }
 
 impl Row {
+    /// Whether it reads a source outside the cell, and so never holds a token of the platform.
+    #[must_use]
+    pub fn is_ingest(&self) -> bool {
+        self.requested_by.get("kind").and_then(Value::as_str) == Some(INGEST)
+    }
+
     /// What [`crate::due::due`] decides on.
     #[must_use]
     pub const fn times(&self) -> Times {
@@ -234,7 +241,33 @@ pub fn requested_by(by: &RequestedBy) -> Value {
         } => json!({
             "kind": "git_operation", "copy": copy, "operation": operation, "host": host, "port": port,
         }),
+        RequestedBy::Ingest { attempt, hosts } => json!({
+            "kind": INGEST, "attempt": task_attempt(attempt),
+            "hosts": hosts
+                .iter()
+                .map(|h| json!({"name": h.name, "port": h.port}))
+                .collect::<Vec<_>>(),
+        }),
+        RequestedBy::Route {
+            attempt,
+            routes,
+            packages,
+        } => json!({
+            "kind": "route", "attempt": task_attempt(attempt),
+            "routes": routes.iter().map(|r| r.endpoint()).collect::<Vec<_>>(),
+            "packages": packages,
+        }),
     }
+}
+
+/// The kind of an ingest in `sandboxes.requested_by`.
+const INGEST: &str = "ingest";
+
+fn task_attempt(attempt: &TaskAttempt) -> Value {
+    json!({
+        "job": attempt.job.to_string(), "run": attempt.run.to_string(), "task": attempt.task,
+        "repair_pass": attempt.repair_pass, "attempt": attempt.attempt,
+    })
 }
 
 /// The word of a profile in `sandboxes.profile`.
