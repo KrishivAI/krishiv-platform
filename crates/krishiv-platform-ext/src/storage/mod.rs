@@ -13,15 +13,18 @@
 //! - [`sigv4`]: AWS Signature Version 4 for the `static` and `sts` backends.
 //! - [`s3`]: an S3-compatible store behind an injected [`S3Transport`], and key mode `static` on it.
 //! - [`sts`]: key mode `sts`, keys from `AssumeRole` scoped by lock 1, with the cutter's cache.
+//! - [`KeyRecorder`]: where `sts` records each key before it hands it out.
 
 pub mod checksum;
 mod error;
 pub mod folder;
+mod limits;
 mod mode;
 mod object;
 pub mod policy;
 mod prefix;
 mod read_url;
+mod record;
 pub mod s3;
 pub mod sigv4;
 pub mod sts;
@@ -36,6 +39,7 @@ pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
 pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
 pub use read_url::{ReadUrl, check_read_url};
+pub use record::{KeyCut, KeyRecorder, RecordError};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
 pub use upload::{
@@ -256,6 +260,7 @@ pub trait StorageBackend: Send + Sync {
     /// Starts an upload in parts onto the staging key `key`, each part to carry its own SHA-256 and the
     /// object to get the store's composite; the upload id. Every upload call is checked by [`check_upload`]
     /// and signed with a key cut for `request` (mode `write` on `key` alone).
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`]: nobody could send its parts.
     fn start_upload(
         &self,
         request: &KeyRequest,
