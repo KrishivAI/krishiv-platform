@@ -12832,6 +12832,90 @@
         "summary": "One target with its current deployment; for an admin also who has a row of it. Not listed in openapi.json yet: from `krishiv-platform-projects`."
       }
     },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift": {
+      "get": {
+        "operationId": "get_project_drift",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDrift"
+                }
+              }
+            },
+            "description": "The differences, by address.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
     "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments": {
       "get": {
         "operationId": "list_project_deployments",
@@ -26819,6 +26903,83 @@
           }
         },
         "required": ["person", "current_deployment"],
+        "type": "object"
+      },
+      "ProjectDrift": {
+        "description": "What differs in the workspace from what was last deployed to a target.",
+        "properties": {
+          "deployment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDeployment",
+                "description": "The deployment in force. Null before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_at": {
+            "description": "When the workspace was read.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "description": "The objects that differ, by address.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["deployment", "checked_at", "items"],
+        "type": "object"
+      },
+      "ProjectDriftItem": {
+        "description": "An object that was changed outside the project since it was last deployed.",
+        "properties": {
+          "address": {
+            "description": "The object's address in the project, `kind/name`.",
+            "type": "string"
+          },
+          "object_id": {
+            "description": "The object's id. Null when it is gone.",
+            "type": ["string", "null"]
+          },
+          "change": {
+            "description": "`edited`: fields differ. `deleted`: the object is gone.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields that differ, by name. Empty when the object is gone.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftField"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["address", "object_id", "change", "fields"],
+        "type": "object"
+      },
+      "ProjectDriftField": {
+        "description": "A field that differs.",
+        "properties": {
+          "name": {
+            "description": "The field's name.",
+            "type": "string"
+          },
+          "hidden": {
+            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret.",
+            "type": "boolean"
+          },
+          "deployed": {
+            "description": "The value that was last deployed. Null when it was not set; a field that is null on one side and absent on the other is not listed."
+          },
+          "now": {
+            "description": "The value in the workspace. Null when it is not set."
+          }
+        },
+        "required": ["name", "hidden", "deployed", "now"],
         "type": "object"
       },
       "ProjectDeployment": {
