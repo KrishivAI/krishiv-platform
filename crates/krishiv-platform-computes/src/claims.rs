@@ -40,6 +40,7 @@ use crate::ParseError;
 use crate::auto::Auto;
 use crate::backend::{BackendRef, ClientEndpoints};
 use crate::compute_state::{DesiredState, StopReason};
+use crate::customer_code::ActAsPath;
 use crate::local::users::{UserRange, Waiter};
 use crate::member::MemberState;
 use crate::operations::{OperationKind, PendingOperation};
@@ -248,6 +249,9 @@ pub struct MemberRow {
     pub engine_version: Option<String>,
     /// `backend_ref`.
     pub backend_ref: Option<BackendRef>,
+    /// `act_as_path`: how the member's catalog calls name the person they act for, chosen when the pass creates
+    /// its object ([`crate::pass::Specs::act_as_path`]) and kept for the member's life.
+    pub act_as_path: ActAsPath,
     /// `client_endpoints`.
     pub client_endpoints: ClientEndpoints,
     /// `started_at`: when the backend accepted the start.
@@ -265,6 +269,9 @@ pub struct MemberRow {
     /// `trust_version`: the [`trust_version`](krishiv_platform_compute_backend::trust_version) of the material in the
     /// member's files; `None` when not known, which the next pass renews. Written by [`Fenced::trust_renewed`] alone.
     pub trust_version: Option<String>,
+    /// `groups_version`: the [`stamp`](crate::resource_groups::MemberGroups::stamp) of the group document the member holds;
+    /// `None` when not known, which the next pass writes. Written by [`Fenced::groups_applied`] alone.
+    pub groups_version: Option<String>,
     /// `local_uid`: the user of `compute.local_users` the member runs or ran as; `None` without a range and before
     /// [`Fenced::take_local_uid`] gave one. Kept once written: the user is free again once
     /// [`local_uid_freed_at`](Self::local_uid_freed_at) is set. Written by that call alone.
@@ -787,12 +794,12 @@ impl Fenced {
             .as_microsecond();
         let rows = sqlx::query!(
             "SELECT id, size, state, state_reason, start_cause, accepts_new, address, engine_version, \
-                    backend_ref::text AS backend_ref, client_endpoints::text AS client_endpoints, \
+                    backend_ref::text AS backend_ref, act_as_path, client_endpoints::text AS client_endpoints, \
                     (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
                     (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
                     (extract(epoch FROM last_seen_at) * 1000000)::bigint AS seen_us, \
                     (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us, \
-                    (extract(epoch FROM token_minted_at) * 1000000)::bigint AS token_us, trust_version, local_uid, \
+                    (extract(epoch FROM token_minted_at) * 1000000)::bigint AS token_us, trust_version, groups_version, local_uid, \
                     (extract(epoch FROM local_uid_freed_at) * 1000000)::bigint AS freed_us, local_uid_held_back, \
                     (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                     (extract(epoch FROM updated_at) * 1000000)::bigint AS \"updated_us!\" \
@@ -825,6 +832,7 @@ impl Fenced {
                     address: r.address,
                     engine_version: r.engine_version,
                     backend_ref: object(r.backend_ref, "backend_ref")?.map(BackendRef::from_object),
+                    act_as_path: parsed(&r.act_as_path)?,
                     client_endpoints: endpoints(object(r.client_endpoints, "client_endpoints")?),
                     started_at: opt_time(r.started_us, "started_at")?,
                     ready_at: opt_time(r.ready_us, "ready_at")?,
@@ -832,6 +840,7 @@ impl Fenced {
                     idle_since: opt_time(r.idle_us, "idle_since")?,
                     token_minted_at: opt_time(r.token_us, "token_minted_at")?,
                     trust_version: r.trust_version,
+                    groups_version: r.groups_version,
                     local_uid: r.local_uid.map(uid).transpose()?,
                     local_uid_freed_at: opt_time(r.freed_us, "local_uid_freed_at")?,
                     local_uid_held_back: r.local_uid_held_back,
@@ -1294,7 +1303,8 @@ impl Fenced {
                  engine_version = $8, backend_ref = $9::text::jsonb, client_endpoints = $10::text::jsonb, \
                  started_at = to_timestamp($11::bigint / 1000000.0), ready_at = to_timestamp($12::bigint / 1000000.0), \
                  last_seen_at = to_timestamp($13::bigint / 1000000.0), idle_since = to_timestamp($14::bigint / 1000000.0), \
-                 generation = generation + 1, updated_at = to_timestamp($15::bigint / 1000000.0) \
+                 generation = generation + 1, updated_at = to_timestamp($15::bigint / 1000000.0), \
+                 act_as_path = $16 \
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
             k.org_id,
             k.workspace_id,
@@ -1311,6 +1321,7 @@ impl Fenced {
             m.last_seen_at.map(Timestamp::as_microsecond),
             m.idle_since.map(Timestamp::as_microsecond),
             at.as_microsecond(),
+            m.act_as_path.as_str(),
         )
         .execute(&mut *self.tx)
         .await?;
@@ -1462,6 +1473,32 @@ impl Fenced {
             version,
             token_at.map(Timestamp::as_microsecond),
         )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Records that the live member holds the group document of version `version`. Only this column, so the
+    /// generation and `updated_at` are kept, as in [`Fenced::trust_renewed`]. `false` when the row is not there or not
+    /// live.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn groups_applied(
+        &mut self,
+        member_id: Uuid,
+        version: &str,
+    ) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let done = sqlx::query(
+            "UPDATE compute_members SET groups_version = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+               AND state IN ('pending', 'queued', 'starting', 'running', 'draining')",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(version)
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)

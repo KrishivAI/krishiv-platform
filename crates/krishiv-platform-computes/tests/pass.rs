@@ -21,10 +21,12 @@ use krishiv_platform_computes::backend::{
     TrustMaterial, WriterLost,
 };
 use krishiv_platform_computes::claims::{self, ComputeKey, ComputeRow, MemberRow, StartCause};
+use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_computes::local::users::UserRange;
 use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::refusal::RefusalCauses;
+use krishiv_platform_computes::resource_groups::MemberGroups;
 use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
 use krishiv_platform_computes::start_queue::EndedAs;
 use krishiv_platform_computes::statements::{self, NotRun, Waiting};
@@ -257,7 +259,10 @@ impl ComputeBackend for Fake {
 /// entered); `mint_fail` makes the mint an error. `poll_gate`, if there is one, is taken the same way by the next
 /// activity poll. `cert` numbers the member certificate the issuer holds now (in
 /// the spec and in [`Specs::member_trust`]); `trust_fail` makes both trust calls an error, and `trust_asks` counts
-/// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error.
+/// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error. `groups`
+/// numbers the group document [`Specs::resource_groups`] gives (0 for none) and
+/// `groups_unread` makes that call an error; `groups_fail` makes [`Specs::apply_groups`] an error, and `groups_writes` counts its calls. `statement` makes
+/// [`Specs::act_as_path`] the statement path, and `statement_specs` counts the specs made for a member on it.
 struct FixedSpecs {
     idle: AtomicBool,
     session: AtomicI64,
@@ -271,6 +276,12 @@ struct FixedSpecs {
     trust_fail: AtomicBool,
     trust_asks: AtomicI64,
     spec_unavailable: AtomicBool,
+    groups: AtomicI64,
+    groups_unread: AtomicBool,
+    groups_fail: AtomicBool,
+    groups_writes: AtomicI64,
+    statement: AtomicBool,
+    statement_specs: AtomicI64,
 }
 
 impl FixedSpecs {
@@ -288,6 +299,12 @@ impl FixedSpecs {
             trust_fail: AtomicBool::new(false),
             trust_asks: AtomicI64::new(0),
             spec_unavailable: AtomicBool::new(false),
+            groups: AtomicI64::new(0),
+            groups_unread: AtomicBool::new(false),
+            groups_fail: AtomicBool::new(false),
+            groups_writes: AtomicI64::new(0),
+            statement: AtomicBool::new(false),
+            statement_specs: AtomicI64::new(0),
         }
     }
 
@@ -317,6 +334,9 @@ impl Specs for FixedSpecs {
                 reason: "the spec is not resolvable now".into(),
             });
         }
+        if member.act_as_path == ActAsPath::Statement {
+            self.statement_specs.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(MemberSpec {
             member_id: MemberId(member.id),
             org_id: key.org_id,
@@ -337,6 +357,14 @@ impl Specs for FixedSpecs {
             run_as: None,
             trust: self.material(""),
         })
+    }
+
+    fn act_as_path(&self) -> ActAsPath {
+        if self.statement.load(Ordering::SeqCst) {
+            ActAsPath::Statement
+        } else {
+            ActAsPath::MemberToken
+        }
     }
 
     async fn refusal_causes(&self, _key: &ComputeKey) -> Result<RefusalCauses, StoreError> {
@@ -407,6 +435,33 @@ impl Specs for FixedSpecs {
             return Err(refused());
         }
         Ok(self.material("").version())
+    }
+
+    async fn resource_groups(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+        _member: &MemberRow,
+    ) -> Result<Option<MemberGroups>, BackendError> {
+        if self.groups_unread.load(Ordering::SeqCst) {
+            return Err(refused());
+        }
+        let n = self.groups.load(Ordering::SeqCst);
+        Ok((n != 0).then(|| member_groups(n)))
+    }
+
+    async fn apply_groups(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+        _member: &MemberRow,
+        _document: &Value,
+    ) -> Result<(), BackendError> {
+        self.groups_writes.fetch_add(1, Ordering::SeqCst);
+        if self.groups_fail.load(Ordering::SeqCst) {
+            return Err(refused());
+        }
+        Ok(())
     }
 
     async fn member_trust(
@@ -1127,6 +1182,67 @@ async fn an_engine_that_ends_at_start_is_told_with_its_last_output() -> TestResu
     Ok(())
 }
 
+async fn act_as_path_of(db: &TestDb, key: ComputeKey, id: Uuid) -> Result<String, Box<dyn Error>> {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let (path,): (String,) =
+        sqlx::query_as("SELECT act_as_path FROM compute_members WHERE compute_id = $1 AND id = $2")
+            .bind(key.compute_id)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(path)
+}
+
+#[tokio::test]
+async fn a_member_takes_the_act_as_path_of_its_create_and_keeps_it() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p-act-as", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let specs = FixedSpecs::busy();
+    specs.statement.store(true, Ordering::SeqCst);
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    pass(&exec, &clock, key, 1).await?;
+    let id = one(&members(&db, key).await?)?.0;
+    assert_eq!(
+        act_as_path_of(&db, key, id).await?,
+        "member_token",
+        "a member with no object yet has the column's default"
+    );
+    pass(&exec, &clock, key, 2).await?;
+    assert!(one(&members(&db, key).await?)?.4, "the object is made");
+    assert_eq!(act_as_path_of(&db, key, id).await?, "statement");
+    assert_eq!(
+        specs.statement_specs.load(Ordering::SeqCst),
+        1,
+        "the spec is made on the chosen path"
+    );
+
+    // A platformd configured otherwise later leaves the member on the path its engine was started with.
+    specs.statement.store(false, Ordering::SeqCst);
+    fake.set(id, ObservedState::Running).await;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    assert_eq!(act_as_path_of(&db, key, id).await?, "statement");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_of_the_default_specs_is_on_the_member_token_path() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p-act-as-default", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let (id, _, _, _, has_ref) = one(&members(&db, key).await?)?.clone();
+    assert!(has_ref);
+    assert_eq!(act_as_path_of(&db, key, id).await?, "member_token");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_refused_start_fails_the_member_and_its_object_is_removed() -> TestResult {
     let db = TestDb::new().await?;
@@ -1316,6 +1432,35 @@ async fn token_minted_at(
         id,
     )
     .await
+}
+
+/// The group document numbered `n` of [`FixedSpecs::groups`].
+fn member_groups(n: i64) -> MemberGroups {
+    MemberGroups {
+        document: groups_document(n),
+        limits_version: format!("limits-{n}"),
+    }
+}
+
+fn groups_document(n: i64) -> Value {
+    let mut root = Map::new();
+    root.insert("hardConcurrencyLimit".to_owned(), Value::from(n));
+    Value::Object(root)
+}
+
+async fn groups_version_of(
+    db: &TestDb,
+    key: ComputeKey,
+    id: Uuid,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let (v,): (Option<String>,) =
+        sqlx::query_as("SELECT groups_version FROM compute_members WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(v)
 }
 
 async fn trust_version_of(
@@ -2026,6 +2171,70 @@ async fn a_token_minted_before_the_claim_was_lost_is_not_written() -> TestResult
     assert_eq!(second?, Outcome::Done(key));
     let id = one(&members(&db, key).await?)?.0;
     assert_eq!(fake.state.lock().await.tokens, [(id, "fresh".to_owned())]);
+    Ok(())
+}
+
+/// RT2-c: a running member gets the compute's group document once and is stamped with its version; a pass with the
+/// same document makes no call; a failed write leaves the stamp and is tried again; a new document is written again.
+#[tokio::test]
+async fn a_running_member_gets_the_group_document_once_per_version() -> TestResult {
+    let db = TestDb::new().await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let specs = FixedSpecs::busy();
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    let key = compute(&db, "groups1", true).await?;
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let id = one(&members(&db, key).await?)?.0;
+    fake.set(id, ObservedState::Running).await;
+    // No document (a backend that takes none): no call, no stamp.
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 0);
+    assert_eq!(groups_version_of(&db, key, id).await?, None);
+
+    specs.groups.store(4, Ordering::SeqCst);
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 1);
+    let first = member_groups(4).stamp();
+    assert_eq!(groups_version_of(&db, key, id).await?, Some(first.clone()));
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 1);
+
+    // A new document; the first write fails and leaves the stamp, the next pass writes it.
+    specs.groups.store(6, Ordering::SeqCst);
+    specs.groups_fail.store(true, Ordering::SeqCst);
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 2);
+    assert_eq!(groups_version_of(&db, key, id).await?, Some(first));
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    specs.groups_fail.store(false, Ordering::SeqCst);
+    let errors = |step: &str| {
+        format!(
+            "krishiv_platform_compute_group_errors_total{{step=\"{step}\",reason=\"not_supported\"}} 1\n"
+        )
+    };
+    let text = fake.metrics.render();
+    assert!(text.contains(&errors("write")), "{text}");
+    assert!(!text.contains("step=\"read\""), "{text}");
+
+    // The document cannot be read: no write, the stamp stays, and it is counted too.
+    specs.groups_unread.store(true, Ordering::SeqCst);
+    pass(&exec, &clock, key, 10).await?;
+    specs.groups_unread.store(false, Ordering::SeqCst);
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 2);
+    let text = fake.metrics.render();
+    assert!(
+        text.contains(&errors("read")) && text.contains(&errors("write")),
+        "{text}"
+    );
+
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        groups_version_of(&db, key, id).await?,
+        Some(member_groups(6).stamp())
+    );
     Ok(())
 }
 

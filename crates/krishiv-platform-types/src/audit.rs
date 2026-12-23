@@ -364,6 +364,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         records: AuditRecords::DeniedOnly,
         ..action("compute.run", &["run_statement"])
     },
+    action("compute.session_close", &["close_compute_session"]),
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
@@ -561,6 +562,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("team.member_remove", &["remove_team_member"]),
     action("team.update", &["update_team"]),
     action("ticket.create", &["create_ticket"]),
+    action("token.act_as", &[]),
     action("token.compute", &["create_compute_token"]),
     action("token.create", &["create_my_token", "create_service_token"]),
     action(

@@ -1,0 +1,1 @@
+- Internal: the console has a Request access page and an Access requests list, both hidden until the server answers their routes. A link to a notebook, dashboard, query, file or volume that a person can see by name but not open lets them ask for a level, with a message, only when the server's refusal offers it.
