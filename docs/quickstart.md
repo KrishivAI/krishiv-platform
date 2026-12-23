@@ -37,7 +37,7 @@ works once, for one hour, and only on the machine itself.
 
 On the page **Set up Krishiv**:
 
-1. Fill in the organization's name, your name, your email address and a password of 12 characters or more. Select
+1. Fill in the organization's name, your name, your email address and a password of 8 characters or more. Select
    **Continue**.
 2. Add a passkey. Each later sign-in asks for it.
 

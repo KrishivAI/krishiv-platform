@@ -207,7 +207,8 @@ async fn the_route_creates_a_table_from_a_file_and_appends_to_it() -> TestResult
         .await?;
     member_runs(&lab).await?;
 
-    let good = route(&lab, "a,b\n1,x\n2,y\n")?;
+    // `extra` is a column the load does not list: it is left out, and `b` is still found by its name.
+    let good = route(&lab, "a,extra,b\n1,left,x\n2,out,y\n")?;
     for (mode, rows) in [("create", 2), ("append", 4)] {
         let (id, state, progress, error) = load(&lab, &good, mode, "made").await?;
         assert_eq!(state, "succeeded", "{mode}: {error}\n{}", lab.log());
@@ -217,6 +218,10 @@ async fn the_route_creates_a_table_from_a_file_and_appends_to_it() -> TestResult
             format!("SELECT assert_true(count(*) = {rows} AND min(b) = 'x') FROM lab.n.made");
         succeeds(&lab, lab.asha, &text).await?;
     }
+    let made = lab
+        .ask(Method::GET, "/namespaces/n/tables/made", String::new())
+        .await?;
+    assert!(!made.contains("\"extra\""), "{made}");
 
     // A value that is no bigint fails the load with nothing written: the new table goes, the old one stays as it was.
     let bad = route(&lab, "a,b\n3,z\nno,z\n")?;
