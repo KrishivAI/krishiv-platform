@@ -7,6 +7,7 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
   const stubs = await stubApi(page);
@@ -177,6 +178,7 @@ test.describe("outside a workspace", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
     await page.getByRole("button", { name: "Go to a page or run a command" }).click();
     const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await fitsEverywhere(page, palette, { modal: true });
     await palette.getByRole("combobox").fill("tokens");
     await expect(palette.getByRole("option")).toHaveText(["Go to My tokens"]);
     expect(stubs.sent.some((s) => s.path.endsWith("/search"))).toBe(false);

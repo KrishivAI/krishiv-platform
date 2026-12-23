@@ -18,6 +18,7 @@ import {
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
+  CRM,
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
@@ -34,6 +35,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -68,7 +70,7 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Home", controls: 17 },
+  { path: "/w/acme", ready: "Home", controls: 20 },
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
   { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 26, part: ".bu-list > li:nth-child(2) .bu-alerts" },
@@ -247,6 +249,20 @@ const PAGES: {
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
     },
   },
+  // A table's History tab: the freshness and size of the table, its trend chart, and the commits.
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=history",
+    ready: "main.sales.order",
+    longReady: "main.sales.order",
+    controls: 24,
+    part: ".db-plot svg",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
+      },
+      ...TABLE_HISTORY,
+    },
+  },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
@@ -316,6 +332,14 @@ const PAGES: {
     longReady: /c3c3c3c3c3c3/,
     controls: 20,
   },
+  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
+  {
+    path: "/w/acme/queries/q_7f3a91",
+    ready: "Which devices reported late yesterday?",
+    longReady: "Which devices reported late yesterday?",
+    controls: 18,
+  },
+  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 19, overrides: CRM },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 // The other supported screens, from the narrowest phone to 32:9. Colours and names do not change with the size, so axe

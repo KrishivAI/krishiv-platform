@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+
+//! Projects: no route here has a call yet.
+
+use super::Area;
+
+pub(crate) const AREA: Area = Area {
+    name: "projects",
+    operations: 2,
+    without_allowed: &WITHOUT_ALLOWED,
+    without_failed: &WITHOUT_FAILED,
+    elsewhere: &[],
+};
+
+/// No allowed call here, and why.
+const WITHOUT_ALLOWED: [&str; 2] = [
+    // Needs a deployment, which no route makes yet; the projects crate's `route/reads.rs` holds its record.
+    "get_project_deployment_bundle",
+    // Needs an uploaded tar, which these calls do not send; the projects crate's `route/plan.rs` holds its records.
+    "plan_project_deployment",
+];
+
+/// No failing call here, and why.
+const WITHOUT_FAILED: [&str; 2] = [
+    // A read that fails answered nothing and leaves no record.
+    "get_project_deployment_bundle",
+    // Its records are of the rows it makes, and a plan that fails makes none.
+    "plan_project_deployment",
+];
