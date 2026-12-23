@@ -850,7 +850,11 @@ test.describe("Catalog explorer and object pages", () => {
     const lookup = lookupOf("cat_main", "catalog", "main");
     await open(page, "/w/acme/catalog/main", { ...lookup, [grants]: refusal(403, "permission_denied") });
     await expect(page.getByText("catalog · owner usr_asha")).toBeVisible();
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    // The refusal is told once, by the page's Grants section, which reads the same answer.
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("permission_denied");
+    await expect(alert).toHaveCount(1);
+    await expect(page.getByText("catalog · owner usr_asha")).toBeVisible();
   });
 
   test("an owner of a kind without grants is shown by id at once, and no grants are asked for", async ({ page }) => {
