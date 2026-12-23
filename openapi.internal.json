@@ -152,6 +152,45 @@
         ],
         "type": "object"
       },
+      "ProposeRequest": {
+        "additionalProperties": false,
+        "description": "One proposal to file, for a verified token.",
+        "properties": {
+          "arguments": {
+            "description": "The tool's arguments, as [`parse`] checked them.",
+            "type": "object"
+          },
+          "client_id": {
+            "description": "The client of the token.",
+            "type": "string"
+          },
+          "jti": {
+            "description": "The token's id: checked against the live sign-ins.",
+            "type": "string"
+          },
+          "org_id": {
+            "description": "The organization of the token.",
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Whom the token was issued to."
+          },
+          "workspace_id": {
+            "description": "The workspace of the token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_id",
+          "workspace_id",
+          "principal",
+          "client_id",
+          "jti",
+          "arguments"
+        ],
+        "type": "object"
+      },
       "Read": {
         "description": "One read, with its arguments.",
         "oneOf": [
@@ -511,6 +550,69 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/internal/v1/mcp/proposals": {
+      "post": {
+        "operationId": "mcp_propose_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadAnswer"
+                }
+              }
+            },
+            "description": "The proposal's id, state, link and expiry.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Files one proposal of the platform MCP's propose_change as the verified agent.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:platform-mcp",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: the principal, client and jti the platform MCP verified hold a live mcp_token_ids row of the workspace"
+        }
+      }
+    },
     "/internal/v1/mcp/reads": {
       "post": {
         "operationId": "mcp_read",

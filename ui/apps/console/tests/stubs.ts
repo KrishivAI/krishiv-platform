@@ -63,13 +63,16 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
-/** Each organization setting the sign-in page edits: the defaults of identity section 6a, one of them set. */
+/** Each organization setting the console edits: the sign-in page's (the defaults of identity section 6a, one of them
+ * set) and the product analytics of the settings page. */
 export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
+      { key: "analytics.events", value: "off", version: 0 },
+      { key: "analytics.retention_days", value: 90, version: 2 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -1654,7 +1657,6 @@ export const NOTEBOOK_SESSION = {
   id: "nbs_1",
   file_id: NB_FILE,
   compute: "default",
-  connect_session_id: "cs-7f3a",
   kernels: [],
   created_at: NOW,
 };
@@ -2007,7 +2009,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
-    (route) => route.fulfill({ json: { cells: [] } }),
+    (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
   /** How many calls each override has answered. */
