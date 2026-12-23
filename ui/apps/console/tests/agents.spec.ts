@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, runningClock, NOW, stubApi, type Overrides } from "./stubs";
 import { AGENTS, CREDENTIALS, LOADER, MADE_SECRET, SALES, TRIAGE } from "./stubs-agents";
+import { fitsEverywhere } from "./widths";
 
 const LIST = "/api/v1/org/agents";
 const PAGE = `/org/agents/${SALES}`;
@@ -157,6 +158,7 @@ test("suspending asks first, and sends the reason only when there is one", async
   const path = `${LIST}/${SALES}:suspend`;
   const dialog = page.getByRole("dialog", { name: "Suspend sales-helper?" });
   await page.getByRole("button", { name: "Suspend" }).click();
+  await fitsEverywhere(page, dialog, { modal: true });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(sentTo(stubs, "POST", path)).toHaveLength(0);
   await page.getByRole("button", { name: "Suspend" }).click();
@@ -189,6 +191,7 @@ test("a delete sends the version read and goes back to the list; a stale one say
   const stubs = await open(page, PAGE, overrides);
   const dialog = page.getByRole("dialog", { name: "Delete the agent sales-helper?" });
   await page.getByRole("button", { name: "Delete", exact: true }).first().click();
+  await fitsEverywhere(page, dialog, { modal: true });
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone else changed sales-helper since you opened it.");
   delete overrides[key];
@@ -237,6 +240,7 @@ test("two credentials are as many as an agent has; deleting one makes room", asy
   await page.getByRole("button", { name: `Delete the credential ${first?.client_id}` }).click();
   overrides[`GET ${LIST}/${LOADER}/credentials`] = { json: { items: [second], next_page_token: null } };
   const dialog = page.getByRole("dialog", { name: "Delete this credential?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText(`The credential ${first?.client_id} is deleted.`)).toBeVisible();
   expect(sentTo(stubs, "DELETE", `${LIST}/${LOADER}/credentials/${first?.id}`)).toHaveLength(1);

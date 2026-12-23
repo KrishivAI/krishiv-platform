@@ -68,8 +68,8 @@ pub struct PassReport {
 }
 
 /// The store's own work, registered by every process that runs the loop: the removal of expired setup and
-/// recovery links (`tenancy.md` section 5, `setup_links`), of ended sign-in steps, passkey ceremonies and
-/// consents to MCP clients ([`ExpiredSignIns`]) and of the outbox's old rows
+/// recovery links (`tenancy.md` section 5, `setup_links`), of ended sign-in steps, passkey ceremonies, consents to
+/// MCP clients and API tokens ([`ExpiredSignIns`]) and of the outbox's old rows
 /// ([`OutboxRemoval`](crate::outbox::OutboxRemoval), which keeps what a webhook endpoint has not been sent:
 /// [`EndpointHold`](crate::webhooks::EndpointHold)).
 #[must_use]
@@ -116,14 +116,16 @@ impl Work for ExpiredSetupLinks {
     }
 }
 
-/// Deletes the sign-in steps, passkey ceremonies and consents to MCP clients past their expiry, every ten minutes. A
-/// consent's refresh and access tokens go with it (`ON DELETE CASCADE`). All three are organization tables: each
+/// Deletes the sign-in steps, passkey ceremonies, consents to MCP clients and API tokens past their expiry, every ten
+/// minutes. A consent's refresh and access tokens go with it (`ON DELETE CASCADE`). An ended API token is already
+/// refused and unlisted; the sweep only bounds the table, which the token exchange grows by a row per exchange. A token
+/// without end is never swept. All three are organization tables: each
 /// organization's rows go under its own settings, through the table's `tenancy` policy (as
 /// [`OutboxRemoval`](crate::outbox::OutboxRemoval)). A step takes the organizations of the first `batch` ended rows
 /// of each table and deletes all their ended rows; it answers [`Step::More`] while it deleted any. The read is
 /// bounded by `batch`, the delete of one organization is not: that bound rests on the per-address limit (PL5) on the
-/// public `/auth/passkey:begin` and on the password sign-in, the only writers of steps and ceremonies. A consent needs
-/// a signed-in person.
+/// public `/auth/passkey:begin` and on the password sign-in, the only writers of steps and ceremonies. A consent and a
+/// token need a signed-in person or a service principal.
 #[derive(Debug, Clone, Copy)]
 pub struct ExpiredSignIns {
     batch: i64,
@@ -197,6 +199,7 @@ enum SignInTable {
     Steps,
     Ceremonies,
     Consents,
+    Tokens,
 }
 
 impl SignInTable {
@@ -205,6 +208,7 @@ impl SignInTable {
             Self::Steps => "sign_in_steps",
             Self::Ceremonies => "passkey_ceremonies",
             Self::Consents => "oauth_consents",
+            Self::Tokens => "api_tokens",
         }
     }
 
@@ -220,6 +224,10 @@ impl SignInTable {
             }
             Self::Consents => {
                 "SELECT EXISTS (SELECT 1 FROM oauth_consents \
+                 WHERE expires_at < to_timestamp($1::bigint / 1000000.0))"
+            }
+            Self::Tokens => {
+                "SELECT EXISTS (SELECT 1 FROM api_tokens \
                  WHERE expires_at < to_timestamp($1::bigint / 1000000.0))"
             }
         }
@@ -245,6 +253,11 @@ impl SignInTable {
                  WHERE expires_at < to_timestamp($1::bigint / 1000000.0) LIMIT $2) ended",
                 "DELETE FROM oauth_consents WHERE expires_at < to_timestamp($1::bigint / 1000000.0)",
             ),
+            Self::Tokens => (
+                "SELECT DISTINCT org_id FROM (SELECT org_id FROM api_tokens \
+                 WHERE expires_at < to_timestamp($1::bigint / 1000000.0) LIMIT $2) ended",
+                "DELETE FROM api_tokens WHERE expires_at < to_timestamp($1::bigint / 1000000.0)",
+            ),
         }
     }
 }
@@ -268,7 +281,8 @@ impl Work for ExpiredSignIns {
             let steps = self.sweep(tx, SignInTable::Steps, micros).await?;
             let ceremonies = self.sweep(tx, SignInTable::Ceremonies, micros).await?;
             let consents = self.sweep(tx, SignInTable::Consents, micros).await?;
-            Ok(if steps || ceremonies || consents {
+            let tokens = self.sweep(tx, SignInTable::Tokens, micros).await?;
+            Ok(if steps || ceremonies || consents || tokens {
                 Step::More
             } else {
                 Step::Done

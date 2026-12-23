@@ -25,18 +25,20 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
-    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
+    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, JobRefused, MOST_JOB_COMPUTES,
+    NewJobCompute, Privilege, SetupCompute, Started,
 };
 use krishiv_platform_computes::operations::{self, EndAnswer};
+use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
-use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -1055,6 +1057,142 @@ async fn a_stop_with_a_live_member_waits_and_a_start_cancels_it() -> TestResult 
     // The member still runs and takes new sessions: the start is there at once.
     assert_eq!(start["state"], "succeeded");
     assert_eq!(w.claim(id).await?.1, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_stores_the_size_and_answers_with_its_mode() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let medium = json!({ "size": "M" });
+
+    // Stopped: the size is written and the operation is done at once.
+    let (status, headers, body) = w.json("POST", &uri, &medium, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(headers.contains_key(header::LOCATION));
+    assert_eq!(body["kind"], "compute.resize");
+    assert_eq!(body["state"], "succeeded");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let (cause, held, desired, generation) = w.claim(id).await?;
+    assert_eq!((cause, held, desired.as_str()), (None, None, "stopped"));
+
+    // Running: the pass is left the cause, and the operation waits for a member of the new size.
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    w.exec(
+        "UPDATE compute_members SET size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "S" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        body["state"], "succeeded",
+        "the member has that size: {body}"
+    );
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let resize = op_id(&body)?;
+    let (cause, held, _, moved) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("resize"));
+    assert!(held.is_some() && moved > generation);
+
+    // The same ask and a `:start` answer the resize in flight.
+    let (_, _, again) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(op_id(&again)?, resize);
+    let (_, _, start) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(op_id(&start)?, resize);
+    assert_eq!(w.claim(id).await?.0.as_deref(), Some("resize"));
+    Ok(())
+}
+
+/// A stop-then-start resize whose new member failed: asking for the stored size again does not say it is done.
+#[tokio::test]
+async fn a_resize_to_the_stored_size_with_no_member_of_it_does_not_succeed() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let large = json!({ "size": "L" });
+    w.json("POST", &uri, &large, None).await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &large, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+
+    // With a start in flight the same ask answers with it, and does not cancel it.
+    let other = w.compute("job", "shared", 'j').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        other,
+    )
+    .await?;
+    let (_, _, start) = w.post(&format!("{}/job:start", w.base())).await?;
+    assert_eq!(start["state"], "running", "{start}");
+    let stored = json!({ "size": "S" });
+    let (_, _, same) = w
+        .json("POST", &format!("{}/job:resize", w.base()), &stored, None)
+        .await?;
+    assert_eq!(op_id(&same)?, op_id(&start)?, "{same}");
+    assert!(w.claim(other).await?.1.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_past_the_owners_policy_is_refused_and_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    a_person_under_a_policy(&w, 5).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET max_size = 'M' WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let before = w.claim(id).await?.3;
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(
+        answer
+            .to_string()
+            .contains("KRISHIV_COMPUTE_POLICY_VIOLATION"),
+        "{answer}"
+    );
+    assert_eq!(w.claim(id).await?.3, before);
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "M" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_refuses_a_bad_body_and_needs_manage() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    for body in [
+        json!({}),
+        json!({ "size": "huge" }),
+        json!({ "size": "M", "x": 1 }),
+    ] {
+        let (status, _, answer) = w.json("POST", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    let (status, _, answer) = w
+        .json("POST", &uri, &json!({ "size": "medium" }), None)
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     Ok(())
 }
 
@@ -3557,5 +3695,221 @@ async fn a_policy_is_checked_on_create_and_a_null_patch_removes_a_restriction() 
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert_eq!(patched["sizes_allowed"], Value::Null);
     assert_eq!(patched["max_computes"], 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let run_id = Uuid::now_v7();
+    let size = rules()?
+        .sizes
+        .all()
+        .first()
+        .map(|s| s.name.clone())
+        .ok_or("no size")?;
+    let asked = NewJobCompute {
+        org_id: w.org,
+        workspace_id: w.ws,
+        run_id,
+        run_as: w.principal,
+        size: &size,
+        outside: Outside {
+            plan: false,
+            spending_cap: false,
+            quota: false,
+            org_certificate_issued: true,
+            in_operations_workspace: false,
+        },
+    };
+    // Two at once, as two copies of the scheduler ask.
+    let (made, again) = tokio::join!(api.make_job_compute(&asked), api.make_job_compute(&asked));
+    let made = started(made)?;
+    assert_eq!(made, started(again)?, "one compute per run");
+
+    let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        held.iter()
+            .map(|c| (c.run_id, c.key.compute_id))
+            .collect::<Vec<_>>(),
+        vec![(run_id, made)]
+    );
+    let uri = format!("{}/job-{}", w.base(), run_id.simple());
+    let (status, _, body) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (&body["kind"], &body["state"], &body["profile"]),
+        (&json!("job"), &json!("starting"), &json!("batch")),
+        "{body}"
+    );
+
+    for _ in 0..2 {
+        api.remove_job_compute(w.org, w.ws, run_id)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    let (status, _, _) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A repaired run gets a new compute.
+    let next = started(api.make_job_compute(&asked).await)?;
+    assert_ne!(next, made);
+
+    // A run repaired under another run-as identity does not take over the first one's compute.
+    let other = NewJobCompute {
+        run_as: Uuid::now_v7(),
+        outside: asked.outside,
+        ..asked
+    };
+    let theirs = started(api.make_job_compute(&other).await)?;
+    assert_ne!(theirs, next);
+    let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        held.iter().map(|c| c.key.compute_id).collect::<Vec<_>>(),
+        vec![theirs]
+    );
+    let gone = api
+        .start_made_job_compute(w.org, w.ws, run_id, asked.run_as, &asked.outside)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(gone.is_none());
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    Ok(())
+}
+
+fn started(answer: Result<Started, ApiError>) -> Result<Uuid, Box<dyn Error>> {
+    answer
+        .map_err(|e| format!("{e:?}"))?
+        .map_err(|why| format!("refused: {why:?}").into())
+}
+
+/// A run of `w` that needs a compute of the smallest size.
+fn job<'a>(w: &World, size: &'a str) -> NewJobCompute<'a> {
+    NewJobCompute {
+        org_id: w.org,
+        workspace_id: w.ws,
+        run_id: Uuid::now_v7(),
+        run_as: w.principal,
+        size,
+        outside: Outside {
+            plan: false,
+            spending_cap: false,
+            quota: false,
+            org_certificate_issued: true,
+            in_operations_workspace: false,
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_job_compute_does_not_count_toward_max_computes() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    started(api.make_job_compute(&job(&w, "XS")).await)?;
+    let body = serde_json::json!({ "name": "one", "size": "XS" });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_compute_the_gate_refuses_is_an_answer_not_a_failure() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let mut asked = job(&w, "XS");
+    asked.outside.quota = true;
+    let refusal = JobRefused::Gate(GateRefusal::Stopped(StartRefusal::Quota));
+    assert_eq!(
+        api.make_job_compute(&asked)
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(refusal)
+    );
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty(),
+        "a refused start leaves no compute"
+    );
+
+    // One a person stopped is not handed to the run again.
+    asked.outside.quota = false;
+    let id = started(api.make_job_compute(&asked).await)?;
+    let key = ComputeKey {
+        org_id: w.org,
+        workspace_id: w.ws,
+        compute_id: id,
+    };
+    ask_stop(&w.db.store, &key, &asked.outside).await?;
+    assert_eq!(
+        api.make_job_compute(&asked)
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Gate(GateRefusal::Stopped(
+            StartRefusal::StoppedByUser
+        )))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_holds_at_most_500_job_computes() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, idle_timeout, owner_principal, created_by, job_run_id) \
+         SELECT $1, $2, gen_random_uuid(), 'job-' || n, 'job-' || n, translate(lpad(n::text, 26, '0'), '0123456789', 'abcdefghij'), 'job', 'XS', 'batch', \
+         'local', '4.1', 60, $3, $3, gen_random_uuid() FROM generate_series(1, $4) n",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.principal)
+    .bind(MOST_JOB_COMPUTES)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(
+        api.make_job_compute(&job(&w, "XS"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Limit)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_of_kind_job_a_person_made_is_left_alone() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    w.compute("mine", "job", 'm').await?;
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    assert!(
+        api.named_compute(w.org, w.ws, "mine")
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_none(),
+        "no job names a job compute"
+    );
     Ok(())
 }

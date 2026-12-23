@@ -755,7 +755,22 @@ pub async fn ask_resize(
     outside: &Outside,
 ) -> Result<Asked, AskError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let Some(row) = lock(&mut tx, key).await? else {
+    let asked = ask_resize_in(&mut tx, key, size, outside).await?;
+    tx.commit().await?;
+    Ok(asked)
+}
+
+/// [`ask_resize`] in the caller's transaction, which commits it.
+///
+/// # Errors
+/// As [`ask_resize`].
+pub async fn ask_resize_in(
+    tx: &mut TenantTx,
+    key: &ComputeKey,
+    size: &str,
+    outside: &Outside,
+) -> Result<Asked, AskError> {
+    let Some(row) = lock(tx, key).await? else {
         return Err(AskError::NotFound);
     };
     if row.deleted {
@@ -767,7 +782,7 @@ pub async fn ask_resize(
         key.workspace_id,
         key.compute_id,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     if current == size {
         return Ok(Asked::Unchanged);
@@ -782,7 +797,7 @@ pub async fn ask_resize(
             .map_err(AskError::Refused)?;
     }
     // Also a stopped compute whose start is queued; one that does not count is let through.
-    quota::admit_vcpus(&mut tx, key, Some(size)).await?;
+    quota::admit_vcpus(tx, key, Some(size)).await?;
     sqlx::query!(
         "UPDATE computes SET size = $4, generation = generation + 1, updated_at = now() \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
@@ -791,21 +806,22 @@ pub async fn ask_resize(
         key.compute_id,
         size,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     if run {
+        // A pending `restart` keeps its cause: it replaces every member, so its new one has the new size.
         sqlx::query!(
             "UPDATE compute_claims SET start_cause = 'resize' \
-             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
+               AND start_cause IS DISTINCT FROM 'restart'",
             key.org_id,
             key.workspace_id,
             key.compute_id,
         )
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        wake(&mut tx, key).await?;
-        router_table::publish(&mut tx, key).await?;
+        wake(tx, key).await?;
+        router_table::publish(tx, key).await?;
     }
-    tx.commit().await?;
     Ok(Asked::Changed)
 }

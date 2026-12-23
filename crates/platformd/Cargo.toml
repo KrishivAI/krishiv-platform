@@ -27,6 +27,7 @@ jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
+krishiv-platform-collector = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }
 krishiv-platform-computes = { workspace = true }
 krishiv-platform-cost = { workspace = true }
@@ -35,9 +36,11 @@ krishiv-platform-engine-client = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-http = { workspace = true }
 krishiv-platform-identity = { workspace = true }
+krishiv-platform-jobs = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
+krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
@@ -58,7 +61,9 @@ utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
+aws-lc-rs = { workspace = true }
 axum = { workspace = true }
+base64 = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-ext-tests = { workspace = true }
@@ -70,6 +75,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tower = { workspace = true, features = ["util"] }
+url = { workspace = true }
 
 [lints]
 workspace = true

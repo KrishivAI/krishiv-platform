@@ -19,6 +19,11 @@
 //! ([`Verb::columns`], [`Verb::from_columns`]). A row whose verb or kind is none of these fails the read
 //! ([`StoreError::Schema`]) rather than being skipped.
 //!
+//! **Grants on a tag** (design `platform-id2-governed-tags.md` section 3): the same statement reads the holders'
+//! `READ` rows on governed tags that a node of the paths carries, and answers each as a row on the carrying node
+//! ([`HeldGrant::tag`]). A grant on `<tag>` counts for every value of the assignment, one on `<tag>=<value>` for that
+//! value only; an assignment to a column gives nothing.
+//!
 //! **A grant's end** (`grants.expires_at`): a row past its end is not read, by the table's own policy, so no reader
 //! compares it. The read answers each row's end, for the chain, and [`Read::holds_for`], the time the first of its
 //! rows still lives by the database's clock, so that a kept decision does not outlive the rows it was made from.
@@ -100,6 +105,8 @@ pub struct HeldGrant {
     pub grantee: Uuid,
     /// When the grant ends, if it does.
     pub expires_at: Option<Timestamp>,
+    /// The governed tag the grant is on, when the node only carries that tag.
+    pub tag: Option<Uuid>,
 }
 
 /// What one read gives: the subject, whether the workspace is live, and the grant rows by node.
@@ -146,6 +153,7 @@ impl Read {
                         verb: row.verb,
                         grantee: row.grantee,
                         expires_at: row.expires_at,
+                        tag: row.tag,
                     })
             })
             .collect();
@@ -171,6 +179,8 @@ struct Row {
     grantees: Vec<Uuid>,
     /// Each row's end in microseconds since the epoch.
     ends: Vec<Option<i64>>,
+    /// The tag each row is on, for a row the node has through a tag.
+    tags: Vec<Option<Uuid>>,
     /// The microseconds to the first end from the statement's start.
     first_end_in: Option<i64>,
     permissions: i64,
@@ -356,10 +366,18 @@ async fn read_rows(
            WHERE workspace_id = $2 AND principal_id IN (SELECT id FROM holders) \
          ), \
          rows AS ( \
-           SELECT g.id, g.object_type, g.object_id, g.verb, g.kind, g.grantee_id, g.expires_at \
+           SELECT g.id, g.object_type, g.object_id, g.verb, g.kind, g.grantee_id, g.expires_at, \
+             NULL::uuid AS tag_id, NULL::uuid AS assignment \
            FROM grants g \
            WHERE g.workspace_id = $2 AND g.grantee_id IN (SELECT id FROM holders) \
              AND ($5::bool OR (g.object_type, g.object_id) IN (SELECT * FROM unnest($3::text[], $4::text[]))) \
+           UNION ALL \
+           SELECT g.id, a.object_type, a.object_id, g.verb, g.kind, g.grantee_id, g.expires_at, a.tag_id, a.id \
+           FROM tag_assignments a \
+           JOIN grants g ON g.workspace_id = a.workspace_id AND g.object_type = 'tag' AND g.verb = 'READ' \
+             AND g.object_id IN (a.tag_id::text, a.tag_id::text || '=' || a.value) \
+           WHERE a.workspace_id = $2 AND a.column_name = '' AND g.grantee_id IN (SELECT id FROM holders) \
+             AND ($5::bool OR (a.object_type, a.object_id) IN (SELECT * FROM unnest($3::text[], $4::text[]))) \
          ) \
          SELECT \
            (SELECT state FROM principals WHERE id = $1) AS state, \
@@ -372,13 +390,14 @@ async fn read_rows(
            EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1) AS member, \
            coalesce((SELECT array_agg(role ORDER BY role, principal_id) FROM roles), '{}') AS role_words, \
            coalesce((SELECT array_agg(principal_id ORDER BY role, principal_id) FROM roles), '{}') AS role_holders, \
-           coalesce((SELECT array_agg(object_type ORDER BY id) FROM rows), '{}') AS types, \
-           coalesce((SELECT array_agg(object_id ORDER BY id) FROM rows), '{}') AS objects, \
-           coalesce((SELECT array_agg(verb ORDER BY id) FROM rows), '{}') AS verbs, \
-           coalesce((SELECT array_agg(kind ORDER BY id) FROM rows), '{}') AS verb_kinds, \
-           coalesce((SELECT array_agg(grantee_id ORDER BY id) FROM rows), '{}') AS grantees, \
-           coalesce((SELECT array_agg((extract(epoch FROM expires_at) * 1000000)::bigint ORDER BY id) FROM rows), \
+           coalesce((SELECT array_agg(object_type ORDER BY id, assignment) FROM rows), '{}') AS types, \
+           coalesce((SELECT array_agg(object_id ORDER BY id, assignment) FROM rows), '{}') AS objects, \
+           coalesce((SELECT array_agg(verb ORDER BY id, assignment) FROM rows), '{}') AS verbs, \
+           coalesce((SELECT array_agg(kind ORDER BY id, assignment) FROM rows), '{}') AS verb_kinds, \
+           coalesce((SELECT array_agg(grantee_id ORDER BY id, assignment) FROM rows), '{}') AS grantees, \
+           coalesce((SELECT array_agg((extract(epoch FROM expires_at) * 1000000)::bigint ORDER BY id, assignment) FROM rows), \
              '{}') AS ends, \
+           coalesce((SELECT array_agg(tag_id ORDER BY id, assignment) FROM rows), '{}') AS tags, \
            (SELECT (extract(epoch FROM min(expires_at) - statement_timestamp()) * 1000000)::bigint FROM rows) \
              AS first_end_in, ",
         stamp_columns!()
@@ -406,6 +425,7 @@ async fn read_rows(
         verb_kinds,
         grantees,
         ends,
+        tags,
         first_end_in,
         permissions,
         event_seq,
@@ -431,13 +451,14 @@ async fn read_rows(
         roles.push((role, holder));
     }
     let mut rows = Vec::with_capacity(types.len());
-    for (((((object_type, object_id), verb), kind), grantee), end) in types
+    for ((((((object_type, object_id), verb), kind), grantee), end), tag) in types
         .into_iter()
         .zip(objects)
         .zip(verbs)
         .zip(verb_kinds)
         .zip(grantees)
         .zip(ends)
+        .zip(tags)
     {
         let node_kind = Kind::from_word(&object_type)
             .ok_or_else(|| StoreError::Schema(format!("grant object type {object_type:?}")))?;
@@ -453,6 +474,7 @@ async fn read_rows(
             verb,
             grantee,
             expires_at,
+            tag,
         });
     }
     Ok(Read {
