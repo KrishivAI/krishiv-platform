@@ -163,6 +163,17 @@ async fn a_person_sees_their_own_sandboxes_and_a_manager_sees_all() -> TestResul
     };
     let other = bench.start(&manager, other).await?;
     let (own_id, other_id) = (own.id.to_string(), other.id.to_string());
+    // A person keeps its row when removed; an owner with no row is shown as a service principal.
+    let mut tx = bench.db.store.organization(bench.org.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key)
+         VALUES ($1, $2, 'person', 'o', 'o', 'o@example.com', 'o@example.com')",
+    )
+    .bind(bench.org.as_uuid())
+    .bind(OWNER)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
 
     assert_eq!(bench.read("", OWNER).await?.ids(), [own_id.as_str()]);
     assert!(bench.read("", COLLEAGUE).await?.ids().is_empty());

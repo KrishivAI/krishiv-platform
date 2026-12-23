@@ -198,7 +198,9 @@ mod tests {
         assert!(service.id.starts_with("sp_"));
         let removed = principal(id, None, None);
         assert_eq!(removed.kind, "service_principal");
-        assert_eq!(principal(id, Some("person"), None).kind, "person");
-        assert!(removed.id.starts_with("usr_"));
+        assert!(removed.id.starts_with("sp_"));
+        let person = principal(id, Some("person"), None);
+        assert_eq!(person.kind, "person");
+        assert!(person.id.starts_with("usr_"));
     }
 }
