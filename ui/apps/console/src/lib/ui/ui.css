@@ -1773,10 +1773,17 @@ code {
   background: var(--sel-bg);
   color: var(--text);
 }
+.k-palette li.it .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .k-palette li.it .ctx {
   color: var(--muted);
   font-size: 12px;
   margin-left: auto;
+  white-space: nowrap;
 }
 .k-palette footer {
   display: flex;
