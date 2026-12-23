@@ -12,6 +12,7 @@
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import ShareActions from "#lib/share/ShareActions.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -65,7 +66,15 @@
   </Lazy>
 {:else}
   <div class="k-page">
-    <div class="k-page-head"><h1>{found?.full_name ?? segments.join(".")}</h1></div>
+    <div class="k-page-head">
+      <h1>{found?.full_name ?? segments.join(".")}</h1>
+      {#if found}
+        {@const object = `${found.kind}/${found.id}`}
+        <div class="actions">
+          {#key object}<ShareActions {ws} {object} name={found.full_name} />{/key}
+        </div>
+      {/if}
+    </div>
     {#if others.length > 0}
       <p>
         {m.alsoNamed()}

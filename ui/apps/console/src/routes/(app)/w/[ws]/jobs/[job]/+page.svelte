@@ -58,6 +58,7 @@
   }));
   const runList = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
 
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
   const backfill = () => import("#lib/jobs/Backfill.svelte");
   const backfills = () => import("#lib/jobs/Backfills.svelte");
   let backfilled = $state<number | undefined>();
@@ -217,6 +218,11 @@
           <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("pause")}>{m.pause()}</button>
         {/if}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })}>{m.editJob()}</a>
+        <Lazy load={shareActions}>
+          {#snippet children(ShareActions)}
+            <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
+          {/snippet}
+        </Lazy>
         {#if BACKFILL_SERVED}
           <Lazy load={backfill}>
             {#snippet children(Backfill)}
