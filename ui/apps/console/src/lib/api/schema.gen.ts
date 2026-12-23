@@ -1889,10 +1889,10 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * The caller's onboarding steps in the workspace, each computed on read from the install's records (AO1-2). No route sets a step. Not yet routed (AO1-2): the shape is section 3a's.
-     * @description Live: a change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{"type": "onboarding", "id": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.
+     * The caller's setup steps in the workspace, each computed on read from the install's records, and the workspace's sample. No route sets a step.
+     * @description A change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{"type": "onboarding", "id": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.
      */
-    get: operations["wsOnboarding"];
+    get: operations["get_onboarding"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1910,8 +1910,8 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hides the page for the caller (member preference onboarding.dismissed); sets no step. Not yet routed (AO1-2). */
-    post: operations["wsOnboardingDismiss"];
+    /** Hides the setup page for the caller in the workspace. Sets no step. */
+    post: operations["dismiss_onboarding"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1927,8 +1927,8 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Undoes :dismiss. Not yet routed (AO1-2). */
-    post: operations["wsOnboardingRestore"];
+    /** Shows the caller the setup page again: undoes `:dismiss`. */
+    post: operations["restore_onboarding"];
     delete?: never;
     options?: never;
     head?: never;
@@ -6478,29 +6478,46 @@ export interface components {
       rows?: number | null;
       peak_memory_bytes?: number | null;
     };
+    /** @description One setup step. */
     OnboardingStep: {
-      /** @enum {string} */
-      step: "installed" | "organization" | "mcp_connected" | "data_connected" | "first_query";
+      /** @description Its name. */
+      step: components["schemas"]["OnboardingStepName"];
+      /** @description Whether it is done. */
       done: boolean;
       /**
        * Format: date-time
-       * @description When the step was done; null while it is not.
+       * @description When it was done (RFC 3339); null while it is not.
        */
       at: string | null;
       /** @description The record the step reads (for people, not parsed). */
-      from?: string;
+      from: string;
     };
+    /**
+     * @description A setup step's name.
+     * @enum {string}
+     */
+    OnboardingStepName: "installed" | "organization" | "mcp_connected" | "data_connected" | "first_query";
+    /** @description The workspace's sample. */
+    OnboardingSample: {
+      /** @description Where it stands. */
+      state: components["schemas"]["OnboardingSampleState"];
+      /** @description The install's operation id while one runs or after it failed. */
+      operation: string | null;
+    };
+    /**
+     * @description Where the workspace's sample stands.
+     * @enum {string}
+     */
+    OnboardingSampleState: "absent" | "installing" | "installed" | "failed";
+    /** @description The answer of `GET /api/v1/w/{ws}/onboarding`. */
     Onboarding: {
+      /** @description The workspace (`ws_...`). */
       workspace_id: string;
       /** @description The five steps in the page's order. */
       steps: components["schemas"]["OnboardingStep"][];
-      sample: {
-        /** @enum {string} */
-        state: "absent" | "installing" | "installed" | "failed";
-        /** @description The install's operation id while one runs or after it failed. */
-        operation: string | null;
-      };
-      /** @description The caller hid the page (:dismiss). */
+      /** @description The workspace's sample. */
+      sample: components["schemas"]["OnboardingSample"];
+      /** @description The caller hid the page (`:dismiss`). */
       dismissed: boolean;
     };
     /** @description One task of a job definition. */
@@ -14702,18 +14719,19 @@ export interface operations {
       };
     };
   };
-  wsOnboarding: {
+  get_onboarding: {
     parameters: {
       query?: never;
       header?: never;
       path: {
+        /** @description The workspace's id or its name. */
         ws: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description The caller's setup steps. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -14733,18 +14751,19 @@ export interface operations {
       };
     };
   };
-  wsOnboardingDismiss: {
+  dismiss_onboarding: {
     parameters: {
       query?: never;
       header?: never;
       path: {
+        /** @description The workspace's id or its name. */
         ws: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description Done, no body. */
+      /** @description Hidden; also when it already was. */
       204: {
         headers: {
           [name: string]: unknown;
@@ -14762,18 +14781,19 @@ export interface operations {
       };
     };
   };
-  wsOnboardingRestore: {
+  restore_onboarding: {
     parameters: {
       query?: never;
       header?: never;
       path: {
+        /** @description The workspace's id or its name. */
         ws: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description Done, no body. */
+      /** @description Shown; also when it already was. */
       204: {
         headers: {
           [name: string]: unknown;

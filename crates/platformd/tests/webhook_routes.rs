@@ -408,6 +408,7 @@ async fn a_create_is_refused_for_a_bad_name_address_or_event_type_and_leaves_a_r
         ("orders", json!([])),
         ("orders", json!(["compute"])),
         ("orders", json!(["Compute.State"])),
+        ("orders", json!(["compute.state", "onboarding.changed"])),
     ] {
         let body = json!({"name": name, "url": "https://hooks.example.com/in", "events": events});
         let answered = w

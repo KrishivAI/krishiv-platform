@@ -40,6 +40,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder, record_operation_end};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
+use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of};
@@ -422,6 +423,12 @@ impl Samples {
         {
             Ok(operation) => {
                 record_operation_end(&mut tx, scope, &operation, &ended, None).await?;
+                // The step is the workspace's; the event is the installer's, and others see it on their next read.
+                if outcome.is_ok() {
+                    announce(&mut tx, workspace_id, caller.principal_id)
+                        .await
+                        .map_err(|e| internal(db_cause(e)))?;
+                }
             }
             // Already ended (a sweep, or an earlier try whose commit was answered with an error).
             Err(e) if e.code() == ErrorCode::NotReady || e.code() == ErrorCode::NotFound => {}
