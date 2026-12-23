@@ -386,6 +386,14 @@ mod tests {
             Box::pin(async { Err(not_asked()) })
         }
 
+        fn agents<'a>(
+            &'a self,
+            _: Uuid,
+            _: &'a [Uuid],
+        ) -> BoxFuture<'a, Result<std::collections::HashSet<Uuid>, ApiError>> {
+            Box::pin(async { Err(not_asked()) })
+        }
+
         fn outside<'a>(&'a self, _: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
             Box::pin(async { Err(not_asked()) })
         }
