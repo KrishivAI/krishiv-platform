@@ -17,3 +17,4 @@ export const workspaces = (): string => msg("admin", "workspaces", "Workspaces")
 export const settings = (): string => msg("admin", "settings", "Settings");
 export const flags = (): string => msg("admin", "flags", "Feature flags");
 export const audit = (): string => msg("admin", "audit", "Audit");
+export const system = (): string => msg("admin", "system", "System health");

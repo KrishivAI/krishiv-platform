@@ -9,7 +9,7 @@
 //! | `principal.state_changed`, state `deactivated` or `removed` | [`Revocation::Ended`] |
 //! | `principal.state_changed`, state `active` or `pending` | `None` |
 //! | `principal.state_changed`, a state this release does not know, or data it cannot read | [`Revocation::Recheck`] of the organization |
-//! | `membership.ended`, `grant.revoked`, `role.changed` | [`Revocation::Recheck`] of the event's workspace, or of the organization when it names none |
+//! | `membership.ended`, `grant.revoked`, `role.changed`, `tag.assignment_changed`, `tag.deleted` | [`Revocation::Recheck`] of the event's workspace, or of the organization when it names none |
 //! | `workspace.deleted` | [`Revocation::Recheck`] of that workspace, which is the event's subject |
 //! | `team.member_removed` | [`Revocation::Recheck`] of the organization (a team's grants may be in any workspace) |
 //! | any other | `None` |
@@ -73,7 +73,11 @@ impl Revocation {
                     workspace_id: None,
                 }),
             },
-            "membership.ended" | "grant.revoked" | "role.changed" => Some(Self::Recheck {
+            "membership.ended"
+            | "grant.revoked"
+            | "role.changed"
+            | "tag.assignment_changed"
+            | "tag.deleted" => Some(Self::Recheck {
                 org_id,
                 workspace_id,
             }),
@@ -149,7 +153,13 @@ mod tests {
 
     #[test]
     fn a_lost_right_is_asked_again_where_it_was() {
-        for kind in ["membership.ended", "grant.revoked", "role.changed"] {
+        for kind in [
+            "membership.ended",
+            "grant.revoked",
+            "role.changed",
+            "tag.assignment_changed",
+            "tag.deleted",
+        ] {
             assert_eq!(of(kind, Some(WS), "{}"), recheck(Some(WS)));
             assert_eq!(of(kind, None, "{}"), recheck(None));
         }

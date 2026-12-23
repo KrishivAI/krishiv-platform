@@ -4,8 +4,8 @@ description: "The console's Catalog, Files and Access pages: browse tables, give
 
 # Catalog and files
 
-**Catalog** in the console shows the catalogs, schemas, tables, views, functions and volumes of a workspace.
-**Files** shows the files in its volumes, and **Access** shows who may do what. Every page lists only what you may
+**Catalog** in the console shows the catalogs, schemas, tables, views, metric views, functions and volumes of a
+workspace. **Files** shows the files in its volumes, and **Access** shows who may do what. Every page lists only what you may
 use. Something you have no access to is not shown, and opening its address says "Not found, or not visible to you".
 
 ## Browse
@@ -18,6 +18,7 @@ An object opens on these tabs. Each kind of object has only the tabs that apply 
 | Tab | For | What it shows |
 |---|---|---|
 | Files | volumes | The files and folders, see [Files in a volume](#files-in-a-volume) |
+| Definition | metric views | The measures and dimensions, and what they are computed from, see [Metric views](#metric-views) |
 | Columns | tables, views, metric views | Name, type, whether nulls are allowed, and the comment. "masked for you" marks a column whose values you do not see as stored |
 | Sample | tables, views | A few rows. The sample runs on a compute you may use; if that compute is stopped, sampling starts it, and it is billed while it runs |
 | Details | every object | What is recorded about the object |
@@ -27,6 +28,20 @@ An object opens on these tabs. Each kind of object has only the tabs that apply 
 
 You can edit an object's comment if you own the object or have `MANAGE` on it. If someone else changed the object
 while you were typing, the console says "Changed since you opened it" and does not overwrite their change.
+
+### Metric views
+
+A metric view defines measures, such as revenue, and the dimensions to group them by. Its **Definition** tab shows:
+
+- **Measures** and **Dimensions**: the name, the expression and the type of each. If the column you use in a query has
+  another name, it is shown under the name.
+- **Source**: the table, view or query the measures are computed from, with a link to each object you may see.
+- **Filter**: the condition on the source's rows, if the metric view has one.
+- **Definition as YAML**: the text the metric view was created from.
+- **Where used**: not tracked yet.
+
+You need `READ` on the metric view to see its definition. Without it, the tab shows only how many dimensions and
+measures there are. To query the metric view, you also need access to read its source.
 
 ### Go back to an earlier snapshot
 
@@ -46,6 +61,9 @@ To let someone read a table, they need two things:
 
 You can grant on an object if you have `MANAGE` on it. Use its **Grants** tab. A grant can have an end, after which
 it gives nothing.
+
+> **Draft.** The `platformd` binary does not serve grants on catalogs, schemas, tables and volumes yet, only on the
+> workspace itself.
 
 Workspace admins also have the **Access** page:
 

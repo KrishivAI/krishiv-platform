@@ -19,7 +19,7 @@
 //!
 //! **What the record names** is never the text of the path, which may be anything (a token's secret, pasted where its
 //! id belongs): a parameter counts only when it parses as an id of its kind, is a key on the list of settings or is the
-//! name of a compute that is there, and the record holds its canonical form. With none, it names the next one before
+//! name of a compute, a job, a project or a target that is there, and the record holds its canonical form. With none, it names the next one before
 //! it in the path, and at last the caller or the organization.
 
 use std::str::FromStr;
@@ -36,9 +36,9 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
-    HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId,
-    TokenId, VolumeId, WorkspaceId,
+    HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
+    PlatformId, ProjectDeploymentId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId,
+    StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -59,15 +59,18 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("compute", "compute"),
     ("credential", "credential"),
     ("dashboard", "dashboard"),
+    ("deployment", "project_deployment"),
     ("flag", "flag"),
     ("id", "object"),
     ("item", "context_item"),
+    ("job", "job"),
     ("kernel", "kernel"),
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
     ("policy", "compute_policy"),
     ("principal", "principal"),
+    ("project", "project"),
     ("provider", "oidc_provider"),
     ("sandbox", "sandbox"),
     ("saved_query", "saved_query"),
@@ -76,11 +79,16 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("sch", "schema"),
     ("scope", "flag_scope"),
     ("scope_id", "flag_scope"),
+    ("run", "run"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
+    ("tag", "tag"),
+    ("target", "project_target_name"),
     ("team", "team"),
     ("token", "token"),
+    // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
+    ("type", "object"),
     ("vol", "volume"),
     ("webhook", "webhook"),
     ("ws", "workspace"),
@@ -257,6 +265,9 @@ impl Denials {
             };
             let named = match name.as_str() {
                 "compute" => compute(tx, None, Some(text)).await?,
+                "job" => job(tx, text).await?,
+                "project" => project(tx, text).await?,
+                "target" => target(tx, params, text).await?,
                 "key" => {
                     let of_org = !entry.path.starts_with("/api/v1/w/");
                     let kind = if of_org { "org_setting" } else { *kind };
@@ -357,6 +368,8 @@ fn canonical(param: &str, text: &str) -> Option<String> {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
         .then(|| text.to_owned()),
+        "deployment" => id::<ProjectDeploymentId>(text),
+        "job" => id::<JobId>(text),
         "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
@@ -364,6 +377,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        "run" => id::<RunId>(text),
         "sandbox" => id::<SandboxId>(text),
         "saved_query" => id::<SavedQueryId>(text),
         // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.
@@ -380,10 +394,12 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
+        "tag" => id::<TagId>(text),
         "team" => id::<TeamId>(text),
         "token" => id::<TokenId>(text),
         "vol" => id::<VolumeId>(text),
         "ws" => id::<WorkspaceId>(text),
+        // `type` is a kind word, never an object of its own.
         _ => None,
     }
 }
@@ -411,6 +427,81 @@ async fn compute(
     Ok(row.map(|(id, name)| Named {
         kind: ComputeId::KIND.name,
         id: ComputeId::from_uuid(id).to_string(),
+        name: Some(name),
+    }))
+}
+
+/// The job of the transaction's workspace that `text`, its id or its name, asks for.
+async fn job(tx: &mut TenantTx, text: &str) -> Result<Option<Named>, ApiError> {
+    if text.contains('\0') {
+        return Ok(None);
+    }
+    let id = text.parse::<JobId>().ok().map(|id| id.as_uuid());
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM jobs \
+         WHERE workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND (id = $1 OR name_key = $2)",
+    )
+    .bind(id)
+    .bind(id.is_none().then(|| name_key(text)))
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    Ok(row.map(|(id, name)| Named {
+        kind: "job",
+        id: JobId::from_uuid(id).to_string(),
+        name: Some(name),
+    }))
+}
+
+/// The project of the transaction's workspace with this name. A project has no public id, so the record holds its
+/// row's.
+async fn project(tx: &mut TenantTx, name: &str) -> Result<Option<Named>, ApiError> {
+    if name.contains('\0') {
+        return Ok(None);
+    }
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM projects \
+         WHERE workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND name = $1",
+    )
+    .bind(name)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    Ok(row.map(|(id, name)| Named {
+        kind: "project",
+        id: id.to_string(),
+        name: Some(name),
+    }))
+}
+
+/// The target name that `name` and the path's `project` ask for.
+async fn target(
+    tx: &mut TenantTx,
+    params: &[(String, String)],
+    name: &str,
+) -> Result<Option<Named>, ApiError> {
+    let project = params.iter().find(|(param, _)| param == "project");
+    let Some((_, project)) = project else {
+        return Ok(None);
+    };
+    if name.contains('\0') || project.contains('\0') {
+        return Ok(None);
+    }
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT t.id, t.name FROM project_target_names t \
+         JOIN projects p ON p.org_id = t.org_id AND p.workspace_id = t.workspace_id AND p.id = t.project_id \
+         WHERE t.workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND p.name = $1 AND t.name = $2",
+    )
+    .bind(project)
+    .bind(name)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    Ok(row.map(|(id, name)| Named {
+        kind: "project_target_name",
+        id: id.to_string(),
         name: Some(name),
     }))
 }

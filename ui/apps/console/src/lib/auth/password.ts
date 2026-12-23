@@ -6,7 +6,7 @@
 // and answers `400` for one it refuses.
 
 /** The fewest characters a new password has. */
-export const MIN_PASSWORD = 12;
+export const MIN_PASSWORD = 8;
 
 /** Whether `password` has fewer than MIN_PASSWORD characters (code points). */
 export function tooShort(password: string): boolean {
