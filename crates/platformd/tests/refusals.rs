@@ -332,7 +332,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_person", [403, 403, 403, 412]),
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
-    ("update_tag", [404, 404, 404, 200]),
+    ("update_tag", [404, 404, 404, 412]),
     ("update_team", [403, 403, 403, 412]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),

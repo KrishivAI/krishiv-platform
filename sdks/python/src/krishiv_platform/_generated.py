@@ -2565,6 +2565,7 @@ class Tag(TypedDict):
     key: Required[str]
     owner: Required["PrincipalRef"]
     updated_at: Required[str]
+    version: Required[int]
 
 
 class TagAssignment(TypedDict):

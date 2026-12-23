@@ -295,10 +295,38 @@ impl World {
         uri: &str,
         body: Option<Value>,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let (status, _, answer) = self.sent(who, method, uri, None, body).await?;
+        Ok((status, answer))
+    }
+
+    /// Sends a request about one tag, with `If-Match` when given: the status, the answer's `ETag` and its body.
+    async fn tagged(
+        &self,
+        who: Uuid,
+        method: &str,
+        tag: &str,
+        if_match: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<(StatusCode, Option<String>, Value), Box<dyn Error>> {
+        let uri = format!("{}/{tag}", self.base());
+        self.sent(who, method, &uri, if_match, body).await
+    }
+
+    async fn sent(
+        &self,
+        who: Uuid,
+        method: &str,
+        uri: &str,
+        if_match: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<(StatusCode, Option<String>, Value), Box<dyn Error>> {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
             .header("user-agent", "tag-routes-test/1");
+        if let Some(version) = if_match {
+            request = request.header("if-match", version);
+        }
         let body = match body {
             Some(b) => {
                 request = request.header("content-type", "application/json");
@@ -308,13 +336,15 @@ impl World {
         };
         let response = self.app(who)?.oneshot(request.body(body)?).await?;
         let status = response.status();
+        let etag = response.headers().get("etag");
+        let etag = etag.map(|v| v.to_str().map(str::to_owned)).transpose()?;
         let bytes = to_bytes(response.into_body(), 1 << 20).await?;
         let value = if bytes.is_empty() {
             Value::Null
         } else {
             serde_json::from_slice(&bytes)?
         };
-        Ok((status, value))
+        Ok((status, etag, value))
     }
 
     async fn create(&self, who: Uuid, body: Value) -> Result<(StatusCode, Value), Box<dyn Error>> {
@@ -689,6 +719,67 @@ async fn a_value_in_use_stays_and_a_change_of_nothing_writes_nothing() -> TestRe
             ("tag.create".to_owned(), "allowed".to_owned()),
             ("tag.update".to_owned(), "failed".to_owned()),
             ("tag.update".to_owned(), "allowed".to_owned()),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn of_two_changes_from_one_read_the_second_is_told() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let (status, etag, read) = w.tagged(w.admin, "GET", &tag, None, None).await?;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(etag.as_deref(), Some("\"1\""));
+    assert_eq!(read["version"], 1);
+    // The first save moves the version, and answers the new one.
+    let first = json!({"allowed_values": ["email", "phone"]});
+    let (status, etag, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(first))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(etag.as_deref(), Some("\"2\""));
+    assert_eq!(answer["version"], 2);
+    // The second, from the same read, would drop `phone`.
+    let second = json!({"allowed_values": ["email", "address"]});
+    let (status, _, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(second.clone()))
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+    // A stale change of nothing is stale too.
+    let (status, _, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(json!({})))
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+    let (_, now) = w.one(w.admin, &tag).await?;
+    assert_eq!(now["allowed_values"], json!(["email", "phone"]));
+    assert_eq!(now["version"], 2);
+    // A change of nothing from the current version keeps it.
+    let (status, etag, _) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"2\""), Some(json!({})))
+        .await?;
+    assert_eq!((status, etag.as_deref()), (StatusCode::OK, Some("\"2\"")));
+    // Without `If-Match` the last write wins.
+    let (status, etag, answer) = w.tagged(w.admin, "PATCH", &tag, None, Some(second)).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(etag.as_deref(), Some("\"3\""));
+    // One who does not see the tag learns nothing of its version.
+    let (status, _, answer) = w
+        .tagged(w.stranger, "PATCH", &tag, Some("\"1\""), Some(json!({})))
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let outcomes: Vec<(String, String)> =
+        w.records().await?.into_iter().map(|r| (r.0, r.1)).collect();
+    let update = |outcome: &str| ("tag.update".to_owned(), outcome.to_owned());
+    assert_eq!(
+        outcomes,
+        vec![
+            ("tag.create".to_owned(), "allowed".to_owned()),
+            update("allowed"),
+            update("failed"),
+            update("failed"),
+            update("allowed"),
+            update("denied"),
         ]
     );
     Ok(())
