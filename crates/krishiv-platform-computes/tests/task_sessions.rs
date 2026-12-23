@@ -503,7 +503,11 @@ async fn an_open_ends_with_a_start_that_got_no_slot() -> TestResult {
     )
     .await?;
     assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::NoAnswer);
-    lab.set("UPDATE compute_claims SET start_cause = NULL, start_turn = NULL")
+    // A person's stop clears the cause at once; the turn stays until the next pass.
+    lab.set("UPDATE compute_claims SET start_cause = NULL")
+        .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
+    lab.set("UPDATE compute_claims SET start_turn = NULL")
         .await?;
     assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
     lab.set("UPDATE compute_claims SET start_cause = 'start', start_turn = 2")
