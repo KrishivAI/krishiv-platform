@@ -16,6 +16,8 @@
   import * as sh from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ShareActions from "#lib/share/ShareActions.svelte";
+  import { offerOf } from "#lib/requests/offer.ts";
+  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
@@ -40,6 +42,9 @@
   const found = $derived(lookup.data?.items[0]);
   /** The volume itself: the lookup does not say whether it keeps versions, which a delete must know first. */
   const volume = createQuery(() => ({ ...objectQuery(ws, found?.id ?? ""), enabled: found !== undefined }));
+
+  /** A volume the person may only ask for. */
+  const offer = $derived(volume.data ? undefined : (offerOf(lookup.error) ?? offerOf(volume.error)));
 
   let view = $state<{ open: (prefix: string) => void }>();
   const pathOf = (names: string[]) => names.map(encodeURIComponent).join("/");
@@ -113,6 +118,8 @@
           <Empty title={m.filesNotFound()} body={m.filesNotFoundBody()} icon="folder" />
         {:else if lookup.isPending}
           <Loading />
+        {:else if offer}
+          <Refused {ws} {offer} heading={2} />
         {:else if lookup.isError || !found}
           <ErrorState read error={lookup.error} title={m.filesNotFound()} onRetry={() => lookup.refetch()} />
         {:else if volume.isPending}

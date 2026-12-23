@@ -1334,6 +1334,40 @@ export const SHARED_PAGE: Overrides = {
     },
   },
 };
+/** Two requests that wait for the caller, and two of the caller's own. */
+const accessRequest = (id: string, object: string, name: string, verbs: string[], more: object = {}) => ({
+  id,
+  object,
+  name,
+  verbs,
+  requester: { kind: "person", id: "usr_ravi", name: "Ravi Shah" },
+  message: "",
+  state: "open",
+  created_at: "2026-11-20T09:00:00Z",
+  version: 1,
+  ...more,
+});
+const MINE = { requester: { kind: "person", id: ME.id, name: ME.name } };
+export const ACCESS_REQUESTS_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests": {
+    json: {
+      items: [
+        accessRequest("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
+          message: "I am on call this week and need to run the health checks.",
+        }),
+        accessRequest("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
+        accessRequest("arq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
+        accessRequest("arq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
+          ...MINE,
+          state: "approved",
+          decided_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+          decided_at: "2026-11-21T09:00:00Z",
+          version: 2,
+        }),
+      ],
+    },
+  },
+};
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
@@ -2369,6 +2403,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
