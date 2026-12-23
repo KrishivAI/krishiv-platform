@@ -2861,6 +2861,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -6015,6 +6016,7 @@ dependencies = [
  "proc-macro2",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 
