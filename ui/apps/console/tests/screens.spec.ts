@@ -5,20 +5,27 @@
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
+  COMPARE_PAGE,
   DROPPED_PAGE,
   EXTERNAL,
+  FILES_PAGE,
+  SHARED_PAGE,
   lookedUp,
+  MONITORING_OVERRIDES,
+  NO_VOLUMES,
   SCHEMA_PAGE,
   NOW,
   setupLink,
   stubApi,
   type Overrides,
+  METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
 
@@ -117,6 +124,7 @@ const PAGES: Screen[] = [
     ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
     : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -139,6 +147,7 @@ const PAGES: Screen[] = [
   { name: "flags", path: "/org/flags", ready: "Feature flags", at: NOW },
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
+  { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
   {
@@ -157,6 +166,14 @@ const PAGES: Screen[] = [
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
+    name: "catalog-metric-view",
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    at: NOW,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
+  },
+  {
     name: "catalog-files",
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
@@ -164,6 +181,22 @@ const PAGES: Screen[] = [
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
+  {
+    name: "files",
+    path: "/w/acme/files/main/raw/landing",
+    ready: "Files",
+    at: NOW,
+    part: ".fp-files input[type=file]",
+    overrides: FILES_PAGE,
+  },
+  {
+    name: "files-shared",
+    path: "/w/acme/files/shared-with-me",
+    ready: "Shared with me",
+    at: NOW,
+    overrides: SHARED_PAGE,
+  },
+  { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {
     name: "catalog-deleted",
     path: "/w/acme/catalog/__deleted",
@@ -185,12 +218,20 @@ const PAGES: Screen[] = [
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     at: NOW,
-    part: "table",
+    part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  {
+    name: "job-compare",
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    at: NOW,
+    part: ".jc-pick",
+    overrides: COMPARE_PAGE,
+  },
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   {

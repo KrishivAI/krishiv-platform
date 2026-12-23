@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
+import { ApiError } from "#lib/api/client.ts";
 import {
   messageLines,
+  nextPageRead,
+  resultProblem,
   planLines,
   tabAfterKey,
   canRun,
@@ -10,12 +13,11 @@ import {
   cellText,
   columnWidth,
   dataBytes,
-  downloadHref,
-  downloadName,
   durationText,
   editorPosition,
   elapsedMs,
   errorPosition,
+  failedCompute,
   heldRows,
   HOLD_ROWS,
   isNumeric,
@@ -42,6 +44,31 @@ describe("statement states", () => {
     );
     expect(progressText({ ...base, state: "pending" }, "starting")).toBe("Starting default");
     expect(progressText({ ...base, state: "pending" }, "running")).toBe("Waiting for default");
+  });
+
+  it("says why a statement waits when its own compute failed, also while that one restarts", () => {
+    const pending: Statement = { ...base, state: "pending", compute_start_seconds: 20 };
+    const failed = { reason: "start_failed", message: "Port 8080 is taken.", at: "2026-11-29T10:00:05Z" };
+    const other = { name: "etl-m", state: "failed" as const, last_failure: failed };
+    expect(failedCompute(pending, [other, { name: "default", state: "failed", last_failure: failed }])).toEqual({
+      view: { word: "Failed", tone: "err", busy: false },
+      text: "The compute default failed. The statement still waits for it.",
+      reason: "Port 8080 is taken.",
+    });
+    expect(
+      failedCompute(pending, [
+        { name: "default", state: "failed_restarting", last_failure: { ...failed, reason: "crashed", message: null } },
+      ]),
+    ).toMatchObject({
+      text: "The compute default failed and is restarting. The statement waits for it.",
+      reason: "Reason: crashed",
+    });
+    expect(failedCompute(pending, [{ name: "default", state: "failed" }])?.reason).toBeNull();
+    // Another compute's failure, a compute that starts, and a statement that runs or was not sent say nothing.
+    expect(failedCompute(pending, [other, { name: "default", state: "starting" }])).toBeNull();
+    expect(failedCompute(pending, [other])).toBeNull();
+    expect(failedCompute(base, [{ name: "default", state: "failed", last_failure: failed }])).toBeNull();
+    expect(failedCompute(undefined, [other])).toBeNull();
   });
 
   it("shows the engine's stage while running, and the send before an id exists", () => {
@@ -197,21 +224,6 @@ describe("the cost of a finished run (UI8)", () => {
   });
 });
 
-describe("download", () => {
-  it("asks the rows path for the whole result in the format, names encoded", () => {
-    expect(downloadHref("acme", "st-1", "csv")).toBe("/api/v1/w/acme/statements/st-1/result?download=csv");
-    expect(downloadHref("a b", "st/2", "parquet")).toBe("/api/v1/w/a%20b/statements/st%2F2/result?download=parquet");
-  });
-
-  it("names the file after the query file, or result for a new query", () => {
-    expect(downloadName("q/late devices.sql", "csv")).toBe("late devices.csv");
-    expect(downloadName("Untitled 2.SQL", "parquet")).toBe("Untitled 2.parquet");
-    expect(downloadName("notes.txt", "csv")).toBe("notes.txt.csv");
-    expect(downloadName(undefined, "csv")).toBe("result.csv");
-    expect(downloadName("q/.sql", "csv")).toBe("result.csv");
-  });
-});
-
 describe("the result tabs", () => {
   it("moves with the arrow keys, wrapping, and Home and End go to the ends", () => {
     expect(tabAfterKey("results", "ArrowRight")).toBe("plan");
@@ -305,5 +317,35 @@ describe("the messages tab", () => {
       "One row of this result is larger than 16 MiB and is shown alone.",
     ]);
     expect(lines[0]?.at).toBe("");
+  });
+});
+
+describe("reading a result while it runs", () => {
+  const error = (status: number, cls?: string, code = "conflict") =>
+    new ApiError(status, { code, message: "x", support_id: "sup-1", ...(cls && { class: cls }) });
+
+  it("tells the page errors apart by class, then by status and whether the statement still ran", () => {
+    expect(resultProblem(error(409, "KRISHIV_STATEMENT_PAGE_GONE"), true)).toBe("gone");
+    expect(resultProblem(error(409, "KRISHIV_STATEMENT_PAGE_GONE"), false)).toBe("gone");
+    expect(resultProblem(error(409, "KRISHIV_STATEMENT_NOT_FINISHED"), true)).toBe("wait");
+    expect(resultProblem(error(422, "KRISHIV_STATEMENT_TYPE_NOT_SHOWN"), true)).toBe("notShown");
+    expect(resultProblem(error(409, "DIVIDE_BY_ZERO"), true)).toBe("ended");
+    expect(resultProblem(error(409, "DIVIDE_BY_ZERO"), false)).toBe("failed");
+    expect(resultProblem(error(410), true)).toBe("ended");
+    expect(resultProblem(error(410), false)).toBe("expired");
+    expect(resultProblem(error(503, undefined, "unavailable"), true)).toBe("failed");
+    expect(resultProblem(new TypeError("network"), true)).toBe("failed");
+  });
+
+  it("reads on at once after rows, after a pause when a page came empty, and never past a problem", () => {
+    const at = { loaded: 10, lastVisible: 9, hasNext: true, problem: undefined, lastPageRows: 10 };
+    expect(nextPageRead(at)).toBe("now");
+    expect(nextPageRead({ ...at, lastPageRows: 0 })).toBe("soon");
+    expect(nextPageRead({ ...at, loaded: 0, lastVisible: -1, lastPageRows: 0 })).toBe("soon");
+    expect(nextPageRead({ ...at, hasNext: false })).toBe("none");
+    expect(nextPageRead({ ...at, loaded: 10_000 })).toBe("none");
+    expect(nextPageRead({ ...at, problem: "failed" })).toBe("none");
+    expect(nextPageRead({ ...at, problem: "gone" })).toBe("none");
+    expect(nextPageRead({ ...at, hasNext: false, problem: "wait", lastPageRows: undefined })).toBe("soon");
   });
 });

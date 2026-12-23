@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 140;
+const OPERATIONS: usize = 164;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -530,6 +530,22 @@ impl Run<'_> {
     }
 }
 
+/// A catalog of the caller's, for a tag to go on.
+async fn tagged_catalog(w: &World) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'tagged', 'tagged', 'managed', $3, $3) RETURNING id",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.person)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 /// A call to the object `last`.
 fn to(last: &str) -> Call<'_> {
     Call {
@@ -565,8 +581,9 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
-/// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 14] = [
+/// second step, a running compute, an engine that answers a statement, a loaded signer and a workspace that could not be
+/// made. The tests of their crates make them.
+const WITHOUT_ALLOWED: [&str; 17] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
@@ -578,6 +595,12 @@ const WITHOUT_ALLOWED: [&str; 14] = [
     "delete_flag_rule",
     // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
     "delete_my_credential",
+    // Needs an engine that answers a statement; the dashboards crate's tests have one.
+    "evaluate_alert",
+    // Needs a deployment, which no route makes yet; the projects crate's `route/reads.rs` holds its record.
+    "get_project_deployment_bundle",
+    // Needs an uploaded tar, which these calls do not send; the projects crate's `route/plan.rs` holds its records.
+    "plan_project_deployment",
     "regenerate_my_recovery_codes",
     // Names a passkey or a code app only, which need an authenticator; the identity crate's tests rename one.
     "rename_my_credential",
@@ -588,13 +611,17 @@ const WITHOUT_ALLOWED: [&str; 14] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 29] = [
+const WITHOUT_FAILED: [&str; 38] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
     "admit_agent",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
+    // `400` for a value the tag does not take, before the write begins; else only an error of ours.
+    "assign_tag",
+    // `404` for a run that is not there; else only an error of ours: a run that is over answers as it is.
+    "cancel_run",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
     // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
@@ -612,6 +639,10 @@ const WITHOUT_FAILED: [&str; 29] = [
     "delete_notebook_session",
     // `404` for a token that is not the service principal's; else only an error of ours.
     "delete_service_token",
+    // `404` for a tag that is not there or hidden; else only an error of ours.
+    "delete_tag",
+    // `404` for a rule that is not the service principal's; else only an error of ours.
+    "delete_trust_rule",
     // As `approve_device_request`.
     "deny_device_request",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
@@ -619,6 +650,11 @@ const WITHOUT_FAILED: [&str; 29] = [
     // A read that fails answered nothing and leaves no record.
     "get_audit_record",
     "get_org_audit_record",
+    "get_project_deployment_bundle",
+    // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
+    "pause_job",
+    // Its records are of the rows it makes, and a plan that fails makes none.
+    "plan_project_deployment",
     // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
     // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
     "purge_object",
@@ -631,6 +667,7 @@ const WITHOUT_FAILED: [&str; 29] = [
     // `404` for a principal that is no member; else only an error of ours.
     "remove_team_member",
     // Fails only of an error of ours.
+    "resume_job",
     "revoke_my_sessions",
     // `404` for a person who is not there; else only an error of ours.
     "revoke_person_sessions",
@@ -642,6 +679,9 @@ const WITHOUT_FAILED: [&str; 29] = [
     "stop_kernel",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
+    // `404` for a tag that is not on the object; else only an error of ours.
+    "unassign_tag",
+    // As under `WITHOUT_ALLOWED`: no declared flag.
     "update_flag",
 ];
 
@@ -847,6 +887,32 @@ fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.join()
         .map_err(|_| "the run panicked")?
         .map_err(Into::into)
+}
+
+/// The job and run operations. No scheduler runs, so a run stays queued until it is cancelled.
+async fn jobs(run: &mut Run<'_>) -> TestResult {
+    let job = json!({"name": "nightly", "definition": {"tasks": [
+        {"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]}});
+    run.made("create_job", with("", job.clone())).await?;
+    run.fails("create_job", with("", job)).await?;
+    run.made("update_job", with("nightly", json!({"name": "daily"})))
+        .await?;
+    run.fails("update_job", stale("daily", json!({"name": "weekly"})))
+        .await?;
+    run.made("pause_job", to("daily")).await?;
+    run.made("resume_job", to("daily")).await?;
+    let unknown = json!({"parameters": {"nothing": "x"}});
+    run.fails("run_job", with("daily", unknown)).await?;
+    let queued = run.made("run_job", to("daily")).await?;
+    let id = text(&queued, "id")?;
+    run.fails("repair_run", to(&id)).await?;
+    run.made("cancel_run", to(&id)).await?;
+    run.made("repair_run", to(&id)).await?;
+    // Nothing is deleted while a run is not over.
+    run.made("cancel_run", to(&id)).await?;
+    run.fails("delete_job", stale("daily", Value::Null)).await?;
+    run.made("delete_job", to("daily")).await?;
+    Ok(())
 }
 
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
@@ -1093,6 +1159,15 @@ async fn every_operation_leaves_records() -> TestResult {
     run.made("deactivate_person", with(&person, json!({})))
         .await?;
     run.made("reactivate_person", to(&person)).await?;
+    // Only a person who has enrolled has credentials to reset, and nobody resets their own.
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query("UPDATE principals SET state = 'active' WHERE org_id = $1 AND email_key = 'ben@example.com'")
+        .bind(run.w.org)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    run.fails("reset_person_credentials", to(&caller)).await?;
+    run.made("reset_person_credentials", to(&person)).await?;
     run.made("deactivate_person", with(&person, json!({})))
         .await?;
     // Another person has the address now.
@@ -1126,6 +1201,20 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     let of_robot = format!("{robot}/{}", text(&made["token"], "id")?);
     run.made("delete_service_token", to(&of_robot)).await?;
+    let github = json!({
+        "provider": "github",
+        "claims": {"repository_id": "1", "repository_owner_id": "2", "ref": "refs/heads/main"},
+        "scope": "run",
+    });
+    let made = run
+        .made("create_trust_rule", with(&robot, github.clone()))
+        .await?;
+    let mut endless = github;
+    endless["expires_at"] = json!("2001-01-01T00:00:00Z");
+    run.fails("create_trust_rule", with(&robot, endless))
+        .await?;
+    let rule = format!("{robot}/{}", text(&made["rule"], "id")?);
+    run.made("delete_trust_rule", to(&rule)).await?;
 
     let made = run
         .made("create_team", with("", json!({"name": "Data"})))
@@ -1179,6 +1268,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     // It ends the start as well as itself.
     run.made("stop_compute", to("etl")).await?;
+    run.made("resize_compute", with("etl", json!({"size": "S"})))
+        .await?;
     // A compute its user stopped does not start for a statement; a new one does.
     let bi = json!({"name": "bi", "size": "XS"});
     run.made("create_compute", with("", bi)).await?;
@@ -1206,6 +1297,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
+    run.fails("resize_compute", with("theirs", json!({"size": "XS"})))
+        .await?;
     run.fails("delete_compute", stale("etl", Value::Null))
         .await?;
     run.made("delete_compute", to("etl")).await?;
@@ -1269,6 +1362,26 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("delete_context_item", stale(&item, Value::Null))
         .await?;
     run.made("delete_context_item", to(&item)).await?;
+    // A governed tag: a second tag of the key is refused, and so is a change that removes a value in use.
+    let pii = json!({"key": "pii", "allowed_values": ["email", "phone"]});
+    let tag = run.made("create_tag", with("", pii.clone())).await?;
+    let tag = text(&tag, "id")?;
+    run.fails("create_tag", with("", pii)).await?;
+    run.made(
+        "update_tag",
+        with(&tag, json!({"description": "Personal data."})),
+    )
+    .await?;
+    let on = format!("catalog/{}/{tag}", tagged_catalog(run.w).await?);
+    run.made("assign_tag", with(&on, json!({"value": "phone"})))
+        .await?;
+    run.fails(
+        "update_tag",
+        with(&tag, json!({"allowed_values": ["email"]})),
+    )
+    .await?;
+    run.made("unassign_tag", to(&on)).await?;
+    run.made("delete_tag", to(&tag)).await?;
     // The saved queries and the dashboards.
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
     let board = |title: &str| json!({"version": 1, "title": title, "panels": []});
@@ -1305,6 +1418,13 @@ async fn every_operation_leaves_records() -> TestResult {
         let body = json!({"number": 1});
         run.made(restore, with(&id, body.clone())).await?;
         run.fails_with(412, restore, stale(&id, body)).await?;
+        if create == "create_dashboard" {
+            run.made("run_dashboard", with(&id, json!({}))).await?;
+            // A variable the dashboard does not have.
+            let body = json!({"variables": {"nobody": "1"}});
+            run.fails_with(400, "run_dashboard", with(&id, body))
+                .await?;
+        }
         run.fails_with(412, delete, stale(&id, Value::Null)).await?;
         run.made(delete, to(&id)).await?;
     }
@@ -1510,6 +1630,36 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("delete_flag", stale("old.flag", Value::Null))
         .await?;
     run.made("delete_flag", to("old.flag")).await?;
+
+    // An alert on a saved query whose compute its user stopped: it does not start for a statement.
+    let off = json!({"name": "off", "size": "XS"});
+    run.made("create_compute", with("", off)).await?;
+    run.made("start_compute", to("off")).await?;
+    run.made("stop_compute", to("off")).await?;
+    let mut document = query("SELECT 1");
+    document["compute"] = json!("off");
+    let body = json!({"name": "orders", "document": document});
+    let orders = run.made("create_saved_query", with("", body)).await?;
+    let document = json!({
+        "version": 1, "title": "Too few orders", "saved_query": "orders",
+        "condition": {"type": "any_rows"}, "every_minutes": 60
+    });
+    let body = json!({"name": "few", "document": document, "saved_query_version": 1});
+    let few = run.made("create_alert", with("", body.clone())).await?;
+    let few = text(&few, "id")?;
+    run.fails_with(409, "create_alert", with("", body)).await?;
+    let body = json!({"enabled": false});
+    run.made("update_alert", with(&few, body.clone())).await?;
+    run.fails_with(412, "update_alert", stale(&few, body))
+        .await?;
+    run.fails("evaluate_alert", to(&few)).await?;
+    run.fails_with(412, "delete_alert", stale(&few, Value::Null))
+        .await?;
+    run.made("delete_alert", to(&few)).await?;
+    run.made("delete_saved_query", to(&text(&orders, "id")?))
+        .await?;
+
+    jobs(&mut run).await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))

@@ -50,6 +50,7 @@ export const keys = {
   flag: (key: string) => ["org", "flag", "one", key] as const,
   // `oidc_provider` and `setting`: the subject types of `oidc_provider.*` and `setting.update`.
   providers: () => ["org", "oidc_provider", "list"] as const,
+  systemHealth: () => ["org", "system", "health"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
   // The access page's keys: members, the roles bound to them, and grants by object.
   accessMembers: (ws: string) => ["w", ws, "workspace_member", "list"] as const,
@@ -65,6 +66,7 @@ export const keys = {
   // `workspace.renamed`, for the settings page.
   settings: (ws: string) => ["w", ws, "workspace_setting", "list"] as const,
   workspaceOne: (ws: string) => ["w", ws, "workspace", "one"] as const,
+  health: (ws: string) => ["w", ws, "health"] as const,
   // `statement` is the subject type of `statement.state`: the event refreshes the statement's state.
   statement: (ws: string, id: string) => ["w", ws, "statement", id] as const,
   // The rows are under their own root so a state event never reads the pages again (a page read is not free).

@@ -121,7 +121,9 @@ export type TaskDef = components["schemas"]["TaskDefinition"];
 
 /** How a run started (`Run.trigger_kind`): a newer release's kind is shown as sent. */
 export function triggerKindText(kind: string): string {
-  return kind === "cron" ? m.triggerCron() : kind === "manual" ? m.triggerManual() : kind;
+  if (kind === "cron") return m.triggerCron();
+  if (kind === "backfill") return m.triggerBackfill();
+  return kind === "manual" ? m.triggerManual() : kind;
 }
 
 /** A trigger in words: the cron expression and its zone, and what happens to an overlapping run. */
@@ -193,6 +195,7 @@ export function waitReasonText(reason: string): string {
     overlap: m.waitOverlap,
     concurrency: m.waitConcurrency,
     small_job_group_full: m.waitSmallJobGroupFull,
+    compute_refused: m.waitComputeRefused,
     upstream: m.waitUpstream,
     approval: m.waitApproval,
     compute_unreachable: m.waitComputeUnreachable,

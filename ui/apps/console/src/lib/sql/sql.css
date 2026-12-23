@@ -143,16 +143,16 @@
   font-size: 13px;
   flex-wrap: wrap;
 }
-.sqlx-done {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-right: 8px;
-}
 .sqlx-ok .k-badge,
 .sqlx-progress .k-badge {
   flex: none;
+}
+.sqlx-progress .sqlx-why {
+  display: block;
+  padding-top: 0;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .sqlx-progress progress {
   display: block;

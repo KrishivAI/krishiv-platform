@@ -74,7 +74,8 @@ impl utoipa::PartialSchema for GrantSource {
             .item(text("A grant on this object.").enum_values(Some(["direct"])))
             .item(one_field(
                 "inherited_from",
-                "A grant on a parent that reaches this object: `<kind>/<id>` of the parent.",
+                "A grant on a parent that reaches this object: `<kind>/<id>` of the parent; or one on a governed tag \
+                 that this object or a parent carries: `tag/<tag_…>`, with `=<value>` for a grant on one value.",
             ))
             .item(one_field(
                 "role",
@@ -195,9 +196,9 @@ pub struct ChainLink {
     /// The verb.
     pub verb: String,
     /// How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
-    /// `organization_admin`; or `missing`.
+    /// `organization_admin`, `tag` (a `READ` on a governed tag that `object` carries); or `missing`.
     pub held_by: String,
-    /// The team it is held through (`team`, or `role` bound to a team), if any.
+    /// The team it is held through (`team`, or a `role` or `tag` grant of a team), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub through: Option<String>,
@@ -205,6 +206,10 @@ pub struct ChainLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub role: Option<String>,
+    /// The governed tag (`tag_…`) the grant of a `tag` link sits on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub tag: Option<String>,
     /// When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, format = DateTime)]
