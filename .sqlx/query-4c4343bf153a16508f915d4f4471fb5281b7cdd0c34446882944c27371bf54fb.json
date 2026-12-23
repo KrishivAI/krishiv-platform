@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.source,\n                  (extract(epoch FROM greatest(l.since, w.created_at)) * 1000000)::bigint AS \"since!\"\n           FROM lineage_writers l, workspaces w\n           WHERE w.org_id = $1 AND w.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_writers",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "since!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "4c4343bf153a16508f915d4f4471fb5281b7cdd0c34446882944c27371bf54fb"
+}
