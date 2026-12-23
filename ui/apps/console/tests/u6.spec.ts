@@ -80,7 +80,7 @@ const PAGES: {
     controls: 22,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 25 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
