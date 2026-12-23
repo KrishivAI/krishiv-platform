@@ -360,15 +360,19 @@ fn the_charts_images_are_the_releases() -> Result<(), String> {
         }
     }
     // The default tag is the chart's appVersion, and a release's tag is the workspace version (release.yml checks it).
-    let app = read("charts/krishiv/Chart.yaml")?
-        .lines()
-        .find_map(|l| l.strip_prefix("appVersion: ").map(str::to_owned))
-        .ok_or("Chart.yaml has no appVersion")?;
-    if app != env!("CARGO_PKG_VERSION") {
-        return Err(format!(
-            "Chart.yaml's appVersion is {app}, the workspace version is {}: the default images would not exist",
-            env!("CARGO_PKG_VERSION")
-        ));
+    // The chart's own version changes in the same commit (RELEASING.md).
+    let chart = read("charts/krishiv/Chart.yaml")?;
+    for key in ["version", "appVersion"] {
+        let found = chart
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
+            .ok_or_else(|| format!("Chart.yaml has no {key}"))?;
+        if found != env!("CARGO_PKG_VERSION") {
+            return Err(format!(
+                "Chart.yaml's {key} is {found}, the workspace version is {}: they change in one commit",
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
     }
     // An image written out anywhere else in the chart would be a second source.
     for file in ["platformd", "operator", "networkpolicy", "preflight"] {
