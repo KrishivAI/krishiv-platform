@@ -42,7 +42,7 @@ describe("a backup in words", () => {
   });
 
   it("says why one failed", () => {
-    expect(failureText({ reason: "disk_full" })).toBe("The host's disk is full.");
+    expect(failureText({ reason: "disk_full" })).toBe("There is no room left where backups are kept.");
     expect(failureText({ reason: "moved" })).toBe("Reason: moved");
     expect(failureText({ reason: null })).toBeUndefined();
   });

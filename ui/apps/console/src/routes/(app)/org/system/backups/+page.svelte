@@ -29,7 +29,7 @@
   const id = $props.id();
   const schedule = createQuery(() => scheduleQuery());
   const list = createInfiniteQuery(() => backupsQuery());
-  $effect(() => getLive()?.watch(["backup_schedule.update", "backup.create"]));
+  $effect(() => getLive()?.watch(["backup_schedule.update", "backup.create", "backup.finish", "backup.expire"]));
 
   const backups = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const newest = $derived(backups.find((b) => b.state === "complete"));

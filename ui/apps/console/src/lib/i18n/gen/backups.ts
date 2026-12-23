@@ -23,7 +23,7 @@ export const nextAt = (values: { time: string | number }): string => msg("backup
 export const nextLate = (values: { time: string | number }): string => msg("backups", "nextLate", "A backup was due at {time}. It is made when the backup worker runs again.", values);
 export const off = (): string => msg("backups", "off", "No backup is made on a schedule. “Back up now” still works.");
 export const cron = (): string => msg("backups", "cron", "When, as a cron expression");
-export const cronHelp = (): string => msg("backups", "cronHelp", "Minute, hour, day of the month, month, day of the week. For example, “0 2 * * *” is every day at 02:00.");
+export const cronHelp = (): string => msg("backups", "cronHelp", "Minute, hour, day of the month, month, day of the week. For example, “0 2 * * *” is every day at 02:00. Two backups are at least one hour apart.");
 export const cronMissing = (): string => msg("backups", "cronMissing", "Write when backups are made, for example “0 2 * * *”.");
 export const zone = (): string => msg("backups", "zone", "Time zone");
 export const keep = (): string => msg("backups", "keep", "Backups to keep");
@@ -67,7 +67,7 @@ export const triggerUpgrade = (): string => msg("backups", "triggerUpgrade", "Be
 export const reasonTargetUnreachable = (): string => msg("backups", "reasonTargetUnreachable", "The place where backups are kept could not be reached.");
 export const reasonTargetRefused = (): string => msg("backups", "reasonTargetRefused", "The place where backups are kept refused the backup. Check its credentials and its free space.");
 export const reasonDumpFailed = (): string => msg("backups", "reasonDumpFailed", "The database could not be copied. The backup worker's log on the host says why.");
-export const reasonDiskFull = (): string => msg("backups", "reasonDiskFull", "The host's disk is full.");
+export const reasonDiskFull = (): string => msg("backups", "reasonDiskFull", "There is no room left where backups are kept.");
 export const reasonInterrupted = (): string => msg("backups", "reasonInterrupted", "The backup worker stopped before the backup was complete.");
 export const reasonTimeout = (): string => msg("backups", "reasonTimeout", "The backup took too long and was stopped.");
 export const reasonOther = (values: { reason: string | number }): string => msg("backups", "reasonOther", "Reason: {reason}", values);
@@ -77,7 +77,7 @@ export const restoreTry = (): string => msg("backups", "restoreTry", "Try it fir
 export const restoreRun = (): string => msg("backups", "restoreRun", "Then restore it:");
 export const restoreNewest = (values: { time: string | number }): string => msg("backups", "restoreNewest", "The commands name the newest complete backup, made {time}. For another one, use its id from the list.", values);
 export const restoreNone = (): string => msg("backups", "restoreNone", "There is no complete backup yet. Put a backup's id where the commands say BACKUP_ID.");
-export const restoreKit = (): string => msg("backups", "restoreKit", "Put the path of the recovery kit where the commands say KIT_FILE. Without the kit nobody can open a backup, and it cannot be made again for backups already made.");
+export const restoreKit = (): string => msg("backups", "restoreKit", "Put the path of the recovery kit where the commands say KIT_FILE. Without the kit nobody can open a backup, and a lost kit cannot be replaced for backups already made.");
 export const copy = (): string => msg("backups", "copy", "Copy");
 export const copyTry = (): string => msg("backups", "copyTry", "Copy the command that tries a restore");
 export const copyRun = (): string => msg("backups", "copyRun", "Copy the command that restores");
