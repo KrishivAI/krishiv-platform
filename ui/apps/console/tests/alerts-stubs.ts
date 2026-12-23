@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // Alerts in each state, one with its evaluations, and the saved query it runs a copy of.
-import { WS } from "./dashboards-stubs";
+import { MEERA, WS } from "./dashboards-stubs";
 import { CAPABILITIES, ME, type Overrides } from "./stubs";
 
 export { WS };
 export const LATE = "alr_01jf0late";
 export const LATE_PAGE = `/w/acme/alerts/${LATE}`;
 export const QUERY = "sqry_01jf01ate00000000000000000";
-const ASHA = { kind: "person", id: "asha" };
-const MINE = { kind: "person", id: ME.id };
+const MINE = { kind: "person", id: ME.id, name: ME.name };
 
 export const DOCUMENT = {
   version: 1,
@@ -39,11 +38,12 @@ export const held = (change: object = {}) => ({
   created_at: "2026-11-02T09:00:00Z",
   updated_at: "2026-11-27T09:00:00Z",
   version: 3,
+  privileges: ["READ", "WRITE", "MANAGE"],
   ...change,
 });
 
 const other = (id: string, title: string, change: object) =>
-  held({ id, name: id, document: { ...DOCUMENT, title }, created_by: ASHA, run_as: ASHA, ...change });
+  held({ id, name: id, document: { ...DOCUMENT, title }, created_by: MEERA, run_as: MEERA, ...change });
 export const ALERTS = [
   held(),
   other("alr_2", "Empty shops", { state: "ok" }),
@@ -81,7 +81,7 @@ export const query = (number: number) => ({
   id: QUERY,
   name: "late_orders_by_customer",
   title: "Late orders by customer",
-  created_by: ASHA,
+  created_by: MEERA,
   created_at: "2026-11-02T09:00:00Z",
   updated_at: "2026-11-27T09:00:00Z",
   version: number,
@@ -96,11 +96,12 @@ export const text = (number: number) => ({
 
 /** The alert pages: the list, one alert (with `change` applied), its evaluations, and its saved query at `at`. */
 export function alertPages(change: object = {}, at = 2): Overrides {
+  const verbs = { ...CAPABILITIES.verbs, alert: ["CREATE"] };
   const version = (number: number) => ({
-    json: { id: `ver_${number}`, number, author: ASHA, saved_at: "2026-11-20T09:00:00Z", document: text(number) },
+    json: { id: `ver_${number}`, number, author: MEERA, saved_at: "2026-11-20T09:00:00Z", document: text(number) },
   });
   return {
-    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "alerts"] } },
+    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, verbs, pages: [...CAPABILITIES.pages, "alerts"] } },
     [`GET ${WS}/alerts`]: { json: { items: ALERTS } },
     [`GET ${WS}/alerts/${LATE}`]: { json: held(change) },
     [`GET ${WS}/alerts/${LATE}/evaluations`]: { json: { items: EVALUATIONS } },

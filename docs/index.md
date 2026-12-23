@@ -15,6 +15,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
+- [Dashboards and alerts](console/dashboards-and-alerts.md): build a dashboard, run its panels, and try an alert by hand.
 - [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
 - [Monitoring](console/monitoring.md): whether a workspace is healthy, and why its queries failed, week by week.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
