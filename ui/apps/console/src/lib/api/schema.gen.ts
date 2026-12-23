@@ -5305,6 +5305,15 @@ export interface components {
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
+      /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
+      last_failure?: {
+        /** @description A short word, such as `start_failed` or `crashed`. */
+        reason: string;
+        /** @description What the engine or the backend said last; can be several lines. */
+        message: string | null;
+        /** Format: date-time */
+        at: string;
+      } | null;
       start_refusal?: components["schemas"]["StartRefusal"] | null;
       /** @description A size name of GET …/compute-sizes. */
       size: string;
@@ -6045,6 +6054,12 @@ export interface components {
       ended_at?: string | null;
       /** @description The logical fire time of a cron run. */
       fire_time?: string | null;
+      /**
+       * Format: int32
+       * @description The number of the version it started with, which a repair with `original` runs; `job_version` is the version
+       *     of the last repair. `None` once the job is deleted.
+       */
+      first_job_version?: number | null;
       /** @description `run_…`. */
       id: string;
       /** @description `job_…`; the job may since be deleted. */
@@ -16032,7 +16047,10 @@ export interface operations {
   create_connection: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+      };
       path: {
         ws: string;
       };

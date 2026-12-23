@@ -4,8 +4,11 @@ description: "The Krishiv Platform's access model: verbs, grants, workspace and 
 
 # Access model
 
-> **Draft.** The decision that checks grants is merged, and the catalog and statement routes use it. The grant and
-> role routes below are not served yet. This page becomes final with them.
+This page is the reference. [Access](../../concepts/access.md) explains how a request is decided.
+
+> **Draft.** The grant routes, `shared` and `access:explain` know the workspace itself only: any other object is `404`
+> there. Grants on catalogs, schemas, tables and computes are part of the decision already, but nothing serves a way
+> to make them yet.
 
 ## Verbs and grants
 
@@ -40,31 +43,17 @@ An agent is never granted either verb.
 When you grant something that gives nothing, the answer warns you. `parent_not_visible` means that the grantee
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
 
-A grant can have an end. Set `expires_at` to a time in the future when you make it, or choose the end in the
-console. At that time new requests are refused. What was already going on ends a little later, or not at all, as after
-a grant is removed:
-
-| What was already going on | When it ends |
-|---|---|
-| A compute that checked `RUN` for you just before | Up to 30 seconds later |
-| Sandboxes and kernels, when the grant gave the right to run them | About a minute later |
-| A storage key that was already handed out | Up to 15 minutes later |
-| A statement that is already running | It finishes |
-| A streaming query that is already running | It goes on. Stop it yourself |
-
-What someone made while the grant held stays theirs.
-
-To change the end, grant the same verb again with another `expires_at`; `null` removes the end, and leaving
-`expires_at` out keeps it. If the grant was removed in the meantime, the same call makes it again; the console looks
-first and tells you. What an object inherits from its parent ends when the parent's grant ends. A grant of `MANAGE`
-cannot have an end.
-
-In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).
+In SQL on a compute, `GRANT` and `REVOKE` are refused in this release ([what a statement may
+do](#what-a-statement-may-do)).
 
 ### A grant with an end
 
 `POST …/grants` takes an optional `expires_at`, an RFC 3339 time with an offset that is in the future. It applies to
-every verb in the request.
+every verb in the request. In the console, choose the end when you give access.
+
+To change the end, grant the same verb again with another `expires_at`. If the grant was removed in the meantime, the
+same call makes it again; the console looks first and tells you. What an object inherits from its parent ends when the
+parent's grant ends.
 
 | `expires_at` in the request | New grant | Grant that exists |
 |---|---|---|
@@ -81,11 +70,11 @@ From the time you set, new requests are refused and the grant is no longer liste
 | What | When it stops |
 |---|---|
 | Decisions on API routes, statements and the Iceberg catalog | at `expires_at` |
-| An open compute session that needs `RUN` | within 30 seconds |
+| A compute that checked `RUN` for you just before | up to 30 seconds later |
 | Whatever reacts to a removed grant, and the `grant.expire` audit record | about a minute later |
 | A storage key that was already handed out | at its own end, at most 15 minutes later |
 | A statement that is running | when it finishes |
-| A notebook or Python session that is running | when its sandbox is stopped |
+| A notebook or Python session, when the grant gave the right to run it | when its sandbox is stopped, about a minute later |
 | A streaming query that is running | not by itself: stop it yourself |
 
 What the grantee made in the meantime stays theirs. An edit that sends the `ETag` it read before the end can get one
