@@ -224,7 +224,8 @@
     {/if}
     {#if deleteStale}
       <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.deleteStale({ name: s.name })}</div>
-    {:else if remove.isError}
+    {:else if remove.isError && remove.variables?.id === s.id}
+      <!-- By the id it was sent for: the reset on a change of holder is not the only guard. -->
       <ErrorState error={remove.error} title={m.deleteFailed({ name: s.name, reason: reason(remove.error) })} />
     {/if}
     {#if renaming}
