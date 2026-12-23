@@ -95,6 +95,11 @@ impl ListenerNames {
 fn dns_name(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= MAX_NAME
+        // An all-digit last label is an IP address, which no client looks up as a name.
+        && !text
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.bytes().all(|b| b.is_ascii_digit()))
         && text.split('.').all(|label| {
             !label.is_empty()
                 && label.len() <= MAX_LABEL
@@ -354,6 +359,8 @@ mod tests {
             "a..b",
             "a.",
             "a, a",
+            "127.0.0.1",
+            "a.1",
             &"a".repeat(64),
             &["a"; 128].join("."),
         ] {

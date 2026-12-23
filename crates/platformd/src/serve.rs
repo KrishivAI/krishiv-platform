@@ -81,13 +81,13 @@ use axum::http::{HeaderName, HeaderValue};
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::access::AccessCheck;
-use krishiv_platform_api::console::{Console, ConsoleError};
+use krishiv_platform_api::console::Console;
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
-use krishiv_platform_api::internal::{CertPrograms, InternalAuth, PeerPrograms, Program};
+use krishiv_platform_api::internal::{CertPrograms, PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
@@ -97,8 +97,7 @@ use krishiv_platform_api::system_health::{
 };
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
-    ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteEntry, RouteProblem,
-    RouteTable, VERSION, frame_entries,
+    ApiRouter, FrameConfig, Listener, Metrics, Protocol, RouteEntry, RouteTable, frame_entries,
 };
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::routes::mount_context;
@@ -121,7 +120,7 @@ use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
-use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
+use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
@@ -129,8 +128,8 @@ use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_jobs::jobs::Jobs;
-use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
-use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
+use krishiv_platform_mcp::internal::MCP_ROLE;
+use krishiv_platform_mcp::reads::McpReads;
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
@@ -138,7 +137,7 @@ use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
-use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::diagnoses::Diagnoses;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
@@ -171,7 +170,7 @@ use krishiv_platform_catalog::branches::strays::StrayRefs;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
-use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
+use krishiv_platform_catalog::samples::sweep::sweep;
 use krishiv_platform_identity::verifier::PlatformKeys;
 use sqlx::postgres::PgConnectOptions;
 use tokio::net::{TcpListener, UnixListener};
@@ -185,7 +184,6 @@ use crate::install_authority::InstallAuthority;
 use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
-use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::ProgramEngine;
@@ -198,6 +196,14 @@ use crate::system_health::{
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
+use programs::programs_router;
+use reports::{log_diagnoses_failure, memory_of_size};
+
+pub use error::ServeError;
+
+mod error;
+mod programs;
+mod reports;
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -306,100 +312,6 @@ const fn parse_u32(text: &str) -> u32 {
         i += 1;
     }
     value
-}
-
-/// Why `serve` could not start or stopped.
-#[derive(Debug, thiserror::Error)]
-pub enum ServeError {
-    /// A setting is missing or malformed; the message names the variable, never a URL.
-    #[error("{0}")]
-    Config(String),
-    /// The store refused a role or could not be reached.
-    #[error("the store: {0}")]
-    Store(#[from] StoreError),
-    /// The stored name keys were made by another fold version: names would be found and compared wrongly.
-    #[error("the name keys: {0}")]
-    Names(#[from] FoldVersionError),
-    /// The start's sweep of stopped sample installs failed (the store, not a setting).
-    #[error("the samples sweep: {0}")]
-    Sweep(#[from] SweepError),
-    /// The route table is inconsistent.
-    #[error("the route table: {0:?}")]
-    Table(Vec<RouteProblem>),
-    /// A router could not be built.
-    #[error("the router: {0}")]
-    Router(#[from] MountError),
-    /// The console's files are not a whole build.
-    #[error("the console: {0}")]
-    Console(#[from] ConsoleError),
-    /// An address could not be bound.
-    #[error("bind {addr}: {source}")]
-    Bind {
-        /// The address.
-        addr: SocketAddr,
-        /// The bind's error.
-        source: io::Error,
-    },
-    /// The program-internal socket could not be bound.
-    #[error("bind {}: {source}", .path.display())]
-    BindSocket {
-        /// The socket's path.
-        path: PathBuf,
-        /// The bind's error.
-        source: io::Error,
-    },
-    /// The schema is not one this release may run on, or has no compatibility row.
-    #[error("this binary is release {release}; the schema {}", describe(*.schema))]
-    Schema {
-        /// This binary's release.
-        release: Release,
-        /// The schema's compatibility row, `None` when the schema has none (not migrated).
-        schema: Option<SchemaCompat>,
-    },
-    /// A database step of the start did not finish within [`START_STEP_TIMEOUT`].
-    #[error("{0} did not finish within {START_STEP_TIMEOUT:?}")]
-    Timeout(&'static str),
-    /// A listener failed while serving, or ended before shutdown.
-    #[error("serve: {0}")]
-    Serve(io::Error),
-    /// The install authority could not be made or read ([`AUTHORITY_DIR`]); the start stops (never a new one).
-    #[error("{0}")]
-    Authority(#[from] AuthorityError),
-    /// The install authority is due for a renewal and this machine's clock is too far from the database's to sign it;
-    /// nothing was written.
-    #[error(
-        "this machine's clock is {} s from the database's; correct the one that is wrong",
-        .off.as_secs()
-    )]
-    AuthorityClock {
-        /// How far apart the two are.
-        off: Duration,
-    },
-    /// The install authority was renewed, but the renewal's record could not be written.
-    #[error("the certificates are renewed, their record is not written: {0}")]
-    AuthorityRecord(Box<ServeError>),
-    /// The directory holds another authority than the install recorded.
-    #[error("{}: {}: root {found}, recorded {recorded}", crate::install_authority::MISMATCH, dir.display())]
-    AuthorityMismatch {
-        /// The directory.
-        dir: PathBuf,
-        /// The recorded root fingerprint.
-        recorded: String,
-        /// The directory's root fingerprint.
-        found: String,
-    },
-}
-
-fn describe(schema: Option<SchemaCompat>) -> String {
-    schema.map_or_else(
-        || "has no compatibility row (not migrated)".to_owned(),
-        |s| {
-            format!(
-                "is release {} and admits releases from {}",
-                s.schema_release, s.oldest_release
-            )
-        },
-    )
 }
 
 /// What `serve` needs: the four roles' connections, the two addresses and the object store.
@@ -1507,29 +1419,6 @@ async fn install_id(store: &Store) -> Result<Uuid, ServeError> {
         .map_or(Uuid::nil(), |identity| identity.org_id))
 }
 
-/// The program-internal router: the MCP statement and read routes over the store, their callers proven by `auth`:
-/// on the socket by their peer's user id, of which only this process's own is a program (`Platformd`, role
-/// `platform-mcp`); on the TLS listener by their client certificate.
-fn programs_router(
-    store: &Store,
-    engine: Arc<dyn StatementEngine>,
-    reads: Arc<dyn McpReads>,
-    metrics: Arc<Metrics>,
-    auth: Arc<dyn InternalAuth>,
-) -> Result<Router, ServeError> {
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS]).map_err(ServeError::Table)?;
-    Ok(ApiRouter::internal(table, Listener::ProgramInternal, auth)?
-        .mount(&STATEMENTS, run_statement)?
-        .mount(&READS, run_read)?
-        .finish(
-            mcp_statements::backends(store, engine).with_reads(reads),
-            FrameConfig {
-                metrics,
-                ..FrameConfig::default()
-            },
-        )?)
-}
-
 async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
     TcpListener::bind(addr)
         .await
@@ -2064,42 +1953,6 @@ pub(crate) fn log(event: &str, detail: &str) {
     let line = serde_json::json!({ "event": event, "detail": detail });
     // A log that cannot be written stops nothing.
     let _ = writeln!(io::stderr().lock(), "{line}");
-}
-
-/// A member's memory by its size name: the size's memory times its machines; `None` for a name the list no longer
-/// has or a product past `i64`.
-fn memory_of_size(sizes: SizeList) -> MemoryOfSize {
-    Arc::new(move |name: &str| {
-        let size = sizes.get(name).ok()?;
-        let bytes = size.memory_bytes.checked_mul(u64::from(size.machines))?;
-        i64::try_from(bytes).ok()
-    })
-}
-
-/// The diagnoses task's failures: a rule that panicked (by name), a query or a workspace whose transaction the
-/// database refused (its error through [`log_error`], which keeps the database's words out).
-fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
-    match failure {
-        DiagnosesFailure::RuleFailed { rule } => log("diagnosis_rule_failed", rule),
-        DiagnosesFailure::Query {
-            org_id,
-            workspace_id,
-            error,
-        } => log_error(
-            "diagnosis_query_failed",
-            Some(&format!("org {org_id} workspace {workspace_id}")),
-            *error,
-        ),
-        DiagnosesFailure::Workspace {
-            org_id,
-            workspace_id,
-            error,
-        } => log_error(
-            "diagnosis_workspace_failed",
-            Some(&format!("org {org_id} workspace {workspace_id}")),
-            *error,
-        ),
-    }
 }
 
 #[cfg(test)]

@@ -103,6 +103,9 @@ fn the_url_is_https_a_dns_name_and_a_port() -> Res {
             "{bad}"
         );
     }
+    // A refused value is not repeated in the error: it may carry a password.
+    let refused = PlatformdUrl::parse("https://u:hunter2@platformd:8443").err();
+    assert!(refused.is_some_and(|e| !e.to_string().contains("hunter2")));
     Ok(())
 }
 

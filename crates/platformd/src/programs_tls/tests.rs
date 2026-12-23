@@ -353,9 +353,13 @@ async fn get_root(stream: &mut TlsStream<TcpStream>) -> io::Result<String> {
 
 /// Whether the server closed `stream` within a few seconds.
 async fn closed(stream: &mut TlsStream<TcpStream>) -> bool {
+    closed_within(stream, Duration::from_secs(5)).await
+}
+
+async fn closed_within(stream: &mut TlsStream<TcpStream>, wait: Duration) -> bool {
     let mut buf = [0_u8; 64];
     matches!(
-        timeout(Duration::from_secs(5), stream.read(&mut buf)).await,
+        timeout(wait, stream.read(&mut buf)).await,
         Ok(Ok(0) | Err(_))
     )
 }
@@ -468,12 +472,13 @@ async fn a_connection_closes_when_its_client_leaf_ends() -> Res {
     let past = SystemTime::now() - 3 * PROGRAM_LIFE;
     let authority = Authority::create(INSTALL, past)?;
     let served = served(Some(&authority)).await?;
-    // Certificate times are whole seconds: the leaf has between three and four seconds left.
-    let issued = SystemTime::now() - PROGRAM_LIFE + Duration::from_secs(4);
+    // Certificate times are whole seconds: the leaf has between nine and ten seconds left, which the handshake and the
+    // first answer must fit into on a loaded machine.
+    let issued = SystemTime::now() - PROGRAM_LIFE + Duration::from_secs(10);
     let program = authority.issue_program("platform-mcp", issued)?;
     let mut stream = connect(served.addr, &authority, Some(&program)).await?;
     assert_eq!(get_root(&mut stream).await?, "leaf");
-    assert!(closed(&mut stream).await);
+    assert!(closed_within(&mut stream, Duration::from_secs(20)).await);
     served.stop().await
 }
 
@@ -521,10 +526,12 @@ async fn a_new_server_certificate_leaves_open_connections_in_place() -> Res {
     for served in &mut both {
         let mut open = connect(served.addr, &authority, Some(&program)).await?;
         assert_eq!(get_root(&mut open).await?, "leaf");
-        let late =
-            served.installed.not_after.ok_or("no end")? - RENEW_LEFT + Duration::from_secs(1);
+        // The age is set on what is held, not by moving the clock: a certificate issued at a later time is not
+        // valid yet for the client that connects next.
+        let now = SystemTime::now();
+        served.installed.not_after = Some(now + RENEW_LEFT - Duration::from_secs(1));
         let tls = Arc::clone(&served.tls);
-        tls.install(&mut served.installed, &authority, 0, late)?;
+        tls.install(&mut served.installed, &authority, 0, now)?;
         assert_eq!(get_root(&mut open).await?, "leaf");
         let new = connect(served.addr, &authority, Some(&program)).await?;
         assert_ne!(server_leaf(&open), server_leaf(&new));

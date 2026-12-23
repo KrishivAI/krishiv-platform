@@ -71,7 +71,8 @@ impl PlatformdUrl {
     /// # Errors
     /// [`TlsError::Url`] naming what is wrong.
     pub fn parse(text: &str) -> Result<Self, TlsError> {
-        let bad = |why: &str| Err(TlsError::Url(format!("`{text}` {why}")));
+        // The value is never repeated: a refused one may carry a password.
+        let bad = |why: &str| Err(TlsError::Url(format!("the value {why}")));
         let Some(rest) = text.strip_prefix("https://") else {
             return bad("does not start with https://");
         };

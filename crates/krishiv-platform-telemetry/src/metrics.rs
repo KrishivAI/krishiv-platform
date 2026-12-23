@@ -229,7 +229,7 @@ pub static PROGRAMS_TLS_REFUSED: MetricDef = MetricDef {
     kind: MetricKind::Counter,
     labels: &[Label::Reason],
     help: "Connections the program TLS listener closed at once because a limit was reached. `reason` is \
-           `peer_cap` (the connections without a program certificate from that address), `unproven_cap` (all \
+           `peer_cap` (the connections without a verified program certificate from that address), `unproven_cap` (all \
            connections without one) or `cap` (all connections).",
 };
 

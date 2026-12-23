@@ -477,11 +477,11 @@ async fn the_program_listener_and_the_public_listener_share_no_route() -> TestRe
     // The authority is read after the listener is bound; the root file says when.
     let root_file = w.base.join("root.pem");
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !root_file.exists() {
+    while !tokio::fs::try_exists(&root_file).await? {
         assert!(Instant::now() < deadline, "no root file");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let root = std::fs::read_to_string(&root_file)?;
+    let root = tokio::fs::read_to_string(&root_file).await?;
     let authority = Authority::open(
         &w.base.join("authority"),
         &w.org.to_string(),
