@@ -19,10 +19,12 @@ export default defineConfig({
     // B14: THIRD-PARTY-NOTICES.txt of the npm packages in the shipped chunks (scripts/notices.js).
     thirdPartyNotices(),
   ],
-  // The browser build puts the modules every page loads into two files instead of about forty small
+  // The browser build puts the modules every page loads into a few files instead of about forty small
   // ones, which compress worse: `frame` is what the frame itself imports, `page` what every page adds.
-  // A group also takes everything its modules import. The helpers are named in `frame` because
+  // A group also takes everything its modules import. Modules that both use are named in `frame`, because
   // otherwise `page` takes them and the frame has to load `page`; the route budgets then count less.
+  // `start` holds what Kit's start file imports before it hands over the release and the base path. With
+  // them in `frame`, `$app/env` and `$app/paths` would run too early and read neither.
   // Only the browser build: the server build has other entries and must not run browser code.
   environments: {
     client: {
@@ -32,9 +34,14 @@ export default defineConfig({
             codeSplitting: {
               groups: [
                 {
+                  name: "start",
+                  priority: 3,
+                  test: /vite[\\/]preload-helper\.js$|[\\/]runtime[\\/]client[\\/]payload\.js$/,
+                },
+                {
                   name: "frame",
                   priority: 2,
-                  test: /vite[\\/]preload-helper\.js$|[\\/](kit[\\/]src[\\/]runtime[\\/](client[\\/]client|app[\\/](state|paths|env)[\\/]index)\.js|svelte-query[\\/]dist[\\/]context\.js|lib[\\/](frame-query|nav|prefs|api[\\/]client|i18n[\\/]runtime\.svelte)\.ts)$/,
+                  test: /[\\/](kit[\\/]src[\\/]runtime[\\/](client[\\/]client|app[\\/](state|paths|env)[\\/]index)\.js|svelte-query[\\/]dist[\\/]context\.js|lib[\\/](frame-query|nav|prefs|api[\\/]client|i18n[\\/]runtime\.svelte)\.ts)$/,
                 },
                 { name: "page", priority: 1, test: /[\\/](ErrorState\.svelte|createQuery\.js)$/ },
               ],
