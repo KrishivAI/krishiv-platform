@@ -137,8 +137,15 @@
   </TreeRow>
 {/snippet}
 
-<!-- A tree takes its keys on the container (WAI-ARIA); role=tree is interactive, so no a11y ignore is needed. -->
-<ul class="k-tree" role="tree" aria-label={m.catalogTreeLabel()} bind:this={root} {onkeydown}>
+<!-- A tree takes its keys on the container (WAI-ARIA). A tree must own rows, so while it holds only a line of text
+     (reading, empty, failed) it is a named group. -->
+<ul
+  class="k-tree"
+  role={tree.rows > 0 ? "tree" : "group"}
+  aria-label={m.catalogTreeLabel()}
+  bind:this={root}
+  {onkeydown}
+>
   <TreeLevel query={() => catalogsQuery(ws)}>
     {#snippet item(cat: CatalogSummary)}
       <TreeRow key={`k:${cat.id}`} level={1} name={cat.name} icon="db" insert={qualified(cat.name)} {onInsert}>

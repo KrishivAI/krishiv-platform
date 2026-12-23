@@ -12707,6 +12707,74 @@
         }
       }
     },
+    "/api/v1/w/{ws}/tables/{id}/stats": {
+      "get": {
+        "operationId": "get_table_stats",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableStats"
+                }
+              }
+            },
+            "description": "A page of statistics."
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, and its `muted_at`. Needs `READ` on the table, as its commits do."
+      }
+    },
     "/api/v1/w/{ws}/tables/{id}/commits": {
       "get": {
         "operationId": "list_table_commits",
@@ -14858,6 +14926,17 @@
             "in": "path",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
               "type": "string"
             }
           }
@@ -19460,6 +19539,106 @@
           "verb": "manage"
         }
       }
+    },
+    "/api/v1/w/{ws}/shared": {
+      "get": {
+        "operationId": "list_shared",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`with_me`: the rows granted to the caller or its teams; `by_me`: the rows the caller granted.",
+            "in": "query",
+            "name": "direction",
+            "required": true,
+            "schema": {
+              "enum": ["with_me", "by_me"],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only objects of this kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedPage"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What is shared with the caller (`with_me`) or by the caller (`by_me`); objects it cannot see are left out.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
     }
   },
   "components": {
@@ -20843,6 +21022,90 @@
             }
           }
         }
+      },
+      "TableStats": {
+        "description": "`GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted.",
+        "properties": {
+          "items": {
+            "description": "The commits that moved the head of `main`, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/StatsItem"
+            },
+            "type": "array"
+          },
+          "muted_at": {
+            "description": "When the table was muted (RFC 3339), `null` for a table that is not.",
+            "type": ["string", "null"]
+          },
+          "next_page_token": {
+            "type": ["string", "null"],
+            "description": "The token of the next page, null on the last."
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "StatsItem": {
+        "description": "One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none.",
+        "properties": {
+          "added_records": {
+            "description": "Rows the commit added.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "committed_at": {
+            "description": "When.",
+            "type": "string"
+          },
+          "deleted_records": {
+            "description": "Rows the commit deleted.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "id": {
+            "description": "The commit's sequence number on the table (`commit_log.seq`): the list's order.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "inconsistent": {
+            "description": "`true` when the summary's numbers contradict each other, so they are not to be trusted.",
+            "type": "boolean"
+          },
+          "moved": {
+            "description": "`forward` or `rollback` for a commit that only moved the head to a snapshot the table had; `null` for a new\nsnapshot.",
+            "type": ["string", "null"]
+          },
+          "operation": {
+            "description": "The Iceberg operation of the snapshot (`append`, `overwrite`, `delete`, `replace`).",
+            "type": ["string", "null"]
+          },
+          "snapshot_id": {
+            "description": "The snapshot the head of `main` points at (its decimal id as a string).",
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "Bytes of the data files after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_equality_deletes": {
+            "description": "Equality-delete rows after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_position_deletes": {
+            "description": "Position-delete rows after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_records": {
+            "description": "Rows in the table after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["id", "committed_at", "snapshot_id", "inconsistent"],
+        "type": "object"
       },
       "CommitItem": {
         "type": "object",
@@ -23164,6 +23427,25 @@
             "enum": ["not_checked", "dns", "connection_refused", "timeout", "tls_refused", "bad_answer", null],
             "description": "A `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s."
           },
+          "last_failure": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "description": "A short word, such as `start_failed` or `crashed`."
+              },
+              "message": {
+                "type": ["string", "null"],
+                "description": "What the engine or the backend said last; can be several lines."
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["reason", "message", "at"],
+            "description": "Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute."
+          },
           "start_refusal": {
             "oneOf": [
               {
@@ -24834,6 +25116,12 @@
           "fire_time": {
             "description": "The logical fire time of a cron run.",
             "type": ["string", "null"]
+          },
+          "first_job_version": {
+            "description": "The number of the version it started with, which a repair with `original` runs; `job_version` is the version\nof the last repair. `None` once the job is deleted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
           },
           "id": {
             "description": "`run_\u2026`.",
@@ -27191,6 +27479,13 @@
             "description": "The name.",
             "type": "string"
           },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
           "query_changed": {
             "description": "Whether the saved query changed or was deleted since: the alert still runs the statement its run-as\nprincipal saved it with.",
             "type": "boolean"
@@ -27237,7 +27532,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },
@@ -28784,6 +29080,66 @@
             "type": ["array", "null"]
           }
         },
+        "type": "object"
+      },
+      "Shared": {
+        "description": "One verb on one object, granted directly to a principal.",
+        "properties": {
+          "expires_at": {
+            "description": "When the grant ends; absent when it does not.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "granted_by": {
+            "$ref": "#/components/schemas/PrincipalRef"
+          },
+          "grantee": {
+            "$ref": "#/components/schemas/PrincipalRef"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "The kind `CREATE` is for; empty for every other verb.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The object's name.",
+            "type": "string"
+          },
+          "object": {
+            "description": "`<kind>/<id>`.",
+            "type": "string"
+          },
+          "verb": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "object", "name", "verb", "kind", "grantee", "granted_by", "granted_at"],
+        "type": "object"
+      },
+      "SharedPage": {
+        "properties": {
+          "items": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Shared"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken"
+          },
+          "truncated": {
+            "description": "True when the scan stopped before the end: there is more than the pages hold.",
+            "type": "boolean"
+          }
+        },
+        "required": ["items"],
         "type": "object"
       }
     }

@@ -31,18 +31,25 @@ generated() {
   case $1 in
     Cargo.lock | openapi.json | openapi.internal.json | .sqlx/*) return 0 ;;
     ui/apps/console/src/lib/api/schema.gen.ts | ui/apps/console/src/lib/i18n/gen/*) return 0 ;;
+    sdks/typescript/src/schema.gen.ts) return 0 ;;
   esac
   [ -f generated.toml ] && grep -q -x -F -- "path = \"$1\"" generated.toml
 }
 
-# The console is generated again when both sides changed its generators' inputs or outputs. Decided from the merge, not
-# from what is still unmerged, so that a run after a stop decides the same.
-console=ui/apps/console
-paths=("$console/api" "$console/messages" "$console/src/lib/api/schema.gen.ts" "$console/src/lib/i18n/gen")
+# The console and the TypeScript SDK are generated again when both sides changed their generators' inputs or outputs.
+# Decided from the merge, not from what is still unmerged, so that a run after a stop decides the same.
 fork=$(git merge-base HEAD MERGE_HEAD)
+both_changed() {
+  [ -n "$(git diff --name-only "$fork" HEAD -- "$@")" ] &&
+    [ -n "$(git diff --name-only "$fork" MERGE_HEAD -- "$@")" ]
+}
+console=ui/apps/console
 ui=0
-if [ -n "$(git diff --name-only "$fork" HEAD -- "${paths[@]}")" ] &&
-  [ -n "$(git diff --name-only "$fork" MERGE_HEAD -- "${paths[@]}")" ]; then ui=1; fi
+if both_changed "$console/api" "$console/messages" "$console/src/lib/api/schema.gen.ts" "$console/src/lib/i18n/gen"; then
+  ui=1
+fi
+sdk=0
+if both_changed openapi.json sdks/typescript/src/schema.gen.ts; then sdk=1; fi
 
 while IFS= read -r -d '' f; do
   generated "$f" || continue
@@ -84,6 +91,11 @@ fi
 if [ "$ui" = 1 ]; then
   command -v pnpm >/dev/null || die "the console changed on both sides and pnpm is not here: run 'pnpm gen:api' and 'pnpm gen:messages' in ui/apps/console, then 'git add' the results, 'git add -u' for the rest and finish with 'git commit -s --no-edit'"
   (cd ui/apps/console && pnpm gen:api && pnpm gen:messages)
+fi
+# After openapi.json, which it is made from.
+if [ "$sdk" = 1 ]; then
+  command -v pnpm >/dev/null || die "openapi.json changed on both sides and pnpm is not here: run 'pnpm install --frozen-lockfile && pnpm gen' in sdks/typescript, then 'git add' the result, 'git add -u' for the rest and finish with 'git commit -s --no-edit'"
+  (cd sdks/typescript && pnpm install --frozen-lockfile && pnpm gen)
 fi
 
 git add -u

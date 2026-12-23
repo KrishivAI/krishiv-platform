@@ -4,6 +4,7 @@
 // and shows the secret once; Revoke asks once, names the token and sends the DELETE.
 import { expect, test, type Page } from "@playwright/test";
 import { ME, nextPoll, NOW, runningClock, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -138,6 +139,7 @@ test("Revoke asks once, naming the token, then sends the DELETE", async ({ page 
   const stubs = await open(page);
   await page.getByRole("button", { name: "Revoke old-notebook" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke old-notebook?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Anything using it stops working at once.");
   const readsBefore = listReads(stubs);
   await dialog.getByRole("button", { name: "Revoke" }).click();
