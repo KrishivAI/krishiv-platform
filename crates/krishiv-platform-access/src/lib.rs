@@ -24,6 +24,7 @@ pub mod decide;
 pub mod decision;
 pub mod expiry;
 pub mod explain;
+pub mod foreign;
 pub mod grant_read;
 pub mod grant_routes;
 pub mod grants;

@@ -57,6 +57,7 @@ use krishiv_platform_store::{StoreError, TenantTx};
 use uuid::Uuid;
 
 use crate::decision::{Kind, Verb, never_an_agents};
+use crate::foreign::ForeignObject;
 
 /// One grant row of an object: a verb (with its kind for `CREATE`) held by a grantee.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -631,7 +632,8 @@ pub(crate) enum Securable {
 /// Step 2: the catalog securable `object_id`, its row share-locked to the caller's commit against a drop and the
 /// purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its grants, so it is
 /// locked as the others are. A tag has no trash either; its row is locked against its `DELETE` and against a `PATCH`
-/// that takes the named value away.
+/// that takes the named value away. A schema or table of a foreign catalog has no row, so its catalog's row is locked:
+/// no grant lands under a catalog that has been dropped.
 pub(crate) async fn lock_securable(
     tx: &mut TenantTx,
     kind: Kind,
@@ -639,9 +641,7 @@ pub(crate) async fn lock_securable(
 ) -> Result<Securable, StoreError> {
     let sql = match kind {
         Kind::Tag => return lock_tag(tx, object_id).await,
-        Kind::Catalog | Kind::ForeignCatalog => {
-            "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE"
-        }
+        Kind::Catalog | Kind::ForeignCatalog => LOCK_CATALOG,
         Kind::Schema => "SELECT deleted_at IS NOT NULL FROM schemas WHERE id = $1 FOR SHARE",
         Kind::Table
         | Kind::View
@@ -664,8 +664,12 @@ pub(crate) async fn lock_securable(
         | Kind::Project
         | Kind::Branch => return Ok(Securable::NoTrash),
     };
-    let Ok(id) = Uuid::parse_str(object_id) else {
-        return Ok(Securable::NoTrash);
+    let (sql, id) = match Uuid::parse_str(object_id) {
+        Ok(id) => (sql, id),
+        Err(_) => match foreign_catalog(kind, object_id) {
+            Some(catalog) => (LOCK_CATALOG, catalog),
+            None => return Ok(Securable::NoTrash),
+        },
     };
     let dropped: Option<bool> = sqlx::query_scalar(sql)
         .bind(id)
@@ -676,6 +680,17 @@ pub(crate) async fn lock_securable(
         Some(true) => Securable::InTrash,
         Some(false) => Securable::Live,
     })
+}
+
+const LOCK_CATALOG: &str = "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE";
+
+/// The catalog of a foreign schema or table ([`ForeignObject`]), when `object_id` is one of that kind.
+fn foreign_catalog(kind: Kind, object_id: &str) -> Option<Uuid> {
+    let object = ForeignObject::parse(object_id)?;
+    match (kind, &object.table) {
+        (Kind::Schema, None) | (Kind::Table, Some(_)) => Some(object.catalog),
+        _ => None,
+    }
 }
 
 /// [`lock_securable`] of a tag (`<uuid>`) or of one of its values (`<uuid>=<value>`).
