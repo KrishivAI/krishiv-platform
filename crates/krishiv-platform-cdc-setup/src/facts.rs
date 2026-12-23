@@ -15,7 +15,9 @@ pub const BEGIN: &str = "BEGIN TRANSACTION READ ONLY; \
      SET LOCAL statement_timeout = '15s'; SET LOCAL lock_timeout = '2s'; SET LOCAL search_path = pg_catalog";
 
 /// True for a table `c` that would break the customer's own `UPDATE` and `DELETE` once published: it, or a
-/// partition of it, has no usable replica identity. A deferrable primary key is not one.
+/// partition of it, has no usable replica identity. A deferrable primary key is not one. Both count: the server
+/// refuses an `UPDATE` by the identity of the partition, also when the changes go out under the root's name, and then
+/// the reader has only the root's identity to tell rows apart.
 macro_rules! no_identity {
     () => {
         "EXISTS (SELECT 1 FROM pg_catalog.pg_class r
@@ -33,6 +35,8 @@ pub(crate) const NO_IDENTITY: &str = no_identity!();
 
 /// Asks for every fact at once. Parameters: `$1` the publication (`text`), `$2` and `$3` the tables' schemas and
 /// names (`text[]`, in the same order); [`params`] makes them. The answer is one `text`, for [`Facts::parse`].
+///
+/// Any role counts all WAL senders: `pg_stat_replication` hides the details of another role's, not the row.
 pub const QUERY: &str = concat!(
     "SELECT pg_catalog.json_build_object(
   'version', pg_catalog.current_setting('server_version_num')::int,
@@ -97,7 +101,7 @@ pub struct Facts {
     pub(crate) version: u32,
     pub(crate) replica: bool,
     pub(crate) logical: bool,
-    /// `None` before version 13, which has no such setting.
+    /// `None` before version 13, which brought the setting.
     pub(crate) slot_wal_mb: Option<i64>,
     pub(crate) slots: u64,
     pub(crate) slots_used: u64,

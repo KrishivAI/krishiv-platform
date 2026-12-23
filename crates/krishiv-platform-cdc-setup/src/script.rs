@@ -58,7 +58,8 @@ pub fn setup(setup: &Setup, new_role: bool) -> String {
     out
 }
 
-/// What the admin runs to add tables to a publication they made. The stream waits until it is done.
+/// What the admin runs, as the owner of the publication and the tables, to add tables to a publication they made. The
+/// stream waits until it is done.
 #[must_use]
 pub fn add_tables(setup: &Setup, tables: &[TableName]) -> String {
     if tables.is_empty() {

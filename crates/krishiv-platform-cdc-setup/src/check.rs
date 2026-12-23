@@ -7,7 +7,10 @@ use serde::Serialize;
 use crate::facts::{Facts, PublicationFacts, TableFacts};
 use crate::{Ownership, Service, Setup, TableName, UnboundedWal, script};
 
-/// The oldest and newest major versions that the engine's reader is tested with.
+/// The oldest major version that can limit what an unread slot keeps.
+const OLDEST: u32 = 13;
+
+/// The major versions that change data capture is made for. Another one from [`OLDEST`] on gets a warning.
 const VERSIONS: std::ops::RangeInclusive<u32> = 14..=18;
 
 /// How much a finding matters.
@@ -28,7 +31,7 @@ pub enum Severity {
 pub enum Code {
     /// The server is older than the reader supports.
     VersionTooOld,
-    /// The server is newer than any the reader was tested with.
+    /// The server is older or newer than the versions change data capture is made for.
     VersionNotTested,
     /// The server is a replica.
     IsReplica,
@@ -163,22 +166,24 @@ pub fn check(setup: &Setup, facts: &Facts) -> Report {
 
 fn server(report: &mut Report, setup: &Setup, facts: &Facts) {
     let major = facts.version / 10_000;
-    if major < *VERSIONS.start() {
+    if major < OLDEST {
         report.add(
             Severity::Refuse,
             Code::VersionTooOld,
             format!(
-                "The server is PostgreSQL {major}; change data capture needs {} or later.",
+                "The server is PostgreSQL {major}; change data capture needs {OLDEST} or later, and {} or later is \
+                 better.",
                 VERSIONS.start()
             ),
             "Upgrade the server.",
         );
-    } else if major > *VERSIONS.end() {
+    } else if !VERSIONS.contains(&major) {
         report.add(
             Severity::Warn,
             Code::VersionNotTested,
             format!(
-                "The server is PostgreSQL {major}, which was not tested; {} is the newest that was.",
+                "The server is PostgreSQL {major}; change data capture is made for {} to {}.",
+                VERSIONS.start(),
                 VERSIONS.end()
             ),
             "",
@@ -200,7 +205,7 @@ fn server(report: &mut Report, setup: &Setup, facts: &Facts) {
             "Set wal_level to logical and restart the server. A managed service has its own setting for it.",
         );
     }
-    // Before version 13 a slot had no limit at all; the version is refused above.
+    // A server without the setting is older than `OLDEST`, and refused above.
     if facts.slot_wal_mb.is_none_or(|mb| mb < 0) {
         let (severity, more) = match setup.unbounded_wal {
             UnboundedWal::Refuse => (Severity::Refuse, ""),
@@ -223,7 +228,10 @@ fn server(report: &mut Report, setup: &Setup, facts: &Facts) {
             "The role may not replicate.",
             match setup.service {
                 Service::AmazonRds => "Grant rds_replication to the role.",
-                Service::SelfManaged | Service::Other => "Give the role the REPLICATION attribute.",
+                Service::SelfManaged => "Give the role the REPLICATION attribute.",
+                Service::Other => {
+                    "Give the role the REPLICATION attribute, or the right that the service has in its place."
+                }
             },
         );
     }
@@ -484,8 +492,9 @@ mod tests {
     #[test]
     fn each_fact_of_the_server_has_its_verdict() -> Result<(), Box<dyn Error>> {
         use Severity::{Refuse, Warn};
-        let cases: [(fn(&mut Facts), Code, Severity); 13] = [
-            (|f| f.version = 130_020, Code::VersionTooOld, Refuse),
+        let cases: [(fn(&mut Facts), Code, Severity); 14] = [
+            (|f| f.version = 120_022, Code::VersionTooOld, Refuse),
+            (|f| f.version = 130_020, Code::VersionNotTested, Warn),
             (|f| f.version = 190_001, Code::VersionNotTested, Warn),
             (|f| f.replica = true, Code::IsReplica, Refuse),
             (|f| f.logical = false, Code::WalLevel, Refuse),
