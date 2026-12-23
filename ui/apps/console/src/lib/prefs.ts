@@ -114,7 +114,7 @@ export function takeSetupRedirect(ws: string): boolean {
   return true;
 }
 
-/** Forgets the redirects; the sign-in page (where every session ends) and a finished setup link call it. */
+/** Forgets the redirects, for a new person: called by the sign-in page, a finished setup link and an accepted invitation. */
 export function forgetSetupRedirects(): void {
   setupShown.clear();
   write(local, SETUP_SHOWN, null);

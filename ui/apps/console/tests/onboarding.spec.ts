@@ -398,7 +398,10 @@ test("Hide holds on Home even when the re-read after it fails", async ({ page })
 });
 
 test("each workspace opens its own setup page once, also after a switch of workspace on Home", async ({ page }) => {
-  const stubs = await stubApi(page, { [READ]: { json: onboarding(2) }, [READ_BETA]: { json: onboarding(2) } });
+  const stubs = await stubApi(page, {
+    [READ]: { json: onboarding(2) },
+    [READ_BETA]: { json: { ...onboarding(2), workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37c" } },
+  });
   const switchTo = async (from: string, to: string) => {
     await page.getByRole("button", { name: `${from}. Change workspace or organization` }).click();
     await page.getByRole("menuitemradio", { name: to, exact: true }).click();
