@@ -15,12 +15,14 @@ in review, or the design; its note says which, and values that are only design a
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
+- [Dashboards and alerts](console/dashboards-and-alerts.md): build a dashboard, run its panels, and try an alert by hand.
 - [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
 - [Limits](agents/limits.md): what an agent may use and what a refusal says.
 - [Approvals](agents/approvals.md): proposals, who approves them and their states.
+- [Grafana](operations/grafana.md): what works today over Flight SQL; not a supported client.
 - [API overview](reference/api/index.md): the API's roots, errors, paging, idempotency, operations and versions.
 - [Deprecations and compatibility](reference/api/compatibility.md): what a client can rely on between releases.
 - [Iceberg REST catalog](reference/iceberg-rest/index.md): the Iceberg REST routes and what they answer.
