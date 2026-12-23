@@ -120,12 +120,18 @@ whole volume) and a `mode`. `read` needs `READ` on the volume; `write_files` and
   but one that is already out works until it expires.
 - **A key has no limit on bytes.** A schema over its quota gets no `write_files` key, but a key given before can go past
   the quota.
+- **Files written or deleted with a key are not in the platform's own list.** The list of files, their versions and
+  the quota know only files that came through the platform. A key that writes over an existing file replaces its bytes
+  and keeps no version of them.
 - **A file uploaded a moment ago can be missing.** Until the server has moved it to its path, a key does not reach it.
   Read it through the platform, or wait.
 - A key never reaches the volume's `.staging/` and `.versions/` folders. A listing of the whole volume still shows
   their entries: ids in place of file names, sizes, times and `ETag`s. Where the store does not encrypt with a KMS key,
   as MinIO by default, an `ETag` is computed from the file's bytes, so the holder of a `read` key for the whole volume
   can test whether a file they already have is in someone else's upload or among the kept versions.
+- **A `read` key for one file also lists the files whose paths begin with that file's path.** A key for `reports` shows
+  the names, sizes, times and `ETag`s of the files under `reports-secret/`, but cannot read them. Do not hand on a key
+  for one file where the names of the others are a secret.
 - **On MinIO a path with `*`, `?` or `${` in it gets no key, and no download URL.** MinIO reads them as a pattern, so a
   key for such a path would open others. The answers are `403 KRISHIV_STORAGE_KEY_REFUSED` and
   `409 KRISHIV_FILE_URL_UNAVAILABLE`. Ask for the folder above, or move the files.
