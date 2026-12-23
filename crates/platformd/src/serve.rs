@@ -707,8 +707,8 @@ async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
 }
 
 /// One JSON line on standard error (the frame's error lines go there too, until observability's logger). `detail` is
-/// written as it is: an error that can hold the database's words is logged by [`log_error`]
-/// instead.
+/// written as it is: an error that can hold the database's words is logged by
+/// [`log_error`](crate::log_text::log_error) instead.
 pub(crate) fn log(event: &str, detail: &str) {
     use std::io::Write as _;
     let line = serde_json::json!({ "event": event, "detail": detail });

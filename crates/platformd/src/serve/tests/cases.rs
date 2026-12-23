@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Unit tests of `serve.rs`.
+//! Unit tests of `serve.rs` and the modules of `serve/`.
 
 use krishiv_platform_api::console::Console;
 use krishiv_platform_api::forwarded::Forwarded;
