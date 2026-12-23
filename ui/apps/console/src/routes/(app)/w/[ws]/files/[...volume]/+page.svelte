@@ -161,8 +161,8 @@
     gap: var(--space-6);
     align-items: start;
   }
-  /* Here and not in the script: the script hears of a new width only after the page was laid out at it. */
-  @media (min-width: 1024px) {
+  /* Here and not in the script, which hears of a new width only after the page was laid out at it. The same width as `narrow`. */
+  @media not (max-width: 1023px) {
     .fp-two {
       grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
     }
