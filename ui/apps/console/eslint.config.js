@@ -17,6 +17,7 @@ export default ts.config(
   {
     ignores: [
       "build/",
+      "build-git/",
       ".svelte-kit/",
       "src/lib/api/schema.gen.ts",
       "src/lib/i18n/gen/",
