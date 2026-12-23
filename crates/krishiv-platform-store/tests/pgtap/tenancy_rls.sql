@@ -64,13 +64,15 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The jobs module: `job_<w>` a job, `jobv_<w>` its version, `run_<w>` a run.
         -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
         -- `brs_<w>` a branch with no table yet (the own insert's).
+        -- The pipelines module: `pl_<w>` a pipeline, `plv_<w>` its version.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
                            ('pt', '10'), ('pd', '11'),
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
-                           ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a')) AS k (p, n),
+                           ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a'),
+                           ('pl', '1b'), ('plv', '1c')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -237,6 +239,33 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'gen_random_uuid(), gen_random_uuid()) RETURNING id) '
          'INSERT INTO compute_claims (org_id, workspace_id, compute_id) SELECT {org}, {ws}, id FROM c',
          'due_at = now()', false, NULL, false, NULL),
+        -- The pipelines module: a pipeline and its first version are made together.
+        ('pipelines', 'org_id', 'workspace',
+         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), v AS (INSERT INTO pipeline_versio'
+         'ns (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, v,'
+         ' p, 1, ''[]'', ''api'', p FROM n) INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, o'
+         'wner_principal, storage_uri, current_version_id, created_by) SELECT {org}, {ws}, p, ''tp1'', ''tp1'''
+         ', p, ''s3://t/'' || p, v, p FROM n',
+         'version = 2', false, NULL, false, NULL),
+        ('pipeline_versions', 'org_id', 'workspace',
+         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), p AS (INSERT INTO pipelines (org_'
+         'id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id, created_by) '
+         'SELECT {org}, {ws}, p, ''tp2'', ''tp2'', p, ''s3://t/'' || p, v, p FROM n) INSERT INTO pipeline_vers'
+         'ions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, '
+         'v, p, 1, ''[]'', ''api'', p FROM n',
+         'source = ''renamed''', false, NULL, false, NULL),
+        ('pipeline_files', 'org_id', 'workspace',
+         'INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) VALUES ({org}, {ws}, sha256(''t'
+         'p''), ''tp'', 2)',
+         'stored_at = now()', false, NULL, false, NULL),
+        ('pipeline_storage_claims', 'org_id', 'organization',
+         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), p AS (INSERT INTO pipelines (org_'
+         'id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id, created_by) '
+         'SELECT {org}, {ws}, p, ''tp3'', ''tp3'', p, ''s3://t/'' || p, v, p FROM n), v AS (INSERT INTO pipeli'
+         'ne_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org},'
+         ' {ws}, v, p, 1, ''[]'', ''api'', p FROM n) INSERT INTO pipeline_storage_claims (org_id, storage_uri,'
+         ' pipeline_workspace_id, pipeline_id) SELECT {org}, ''s3://t/'' || p, {ws}, p FROM n',
+         'claimed_at = now()', false, NULL, false, NULL),
         -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
         ('jobs', 'org_id', 'workspace',
          'INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, creat'
@@ -888,6 +917,22 @@ BEGIN
                                         reason)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), now(), 'idle_timeout', 600,
            450, 'idle_unused'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The pipelines module: per workspace a pipeline with its version, a file and its folder.
+    INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id,
+                           created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w), w, w, gen_random_uuid(), 's3://b/' || w,
+           tap_tests.id('plv_' || w), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('plv_' || w), tap_tests.id('pl_' || w), 1, '[]', 'api',
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size)
+    SELECT tap_tests.id(o), tap_tests.id(w), sha256('x'), 'x', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id)
+    SELECT tap_tests.id(o), 's3://b/' || w, tap_tests.id(w), tap_tests.id('pl_' || w)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
     -- value and an event.

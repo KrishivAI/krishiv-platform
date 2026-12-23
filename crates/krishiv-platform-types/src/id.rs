@@ -303,6 +303,10 @@ ids! {
     TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
+    /// A pipeline.
+    PipelineId => "pl", "pipeline";
+    /// One kept version of a pipeline.
+    PipelineVersionId => "plv", "pipeline version";
     /// A catalog.
     CatalogId => "cat", "catalog";
     /// A table.

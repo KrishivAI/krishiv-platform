@@ -9,6 +9,7 @@ pub mod address;
 pub mod cap;
 pub mod commit;
 pub mod create_table;
+pub mod empty_table;
 pub mod error;
 pub mod gate;
 pub mod load;

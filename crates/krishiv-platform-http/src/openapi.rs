@@ -539,6 +539,7 @@ fn id_pattern(name: &str) -> Option<&'static str> {
     match name {
         "dashboard" => Some("^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "op" => Some("^op_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        "pipeline" => Some("^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "saved_query" => Some("^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         _ => None,
     }

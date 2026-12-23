@@ -470,6 +470,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.update", &["update_person"]),
+    action("pipeline.create", &["create_pipeline"]),
+    action("pipeline.delete", &["delete_pipeline"]),
+    action("pipeline.undelete", &["undelete_pipeline"]),
+    action("pipeline.update", &["update_pipeline"]),
     AuditAction {
         audited_read: true,
         ..action(

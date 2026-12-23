@@ -722,6 +722,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(project_entries());
     entries
 }
@@ -1004,6 +1005,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
             .chain(krishiv_platform_jobs::OWNED_KINDS)
+            .chain(krishiv_platform_pipelines::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
@@ -1103,6 +1105,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::clone(&metrics),
     );
     let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());
+    let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
     let projects = Projects::new(
         store.clone(),

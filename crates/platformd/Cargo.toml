@@ -40,6 +40,7 @@ krishiv-platform-jobs = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
+krishiv-platform-pipelines = { workspace = true }
 krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-store = { workspace = true }
