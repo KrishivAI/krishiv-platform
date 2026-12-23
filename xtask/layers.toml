@@ -34,6 +34,9 @@ krishiv-platform-api = 2
 krishiv-platform-http = 1
 # The one client for an address taken from data: the address rule, the checked resolution, the request.
 krishiv-platform-outbound = 1
+# The setup of a customer's Postgres for change data capture: the admin's script, the check's statement and its
+# verdict. No store, no driver, no credential.
+krishiv-platform-cdc-setup = 1
 # Module crates (O3, O4): shapes and handlers; they meet only through krishiv-platform-api.
 krishiv-platform-identity = 3
 krishiv-platform-access = 3
@@ -156,6 +159,8 @@ in = [
   "krishiv-platform-sandbox-agent-sandbox",
   # the statement path's engine client (it reaches members, never Postgres)
   "krishiv-platform-engine-client",
+  # what is asked of a customer's Postgres: it never reaches ours
+  "krishiv-platform-cdc-setup",
   # programs that never connect to Postgres
   "krishiv-router",
   "krishiv-operator",

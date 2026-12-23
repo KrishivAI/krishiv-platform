@@ -2449,6 +2449,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-cdc-setup"
+version = "0.1.0"
+dependencies = [
+ "krishiv-platform-testkit",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "krishiv-platform-collector"
 version = "0.1.0"
 dependencies = [
