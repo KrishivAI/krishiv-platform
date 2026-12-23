@@ -4,7 +4,7 @@
 // to run on, the phone's order, the choices in the address, and a chart read with the keyboard.
 import { expect, test, type Page } from "@playwright/test";
 import { BROKEN, DASHBOARDS, DOCUMENT, MINE, panelState, SALES, SALES_PAGE, salesPage, WS } from "./dashboards-stubs";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 
 const RUN = `${WS}/dashboards/${SALES}:run`;
 
@@ -45,6 +45,17 @@ test("the list keeps only the caller's own, and says when there are none", async
     .or(page.getByRole("link", { name: "Show all" }))
     .click();
   await expect(page).toHaveURL("/w/acme/dashboards");
+});
+
+test("only a person who may create dashboards is offered one", async ({ page }) => {
+  const pages = [...CAPABILITIES.pages, "dashboards"];
+  const verbs = { ...CAPABILITIES.verbs, dashboard: [] };
+  await open(page, "/w/acme/dashboards", {
+    ...salesPage(),
+    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, verbs, pages } },
+  });
+  await expect(page.getByRole("link", { name: "Sales" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New dashboard" })).toHaveCount(0);
 });
 
 test("a longer list goes on from its token", async ({ page }) => {

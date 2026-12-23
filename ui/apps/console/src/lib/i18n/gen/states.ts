@@ -28,4 +28,3 @@ export const laterTitle = (): string => msg("states", "laterTitle", "Coming in a
 export const laterBody = (): string => msg("states", "laterBody", "This part of the console is not available on this server yet.");
 export const notFoundTitle = (): string => msg("states", "notFoundTitle", "Not found");
 export const notFoundBody = (): string => msg("states", "notFoundBody", "This page does not exist, or you cannot see it.");
-export const partial = (values: { part: string | number; reason: string | number }): string => msg("states", "partial", "{part} is not available here: {reason}", values);

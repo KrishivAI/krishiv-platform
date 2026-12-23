@@ -1,6 +1,10 @@
 {
   "index": "Introduction",
+  "quickstart": "Quickstart",
+  "concepts": "Concepts",
   "console": "Console",
+  "security": "Security",
   "agents": "Agents",
+  "operations": "Operations",
   "reference": "Reference"
 }

@@ -7,7 +7,6 @@ import { msg, plural, register } from "../runtime.svelte";
 register("frame", { "en-XA": () => import("./frame.en-XA.json") });
 
 export const productName = (): string => msg("frame", "productName", "Krishiv Console");
-export const signInLink = (): string => msg("frame", "signInLink", "Sign in");
 export const notFoundTitle = (): string => msg("frame", "notFoundTitle", "Not found");
 export const notFoundBody = (): string => msg("frame", "notFoundBody", "This page does not exist, or you cannot see it.");
 export const errorTitle = (): string => msg("frame", "errorTitle", "Something went wrong");
@@ -56,6 +55,7 @@ export const menuJobs = (): string => msg("frame", "menuJobs", "Jobs");
 export const menuPipelines = (): string => msg("frame", "menuPipelines", "Pipelines");
 export const menuComputes = (): string => msg("frame", "menuComputes", "Computes");
 export const menuQueries = (): string => msg("frame", "menuQueries", "Queries");
+export const menuMonitoring = (): string => msg("frame", "menuMonitoring", "Monitoring");
 export const menuAccess = (): string => msg("frame", "menuAccess", "Access");
 export const menuApprovals = (): string => msg("frame", "menuApprovals", "Approvals");
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");

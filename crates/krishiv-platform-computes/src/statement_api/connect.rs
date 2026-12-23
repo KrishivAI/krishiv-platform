@@ -72,9 +72,10 @@ use krishiv_platform_types::log::Cause;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::cursor::{PageCursor, Position, position};
 use super::engine::{
     CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
-    Submission, Submitted, Target,
+    StatementSigner, Submission, Submitted, Target,
 };
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
@@ -127,6 +128,7 @@ impl Kept {
 
 struct Inner {
     tls: Option<TlsSource>,
+    signer: Option<Arc<dyn StatementSigner>>,
     keep_every: Duration,
     result_life: Duration,
     page_wait: Duration,
@@ -143,6 +145,7 @@ impl std::fmt::Debug for ConnectEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConnectEngine")
             .field("tls", &self.0.tls.is_some())
+            .field("signer", &self.0.signer.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -155,23 +158,38 @@ impl ConnectEngine {
     /// Presents `tls`'s material to every member, keeping operations every `keep_every` ([`KEEP_EVERY`]).
     #[must_use]
     pub fn new(tls: TlsSource, keep_every: Duration) -> Self {
-        Self::with(Some(tls), keep_every, RESULT_LIFE, PAGE_WAIT)
+        Self::with(Some(tls), None, keep_every, RESULT_LIFE, PAGE_WAIT)
+    }
+
+    /// As [`ConnectEngine::new`], and every call of a target with [`Target::act_as`] carries the assertion `signer`
+    /// signs for it (C-6).
+    #[must_use]
+    pub fn signing(tls: TlsSource, signer: Arc<dyn StatementSigner>, keep_every: Duration) -> Self {
+        Self::with(Some(tls), Some(signer), keep_every, RESULT_LIFE, PAGE_WAIT)
     }
 
     /// Plain gRPC, for tests: a member takes act-as over it from a loopback peer only.
     #[must_use]
     pub fn plain(keep_every: Duration) -> Self {
-        Self::with(None, keep_every, RESULT_LIFE, PAGE_WAIT)
+        Self::with(None, None, keep_every, RESULT_LIFE, PAGE_WAIT)
+    }
+
+    /// As [`ConnectEngine::plain`], signing as [`ConnectEngine::signing`] does, for tests.
+    #[must_use]
+    pub fn plain_signing(signer: Arc<dyn StatementSigner>, keep_every: Duration) -> Self {
+        Self::with(None, Some(signer), keep_every, RESULT_LIFE, PAGE_WAIT)
     }
 
     fn with(
         tls: Option<TlsSource>,
+        signer: Option<Arc<dyn StatementSigner>>,
         keep_every: Duration,
         result_life: Duration,
         page_wait: Duration,
     ) -> Self {
         Self(Arc::new(Inner {
             tls,
+            signer,
             keep_every,
             result_life,
             page_wait,
@@ -181,11 +199,19 @@ impl ConnectEngine {
     }
 
     fn client(&self, target: &Target) -> Result<EngineClient, NoAnswer> {
+        self.client_of(target.member_id, &target.address)
+    }
+
+    /// The client of the member at `address`.
+    pub(super) fn client_of(
+        &self,
+        member_id: Uuid,
+        address: &str,
+    ) -> Result<EngineClient, NoAnswer> {
         let tls = match &self.0.tls {
-            Some(source) => Some(source(target.member_id)?),
+            Some(source) => Some(source(member_id)?),
             None => None,
         };
-        let address = target.address.as_str();
         cached(&mut lock(&self.0.clients), address, tls, |tls| {
             EngineClient::connect_lazy(address, tls)
         })
@@ -227,7 +253,7 @@ impl ConnectEngine {
     }
 
     async fn keep_task(self, target: Target, task: Uuid) {
-        let owned = OwnedIds::of(&target);
+        let owned = self.owned(&target);
         loop {
             tokio::time::sleep(self.0.keep_every).await;
             let Some(kept) = lock(&self.0.kept)
@@ -282,24 +308,42 @@ struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
+    assertion: Option<String>,
 }
 
-impl OwnedIds {
-    fn of(target: &Target) -> Self {
-        Self {
+impl ConnectEngine {
+    /// The ids of `target`'s calls in its own mode.
+    fn owned(&self, target: &Target) -> OwnedIds {
+        self.owned_as(target, target.mode)
+    }
+
+    /// The ids of `target`'s calls in `mode`, with the assertion for `mode`'s groups when the target acts for a
+    /// statement. One that cannot be signed is left out: the member then refuses the statement's catalogs.
+    fn owned_as(&self, target: &Target, mode: SessionMode) -> OwnedIds {
+        let assertion = match (&self.0.signer, target.act_as) {
+            (Some(signer), Some(act_as)) => {
+                signer.assertion(target.member_id, target.principal, groups(mode), act_as)
+            }
+            _ => None,
+        };
+        OwnedIds {
             session: target.session_id.to_string(),
             operation: target.operation_id.to_string(),
             user: target.principal.to_string(),
-            mode: target.mode,
+            mode,
+            assertion,
         }
     }
+}
 
+impl OwnedIds {
     fn with_operation(&self, operation: Uuid) -> Self {
         Self {
             session: self.session.clone(),
             operation: operation.to_string(),
             user: self.user.clone(),
             mode: self.mode,
+            assertion: self.assertion.clone(),
         }
     }
 
@@ -310,6 +354,8 @@ impl OwnedIds {
             user_id: &self.user,
             groups: groups(self.mode),
             mode: self.mode,
+            assertion: self.assertion.as_deref(),
+            observed: None,
         }
     }
 }
@@ -367,7 +413,7 @@ fn not_confirmed() -> Submitted {
 }
 
 /// The session is gone or was never opened (`INVALID_HANDLE.SESSION_NOT_FOUND`, `.SESSION_CLOSED`, ...).
-fn session_unknown(e: &EngineError) -> bool {
+pub(super) fn session_unknown(e: &EngineError) -> bool {
     e.class
         .as_deref()
         .is_some_and(|c| c.starts_with("INVALID_HANDLE.SESSION_"))
@@ -386,35 +432,6 @@ pub const PAGE_RESPONSE_BUDGET: usize = 4 << 20;
 /// read never waits that long.
 pub const PAGE_WAIT: Duration = Duration::from_secs(5);
 
-/// Where a page starts: after the response `after` (`None`: the first), `skip` rows into the next batch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PageCursor {
-    after: Option<String>,
-    skip: usize,
-}
-
-impl PageCursor {
-    /// `None` for a token this engine never gave.
-    fn parse(token: &str) -> Option<Self> {
-        let (skip, after) = token.split_once('.')?;
-        if skip.is_empty() || !skip.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        Some(Self {
-            after: (!after.is_empty()).then(|| after.to_owned()),
-            skip: skip.parse().ok()?,
-        })
-    }
-
-    fn token(&self) -> String {
-        format!(
-            "{}.{}",
-            self.skip,
-            self.after.as_deref().unwrap_or_default()
-        )
-    }
-}
-
 /// What a page read answers for `e`, when the engine no longer holds the result or the position asked for.
 fn result_gone(e: &EngineError) -> Option<PageRead> {
     if e.is("INVALID_CURSOR.POSITION_NOT_AVAILABLE") {
@@ -426,31 +443,16 @@ fn result_gone(e: &EngineError) -> Option<PageRead> {
     }
 }
 
-/// What sets the session's position for a request's catalog and schema.
-#[derive(Debug, PartialEq, Eq)]
-enum Position {
-    /// SQL: both names, or a schema alone with the keyword (a bare `USE x` takes a catalog named `x` first).
-    Sql(String),
-    /// A catalog alone: the catalog call, which never sets a namespace.
-    Catalog(String),
-}
-
-fn position(catalog: Option<&str>, schema: Option<&str>) -> Option<Position> {
-    let quote = |s: &str| format!("`{}`", s.replace('`', "``"));
-    match (catalog, schema) {
-        (Some(c), Some(s)) => Some(Position::Sql(format!("USE {}.{}", quote(c), quote(s)))),
-        (None, Some(s)) => Some(Position::Sql(format!("USE SCHEMA {}", quote(s)))),
-        (Some(c), None) => Some(Position::Catalog(c.to_owned())),
-        (None, None) => None,
-    }
-}
-
 impl ConnectEngine {
     /// The engine's error as the row's failure: class, SQLSTATE, position and message. The class is the status's,
     /// or (long parameters leave it out there) the one the engine kept under the `errorId`.
     /// A refusal of the session's mode has the platform's own class and words; one of a place in the engine's files
     /// keeps its class.
-    async fn failure(client: &EngineClient, ids: Ids<'_>, e: EngineError) -> EngineFailure {
+    pub(super) async fn failure(
+        client: &EngineClient,
+        ids: Ids<'_>,
+        e: EngineError,
+    ) -> EngineFailure {
         let mut failure = Self::engine_failure(client, ids, e).await;
         if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
             READ_ONLY.clone_into(&mut failure.class);
@@ -485,10 +487,7 @@ impl ConnectEngine {
 
     async fn takes_writes_inner(&self, target: &Target) -> Result<bool, NoAnswer> {
         let client = self.client(target)?;
-        let writes = OwnedIds {
-            mode: SessionMode::Write,
-            ..OwnedIds::of(target)
-        };
+        let writes = self.owned_as(target, SessionMode::Write);
         match client.confirm_mode(writes.ids()).await {
             Ok(()) => Ok(true),
             // An engine without the mode; a member that does not know the writes group refuses the caller.
@@ -500,7 +499,7 @@ impl ConnectEngine {
     async fn submit_inner(&self, submission: &Submission) -> Result<Submitted, NoAnswer> {
         let target = &submission.target;
         let client = self.client(target)?;
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         if let Some(position) =
             position(submission.catalog.as_deref(), submission.schema.as_deref())
         {
@@ -622,7 +621,7 @@ impl ConnectEngine {
 
     async fn progress_inner(&self, target: &Target, wait: Duration) -> Result<Progress, NoAnswer> {
         let client = self.client(target)?;
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let state = match client.status(owned.ids()).await {
@@ -669,7 +668,7 @@ impl ConnectEngine {
         let page_wait = self.0.page_wait.min(limits.wait);
         // A read is a use: the result's life counts from it.
         self.keep(target);
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         let mut last = start.after;
         let mut skip = start.skip;
         let mut filling = Filling::default();
@@ -810,7 +809,7 @@ impl ConnectEngine {
 
     async fn cancel_inner(&self, target: &Target) -> Result<CancelAnswer, NoAnswer> {
         let client = self.client(target)?;
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         match client.interrupt(owned.ids()).await {
             Ok(true) => return Ok(CancelAnswer::Cancelled),
             Ok(false) => {}
@@ -1003,7 +1002,7 @@ impl StatementEngine for ConnectEngine {
                 return;
             };
             // Not answered: the engine frees the idle session itself.
-            let _ = client.release_session(OwnedIds::of(target).ids()).await;
+            let _ = client.release_session(self.owned(target).ids()).await;
         })
     }
 
@@ -1027,9 +1026,8 @@ mod tests {
     use crate::statement_api::PAGE_WAIT;
 
     use super::{
-        CLIENT_IDLE, ConnectEngine, Filling, Instant, Kept, Mutex, NoAnswer, PageCursor,
-        PageLimits, PageRead, Position, Progress, ResultTypes, RowError, StatementEngine, Stop,
-        Submission, Target, cached, lock, position,
+        CLIENT_IDLE, ConnectEngine, Filling, Instant, Kept, Mutex, NoAnswer, PageLimits, PageRead,
+        Progress, ResultTypes, RowError, StatementEngine, Stop, Submission, Target, cached, lock,
     };
 
     const KEEP: Duration = Duration::from_millis(50);
@@ -1053,8 +1051,9 @@ mod tests {
             operation_id: Uuid::now_v7(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         };
-        let engine = ConnectEngine::with(None, KEEP, LIFE, wait);
+        let engine = ConnectEngine::with(None, None, KEEP, LIFE, wait);
         let submission = Submission {
             target: target.clone(),
             text: "RUNNING".to_owned(),
@@ -1126,7 +1125,7 @@ mod tests {
 
     #[test]
     fn a_keep_ends_unless_used_since_and_never_another_tasks() {
-        let engine = ConnectEngine::with(None, KEEP, LIFE, WAIT);
+        let engine = ConnectEngine::with(None, None, KEEP, LIFE, WAIT);
         let target = Target {
             member_id: Uuid::nil(),
             address: "127.0.0.1:1".to_owned(),
@@ -1135,6 +1134,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         };
         let read = Kept {
             task: Uuid::now_v7(),
@@ -1165,7 +1165,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_keep_whose_client_cannot_be_built_ends() {
         let source: super::TlsSource = std::sync::Arc::new(|_| Ok(material("not PEM")));
-        let engine = ConnectEngine::with(Some(source), KEEP, LIFE, WAIT);
+        let engine = ConnectEngine::with(Some(source), None, KEEP, LIFE, WAIT);
         engine.keep(&Target {
             member_id: Uuid::nil(),
             address: "127.0.0.1:1".to_owned(),
@@ -1174,6 +1174,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         });
         tokio::time::sleep(LIFE / 2).await;
         assert!(!lock(&engine.0.kept).is_empty());
@@ -1189,7 +1190,7 @@ mod tests {
             lock(&seen).push(member);
             Err(NoAnswer("no program certificate".into()))
         });
-        let engine = ConnectEngine::with(Some(source), KEEP, LIFE, WAIT);
+        let engine = ConnectEngine::with(Some(source), None, KEEP, LIFE, WAIT);
         let member = Uuid::new_v4();
         let target = Target {
             member_id: member,
@@ -1199,6 +1200,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         };
         let answer = engine.cancel(&target).await;
         assert_eq!(
@@ -1933,39 +1935,5 @@ mod tests {
             "four attaches, then no answer"
         );
         Ok(())
-    }
-
-    #[test]
-    fn a_cursor_reads_back_and_a_foreign_one_is_refused() {
-        let c = PageCursor {
-            after: Some("r.7".to_owned()),
-            skip: 12,
-        };
-        assert_eq!(PageCursor::parse(&c.token()), Some(c));
-        assert_eq!(
-            PageCursor::parse("0."),
-            Some(PageCursor {
-                after: None,
-                skip: 0
-            })
-        );
-        for bad in ["", ".r1", "x.r1", "r1", "-1.r1"] {
-            assert_eq!(PageCursor::parse(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_position_quotes_names_and_never_reads_one_as_the_other() {
-        let sql = |s: &str| Some(Position::Sql(s.to_owned()));
-        assert_eq!(
-            position(Some("main"), Some("sales")),
-            sql("USE `main`.`sales`")
-        );
-        assert_eq!(position(None, Some("a`b")), sql("USE SCHEMA `a``b`"));
-        assert_eq!(
-            position(Some("c"), None),
-            Some(Position::Catalog("c".to_owned()))
-        );
-        assert_eq!(position(None, None), None);
     }
 }

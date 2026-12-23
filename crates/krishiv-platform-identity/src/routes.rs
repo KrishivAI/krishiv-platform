@@ -46,6 +46,7 @@ use crate::auth::{self, KeySet, PasswordSignIn, Setup, SetupLink, SignIn, SignIn
 use crate::compute_token::{ComputeRun, SignerSlot};
 use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
+use crate::exchange_keys::{ExchangeKeys, NoExchangeKeys};
 use crate::oidc_callback;
 use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
 use crate::session::{self, Origin, Stage};
@@ -53,7 +54,7 @@ use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
 use crate::signer::{self, PLATFORM_ISSUER, Signer};
 use crate::statement_token::StatementCompute;
-use crate::throttle::{DeviceLimits, SignInLimits, StatementLimits};
+use crate::throttle::{DeviceLimits, ExchangeLimits, PickerLimits, SignInLimits, StatementLimits};
 
 /// The sentence of every failed password sign-in (section 2 item 5): an unknown address, a person with no
 /// password, a wrong password, and a right one that opens nothing (section 6a rule 1) answer it byte for byte.
@@ -78,7 +79,10 @@ pub struct AuthApi {
     version: Arc<str>,
     limits: Arc<SignInLimits>,
     device_limits: Arc<DeviceLimits>,
+    exchange_limits: Arc<ExchangeLimits>,
+    exchange_keys: Arc<dyn ExchangeKeys>,
     statement_limits: Arc<StatementLimits>,
+    picker_limits: Arc<PickerLimits>,
     oidc: Arc<dyn OidcClient>,
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
@@ -103,7 +107,10 @@ impl AuthApi {
             version: version.into(),
             limits: Arc::new(SignInLimits::default()),
             device_limits: Arc::new(DeviceLimits::default()),
+            exchange_limits: Arc::new(ExchangeLimits::default()),
+            exchange_keys: Arc::new(NoExchangeKeys),
             statement_limits: Arc::new(StatementLimits::default()),
+            picker_limits: Arc::new(PickerLimits::default()),
             oidc: Arc::new(NoOidcClient),
             clock: Arc::new(SystemClock),
             passkeys: None,
@@ -219,6 +226,21 @@ impl AuthApi {
         Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now)
     }
 
+    /// The same state with the key sets of the issuers a token exchange trusts
+    /// ([`crate::exchange_keys::OutboundExchangeKeys`]); without them only a Kubernetes rule's pasted keys verify.
+    #[must_use]
+    pub fn with_exchange_keys(mut self, keys: Arc<dyn ExchangeKeys>) -> Self {
+        self.exchange_keys = keys;
+        self
+    }
+
+    /// The same state with another token exchange limit.
+    #[must_use]
+    pub fn with_exchange_limits(mut self, limits: ExchangeLimits) -> Self {
+        self.exchange_limits = Arc::new(limits);
+        self
+    }
+
     /// The same state with other device page lookup limits.
     #[must_use]
     pub fn with_device_limits(mut self, limits: DeviceLimits) -> Self {
@@ -243,6 +265,13 @@ impl AuthApi {
         self.compute_tokens
             .as_ref()
             .map(|(run, signer)| (run.as_ref(), signer))
+    }
+
+    /// The same state with another limit of the principal search.
+    #[must_use]
+    pub fn with_picker_limits(mut self, limits: PickerLimits) -> Self {
+        self.picker_limits = Arc::new(limits);
+        self
     }
 
     /// The store the handlers and the authentication layer read.
@@ -289,6 +318,16 @@ impl AuthApi {
         &self.device_limits
     }
 
+    /// The token exchange's limit per service principal.
+    pub(crate) fn exchange_limits(&self) -> &ExchangeLimits {
+        &self.exchange_limits
+    }
+
+    /// The token exchange's issuer keys.
+    pub(crate) fn exchange_keys(&self) -> &dyn ExchangeKeys {
+        self.exchange_keys.as_ref()
+    }
+
     /// The statement token's mint limits.
     pub(crate) fn statement_limits(&self) -> &StatementLimits {
         &self.statement_limits
@@ -299,6 +338,11 @@ impl AuthApi {
         self.statement_tokens
             .as_ref()
             .map(|(compute, signer)| (compute.as_ref(), signer))
+    }
+
+    /// The principal search's limit.
+    pub(crate) fn picker_limits(&self) -> &PickerLimits {
+        &self.picker_limits
     }
 
     /// The OIDC client.
@@ -325,6 +369,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::OIDC_BEGIN,
         &auth::OIDC_CALLBACK,
         &auth::INVITATION,
+        &auth::ACCEPT,
         &auth::DEVICE,
         &auth::TOKEN,
         &auth::CLIENTS,
@@ -350,7 +395,8 @@ where
         .mount(&auth::KEYS, keys)?
         .mount(&auth::OIDC_BEGIN, oidc_sign_in::begin)?
         .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)?
-        .mount(&auth::INVITATION, crate::invitation::get)
+        .mount(&auth::INVITATION, crate::invitation::get)?
+        .mount(&auth::ACCEPT, crate::accept::accept)
         .and_then(crate::device_routes::mount_auth)
         .and_then(crate::mcp_routes::mount_auth)
 }
@@ -434,7 +480,7 @@ async fn setup(
     if let Err(refused) = api
         .limits
         .peer(auth::SETUP.path, from.address)
-        .and_then(|()| api.limits.address(auth::SETUP.path, &body.email))
+        .and_then(|_| api.limits.address(auth::SETUP.path, &body.email))
     {
         return Ok(refused.into_response());
     }
@@ -531,7 +577,7 @@ async fn password(
     if let Err(refused) = api
         .limits
         .peer(auth::PASSWORD.path, from.address)
-        .and_then(|()| api.limits.address(auth::PASSWORD.path, &body.email))
+        .and_then(|_| api.limits.address(auth::PASSWORD.path, &body.email))
     {
         return Ok(refused.into_response());
     }

@@ -205,6 +205,77 @@ impl<T: S3Transport> S3Store<T> {
         }
     }
 
+    /// Exactly the `len` bytes from byte `offset` of the object at one exact key while it has `etag`, with the
+    /// store's own key: one `GetObject` with `Range` and `If-Match`. A `len` of 0 asks nothing.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`]; [`StorageError::BadResponse`] for an object that no longer has `etag` or ends
+    /// before the range does, or an answer that is not the range asked for; [`StorageError::Refused`] or
+    /// [`StorageError::Io`].
+    pub async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        const OP: &str = "GetObject";
+        exact(key)?;
+        let full = self.in_bucket(key)?;
+        let bad = |reason| StorageError::BadResponse {
+            operation: OP,
+            key: key.to_string(),
+            reason,
+        };
+        let Some(ahead) = len.checked_sub(1) else {
+            return Ok(Vec::new());
+        };
+        let end = offset
+            .checked_add(ahead)
+            .ok_or(bad("a range past the largest object"))?;
+        let mut http = self.request(Method::Get, Some(full.as_str()));
+        http.headers
+            .push(("range".to_owned(), format!("bytes={offset}-{end}")));
+        http.headers.push(("if-match".to_owned(), etag.to_owned()));
+        http.max_response_body = Some(len.max(MAX_ERROR_DOCUMENT));
+        let response = self.send(http, key.as_str()).await.map_err(|e| match e {
+            StorageError::Io { source, .. } if source.kind() == ErrorKind::FileTooLarge => {
+                bad("an answer longer than the range asked for")
+            }
+            e => e,
+        })?;
+        match response.status {
+            // A store that ignores the range sends the whole object: the range only when it is all of it.
+            200 if offset == 0 && received(&response) == len => Ok(response.body),
+            200 => Err(bad("the whole object for a range of it")),
+            206 => {
+                let (first, last, total) = header(&response, "content-range")
+                    .as_deref()
+                    .and_then(range_of)
+                    .ok_or(bad("a partial answer does not say its range"))?;
+                if (first, last) != (offset, end) || last >= total || received(&response) != len {
+                    return Err(bad("a partial answer is not the range asked for"));
+                }
+                Ok(response.body)
+            }
+            412 | 416 => Err(bad("the object changed while it was read")),
+            status => {
+                let code = error_code(&response.body);
+                if status == 404 && code == "NoSuchKey" {
+                    return Err(StorageError::NotFound {
+                        key: key.to_string(),
+                    });
+                }
+                Err(StorageError::Refused {
+                    operation: OP,
+                    key: key.to_string(),
+                    status,
+                    code,
+                })
+            }
+        }
+    }
+
     /// The answer for a key whose range from byte 0 the store could not satisfy: no bytes, when it is empty.
     async fn read_empty(&self, key: &Prefix, full: &Prefix) -> Result<Vec<u8>, StorageError> {
         const OP: &str = "HeadObject";

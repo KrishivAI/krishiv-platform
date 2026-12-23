@@ -205,6 +205,13 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         row_security: false,
         grants: &[(APP, "INSERT"), (XORG, "SELECT")],
     },
+    // Since when each source of lineage is recorded on this install (LI-1a): a fact about the version that runs, no
+    // tenant's data.
+    InstallWide {
+        table: "lineage_writers",
+        row_security: false,
+        grants: &[(APP, "INSERT"), (APP, "SELECT")],
+    },
     // The router table's version (`tenancy.md` section 5's row `router_table_version`; `router.md` section 4): one
     // number, taken by the application role's state changes and the reconcile loop's (CM-T4); its step is held by
     // a trigger.
@@ -359,6 +366,7 @@ pub const POSITIONED: &[&str] = &[
     "audit_records",
     "org_audit_records",
     "install_audit_records",
+    "lineage_events",
 ];
 
 /// The column besides `position_apply`'s that the position role reads on a tenant table partitioned by day, its
@@ -367,6 +375,7 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("query_history", "ended_at"),
     ("audit_records", "at"),
     ("org_audit_records", "at"),
+    ("lineage_events", "day"),
 ];
 
 /// A tenant table on which the application role has less than the helper's `SELECT, INSERT, UPDATE, DELETE`: the
@@ -413,6 +422,18 @@ pub struct XorgColumnGrant {
 
 /// The cross-organization role's column writes on tenant tables, exactly (with [`XORG_GRANTS`]).
 pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
+    XorgColumnGrant {
+        table: "jobs",
+        privilege: "UPDATE",
+        columns: &["paused", "version", "updated_at"],
+        why: "the Sweeper's pause of a job whose schedule keeps failing (CG-2)",
+    },
+    XorgColumnGrant {
+        table: "job_triggers",
+        privilege: "UPDATE",
+        columns: &["enabled", "updated_at"],
+        why: "the Sweeper's pause of a job whose schedule keeps failing (CG-2)",
+    },
     XorgColumnGrant {
         table: "runs",
         privilege: "UPDATE",
@@ -658,6 +679,14 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
+    // The retention delete ages an event by its day and ends its batch at a row's number (LI-1a); the purge's `WHERE`
+    // on the other two.
+    (
+        "lineage_events",
+        &["org_id", "workspace_id", "day", "insert_order", "position"],
+    ),
+    ("lineage_edges", &["org_id", "workspace_id"]),
+    ("lineage_view_edges", &["org_id", "workspace_id"]),
     // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
     // behind the others.
     (
@@ -726,7 +755,10 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         &["org_id", "id", "principal_id", "expires_at"],
     ),
     ("oauth_clients", &["org_id", "id", "registered_at"]),
-    ("oauth_consents", &["org_id", "principal_id", "expires_at"]),
+    (
+        "oauth_consents",
+        &["org_id", "workspace_id", "principal_id", "expires_at"],
+    ),
     ("oauth_refresh_tokens", &["org_id", "consent_id"]),
     (
         "invitations",

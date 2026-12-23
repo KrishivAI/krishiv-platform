@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
-//! compute-internal token (the file the member's engine setting names as `<member-token>`). Today it holds one
-//! thing, the Iceberg REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's
-//! catalogs as the statement's owner (`crate::act_as`).
+//! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the Iceberg
+//! REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
+//! statement's owner (`crate::act_as`), and records ingest (`records:ingest`, a member's collector posting its
+//! query events: `krishiv_platform_records::serve`).
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
 //! [`InternalAuth`] ([`BearerTokens`] over a [`VerifyToken`]); a missing or refused token is `401`
@@ -22,9 +23,10 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds no entry of this listener yet (`access:check`, `records:ingest` are other rows'); the
+//! The table holds `records:ingest` (`access:check` is another row's); the
 //! catalog is a protocol root, so the frame gives it the support id, the deadline and the body limit.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
@@ -36,12 +38,20 @@ use krishiv_platform_api::{ApiRouter, FrameConfig, HttpError, Listener, Protocol
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState, frame_error,
 };
+use krishiv_platform_identity::compute_token::SignerSlot;
+use krishiv_platform_identity::throttle::ActAsLimits;
+use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_records::ingest::ingest_entries;
+use krishiv_platform_records::serve::{IngestService, mount_ingest};
 use krishiv_platform_store::Store;
+use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::Value;
 
 use crate::act_as::iceberg_internal;
 use crate::mounts::{NoCommits, iceberg_state};
+use crate::program_engine::Assertions;
 use crate::serve::ServeError;
+use crate::statement_exchange::{self, Exchange};
 
 /// The Iceberg REST catalog's root on this listener: a member's `krishiv.catalog.<name>.uri` is the listener's
 /// address with this path.
@@ -71,29 +81,83 @@ pub fn router(
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
+        &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
+        None,
     )
 }
 
-/// [`router`] over `state`: the Iceberg side (gate and commits) the public listener serves.
-pub(crate) fn router_over(
-    state: IcebergState,
+/// [`router`] with the statement token exchange (`exchange`) mounted beside the catalog, as `serve` builds the
+/// listener.
+///
+/// # Errors
+/// As [`router`].
+pub fn router_with_exchange(
+    store: &Store,
     verifier: impl VerifyToken,
     frame: FrameConfig,
+    exchange: Exchange,
+) -> Result<Router, ServeError> {
+    router_over(
+        iceberg_state(store.clone(), Arc::new(NoCommits)),
+        &IngestService::new(store.clone(), Arc::default()),
+        verifier,
+        frame,
+        Some(exchange),
+    )
+}
+
+/// [`router`] over `state`: the Iceberg side (gate and commits) the public listener serves; with `exchange`, the
+/// statement token exchange under [`crate::statement_exchange::STATEMENT_ROOT`] too, outside the bearer check.
+pub(crate) fn router_over(
+    state: IcebergState,
+    ingest: &IngestService,
+    verifier: impl VerifyToken,
+    frame: FrameConfig,
+    exchange: Option<Exchange>,
 ) -> Result<Router, ServeError> {
     let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
     let catalog =
         iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
-    let table = RouteTable::new(Vec::new()).map_err(ServeError::Table)?;
+    let table = RouteTable::new(ingest_entries().to_vec()).map_err(ServeError::Table)?;
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(ICEBERG_BODY_LIMIT);
-    Ok(
-        ApiRouter::<()>::internal(table, Listener::ComputeInternal, auth)?
-            .protocol(protocol)?
-            .finish((), frame)?,
-    )
+    let router = ApiRouter::<()>::internal(table, Listener::ComputeInternal, auth)?;
+    let mut router = mount_ingest(router, ingest)?.protocol(protocol)?;
+    if let Some(exchange) = exchange {
+        router = router.protocol(statement_exchange::protocol(exchange))?;
+    }
+    Ok(router.finish((), frame)?)
+}
+
+/// What [`router_at`] makes the listener of.
+pub(crate) struct Parts<'a> {
+    pub(crate) state: IcebergState,
+    pub(crate) ingest: &'a IngestService,
+    pub(crate) store: Store,
+    pub(crate) keys: PlatformKeys,
+    pub(crate) signer: SignerSlot,
+    pub(crate) assertions: &'a Assertions,
+    pub(crate) metrics: Arc<Metrics>,
+}
+
+/// [`router_over`] for the listener bound at `bound`, with the statement token exchange: the exchange's issuer is
+/// the listener's root URL, which the act-as assertions name from here on.
+pub(crate) fn router_at(bound: SocketAddr, parts: Parts<'_>) -> Result<Router, ServeError> {
+    let issuer: Arc<str> = Arc::from(format!("http://{bound}"));
+    parts.assertions.issued_at(Arc::clone(&issuer));
+    let exchange = Exchange {
+        store: parts.store,
+        keys: parts.keys.clone(),
+        signer: parts.signer,
+        issuer,
+        limits: Arc::new(ActAsLimits::default()),
+        metrics: parts.metrics,
+    };
+    let (state, config) = (parts.state, FrameConfig::default());
+    router_over(state, parts.ingest, parts.keys, config, Some(exchange))
 }
 
 /// The token check in front of the catalog: the caller into the request, or the refusal handed to the frame,

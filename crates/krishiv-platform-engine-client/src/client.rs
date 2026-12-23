@@ -22,12 +22,13 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity
 
 use crate::load::{LoadPlan, LoadStep};
 use crate::proto::{
-    CONTEXT_TYPE_SQL, Catalog, ERROR_INFO_TYPE_URL, ErrorInfo, ExecutePlanRequest,
-    ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetStatusRequest,
-    GetStatusResponse, INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse,
-    OperationStatusRequest, Plan, ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll,
-    ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse,
-    ReleaseUntil, RequestOption, RpcStatus, SetCurrentCatalog, UserContext,
+    CONTEXT_TYPE_SQL, Catalog, Command, ConfigGetOption, ConfigOperation, ConfigRequest,
+    ConfigResponse, ERROR_INFO_TYPE_URL, ErrorInfo, ExecutePlanRequest, ExecutePlanResponse,
+    FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetStatusRequest, GetStatusResponse,
+    INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse, OperationStatusRequest, Plan,
+    ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll, ReleaseExecuteRequest,
+    ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse, ReleaseUntil,
+    RequestOption, RpcStatus, SetCurrentCatalog, SqlCommand, UserContext,
 };
 
 /// The `client_type` every request names.
@@ -57,6 +58,14 @@ pub struct Ids<'a> {
     pub groups: &'a [&'a str],
     /// What the session may do. The engine binds a session to it as to the groups.
     pub mode: SessionMode,
+    /// The statement's signed act-as assertion ([`ACT_AS_TOKEN`]), on a member whose catalogs act for the statement
+    /// (C-6). Sent on every call when present: the engine keeps the credential of a session's latest call, and a call
+    /// with only the plain act-as metadata clears it. The engine checks the plain metadata, still sent, against it.
+    pub assertion: Option<&'a str>,
+    /// The engine's own id of the session ([`EngineClient::open_session`]). With it, a call reaches that session or
+    /// none: the engine refuses it (`INVALID_HANDLE.SESSION_*`) when the session was closed or the engine restarted,
+    /// and runs nothing.
+    pub observed: Option<&'a str>,
 }
 
 /// What a session may do. Every call of a statement asks the engine for one of the first two and uses no answer that
@@ -97,6 +106,8 @@ impl SessionMode {
 pub const ACT_AS_USER: &str = "x-krishiv-act-as-user";
 /// The groups it acts with, comma separated.
 pub const ACT_AS_GROUPS: &str = "x-krishiv-act-as-groups";
+/// A signed act-as assertion (`krishiv.auth.impersonation.signedAssertion`): a compact JWS, sent as it is.
+pub const ACT_AS_TOKEN: &str = "x-krishiv-act-as-token";
 
 /// Asks for a session that only reads (`true`); the engine's answer carries it as [`APPLIED`].
 pub const READ_ONLY: &str = "x-krishiv-read-only";
@@ -151,6 +162,10 @@ fn encoded(text: &str) -> String {
 }
 
 impl Ids<'_> {
+    fn observed(&self) -> Option<String> {
+        self.observed.map(str::to_owned)
+    }
+
     fn user(&self) -> Option<UserContext> {
         Some(UserContext {
             user_id: self.user_id.to_owned(),
@@ -172,6 +187,11 @@ impl Ids<'_> {
             let value = MetadataValue::try_from(value)
                 .map_err(|e| CallError::NoAnswer(no_value(name, &e)))?;
             request.metadata_mut().insert(name, value);
+        }
+        if let Some(assertion) = self.assertion {
+            let value = MetadataValue::try_from(assertion)
+                .map_err(|e| CallError::NoAnswer(no_value(ACT_AS_TOKEN, &e)))?;
+            request.metadata_mut().insert(ACT_AS_TOKEN, value);
         }
         Ok(request)
     }
@@ -472,11 +492,78 @@ impl EngineClient {
         parameters: &Parameters,
         reattachable: bool,
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
-        let relation = Relation {
-            sql: Some(parameters.sql(sql)),
-            ..Relation::default()
+        self.execute_text(ids, sql_relation(sql, parameters), reattachable, &[])
+            .await
+    }
+
+    /// Opens the session of `ids`, or finds it, with a call that runs no statement, and answers the engine's own id of
+    /// it (`Ids::observed`).
+    ///
+    /// # Errors
+    /// The engine's refusal, or no answer.
+    pub async fn open_session(&self, ids: Ids<'_>) -> Result<String, CallError> {
+        self.confirm_mode(ids).await?;
+        let request = ConfigRequest {
+            session_id: ids.session_id.to_owned(),
+            user_context: ids.user(),
+            operation: Some(ConfigOperation {
+                get_option: Some(ConfigGetOption {
+                    keys: vec!["spark.sql.session.timeZone".to_owned()],
+                }),
+            }),
+            client_type: Some(CLIENT_TYPE.to_owned()),
+            client_observed_server_side_session_id: ids.observed(),
         };
-        self.execute_text(ids, relation, reattachable).await
+        let answer: ConfigResponse = self.unary("Config", ids, request).await?;
+        if answer.server_side_session_id.is_empty() {
+            return Err(CallError::NoAnswer(
+                "the engine named no session of its own".into(),
+            ));
+        }
+        Ok(answer.server_side_session_id)
+    }
+
+    /// `ExecutePlan` of one statement as a `SqlCommand`, reattachable, its `:name` markers bound to `parameters`,
+    /// under `tags` (a tag holds no comma). The engine runs a command at once and takes an operation id for it only once. **A query it only analyzes**: the
+    /// answer then holds the query ([`is_query`]), and [`EngineClient::execute_query`] runs it.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn execute_command(
+        &self,
+        ids: Ids<'_>,
+        sql: &str,
+        parameters: &Parameters,
+        tags: &[String],
+    ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
+        if !ids.mode.takes_text() {
+            return Err(CallError::OtherSession);
+        }
+        let plan = Plan {
+            root: None,
+            command: Some(Command {
+                write_operation_v2: None,
+                sql_command: Some(SqlCommand {
+                    input: Some(sql_relation(sql, parameters)),
+                }),
+            }),
+        };
+        self.execute(ids, plan, true, tags).await
+    }
+
+    /// `ExecutePlan` of a query with `parameters`, reattachable: the second half of [`EngineClient::execute_command`].
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn execute_query(
+        &self,
+        ids: Ids<'_>,
+        sql: &str,
+        parameters: &Parameters,
+        tags: &[String],
+    ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
+        self.execute_text(ids, sql_relation(sql, parameters), true, tags)
+            .await
     }
 
     /// `ExecutePlan` of a table load in its own session ([`SessionMode::Load`] of the plan's step), reattachable.
@@ -491,7 +578,7 @@ impl EngineClient {
         if ids.mode != SessionMode::Load(load.step()) {
             return Err(CallError::OtherSession);
         }
-        self.execute(ids, load.into_plan(), true).await
+        self.execute(ids, load.into_plan(), true, &[]).await
     }
 
     /// `ExecutePlan` of the catalog call that makes `catalog` the session's current catalog (never a namespace,
@@ -512,7 +599,7 @@ impl EngineClient {
             }),
             ..Relation::default()
         };
-        self.execute_text(ids, relation, false).await
+        self.execute_text(ids, relation, false, &[]).await
     }
 
     /// Asks the engine for a session of the ids' mode with a call that carries no plan (`GetStatus`; an unknown
@@ -534,15 +621,12 @@ impl EngineClient {
         ids: Ids<'_>,
         relation: Relation,
         reattachable: bool,
+        tags: &[String],
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         if !ids.mode.takes_text() {
             return Err(CallError::OtherSession);
         }
-        let plan = Plan {
-            root: Some(relation),
-            command: None,
-        };
-        self.execute(ids, plan, reattachable).await
+        self.execute(ids, root(relation), reattachable, tags).await
     }
 
     async fn execute(
@@ -550,8 +634,12 @@ impl EngineClient {
         ids: Ids<'_>,
         plan: Plan,
         reattachable: bool,
+        tags: &[String],
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
-        self.confirm_mode(ids).await?;
+        // An observed session was confirmed when it was opened, and the plan reaches no other one.
+        if ids.observed.is_none() {
+            self.confirm_mode(ids).await?;
+        }
         let request_options = if reattachable {
             vec![RequestOption {
                 reattach_options: Some(ReattachOptions { reattachable: true }),
@@ -566,6 +654,8 @@ impl EngineClient {
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options,
             operation_id: Some(ids.operation_id.to_owned()),
+            tags: tags.to_vec(),
+            client_observed_server_side_session_id: ids.observed(),
         };
         self.streaming("ExecutePlan", ids, request).await
     }
@@ -585,6 +675,7 @@ impl EngineClient {
             operation_id: ids.operation_id.to_owned(),
             client_type: Some(CLIENT_TYPE.to_owned()),
             last_response_id: last_response_id.map(str::to_owned),
+            client_observed_server_side_session_id: ids.observed(),
         };
         self.streaming("ReattachExecute", ids, request).await
     }
@@ -610,25 +701,26 @@ impl EngineClient {
             client_type: Some(CLIENT_TYPE.to_owned()),
             release_all,
             release_until,
+            client_observed_server_side_session_id: ids.observed(),
         };
         let _: ReleaseExecuteResponse = self.unary("ReleaseExecute", ids, request).await?;
         Ok(())
     }
 
     /// `ReleaseSession`: the session, its operations and their responses are freed; the id cannot be used again.
-    /// A session the engine does not know is no error.
+    /// Answers the engine's own id of the session it released; `None`: it knew none, which is no error.
     ///
     /// # Errors
     /// The engine's refusal, or no answer.
-    pub async fn release_session(&self, ids: Ids<'_>) -> Result<(), CallError> {
+    pub async fn release_session(&self, ids: Ids<'_>) -> Result<Option<String>, CallError> {
         let request = ReleaseSessionRequest {
             session_id: ids.session_id.to_owned(),
             user_context: ids.user(),
             client_type: Some(CLIENT_TYPE.to_owned()),
             allow_reconnect: false,
         };
-        let _: ReleaseSessionResponse = self.unary("ReleaseSession", ids, request).await?;
-        Ok(())
+        let answer: ReleaseSessionResponse = self.unary("ReleaseSession", ids, request).await?;
+        Ok(Some(answer.server_side_session_id).filter(|id| !id.is_empty()))
     }
 
     /// `Interrupt` of the operation; `true` when it reached it running.
@@ -642,6 +734,7 @@ impl EngineClient {
             client_type: Some(CLIENT_TYPE.to_owned()),
             interrupt_type: INTERRUPT_TYPE_OPERATION_ID,
             operation_id: Some(ids.operation_id.to_owned()),
+            client_observed_server_side_session_id: ids.observed(),
         };
         let answer: InterruptResponse = self.unary("Interrupt", ids, request).await?;
         Ok(answer
@@ -662,6 +755,7 @@ impl EngineClient {
             operation_status: Some(OperationStatusRequest {
                 operation_ids: vec![ids.operation_id.to_owned()],
             }),
+            client_observed_server_side_session_id: ids.observed(),
         };
         let answer: GetStatusResponse = self.unary("GetStatus", ids, request).await?;
         Ok(answer
@@ -688,6 +782,7 @@ impl EngineClient {
             user_context: ids.user(),
             error_id: error_id.to_owned(),
             client_type: Some(CLIENT_TYPE.to_owned()),
+            client_observed_server_side_session_id: ids.observed(),
         };
         let answer: FetchErrorDetailsResponse =
             self.unary("FetchErrorDetails", ids, request).await?;
@@ -713,6 +808,31 @@ impl EngineClient {
             class: root.and_then(|t| t.error_class.clone()),
             position,
         })
+    }
+}
+
+/// Whether `response` answers a `SqlCommand` whose statement is a query: analyzed, not run
+/// ([`EngineClient::execute_command`]).
+#[must_use]
+pub fn is_query(response: &ExecutePlanResponse) -> bool {
+    response
+        .sql_command_result
+        .as_ref()
+        .and_then(|r| r.relation.as_ref())
+        .is_some_and(|r| r.sql.is_some())
+}
+
+fn root(relation: Relation) -> Plan {
+    Plan {
+        root: Some(relation),
+        command: None,
+    }
+}
+
+fn sql_relation(sql: &str, parameters: &Parameters) -> Relation {
+    Relation {
+        sql: Some(parameters.sql(sql)),
+        ..Relation::default()
     }
 }
 

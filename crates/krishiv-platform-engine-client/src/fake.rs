@@ -13,7 +13,8 @@
 //! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
 //! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
 //! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
-//! a page.
+//! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
+//! not give.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -24,20 +25,22 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
+use crate::client::{ACT_AS_GROUPS, ACT_AS_TOKEN, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminQuery, AdminSession, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo,
-    ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse,
-    GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
-    GetResourceGroupConfigResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
-    GetVersionResponse, InterruptRequest, InterruptResponse, KillSessionRequest,
-    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListSessionsRequest,
+    AdminQuery, AdminSession, Any, ArrowBatch, ConfigRequest, ConfigResponse, ERROR_INFO_TYPE_URL,
+    ErrorDetails, ErrorInfo, ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest,
+    FetchErrorDetailsResponse, GetReadinessRequest, GetReadinessResponse,
+    GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetStatusRequest,
+    GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest, InterruptResponse,
+    KillSessionRequest, KillSessionResponse, ListQueriesRequest, ListQueriesResponse,
+    ListResourceGroupsRequest, ListResourceGroupsResponse, ListSessionsRequest,
     ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
     OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
-    ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
-    ReleaseSessionResponse, ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
-    ResultComplete, RpcStatus, SparkThrowable,
+    ReattachExecuteRequest, Relation, ReleaseExecuteRequest, ReleaseExecuteResponse,
+    ReleaseSessionRequest, ReleaseSessionResponse, ReplaceResourceGroupConfigRequest,
+    ReplaceResourceGroupConfigResponse, ResourceGroup, ResultComplete, RpcStatus, SparkThrowable,
+    SqlCommandResult,
 };
 use prost::Message as _;
 use tonic::body::Body;
@@ -122,6 +125,14 @@ pub struct State {
     pub executes: Vec<(String, Option<String>, bool)>,
     /// The sessions it holds.
     pub sessions: HashSet<String>,
+    /// The engine's own id of each session, made when it is first needed.
+    pub server_ids: HashMap<String, String>,
+    /// The tags of every ExecutePlan, in order.
+    pub tags: Vec<Vec<String>>,
+    /// An ExecutePlan of this text is refused with this class.
+    pub refuse_text: HashMap<String, String>,
+    /// An ExecutePlan of this text is taken, and its answer is lost before the first response.
+    pub lose_answer: HashSet<String>,
     /// The most sessions it holds (`None`: no limit); one more is `KRISHIV_SESSION_LIMIT`.
     pub session_limit: Option<usize>,
     /// How long an operation stays with no stream attached: past it, a running one is cancelled and any one is
@@ -139,8 +150,12 @@ pub struct State {
     pub read_only: Vec<Option<String>>,
     /// The [`NO_PATHS`] value of every Spark Connect call, as sent.
     pub no_paths: Vec<Option<String>>,
+    /// The [`ACT_AS_TOKEN`] value of every Spark Connect call, as sent.
+    pub assertions: Vec<Option<String>>,
     /// `GetStatus` is refused (an engine error that names no session).
     pub refuse_status: bool,
+    /// How many sessions' own ids were made.
+    pub made: usize,
     /// Every session released.
     pub released_sessions: Vec<String>,
     /// Every catalog made current.
@@ -161,6 +176,8 @@ pub struct State {
     pub admin: Admin,
     /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
     pub admin_sessions: Vec<AdminSession>,
+    /// The groups `ListResourceGroups` lists, in this order.
+    pub resource_groups: Vec<ResourceGroup>,
     /// The admin service never answers `ListSessions`, as a stalled engine's.
     pub stalled_sessions: bool,
 }
@@ -177,6 +194,8 @@ pub struct Admin {
     /// The resource group document; `None` is a member started without a group file. Kept as it was sent, where
     /// the engine makes it canonical.
     pub groups: Option<String>,
+    /// How many replacements of the document were taken.
+    pub group_writes: usize,
 }
 
 /// The fake's etag of a group document: it follows the content, as the engine's does.
@@ -203,6 +222,39 @@ fn admin_refusal(code: tonic::Code, class: &'static str) -> Status {
 }
 
 impl State {
+    /// The engine's own id of the session `id`.
+    fn server_id(&mut self, id: &str) -> String {
+        let next = format!("server-{}", self.made);
+        let made = &mut self.made;
+        let own = self.server_ids.entry(id.to_owned()).or_insert_with(|| {
+            *made += 1;
+            next
+        });
+        own.clone()
+    }
+
+    /// The engine's check of a call that names the session's own id.
+    fn observed(&self, id: &str, seen: Option<&String>) -> Result<(), Status> {
+        let Some(seen) = seen else { return Ok(()) };
+        let class = match self.server_ids.get(id) {
+            Some(own) if own == seen => return Ok(()),
+            Some(_) => "INVALID_HANDLE.SESSION_CHANGED",
+            None if self.released_sessions.iter().any(|r| r == id) => {
+                "INVALID_HANDLE.SESSION_CLOSED"
+            }
+            None => "INVALID_HANDLE.SESSION_NOT_FOUND",
+        };
+        Err(engine_error(class, "HY000", "another session"))
+    }
+
+    /// The engine process ends and starts again: no session and no operation is left.
+    pub fn restart(&mut self) {
+        self.sessions.clear();
+        self.server_ids.clear();
+        self.owners.clear();
+        self.ops.clear();
+    }
+
     /// The engine's maintenance, run before each call that looks at an operation.
     fn maintain(&mut self) {
         let Some(timeout) = self.detached_timeout else {
@@ -290,6 +342,7 @@ fn response(op: &str, id: &str, rows: Option<i64>) -> ExecutePlanResponse {
             start_offset: None,
         }),
         result_complete: rows.is_none().then_some(ResultComplete {}),
+        sql_command_result: None,
         schema: None,
     }
 }
@@ -350,6 +403,8 @@ impl Fake {
 
     fn execute(&self, r: ExecutePlanRequest) -> Result<Responses, Status> {
         let mut st = self.lock();
+        let seen = r.client_observed_server_side_session_id.as_ref();
+        st.observed(&r.session_id, seen)?;
         let reattachable = r
             .request_options
             .iter()
@@ -369,9 +424,15 @@ impl Fake {
             return Err(engine_error("KRISHIV_SESSION_LIMIT", "53000", "too many"));
         }
         st.sessions.insert(r.session_id.clone());
+        let own = st.server_id(&r.session_id);
         let plan = r.plan.unwrap_or_default();
-        let root = plan.root.clone().unwrap_or_default();
-        let load = root.sql.is_none() && root.catalog.is_none();
+        let command = plan.command.as_ref().and_then(|c| c.sql_command.as_ref());
+        let is_command = command.is_some();
+        let root = command
+            .and_then(|c| c.input.clone())
+            .or_else(|| plan.root.clone())
+            .unwrap_or_default();
+        let load = !is_command && root.sql.is_none() && root.catalog.is_none();
         let query = match &root.sql {
             Some(sql) => sql.query.clone(),
             None => format!("{plan:?}"),
@@ -384,7 +445,8 @@ impl Fake {
                     "abandoned",
                 ));
             }
-            if query != known.text {
+            // The engine runs a command's operation id once, whatever a repeat says.
+            if is_command || query != known.text {
                 return Err(engine_error(
                     "INVALID_HANDLE.OPERATION_ALREADY_EXISTS",
                     "HY000",
@@ -407,10 +469,15 @@ impl Fake {
         if let Some(sql) = &root.sql {
             st.relations.push(sql.clone());
         }
+        let sql = root.sql;
         if load {
             st.loads.push(plan);
         } else {
             st.queries.push(query.clone());
+            st.tags.push(r.tags);
+        }
+        if let Some(class) = st.refuse_text.get(&query) {
+            return Err(engine_error(class, "HY000", "refused\n== SQL ==\nthe text"));
         }
         match query.as_str() {
             "SELEX 1" | "USE SCHEMA `refused`" => {
@@ -453,6 +520,22 @@ impl Fake {
             response(&op, "r2", Some(3)),
             response(&op, "r3", None),
         ];
+        if is_command {
+            let relation = Relation {
+                // A query is only analyzed and comes back; a command's rows are an arm the client skips.
+                sql: sql.filter(|_| query.starts_with("SELECT")),
+                ..Relation::default()
+            };
+            let mut first = response(&op, "r1", None);
+            first.result_complete = None;
+            first.sql_command_result = Some(SqlCommandResult {
+                relation: Some(relation),
+            });
+            responses = vec![first, response(&op, "r2", None)];
+        }
+        for response in &mut responses {
+            response.server_side_session_id.clone_from(&own);
+        }
         if query == "BIG"
             && let Some(batch) = responses.first_mut().and_then(|r| r.arrow_batch.as_mut())
         {
@@ -481,6 +564,9 @@ impl Fake {
                 open: false,
             },
         );
+        if st.lose_answer.contains(&query) {
+            return Err(Status::unavailable("the answer was lost"));
+        }
         let items: Vec<Result<ExecutePlanResponse, Status>> = if query == "CUT" {
             vec![
                 Ok(responses[0].clone()),
@@ -503,6 +589,8 @@ impl Fake {
     fn reattach(&self, r: ReattachExecuteRequest) -> Result<Responses, Status> {
         let mut st = self.lock();
         st.maintain();
+        let seen = r.client_observed_server_side_session_id.as_ref();
+        st.observed(&r.session_id, seen)?;
         st.reattaches.push(r.last_response_id.clone());
         let Some(op) = st.ops.get_mut(&r.operation_id).filter(|o| !o.released) else {
             return Err(engine_error(
@@ -567,10 +655,17 @@ macro_rules! unary_svc {
                 let fake = self.0.clone();
                 let f: fn(&Fake, $req) -> Result<$resp, Status> = $body;
                 let releases = std::any::type_name::<$req>().ends_with("ReleaseSessionRequest");
+                let opens = std::any::type_name::<$req>()
+                    .ends_with("ConfigRequest")
+                    .then(|| request.get_ref().session_id.clone())
+                    .zip(identity(request.metadata()));
                 let answer = fake
                     .admit(&request, &request.get_ref().session_id, releases)
                     .and_then(|()| f(&fake, request.into_inner()))
                     .map(Response::new);
+                if let (Some((session, owner)), Ok(_)) = (opens, &answer) {
+                    fake.lock().owners.entry(session).or_insert(owner);
+                }
                 Box::pin(async move { answer })
             }
         }
@@ -657,6 +752,10 @@ unary_svc!(
     ReleaseExecuteResponse,
     |fake, r| {
         let mut st = fake.lock();
+        st.observed(
+            &r.session_id,
+            r.client_observed_server_side_session_id.as_ref(),
+        )?;
         st.releases
             .push(r.release_until.as_ref().map(|u| u.response_id.clone()));
         if r.release_all.is_some()
@@ -676,6 +775,10 @@ unary_svc!(
     InterruptResponse,
     |fake, r| {
         let mut st = fake.lock();
+        st.observed(
+            &r.session_id,
+            r.client_observed_server_side_session_id.as_ref(),
+        )?;
         let Some(id) = r.operation_id else {
             return Err(Status::invalid_argument("no operation id"));
         };
@@ -703,11 +806,31 @@ unary_svc!(
         st.sessions.remove(&r.session_id);
         st.ops.retain(|_, op| op.session != r.session_id);
         st.released_sessions.push(r.session_id.clone());
+        let own = st.server_ids.remove(&r.session_id);
         Ok(ReleaseSessionResponse {
             session_id: r.session_id,
+            server_side_session_id: own.unwrap_or_default(),
         })
     }
 );
+unary_svc!(ConfigSvc, ConfigRequest, ConfigResponse, |fake, r| {
+    let mut st = fake.lock();
+    st.observed(
+        &r.session_id,
+        r.client_observed_server_side_session_id.as_ref(),
+    )?;
+    if !st.sessions.contains(&r.session_id)
+        && st.session_limit.is_some_and(|n| st.sessions.len() >= n)
+    {
+        return Err(engine_error("KRISHIV_SESSION_LIMIT", "53000", "too many"));
+    }
+    st.sessions.insert(r.session_id.clone());
+    let server_side_session_id = st.server_id(&r.session_id);
+    Ok(ConfigResponse {
+        session_id: r.session_id,
+        server_side_session_id,
+    })
+});
 unary_svc!(StatusSvc, GetStatusRequest, GetStatusResponse, |fake, r| {
     let mut st = fake.lock();
     if st.refuse_status {
@@ -717,6 +840,10 @@ unary_svc!(StatusSvc, GetStatusRequest, GetStatusResponse, |fake, r| {
             "refused",
         ));
     }
+    st.observed(
+        &r.session_id,
+        r.client_observed_server_side_session_id.as_ref(),
+    )?;
     st.maintain();
     let ids = r
         .operation_status
@@ -853,6 +980,48 @@ impl UnaryService<ListSessionsRequest> for SessionsSvc {
     }
 }
 
+struct ListGroupsSvc(Fake);
+impl UnaryService<ListResourceGroupsRequest> for ListGroupsSvc {
+    type Response = ListResourceGroupsResponse;
+    type Future = BoxFuture<Result<Response<ListResourceGroupsResponse>, Status>>;
+    fn call(&mut self, request: Request<ListResourceGroupsRequest>) -> Self::Future {
+        let token = &request.get_ref().page_token;
+        let from = if token.is_empty() {
+            Some(0)
+        } else {
+            token.parse::<usize>().ok()
+        };
+        let state = self.0.lock();
+        let answer = match from.filter(|from| *from <= state.resource_groups.len()) {
+            None => Err(engine_error(
+                crate::admin::INVALID_REQUEST,
+                "22023",
+                "The page token is not valid.",
+            )),
+            Some(from) => {
+                let groups: Vec<ResourceGroup> = state
+                    .resource_groups
+                    .iter()
+                    .skip(from)
+                    .take(FAKE_SESSIONS_PAGE)
+                    .cloned()
+                    .collect();
+                let next = from + groups.len();
+                let next_page_token = if next < state.resource_groups.len() {
+                    next.to_string()
+                } else {
+                    String::new()
+                };
+                Ok(Response::new(ListResourceGroupsResponse {
+                    groups,
+                    next_page_token,
+                }))
+            }
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 struct GroupsSvc(Fake);
 impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
     type Response = GetResourceGroupConfigResponse;
@@ -906,7 +1075,8 @@ impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
     type Future = BoxFuture<Result<Response<ReplaceResourceGroupConfigResponse>, Status>>;
     fn call(&mut self, request: Request<ReplaceResourceGroupConfigRequest>) -> Self::Future {
         let request = request.into_inner();
-        let answer = match &mut self.0.lock().admin.groups {
+        let admin = &mut self.0.lock().admin;
+        let answer = match &mut admin.groups {
             None => Err(admin_refusal(
                 tonic::Code::FailedPrecondition,
                 crate::admin::GROUPS_READ_ONLY,
@@ -917,6 +1087,7 @@ impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
             )),
             Some(held) => {
                 *held = request.document;
+                admin.group_writes += 1;
                 Ok(Response::new(ReplaceResourceGroupConfigResponse {
                     etag: group_etag(held),
                 }))
@@ -974,6 +1145,7 @@ impl tower_service::Service<http::Request<Body>> for Fake {
             // As the engine's layer: every answer to a request whose header was applied carries the confirmation.
             let connect = req.uri().path().starts_with("/spark.connect.");
             let (read_only, no_paths) = (sent(&req, READ_ONLY), sent(&req, NO_PATHS));
+            let assertion = sent(&req, ACT_AS_TOKEN);
             let applied = if connect {
                 let mut state = fake.lock();
                 let on = |v: &Option<String>| v.as_deref() == Some("true");
@@ -985,6 +1157,7 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 };
                 state.read_only.push(read_only);
                 state.no_paths.push(no_paths);
+                state.assertions.push(assertion);
                 applied
             } else {
                 None
@@ -1020,6 +1193,11 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                         .unary(SessionSvc(fake), req)
                         .await
                 }
+                "Config" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ConfigSvc(fake), req)
+                        .await
+                }
                 "FetchErrorDetails" => {
                     Grpc::new(ProstCodec::default())
                         .unary(DetailsSvc(fake), req)
@@ -1043,6 +1221,11 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 "ListSessions" => {
                     Grpc::new(ProstCodec::default())
                         .unary(SessionsSvc(fake), req)
+                        .await
+                }
+                "ListResourceGroups" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ListGroupsSvc(fake), req)
                         .await
                 }
                 "KillSession" => {

@@ -288,3 +288,74 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* ---------- Repair and Replay (Rerun.svelte) ---------- */
+.jb-pick {
+  border: 0;
+  margin-inline: 0;
+  padding: 0;
+  min-width: 0;
+}
+.jb-pick legend {
+  padding: 0;
+}
+.jb-pick .c-radios {
+  display: grid;
+}
+/* Fifty tasks scroll inside the dialog, so its buttons stay in sight. */
+.jb-rerun {
+  margin-top: var(--space-1);
+  max-height: 240px;
+  overflow: auto;
+}
+.jb-rerun ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.jb-rerun li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.jb-rerun code {
+  overflow-wrap: anywhere;
+}
+.jb-said {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+/* ---------- Backfill (Backfill.svelte, BackfillProgress.svelte) ---------- */
+.jb-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--space-3);
+}
+.jb-plan p + p {
+  margin-top: var(--space-1);
+}
+.jb-backfill-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+.jb-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+}
+.jb-counts dt {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.jb-counts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
