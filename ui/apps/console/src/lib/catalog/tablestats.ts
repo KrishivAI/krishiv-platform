@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A table's statistics trend as the History tab shows it: when data last arrived, how many rows there are, and the
+// A table's statistics trend as the History tab shows it: when the data last changed, how many rows there are, and the
 // row count after each commit. The numbers come from the commits' own summaries, so any of them can be missing.
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
@@ -39,7 +39,7 @@ export function rowCount(s: StatsItem): RowCount {
 
 const DATA = new Set(["append", "overwrite", "delete"]);
 
-/** Whether a commit brought data: a compaction and a rollback do not, publishing a branch (`forward`) does. */
+/** Whether a commit changed the data (a delete does too): a compaction and a rollback do not, publishing a branch (`forward`) does. */
 export const bringsData = (s: StatsItem): boolean =>
   s.moved == null ? DATA.has(s.operation ?? "") : s.moved === "forward";
 

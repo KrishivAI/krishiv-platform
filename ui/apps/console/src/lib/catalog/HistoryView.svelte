@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A table's History tab: how fresh and how large the table is, then its commits, newest first, with the rows each
-     one added and deleted, and Restore as a statement to copy. Its own chunk. -->
+     one wrote and removed, and Restore as a statement to copy. Its own chunk. -->
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import Confirm from "#lib/computes/Confirm.svelte";
@@ -43,7 +43,10 @@
     },
   };
 
-  /** What a commit did to the rows, in words; empty when its summary does not say. */
+  /**
+   * What a commit did to the rows, in words; empty when its summary does not say. The counts are those of the files
+   * it added and removed: a delete that rewrites files writes the surviving rows again, so never "added".
+   */
   function changes(s: StatsItem | undefined): string[] {
     if (!s) return [];
     if (s.moved != null) return [s.moved === "forward" ? t.forward() : t.rollback()];
@@ -83,6 +86,10 @@
     <Empty title={t.none()} body={t.noneBody()} icon="db" />
   {:else}
     <StatsView items={statItems} more={stats.hasNextPage} {dateText} />
+    <!-- The commits' button reads both lists; this one is for a failed page, and for numbers older than the commits. -->
+    {#if stats.isFetchNextPageError || (stats.hasNextPage && !commits.isPending && !commits.hasNextPage)}
+      <More list={stats} label={t.older()} />
+    {/if}
   {/if}
 </section>
 

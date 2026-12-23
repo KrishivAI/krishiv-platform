@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Above a table's commits: when data last arrived, how many rows and bytes there are now, and the row count after
+<!-- Above a table's commits: when the data last changed, how many rows and bytes there are now, and the row count after
      each commit. A number the commits did not record reads as unknown, with the reason. -->
 <script lang="ts">
   import "#lib/dashboards/dashboards.css";

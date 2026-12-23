@@ -600,11 +600,11 @@ test.describe("Catalog explorer and object pages", () => {
     [`GET ${TABLE_API}/stats`]: stats,
   });
 
-  test("History: when data last arrived, rows, size, the trend, and what each commit changed", async ({ page }) => {
+  test("History: when the data last changed, rows, size, the trend, and what each commit changed", async ({ page }) => {
     const items = [stat(12, { operation: "replace", added_records: 0, deleted_records: 0 }), stat(11)];
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items } }));
     const facts = page.getByRole("region", { name: "Freshness and size" });
-    await expect(facts.locator("dt")).toHaveText(["Last new data", "Rows", "Data files"]);
+    await expect(facts.locator("dt")).toHaveText(["Last data change", "Rows", "Data files"]);
     // The compaction is newer and brought no data.
     const commits = page.getByRole("list", { name: "History" }).getByRole("listitem");
     const loaded = await commits.nth(1).locator("span").first().innerText();
@@ -613,8 +613,8 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(facts.locator("dd").nth(2)).toHaveText("2.4 MiB");
     await expect(facts.locator(".db-plot svg")).toBeVisible();
     await expect(facts.getByText("A gap is a commit")).toHaveCount(0);
-    await expect(commits.nth(1)).toContainText("1,500 rows added");
-    await expect(commits.nth(1)).toContainText("1 row deleted");
+    await expect(commits.nth(1)).toContainText("1,500 rows written");
+    await expect(commits.nth(1)).toContainText("1 row removed or rewritten");
     await expect(commits.first()).not.toContainText("rows");
   });
 
@@ -640,6 +640,36 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByText("They start with the next commit to the main branch.")).toBeVisible();
   });
 
+  test("History: numbers older than the commits are read on their own, and a failed page can be retried", async ({
+    page,
+  }) => {
+    const compaction = stat(12, { operation: "replace", added_records: 0, deleted_records: 0 });
+    await open(
+      page,
+      `${ORDER_PAGE}?tab=history`,
+      historyWith({ json: { items: [compaction], next_page_token: "s2" } }),
+    );
+    const facts = page.getByRole("region", { name: "Freshness and size" });
+    await expect(facts.locator("dd").first()).toHaveText("None in the statistics read so far");
+    // The commit without a row in the statistics is listed, with no counts.
+    const second = page.getByRole("list", { name: "History" }).getByRole("listitem").nth(1);
+    await expect(second).not.toContainText("rows");
+    let fail = true;
+    await page.route(`**${TABLE_API}/stats?*page_token=s2*`, (route) =>
+      fail
+        ? route.fulfill({ status: 410, json: { error: { code: "gone", message: "The page is no longer kept." } } })
+        : route.fulfill({ json: { items: [stat(11, { operation: "replace", added_records: 88 })] } }),
+    );
+    await facts.getByRole("button", { name: "Show older statistics" }).click();
+    await expect(facts).toContainText("The page is no longer kept.");
+    await expect(facts.locator("dd").nth(1)).toHaveText("1,200,000");
+    fail = false;
+    await facts.getByRole("button", { name: "Try again" }).click();
+    await expect(second).toContainText("88 rows written");
+    await expect(facts.locator("dd").first()).toHaveText("None in the recorded statistics");
+    await expect(facts.getByRole("button")).toHaveCount(0);
+  });
+
   test("History: older commits bring their numbers with them", async ({ page }) => {
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items: [stat(12)], next_page_token: "s2" } }));
     const [newest, oldest] = COMMITS.items;
@@ -655,7 +685,7 @@ test.describe("Catalog explorer and object pages", () => {
     );
     await page.reload();
     await page.getByRole("button", { name: "Show older commits" }).click();
-    await expect(page.getByRole("listitem").filter({ hasText: "77 rows added" })).toHaveCount(1);
+    await expect(page.getByRole("listitem").filter({ hasText: "77 rows written" })).toHaveCount(1);
   });
 
   test("comment: PATCH with If-Match on the version shown", async ({ page }) => {

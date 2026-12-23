@@ -7,9 +7,9 @@ import { msg, plural, register } from "../runtime.svelte";
 register("tablestats", { "en-XA": () => import("./tablestats.en-XA.json") });
 
 export const title = (): string => msg("tablestats", "title", "Freshness and size");
-export const lastData = (): string => msg("tablestats", "lastData", "Last new data");
-export const lastDataNone = (): string => msg("tablestats", "lastDataNone", "No commit has added or changed rows yet");
-export const lastDataOlder = (): string => msg("tablestats", "lastDataOlder", "None in the commits shown below");
+export const lastData = (): string => msg("tablestats", "lastData", "Last data change");
+export const lastDataNone = (): string => msg("tablestats", "lastDataNone", "None in the recorded statistics");
+export const lastDataOlder = (): string => msg("tablestats", "lastDataOlder", "None in the statistics read so far");
 export const rows = (): string => msg("tablestats", "rows", "Rows");
 export const size = (): string => msg("tablestats", "size", "Data files");
 export const sizeUnknown = (): string => msg("tablestats", "sizeUnknown", "Unknown: the last commit did not record it");
@@ -18,10 +18,11 @@ export const rowsDeletes = (): string => msg("tablestats", "rowsDeletes", "Unkno
 export const rowsInconsistent = (): string => msg("tablestats", "rowsInconsistent", "Unknown: the last commit's numbers do not add up");
 export const chart = (): string => msg("tablestats", "chart", "Rows after each commit");
 export const chartGaps = (): string => msg("tablestats", "chartGaps", "A gap is a commit whose row count is not known.");
+export const older = (): string => msg("tablestats", "older", "Show older statistics");
 export const none = (): string => msg("tablestats", "none", "No statistics yet");
 export const noneBody = (): string => msg("tablestats", "noneBody", "They start with the next commit to the main branch.");
-export const added = (values: { count: number }): string => plural("tablestats", "added", {"one":"{count} row added","other":"{count} rows added"} as { other: string }, values);
-export const deleted = (values: { count: number }): string => plural("tablestats", "deleted", {"one":"{count} row deleted","other":"{count} rows deleted"} as { other: string }, values);
+export const added = (values: { count: number }): string => plural("tablestats", "added", {"one":"{count} row written","other":"{count} rows written"} as { other: string }, values);
+export const deleted = (values: { count: number }): string => plural("tablestats", "deleted", {"one":"{count} row removed or rewritten","other":"{count} rows removed or rewritten"} as { other: string }, values);
 export const forward = (): string => msg("tablestats", "forward", "Moved forward to this snapshot");
 export const rollback = (): string => msg("tablestats", "rollback", "Rolled back to this snapshot");
 export const inconsistent = (): string => msg("tablestats", "inconsistent", "Row counts do not add up");
