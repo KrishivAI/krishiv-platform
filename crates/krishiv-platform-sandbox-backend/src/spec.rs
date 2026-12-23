@@ -708,6 +708,24 @@ mod tests {
         assert_eq!(no_hosts.validate(), Ok(()));
     }
 
+    /// What the setting's write takes, a sandbox takes too: a list that was stored never fails the task that reads it.
+    #[test]
+    fn a_stored_list_of_hosts_is_accepted() {
+        let longest = [["a"; 63].concat(), ["b"; 63].concat(), "example".into()].join(".");
+        let stored = serde_json::json!([
+            {"name": "pypi.org", "port": null},
+            {"name": "packages.example.com", "port": 1},
+            {"name": "packages.example.com", "port": 65535},
+            {"name": "localhost"},
+            {"name": longest},
+        ]);
+        let spec = AllowedHost::list(&stored).map(|hosts| SandboxSpec {
+            egress: Egress::Allowlist(hosts),
+            ..task()
+        });
+        assert_eq!(spec.map(|s| s.validate()), Ok(Ok(())));
+    }
+
     #[test]
     fn what_no_backend_may_run_is_refused() {
         let cases: Vec<(Change, SpecProblem)> = vec![
