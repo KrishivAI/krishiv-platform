@@ -32,6 +32,8 @@
   "filesDownloadFolderStore": "[Thîš völümé'š štörágé gîvéš öüt ñö döwñlöád lîñkš. Çöpý thé fîlé wîth krîšhîv fš çp. ································]",
   "filesDownloadFailed": "[Thé döwñlöád çöüld ñöt štárt: {reason} ··············]",
   "filesDownloadBadUrl": "[Thé šérvér gávé á döwñlöád áddréšš thé çöñšölé döéš ñöt öpéñ. ·······················]",
+  "filesToTable": "[Löád îñtö á táblé ·····]",
+  "filesToTableOf": "[Löád {name} îñtö á táblé ········]",
   "filesRename": "[Réñámé ör mövé ····]",
   "filesRenameOf": "[Réñámé ör mövé {name} ·······]",
   "filesMoveTitle": "[Réñámé ör mövé {name} ·······]",
