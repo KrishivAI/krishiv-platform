@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, onboarding, stubApi, WORKSPACE } from "./stubs";
 
+const READ_BETA = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding";
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding";
 
 const steps = (page: Page) => page.getByRole("main").getByRole("listitem");
@@ -356,7 +357,7 @@ test("Hide this page dismisses it and goes Home; Show it again restores it", asy
   await page.getByRole("button", { name: "Help" }).click();
   await page.getByRole("menuitem", { name: "Set up with your agent" }).click();
   await expect(page.getByText("This page is hidden from Home.")).toBeVisible();
-  await page.getByRole("button", { name: "Let Home open this page again" }).click();
+  await page.getByRole("button", { name: "Open this page again after sign-in" }).click();
   await expect(page.getByRole("button", { name: "Hide this page" })).toBeVisible();
   expect(posted).toEqual([
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss",
@@ -396,16 +397,21 @@ test("Hide holds on Home even when the re-read after it fails", async ({ page })
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
-test("a switch of workspace on Home goes by the new workspace's own steps", async ({ page }) => {
-  const stubs = await stubApi(page, { [READ]: { json: onboarding(2) } });
+test("each workspace opens its own setup page once, also after a switch of workspace on Home", async ({ page }) => {
+  const stubs = await stubApi(page, { [READ]: { json: onboarding(2) }, [READ_BETA]: { json: onboarding(2) } });
+  const switchTo = async (from: string, to: string) => {
+    await page.getByRole("button", { name: `${from}. Change workspace or organization` }).click();
+    await page.getByRole("menuitemradio", { name: to, exact: true }).click();
+  };
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
   await page.getByRole("link", { name: "Go to Home" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
-  // acme has steps left; beta is all set up (the stub's default), so beta's Home stays.
-  await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
-  await page.getByRole("menuitemradio", { name: "beta", exact: true }).click();
-  await expect(page).toHaveURL(/\/w\/beta$/);
+  // acme's opening is spent, beta's is not.
+  await switchTo("acme", "beta");
+  await expect(page).toHaveURL(/\/w\/beta\/onboarding$/);
+  await switchTo("beta", "acme");
+  await expect(page).toHaveURL(/\/w\/acme$/);
   await stubs.idle();
-  await expect(page).toHaveURL(/\/w\/beta$/);
+  await expect(page).toHaveURL(/\/w\/acme$/);
 });
