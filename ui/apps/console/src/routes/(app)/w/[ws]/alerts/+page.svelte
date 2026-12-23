@@ -9,6 +9,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { readAlert } from "#lib/alerts/document.ts";
+  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
   import { alertsQuery } from "#lib/alerts/queries.ts";
   import { alertView } from "#lib/alerts/state.ts";
   import { badgeClass } from "#lib/computes/model.ts";
@@ -48,6 +49,7 @@
       </a>
     </div>
   </div>
+  <NotScheduled />
   <div class="q-filters" role="group" aria-label={m.filtersLabel()}>
     <label class="c-filter db-mine">
       <input type="checkbox" checked={mine} onchange={(e) => setMine(e.currentTarget.checked)} />
@@ -87,7 +89,7 @@
                 {a.last_evaluated_at ? startedText(a.last_evaluated_at, now, locale()) : m.never()}
               </td>
               <td data-label={m.colOwner()}>
-                {a.created_by.kind === "person" && a.created_by.id === me.data?.id ? m.you() : a.created_by.id}
+                {a.created_by.kind === "person" && a.created_by.id === me.data?.id ? m.you() : a.created_by.name}
               </td>
             </tr>
           {/each}
