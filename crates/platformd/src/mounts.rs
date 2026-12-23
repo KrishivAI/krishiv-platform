@@ -14,7 +14,7 @@
 //! unrouted path) is written in the specification's body (`frame_error`), and the root takes a bearer credential only
 //! (the frame drops a cookie). Their gate is [`GrantGate`], over the caller's grants (J6-E3): a caller sees and may
 //! what `decide` gives it, and a caller who does not see the workspace gets an absent warehouse. Their commits
-//! (`updateTable`, `createTable`) run over the managed folder ([`crate::managed`]) when `KRISHIV_STORAGE_ROOT` is set,
+//! (`updateTable`, `createTable`) run over the managed storage ([`crate::managed`]) when `KRISHIV_STORAGE_ROOT` is set,
 //! else over [`NoCommits`]: refused before any read or write.
 //!
 //! `serve`'s authenticator wraps the Iceberg router too: it is inside the frame.

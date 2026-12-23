@@ -104,7 +104,6 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::routes::mount_context;
-use krishiv_platform_catalog::iceberg::commit::route::Commits;
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
@@ -163,13 +162,15 @@ use reports::{log_diagnoses_failure, memory_of_size};
 mod events;
 mod reports;
 mod routes;
+mod storage;
 use routes::{identity_entries, identity_routes};
+use storage::ManagedStorage;
 
 use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
-use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
+use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::mcp_mount;
 use crate::object_store::ObjectStoreConfig;
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
@@ -179,8 +180,6 @@ use krishiv_platform_catalog::branches::bases::BranchBases;
 use krishiv_platform_catalog::branches::cleanup::BranchCleanup;
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::branches::strays::StrayRefs;
-use krishiv_platform_catalog::samples::bundle::DirBundle;
-use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
@@ -206,9 +205,7 @@ use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::settings_file::Settings;
 use crate::statement_access::DecisionStatements;
-use crate::system_health::{
-    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
-};
+use crate::system_health::{CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart};
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -509,6 +506,16 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let object_store = ObjectStoreConfig::from_vars(&var)?;
+        let bad_root = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
+        let storage_root = var(STORAGE_ROOT)
+            .filter(|root| !root.is_empty())
+            .map(|root| StorageRoot::parse(&root))
+            .transpose()
+            .map_err(bad_root)?;
+        if let Some(root) = &storage_root {
+            root.check_store(object_store.as_ref()).map_err(bad_root)?;
+        }
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
@@ -516,7 +523,7 @@ impl ServeConfig {
             housekeeping: url(HOUSEKEEPING_URL_FILE)?,
             public: check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?,
             ops: check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?,
-            object_store: ObjectStoreConfig::from_vars(&var)?,
+            object_store,
             // An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means.
             console_dir: var(CONSOLE_DIR)
                 .filter(|dir| !dir.is_empty())
@@ -532,11 +539,7 @@ impl ServeConfig {
             },
             authority_dir,
             computes,
-            storage_root: var(STORAGE_ROOT)
-                .filter(|root| !root.is_empty())
-                .map(|root| StorageRoot::parse(&root))
-                .transpose()
-                .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+            storage_root,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
@@ -1121,46 +1124,12 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let router = mount_projects(router, &projects)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
-    let mut kept_root = None;
-    let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
-        match (&config.storage_root, &config.samples_dir) {
-            (Some(root), samples_dir) => {
-                root.prepare()
-                    .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
-                log("storage", &format!("managed root {root:?}"));
-                // The system health's storage part checks later that the root is still this folder.
-                kept_root = Some(
-                    KeptRoot::at_start(root.folder())
-                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
-                );
-                let commits = ManagedCommits::new(root);
-                let bundle: Arc<dyn SampleData> = match samples_dir {
-                    Some(dir) => {
-                        let bundle = DirBundle::open(dir, Arc::new(commits.writes()))
-                            .map_err(|e| ServeError::Config(format!("{SAMPLES_DIR}: {e}")))?;
-                        log("samples", &format!("bundle {}", dir.display()));
-                        Arc::new(bundle)
-                    }
-                    None => {
-                        log("samples", &format!("no bundle ({SAMPLES_DIR} unset)"));
-                        Arc::new(mounts::NoBundle)
-                    }
-                };
-                (Arc::new(commits), bundle)
-            }
-            (None, Some(_)) => {
-                return Err(ServeError::Config(format!(
-                    "{SAMPLES_DIR} is set without {STORAGE_ROOT}: the samples need managed storage"
-                )));
-            }
-            (None, None) => {
-                log(
-                    "storage",
-                    &format!("no managed root ({STORAGE_ROOT} unset): Iceberg commits are refused"),
-                );
-                (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
-            }
-        };
+    let ManagedStorage {
+        commits,
+        bundle,
+        kept_root,
+        part: storage_part,
+    } = ManagedStorage::open(config, &store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work: Vec<Arc<dyn Work>> = vec![
@@ -1193,7 +1162,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
     let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
         .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
-        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(storage_part))
         .part(Arc::new(SigningKeyPart::new(authority.clone())))
         .part(Arc::new(CollectorPart))
         .part(Arc::new(DiskPart::new(disk_folders)));
@@ -1334,7 +1303,10 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
-        storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        storage_folder: config
+            .storage_root
+            .as_ref()
+            .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         signer,
         ingest,
         admission: config.admission,

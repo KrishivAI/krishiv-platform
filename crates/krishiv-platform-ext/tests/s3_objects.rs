@@ -378,17 +378,22 @@ async fn a_refused_commit_key_writes_nothing() {
     assert_eq!(script.sent().len(), 1);
 }
 
-/// The 10 seconds hold for a put that gets no answer, and for a cut that gets none.
+/// The 10 seconds hold for a put that gets no answer, and for a cut that gets none: only the put may have written.
 #[tokio::test(start_paused = true)]
 async fn a_write_without_an_answer_stops_after_ten_seconds() {
-    for answers in [vec![vended()], vec![]] {
+    for (answers, unknown) in [(vec![vended()], true), (vec![], false)] {
         let script = script(answers);
         let start = tokio::time::Instant::now();
         let got = sts(&script).put_new(&commit(), &file(), vec![1]).await;
         assert!(
-            matches!(got, Err(StorageError::WriteTimeout { .. })),
+            matches!(
+                (&got, unknown),
+                (Err(StorageError::WriteTimeout { .. }), true)
+                    | (Err(StorageError::KeyTimeout { .. }), false)
+            ),
             "{got:?}"
         );
+        assert_eq!(got.unwrap_err().write_is_unknown(), unknown);
         assert_eq!(start.elapsed(), WRITE_TIMEOUT);
     }
 }

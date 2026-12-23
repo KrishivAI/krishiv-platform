@@ -7,7 +7,7 @@
 //! ([`crate::object_store`]), else the managed storage root's folder. A folder gives no URLs, so there an upload and
 //! a read answer `409`; listing and deleting work. So does an object store with no address people can reach
 //! ([`ObjectStoreConfig::public_address`]). With neither, the routes are not mounted ([`leave_out`]).
-//! The managed tables stay on the storage root either way. Objects lie at the top of the bucket, under the same
+//! The managed tables stay on the storage root either way, which may be a place in the same bucket. Objects lie at the top of the bucket, under the same
 //! keys as below the folder (`o/<org>/...`).
 //!
 //! **The start does not wait for the store**: one that is down stops neither the start nor the other routes. A store
@@ -25,7 +25,7 @@
 //! that worker only. Its marks are made with the install's own key
 //! ([`krishiv_platform_store::install::volume_copy_key`]). Over the object store it also runs the sweep that aborts
 //! uploads left open for a day ([`UploadSweep`]) and the one that clears the staging folders ([`StagingSweep`]); a
-//! folder takes no uploads. With a managed storage root it runs the one that clears the table loads' files
+//! folder takes no uploads. With a managed storage root in a folder it runs the one that clears the table loads' files
 //! ([`LoadSweep`]) over either store: loads bring their source to that root.
 
 use std::error::Error;
@@ -53,7 +53,7 @@ use krishiv_platform_catalog::volumes::uploads::UploadError;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::folder::scratch::ScratchFolders;
 use krishiv_platform_ext::storage::{
-    KEY_TTL_FLOOR, S3Store, StaticBackend, StorageBackend, StorageError, StsBackend, VendedKey,
+    KEY_TTL_FLOOR, S3Store, StaticBackend, StorageBackend, StorageError, StsBackend,
 };
 use krishiv_platform_store::install::volume_copy_key;
 use krishiv_platform_store::{Store, StoreError};
@@ -61,6 +61,7 @@ use krishiv_platform_types::clock::SystemClock;
 use uuid::Uuid;
 
 use crate::log_text::log_error;
+use crate::managed::StorageRoot;
 use crate::object_store::{
     KEY_MODE, ObjectStoreConfig, PUBLIC_URL, STS_DIALECT, STS_ROLE_ARN, STS_URL, StoreKeys,
 };
@@ -69,7 +70,8 @@ use crate::serve::{ServeConfig, ServeError, log, step};
 use crate::volume_access::volume_check;
 
 /// The waits between two tries to make the bucket, or to probe the STS: the first, doubled up to the second.
-const STORE_WAITS: (Duration, Duration) = (Duration::from_secs(1), Duration::from_mins(1));
+pub(crate) const STORE_WAITS: (Duration, Duration) =
+    (Duration::from_secs(1), Duration::from_mins(1));
 
 /// The store of the install's volumes.
 #[derive(Debug)]
@@ -82,7 +84,7 @@ pub enum VolumeStore {
         keys: StoreKeys,
         /// Whether its bucket is made when it is not there.
         make: bool,
-        /// The managed storage root's folder, for the files of table loads; `None` for an install without one.
+        /// The managed storage root's folder, for the files of table loads; `None` for an install without a folder.
         scratch: Option<ScratchFolders>,
     },
     /// The managed storage root's folder.
@@ -122,20 +124,20 @@ impl VolumeStore {
     /// # Errors
     /// [`ServeError::Config`] when the object store's settings or its client's TLS set-up are refused.
     pub fn from_config(config: &ServeConfig) -> Result<Option<Self>, ServeError> {
-        let root = config.storage_root.as_ref();
+        let root = config.storage_root.as_ref().and_then(StorageRoot::folder);
         if let Some(object_store) = &config.object_store {
             return bucket(object_store, &config.console_url).map(|store| {
                 Some(Self::Bucket {
                     store: Box::new(store),
                     keys: object_store.keys.clone(),
                     make: object_store.make_bucket,
-                    scratch: root.map(|root| ScratchFolders::new(root.folder())),
+                    scratch: root.map(ScratchFolders::new),
                 })
             });
         }
         Ok(root.map(|root| Self::Folder {
-            backend: FolderBackend::new(root.folder()),
-            scratch: ScratchFolders::new(root.folder()),
+            backend: FolderBackend::new(root),
+            scratch: ScratchFolders::new(root),
         }))
     }
 
@@ -222,23 +224,11 @@ fn bucket(
     config: &ObjectStoreConfig,
     console_url: &str,
 ) -> Result<S3Store<StoreTransport>, ServeError> {
-    let refused = |e: &dyn fmt::Display| ServeError::Config(format!("the object store: {e}"));
-    let key = VendedKey {
-        access_key_id: config.access_key_id.clone(),
-        secret_access_key: config.secret_access_key.clone(),
-        session_token: None,
-        expires_at: None,
-    };
-    S3Store::new(
-        StoreTransport::new().map_err(|e| refused(&e))?,
-        &config.endpoint,
-        &config.region,
-        &config.bucket,
-        "",
-        key,
-    )
-    .and_then(|store| match config.public_address(console_url) {
-        Some(address) => store.with_public_endpoint(address),
+    let store = config.open("")?;
+    match config.public_address(console_url) {
+        Some(address) => store
+            .with_public_endpoint(address)
+            .map_err(|e| ServeError::Config(format!("the object store: {e}"))),
         None => {
             log(
                 "volume_urls_unavailable",
@@ -246,10 +236,9 @@ fn bucket(
                     "no uploads to volumes and no downloads: {PUBLIC_URL} is not set to an address people reach"
                 ),
             );
-            Ok(store.without_public_endpoint())
+            Ok(store)
         }
-    })
-    .map_err(|e| refused(&e))
+    }
 }
 
 fn over<S, B>(
@@ -472,21 +461,24 @@ async fn probe_keys(cutter: &KeyCutter) {
     loop {
         match cutter.probe().await {
             Ok(()) => return log("volume_keys_ready", "the object store's STS cuts keys"),
-            Err(e) => log("volume_keys_not_ready", &not_ready(&e, wait)),
+            Err(e) => log(
+                "volume_keys_not_ready",
+                &not_ready("no uploads to volumes and no downloads", &e, wait),
+            ),
         }
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(longest);
     }
 }
 
-/// Why no keys are cut, and the settings that decide it.
-fn not_ready(error: &StorageError, wait: Duration) -> String {
+/// What is missing (`lost`) while no keys are cut, why, and the settings that decide it.
+pub(crate) fn not_ready(lost: &str, error: &StorageError, wait: Duration) -> String {
     let cause = match error {
         StorageError::StartProbe { source, .. } => storage_cause(source),
         other => storage_cause(other),
     };
     format!(
-        "no uploads to volumes and no downloads, next try in {} s: {cause}. Check {STS_URL}, {STS_ROLE_ARN} and \
+        "{lost}, next try in {} s: {cause}. Check {STS_URL}, {STS_ROLE_ARN} and \
          {STS_DIALECT} (minio for MinIO), or set {KEY_MODE} to static for one shared key",
         wait.as_secs()
     )
