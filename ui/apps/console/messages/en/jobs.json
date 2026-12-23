@@ -102,6 +102,7 @@
   "runStarted": "Started {time}",
   "runEnded": "Ended {time}",
   "runTookLine": "Took {took}",
+  "runCostLine": "Cost {cost}, at today's rates, in the smallest unit of your operator's currency",
   "runWaiting": "Waiting: {reason}",
   "cancelRun": "Cancel run",
   "compareRun": "Compare with another run",
