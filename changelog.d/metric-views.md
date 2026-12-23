@@ -1,0 +1,2 @@
+- Added: object details, columns and list counts for metric views.
+- Upgrade: a migration adds the `metric_views` table; nothing to do.

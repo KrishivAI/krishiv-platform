@@ -204,6 +204,11 @@ pub async fn open(
 /// the organization's `session.idle_minutes` ([`IDLE_MINUTES`] unset), one past its [`MAX_DAYS`], one of another organization (its hash is not under this one), or
 /// one whose person is not `active`. Moves `last_seen_at` when it lags by more than [`TOUCH_SECONDS`].
 ///
+/// One `pending` person has a session: under `passkey_only` an accepted invitation opens an `enrol` session and
+/// leaves the person `pending` until their passkey is registered ([`crate::accept`]). That session lives only while
+/// a live invitation of the person does, so a code that expires or is voided ends it. A new code would bring it back,
+/// so issuing one deletes the person's sessions ([`crate::invitation`]).
+///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`].
 pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Live>, CredentialError> {
@@ -214,7 +219,11 @@ pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Live>, C
         "WITH live AS ( \
              SELECT s.id, s.principal_id, s.stage, s.last_seen_at FROM sessions s \
              JOIN principals p ON p.org_id = s.org_id AND p.id = s.principal_id \
-             WHERE s.org_id = $1 AND s.hash = $2 AND p.state = 'active' \
+             WHERE s.org_id = $1 AND s.hash = $2 \
+               AND (p.state = 'active' OR (s.stage = 'enrol' AND p.state = 'pending' AND EXISTS ( \
+                   SELECT 1 FROM invitations i \
+                   WHERE i.org_id = s.org_id AND i.principal_id = p.id AND i.kind = 'invite' \
+                     AND i.used_at IS NULL AND i.expires_at > clock_timestamp()))) \
                AND s.expires_at > clock_timestamp() \
                AND s.last_seen_at > clock_timestamp() - make_interval(mins => coalesce(",
         crate::common::org_setting_text!("session.idle_minutes"),
@@ -345,6 +354,23 @@ pub async fn end(
             .execute(&mut *conn)
             .await?;
     Ok(ended.rows_affected() > 0)
+}
+
+/// Ends the person's `enrol` sessions: what they were for is done, or was started again.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn end_enrol(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    principal_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2 AND stage = 'enrol'")
+        .bind(org_id)
+        .bind(principal_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// Ends every session and every CLI token of the person (sign out everywhere, section 3 rule 5; deactivation),

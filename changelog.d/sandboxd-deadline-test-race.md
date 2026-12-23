@@ -1,0 +1,1 @@
+- Internal: three sandbox agent tests no longer wait for a reply that the agent may not write before it exits.

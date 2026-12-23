@@ -59,8 +59,7 @@ use crate::routes::{AuthApi, commit, internal, store_failure};
 /// The class of `409` when the organization has a provider of the issuer.
 pub const ISSUER_TAKEN: &str = "KRISHIV_ISSUER_TAKEN";
 
-/// The class of `409` when a change would leave an organization admin with no way in (section 6a rule 1a).
-pub const ADMINS_WOULD_LOSE_ACCESS: &str = "KRISHIV_ADMINS_WOULD_LOSE_ACCESS";
+pub use krishiv_platform_store::ways_in::ADMINS_WOULD_LOSE_ACCESS;
 
 /// The entries this module mounts.
 #[must_use]
