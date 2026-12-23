@@ -27237,12 +27237,7 @@
       "OnboardingStep": {
         "description": "One setup step.",
         "type": "object",
-        "required": [
-          "step",
-          "done",
-          "at",
-          "from"
-        ],
+        "required": ["step", "done", "at", "from"],
         "properties": {
           "step": {
             "$ref": "#/components/schemas/OnboardingStepName",
@@ -27254,10 +27249,7 @@
           },
           "at": {
             "description": "When it was done (RFC 3339); null while it is not.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "from": {
@@ -27269,22 +27261,13 @@
       "OnboardingStepName": {
         "description": "A setup step's name.",
         "type": "string",
-        "enum": [
-          "installed",
-          "organization",
-          "mcp_connected",
-          "data_connected",
-          "first_query"
-        ],
+        "enum": ["installed", "organization", "mcp_connected", "data_connected", "first_query"],
         "x-krishiv-open": true
       },
       "OnboardingSample": {
         "description": "The workspace's sample.",
         "type": "object",
-        "required": [
-          "state",
-          "operation"
-        ],
+        "required": ["state", "operation"],
         "properties": {
           "state": {
             "$ref": "#/components/schemas/OnboardingSampleState",
@@ -27292,33 +27275,20 @@
           },
           "operation": {
             "description": "The install's operation id while one runs or after it failed.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         }
       },
       "OnboardingSampleState": {
         "description": "Where the workspace's sample stands.",
         "type": "string",
-        "enum": [
-          "absent",
-          "installing",
-          "installed",
-          "failed"
-        ],
+        "enum": ["absent", "installing", "installed", "failed"],
         "x-krishiv-open": true
       },
       "Onboarding": {
         "description": "The answer of `GET /api/v1/w/{ws}/onboarding`.",
         "type": "object",
-        "required": [
-          "workspace_id",
-          "steps",
-          "sample",
-          "dismissed"
-        ],
+        "required": ["workspace_id", "steps", "sample", "dismissed"],
         "properties": {
           "workspace_id": {
             "description": "The workspace (`ws_...`).",
