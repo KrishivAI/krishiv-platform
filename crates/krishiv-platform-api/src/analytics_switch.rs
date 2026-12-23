@@ -9,7 +9,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use krishiv_platform_store::Store;
+use krishiv_platform_types::log::Cause;
 use uuid::Uuid;
+
+use crate::db::{database_cause, store_cause};
 
 /// The organization setting's key. Its values are `off` (the default) and `on`.
 pub const ANALYTICS_EVENTS: &str = "analytics.events";
@@ -49,8 +52,11 @@ impl AnalyticsSwitch {
                 self.held().insert(org_id, (Instant::now(), on));
                 on
             }
-            Err(error) => {
-                tracing::warn!(%error, "the analytics setting could not be read, so no event is made");
+            Err(cause) => {
+                tracing::warn!(
+                    %cause,
+                    "the analytics setting could not be read, so no event is made"
+                );
                 false
             }
         }
@@ -60,15 +66,20 @@ impl AnalyticsSwitch {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn read(&self, org_id: Uuid) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-        let mut tx = self.store.organization(org_id).await?;
+    async fn read(&self, org_id: Uuid) -> Result<bool, Cause> {
+        let mut tx = self
+            .store
+            .organization(org_id)
+            .await
+            .map_err(|error| store_cause(&error))?;
         let value: Option<Option<String>> = sqlx::query_scalar(
             "SELECT value::jsonb #>> '{}' FROM org_settings WHERE org_id = $1 AND key = $2",
         )
         .bind(org_id)
         .bind(ANALYTICS_EVENTS)
         .fetch_optional(&mut *tx)
-        .await?;
+        .await
+        .map_err(|error| database_cause(&error))?;
         Ok(value.flatten().as_deref() == Some("on"))
     }
 }
