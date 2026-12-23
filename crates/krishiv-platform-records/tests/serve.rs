@@ -111,6 +111,7 @@ fn token(f: &Fixture, kind: TokenKind, holder: Uuid) -> InternalCaller {
         org_id: f.org,
         workload: None,
         person_id: None,
+        statement: None,
     })
 }
 

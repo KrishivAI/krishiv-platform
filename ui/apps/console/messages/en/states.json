@@ -18,5 +18,7 @@
   "copy": "Copy",
   "copied": "Copied",
   "laterTitle": "Not available yet",
-  "laterBody": "This part of the console is not available yet."
+  "laterBody": "This part of the console is not available yet.",
+  "notFoundTitle": "Not found",
+  "notFoundBody": "This page does not exist, or you cannot see it."
 }

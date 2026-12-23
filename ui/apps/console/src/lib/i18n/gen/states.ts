@@ -26,3 +26,5 @@ export const copy = (): string => msg("states", "copy", "Copy");
 export const copied = (): string => msg("states", "copied", "Copied");
 export const laterTitle = (): string => msg("states", "laterTitle", "Not available yet");
 export const laterBody = (): string => msg("states", "laterBody", "This part of the console is not available yet.");
+export const notFoundTitle = (): string => msg("states", "notFoundTitle", "Not found");
+export const notFoundBody = (): string => msg("states", "notFoundBody", "This page does not exist, or you cannot see it.");
