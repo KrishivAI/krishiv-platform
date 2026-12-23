@@ -29,7 +29,9 @@ use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, CommitLimits, Commits, TableFiles, WriteError, WriteFuture,
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
-use krishiv_platform_catalog::iceberg::gate::{Gate, Kind, Object, Verb, View, ViewFuture};
+use krishiv_platform_catalog::iceberg::gate::{
+    Children, Gate, Kind, Object, Verb, View, ViewFuture,
+};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
@@ -43,6 +45,8 @@ use uuid::Uuid;
 
 #[path = "iceberg_routes/branch_warehouse.rs"]
 mod branch_warehouse;
+#[path = "iceberg_routes/hidden_refusals.rs"]
+mod hidden_refusals;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -54,9 +58,15 @@ struct Fixed {
     hidden: BTreeSet<String>,
     verbs: Vec<Verb>,
     permission_version: i64,
+    /// What a list reads; every row without it.
+    children: Option<Children>,
 }
 
 impl View for Fixed {
+    fn children(&self, _parent: Object<'_>) -> Children {
+        self.children.clone().unwrap_or(Children::All)
+    }
+
     fn sees(&self, object: Object<'_>) -> bool {
         let names = match object {
             Object::Catalog(c) => vec![&c.name],
@@ -1588,6 +1598,72 @@ async fn a_list_with_nothing_visible_in_its_rounds_is_counted() -> TestResult {
         "{lines:?}"
     );
     assert!(lines[0].trace_id.is_some(), "{lines:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_list_reads_only_what_the_view_says_it_may_hold() -> TestResult {
+    let w = Ws::new().await?;
+    let owner = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    call(
+        &owner,
+        Method::POST,
+        &base,
+        Some(json!({"namespace": ["a"]})),
+    )
+    .await?;
+    let rows = LIST_ROUND * i64::try_from(LIST_ROUNDS)? + 1;
+    w.tables("a", rows).await?;
+    // Only the last name is visible, behind the rows one request may read.
+    let last = format!("h{:05}", rows - 1);
+    let hidden: BTreeSet<String> = (0..rows - 1).map(|i| format!("h{i:05}")).collect();
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM objects WHERE name = $1")
+        .bind(&last)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let only = |ids| {
+        Some(Children::Only {
+            ids,
+            owner: Uuid::new_v4(),
+        })
+    };
+    for (children, listed, counted) in [
+        (None, json!([]), 1),
+        (
+            only(vec![id]),
+            json!([{"namespace": ["a"], "name": last}]),
+            0,
+        ),
+        (Some(Children::None), json!([]), 0),
+    ] {
+        let state = w.state(Fixed {
+            verbs: all_verbs(),
+            hidden: hidden.clone(),
+            children: children.clone(),
+            ..Fixed::default()
+        });
+        let counter = Arc::clone(&state.truncated_lists);
+        let app = router(state).layer(Extension(w.caller));
+        let (status, body) = call(&app, Method::GET, &format!("{base}/a/tables"), None).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["identifiers"], listed, "{children:?}");
+        assert!(body.get("next-page-token").is_none());
+        assert_eq!(counter.load(Ordering::Relaxed), counted, "{children:?}");
+    }
+    // The namespaces' list asks the same.
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        children: Some(Children::None),
+        ..Fixed::default()
+    });
+    let (status, body) = call(&app, Method::GET, &base, None).await?;
+    assert_eq!((status, &body["namespaces"]), (StatusCode::OK, &json!([])));
     Ok(())
 }
 

@@ -9,6 +9,9 @@
 //! - **A refusal's record** is written in the call's own transaction, which has changed nothing yet: the check comes
 //!   before any change, so nothing else commits with it. Equal refusals are counted, not written again ([`count_denial`]). When
 //!   the record cannot be written the answer is that failure, not the `403`.
+//! - **A `404` that hides something** is a refusal too and leaves the same record, which names what the caller does not
+//!   see ([`unseen`]). For what is not there the same work is done and rolled back, so that neither the time nor a failure
+//!   to record tells the two apart.
 //! - **Both records name the token** the call was sent with: a refusal by a token's scope may be of a principal who
 //!   holds the privilege.
 //! - **A table's create** is recorded when the table goes live, in the swap's transaction: a stage that never commits is
@@ -26,7 +29,7 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{StoreError, TenantTx};
-use krishiv_platform_types::{ErrorCode, PersonId, PlatformId, ServicePrincipalId};
+use krishiv_platform_types::{ErrorCode, PersonId, PlatformId, ServicePrincipalId, WorkspaceId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -91,6 +94,32 @@ pub(crate) struct Subject {
 }
 
 impl Subject {
+    pub(crate) fn workspace(id: Uuid, name: &str) -> Self {
+        Self {
+            kind: "workspace",
+            id,
+            full_name: name.to_owned(),
+        }
+    }
+
+    /// Stands in for what is not there, in a record that is rolled back. Its id is new each time: with one id for all,
+    /// a caller's concurrent calls would wait for one row of the counts.
+    fn nothing() -> Self {
+        Self {
+            kind: "table",
+            id: Uuid::new_v4(),
+            full_name: "none".to_owned(),
+        }
+    }
+
+    /// Its id as records name it: a workspace's as the API writes it, a securable's as its row's UUID.
+    fn record_id(&self) -> String {
+        match self.kind {
+            "workspace" => WorkspaceId::from_uuid(self.id).to_string(),
+            _ => self.id.to_string(),
+        }
+    }
+
     pub(crate) fn catalog(catalog: &CatalogRow) -> Self {
         Self {
             kind: "catalog",
@@ -272,13 +301,50 @@ pub(crate) async fn denied(
     privilege: &str,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let (kind, party) = party(&mut tx, by.writer.principal).await?;
-    let id = subject.id.to_string();
+    let table = RecordTable::Workspace;
+    write_denied(&mut tx, table, &by, act, subject, privilege, now).await?;
+    tx.commit().await
+}
+
+/// The record of a `404` at `now`, committed, when the call asked for `hidden`, which is there and which the caller does
+/// not see. With nothing `hidden` the same is written and rolled back. `tx` has changed nothing; it is a transaction of
+/// the organization, and `table` its table, when the call named no workspace of it.
+pub(crate) async fn unseen(
+    mut tx: TenantTx,
+    table: RecordTable,
+    by: By<'_>,
+    act: Act,
+    hidden: Option<Subject>,
+    privilege: &str,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let there = hidden.is_some();
+    let subject = hidden.unwrap_or_else(Subject::nothing);
+    write_denied(&mut tx, table, &by, act, &subject, privilege, now).await?;
+    if there {
+        tx.commit().await
+    } else {
+        tx.rollback().await
+    }
+}
+
+/// Counts a refusal and, within the caps, writes its record.
+async fn write_denied(
+    tx: &mut TenantTx,
+    table: RecordTable,
+    by: &By<'_>,
+    act: Act,
+    subject: &Subject,
+    privilege: &str,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let (kind, party) = party(tx, by.writer.principal).await?;
+    let id = subject.record_id();
     let token = by.token.map(|t| t.0.to_string());
     let reason = ErrorCode::PermissionDenied.as_str();
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
-        RecordTable::Workspace,
+        table,
         act.action(),
         Outcome::Denied {
             chain: None,
@@ -297,18 +363,26 @@ pub(crate) async fn denied(
     });
     record.privilege = Some(privilege);
     by.fill(&mut record, token.as_deref());
-    let denial = Denial::Data {
-        principal_id: &party,
-        action: record.action,
-        object_id: &id,
-        reason_class: reason,
+    let denial = match table {
+        RecordTable::Workspace => Denial::Data {
+            principal_id: &party,
+            action: record.action,
+            object_id: &id,
+            reason_class: reason,
+        },
+        RecordTable::Organization => Denial::OrgData {
+            principal_id: &party,
+            action: record.action,
+            object_id: &id,
+            reason_class: reason,
+        },
     };
     let minute =
         Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now);
-    if count_denial(&mut tx, &denial, minute, record.id).await? != Verdict::CountOnly {
-        write_record(&mut tx, &record).await?;
+    if count_denial(tx, &denial, minute, record.id).await? != Verdict::CountOnly {
+        write_record(tx, &record).await?;
     }
-    tx.commit().await
+    Ok(())
 }
 
 /// The kind of the principal `id` and the id a record names it by.

@@ -67,7 +67,8 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 - **Lists** follow `pageToken`, `pageSize` and `next-page-token`, and return only what you can see. A page
   holds at most 1,000 items: a larger `pageSize` is cut to 1,000 (unlike the Platform API, which refuses it),
   and a `pageSize` below 1 is `400`. Without a `pageSize` a page holds 1,000, so a client that ignores
-  `next-page-token` still sees up to 1,000 items.
+  `next-page-token` still sees up to 1,000 items. Items you cannot see take no place in a page, however many
+  of them there are.
 - **Creating a table** makes a managed table in the workspace's own folder. A `location` elsewhere is `400` with the
   error class `KRISHIV_MANAGED_LOCATION_NOT_ALLOWED`. With `stage-create`, the table exists from the client's first
   commit.
@@ -89,7 +90,9 @@ accepts is `401 NotAuthorizedException`.
 
 A workspace, catalog, namespace or table that you cannot see gets the same `404` as one that does not exist, so
 an answer never tells you that a hidden object exists. You get `403 ForbiddenException` when you can see the
-object but lack the privilege the operation needs (the table above).
+object but lack the privilege the operation needs (the table above). A write, a register or a load
+whose `404` hides such an object leaves a `denied` record of it in the audit log for administrators; the answer does
+not tell the caller.
 
 ## Errors
 

@@ -31,7 +31,9 @@ use crate::iceberg::commit::route::{defect, stored};
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Object, Verb};
-use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, caller, open_any, path};
+use crate::iceberg::routes::{
+    Asked, Call, Caught, IcebergState, Want, caller, no_table, open_any_for, path,
+};
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::LoadTableResponse;
 use crate::iceberg::{EtagInputs, not_modified, table_etag};
@@ -129,11 +131,16 @@ async fn load(
         .map(|Query(q)| q)
         .map_err(|r| IcebergError::BadRequest(r.body_text()))?;
     let snapshots = Snapshots::parse(query.get("snapshots").map(String::as_str))?;
-    let mut scope = open_any(state, caller, &cap, &prefix).await?;
-    let schema = scope
-        .schema(&namespace_of_table(&namespace, &name)?)
-        .await?;
-    let table = scope.table(&schema, &name).await?;
+    let want = Want {
+        state,
+        support_id,
+        act: Act::LoadTable,
+        verb: Verb::Read,
+    };
+    let scope = open_any_for(&want, caller, &cap, &prefix).await?;
+    let namespace = namespace_of_table(&namespace, &name)?;
+    let (scope, schema) = scope.schema_for(&want, &namespace).await?;
+    let (mut scope, table) = scope.table_for(&want, &schema, &name).await?;
     if let Err(no) = scope.require(
         Verb::Read,
         Object::Table {
@@ -154,7 +161,7 @@ async fn load(
     let held = scope.held(&table).await?;
     let workspace_id = scope.writer.workspace_id;
     scope.tx.rollback().await?;
-    let absent = || IcebergError::NoSuchTable(format!("{}.{name}", schema.name));
+    let absent = || no_table(&schema, &name);
     let metadata_location = table.metadata_location.clone().ok_or_else(absent)?;
     let etag = table_etag(&EtagInputs {
         metadata_location: &metadata_location,

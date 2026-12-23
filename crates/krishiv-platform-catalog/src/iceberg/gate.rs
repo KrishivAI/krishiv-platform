@@ -68,6 +68,23 @@ pub enum Object<'a> {
     },
 }
 
+/// Which rows a list below one object reads ([`View::children`]). It may be too wide, never too narrow: the list
+/// puts it in its statement, and [`View::sees`] still decides each row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Children {
+    /// Every row.
+    All,
+    /// Only the rows with one of these ids, and those `owner` owns.
+    Only {
+        /// The ids.
+        ids: Vec<Uuid>,
+        /// The caller.
+        owner: Uuid,
+    },
+    /// No row: the caller sees nothing below the object.
+    None,
+}
+
 /// The caller's access in one workspace, for one request.
 pub trait View: Send + Sync {
     /// Whether the caller sees the object: some verb on it and `USE` on every object above
@@ -76,6 +93,13 @@ pub trait View: Send + Sync {
 
     /// Whether the caller holds `verb` on the object (`MANAGE` covers the verbs below it, rule 3).
     fn may(&self, verb: Verb, object: Object<'_>) -> bool;
+
+    /// Which rows a list of a catalog's schemas or of a schema's tables reads, so that a caller who sees three
+    /// tables of a hundred thousand is not answered from the first thousand names. It never leaves out a row the
+    /// caller sees; an implementation that cannot tell answers [`Children::All`].
+    fn children(&self, _parent: Object<'_>) -> Children {
+        Children::All
+    }
 
     /// The workspace's permission version the view was read at: a load's `ETag` covers it, so a grant change
     /// ends every `304`.

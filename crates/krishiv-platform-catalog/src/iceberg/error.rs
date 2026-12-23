@@ -136,6 +136,16 @@ impl From<CheckError> for IcebergError {
 }
 
 impl IcebergError {
+    /// Whether a commit was refused because the table had changed since its writer read it. An object store that did not
+    /// answer is none, though a client is told to try again in the same way.
+    #[must_use]
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::CommitFailed(_) | Self::Branch(BranchCommitError::Stale { .. })
+        )
+    }
+
     /// The HTTP status.
     #[must_use]
     pub fn status(&self) -> u16 {

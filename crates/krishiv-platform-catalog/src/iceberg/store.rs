@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use crate::iceberg::address::{CatalogRef, PageToken};
 use crate::iceberg::error::IcebergError;
+use crate::iceberg::gate::Children;
 use crate::iceberg::wire::UpdateNamespacePropertiesResponse;
 use crate::names::{Name, NameLevel};
 use crate::trash::{Level, Trash};
@@ -108,6 +109,22 @@ pub async fn workspace_live(conn: &mut PgConnection, id: Uuid) -> Result<bool, s
     .bind(id)
     .fetch_one(&mut *conn)
     .await
+}
+
+/// The name of the organization's workspace `id`, and whether it is not deleted; `None` when it has no such workspace.
+///
+/// # Errors
+/// The store failed.
+pub async fn workspace_named(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<Option<(String, bool)>, sqlx::Error> {
+    sqlx::query_as("SELECT name, deleted_at IS NULL FROM workspaces WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
 }
 
 /// A live catalog.
@@ -312,6 +329,17 @@ pub struct Page<T> {
     pub truncated: bool,
 }
 
+impl<T> Page<T> {
+    /// The page of a caller who sees nothing below the object: complete, not cut.
+    fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            next: None,
+            truncated: false,
+        }
+    }
+}
+
 /// Fills a page from rounds of candidates in key order (`api.md` item 3): at most [`LIST_ROUNDS`] rounds of
 /// [`LIST_ROUND`]; a token only after a returned row, and only when another visible row follows or the bound ended the
 /// search for one, so hidden rows behind a full page do not show.
@@ -377,18 +405,40 @@ where
     })
 }
 
-/// One round of a catalog's schemas after a name; public for the test of its plan.
-#[doc(hidden)]
-pub const LIST_SCHEMAS: &str = concat!(
-    "SELECT ",
-    schema_columns!(),
-    " FROM schemas \
-     WHERE catalog_id = $1 AND deleted_at IS NULL AND NOT starts_with(name_key, '__') \
-       AND ($2::text IS NULL OR name_key COLLATE \"C\" > $2 COLLATE \"C\") \
-     ORDER BY name_key COLLATE \"C\" LIMIT $3"
-);
+/// A round of [`list_schemas`]: `$1` the catalog, `$2` the key to go on after, `$3` the round's rows. `$only` is the
+/// filter of [`Children::Only`], a statement of its own so that each keeps a plan that fits it.
+macro_rules! list_schemas_sql {
+    ($only:literal) => {
+        concat!(
+            "SELECT ",
+            schema_columns!(),
+            " FROM schemas \
+             WHERE catalog_id = $1 AND deleted_at IS NULL AND NOT starts_with(name_key, '__') ",
+            $only,
+            " AND ($2::text IS NULL OR name_key COLLATE \"C\" > $2 COLLATE \"C\") \
+             ORDER BY name_key COLLATE \"C\" LIMIT $3"
+        )
+    };
+}
 
-/// A page of the catalog's live, unhidden schemas after `after` (a key), filtered by `visible`.
+/// Every schema of the catalog.
+#[doc(hidden)]
+pub const LIST_SCHEMAS: &str = list_schemas_sql!("");
+
+/// The schemas with an id of `$4`, and those `$5` owns.
+#[doc(hidden)]
+pub const LIST_ONLY_SCHEMAS: &str = list_schemas_sql!("AND (id = ANY($4) OR owner_id = $5)");
+
+/// What a list binds for [`Children::Only`].
+fn only(reads: &Children) -> Option<(Vec<Uuid>, Uuid)> {
+    match reads {
+        Children::Only { ids, owner } => Some((ids.clone(), *owner)),
+        Children::All | Children::None => None,
+    }
+}
+
+/// A page of the catalog's live, unhidden schemas after `after` (a key), filtered by `visible`. Only the rows of
+/// `reads` are read, so the bound counts none that the caller cannot see for want of any grant.
 ///
 /// # Errors
 /// The store failed.
@@ -397,8 +447,13 @@ pub async fn list_schemas(
     catalog_id: Uuid,
     after: Option<String>,
     size: usize,
+    reads: &Children,
     visible: &(dyn Fn(&SchemaRow) -> bool + Sync),
 ) -> Result<Page<SchemaRow>, sqlx::Error> {
+    if *reads == Children::None {
+        return Ok(Page::empty());
+    }
+    let only = only(reads);
     paged(
         conn,
         catalog_id,
@@ -407,13 +462,21 @@ pub async fn list_schemas(
         visible,
         |s| s.name_key.as_str(),
         move |conn, position| {
+            let only = only.clone();
             Box::pin(async move {
-                let rows = sqlx::query(LIST_SCHEMAS)
+                let sql = if only.is_some() {
+                    LIST_ONLY_SCHEMAS
+                } else {
+                    LIST_SCHEMAS
+                };
+                let mut query = sqlx::query(sql)
                     .bind(catalog_id)
                     .bind(position)
-                    .bind(LIST_ROUND)
-                    .fetch_all(&mut *conn)
-                    .await?;
+                    .bind(LIST_ROUND);
+                if let Some((ids, owner)) = only {
+                    query = query.bind(ids).bind(owner);
+                }
+                let rows = query.fetch_all(&mut *conn).await?;
                 rows.iter().map(schema_row).collect()
             })
         },
@@ -780,23 +843,30 @@ pub async fn committable(
     .transpose()
 }
 
-/// One round of a schema's tables after a name; public for the test of its plan.
+/// A round of [`list_tables`]: `$1` the schema, `$2` the key to go on after, `$3` the round's rows, `$4` the branch.
+macro_rules! list_tables_sql {
+    ($only:literal) => {
+        concat!(
+            "SELECT ", table_columns!(), " ", table_from!(), " AND o.schema_id = $1 ", $only,
+            " AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM branch_tables b \
+                    WHERE b.org_id = o.org_id AND b.workspace_id = o.workspace_id AND b.branch_id = $4 \
+                      AND b.table_id = o.id)) \
+               AND ($2::text IS NULL OR o.name_key COLLATE \"C\" > $2 COLLATE \"C\") \
+             ORDER BY o.name_key COLLATE \"C\" LIMIT $3"
+        )
+    };
+}
+
+/// Every Iceberg table of the schema.
 #[doc(hidden)]
-pub const LIST_TABLES: &str = concat!(
-    "SELECT ",
-    table_columns!(),
-    " ",
-    table_from!(),
-    " AND o.schema_id = $1 \
-       AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM branch_tables b \
-            WHERE b.org_id = o.org_id AND b.workspace_id = o.workspace_id AND b.branch_id = $4 \
-              AND b.table_id = o.id)) \
-       AND ($2::text IS NULL OR o.name_key COLLATE \"C\" > $2 COLLATE \"C\") \
-     ORDER BY o.name_key COLLATE \"C\" LIMIT $3"
-);
+pub const LIST_TABLES: &str = list_tables_sql!("");
+
+/// The Iceberg tables with an id of `$5`, and those `$6` owns.
+#[doc(hidden)]
+pub const LIST_ONLY_TABLES: &str = list_tables_sql!("AND (o.id = ANY($5) OR o.owner_id = $6)");
 
 /// A page of a schema's Iceberg tables after `after` (a key), filtered by `visible`; with `branch`, only
-/// those the branch holds.
+/// those the branch holds. Only the rows of `reads` are read, as in [`list_schemas`].
 ///
 /// # Errors
 /// The store failed.
@@ -806,8 +876,13 @@ pub async fn list_tables(
     branch: Option<Uuid>,
     after: Option<String>,
     size: usize,
+    reads: &Children,
     visible: &(dyn Fn(&TableRow) -> bool + Sync),
 ) -> Result<Page<TableRow>, sqlx::Error> {
+    if *reads == Children::None {
+        return Ok(Page::empty());
+    }
+    let only = only(reads);
     paged(
         conn,
         schema_id,
@@ -816,14 +891,22 @@ pub async fn list_tables(
         visible,
         |t| t.name_key.as_str(),
         move |conn, position| {
+            let only = only.clone();
             Box::pin(async move {
-                let rows = sqlx::query(LIST_TABLES)
+                let sql = if only.is_some() {
+                    LIST_ONLY_TABLES
+                } else {
+                    LIST_TABLES
+                };
+                let mut query = sqlx::query(sql)
                     .bind(schema_id)
                     .bind(position)
                     .bind(LIST_ROUND)
-                    .bind(branch)
-                    .fetch_all(&mut *conn)
-                    .await?;
+                    .bind(branch);
+                if let Some((ids, owner)) = only {
+                    query = query.bind(ids).bind(owner);
+                }
+                let rows = query.fetch_all(&mut *conn).await?;
                 rows.iter().map(table_row).collect()
             })
         },
