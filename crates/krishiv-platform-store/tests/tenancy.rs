@@ -14,7 +14,7 @@ use uuid::Uuid;
 use krishiv_platform_store::migrate::{self, Release};
 use krishiv_platform_store::outbox;
 use krishiv_platform_store::roles::Role;
-use krishiv_platform_testkit::catalog::{POSITIONED, RELAY_COLUMNS};
+use krishiv_platform_testkit::catalog::{APP_KEEPS, POSITIONED, RELAY_COLUMNS};
 use krishiv_platform_testkit::{TEST_RELEASE, TestDb, catalog};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -181,6 +181,9 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO org_retention_settings (org_id, class, days, set_by) VALUES ($1, 'audit', 90, 'p-1')",
             "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', 'p-1')",
             "INSERT INTO org_audit_exports (org_id, target, position) VALUES ($1, 'iceberg', 1)",
+            "INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, \
+             support_id) VALUES ($1, now(), gen_random_uuid(), 'usr_1', 'vol_1', 'read', 'o/x/', \
+             now() + interval '15 minutes', 'sup-1')",
         ] {
             sqlx::query(statement).bind(org).execute(&mut *tx).await?;
         }
@@ -768,7 +771,19 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("legal_holds", "org_id", "reason = 'renamed'"),
     ("org_audit_exports", "org_id", "state = 'renamed'"),
     ("system_exports", "org_id", "state = 'renamed'"),
+    (
+        "vended_keys",
+        "org_id",
+        "handouts = 1, last_handed_at = now()",
+    ),
 ];
+
+/// Whether the application role may delete no row of `table` (`position_apply`'s, or [`APP_KEEPS`]).
+fn keeps_its_rows(table: &str) -> bool {
+    POSITIONED.contains(&table)
+        || NO_DELETE.contains(&table)
+        || APP_KEEPS.iter().any(|(t, _)| *t == table)
+}
 
 /// Sets the fixture's workspace of `org` in an organization transaction when `table` is a workspace table, as the
 /// store's workspace transaction does (`krishiv.workspace_id`, local to the transaction).
@@ -837,7 +852,7 @@ async fn sees_and_writes_nothing(
         .execute(&mut *conn)
         .await;
     for (what, done) in [("updated", updated), ("deleted from", deleted)] {
-        if POSITIONED.contains(&table) || (what == "deleted from" && NO_DELETE.contains(&table)) {
+        if POSITIONED.contains(&table) || (what == "deleted from" && keeps_its_rows(table)) {
             // The application role may not change a positioned table at all (`position_apply`).
             assert_eq!(sqlstate(done).as_deref(), DENIED, "{table} {what}");
         } else {
@@ -1059,9 +1074,8 @@ async fn a_deletes_its_own_rows_only_in_every_tenant_table() -> TestResult {
         // The count deleted is the count of own rows: a policy that admitted the other's rows would delete more.
         // Children first, so no key refuses a parent's delete; rolled back at the end.
         for (table, org_col, _) in tables.iter().rev() {
-            if POSITIONED.contains(&table.as_str()) || NO_DELETE.contains(&table.as_str()) {
-                // The application role may not delete from it at all (`position_apply`; `org_keys`, which the
-                // organization's delete takes with it).
+            if keeps_its_rows(table) {
+                // The application role may not delete from it at all.
                 sqlx::query("SAVEPOINT positioned")
                     .execute(&mut *tx)
                     .await?;
