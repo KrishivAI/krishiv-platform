@@ -179,7 +179,9 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
+use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use sqlx::postgres::PgConnectOptions;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
@@ -1606,6 +1608,14 @@ impl Started {
                 &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
             ))
             .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
+            .chain([Arc::new(WorkspacePurge::new(
+                Kinds {
+                    rows_only: &ROWS_ONLY_KINDS,
+                    hard: &HARD_KINDS,
+                },
+                krishiv_platform_records::hours::KEPT,
+                Arc::new(|held| log("workspace_purge_held", held)),
+            )) as _])
             .chain(self.extra_work)
         {
             loop_.register(work)?;
