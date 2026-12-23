@@ -70,7 +70,8 @@ async fn org_admin(db: &TestDb, org: Uuid) -> Result<Uuid, Box<dyn Error>> {
     let id = Uuid::new_v4();
     let mut tx = db.store.organization(org).await?;
     sqlx::query(
-        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'person', $3, $3)",
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', $3, $3, $3 || '@example.com', $3 || '@example.com')",
     )
     .bind(org)
     .bind(id)
