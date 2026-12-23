@@ -9,6 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -20,12 +21,14 @@ import {
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
+  FILES_PAGE,
   lookedUp,
   SCHEMA_PAGE,
   NOW,
   setupLink,
   stubApi,
   type Overrides,
+  METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
 
@@ -134,12 +137,28 @@ const PAGES: {
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    longReady: "main.sales.sales_metrics",
+    controls: 19,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
+  },
+  {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
     longReady: "main.raw.landing",
-    controls: 21,
+    controls: 26,
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
+  },
+  { path: "/w/acme/files", ready: "Files", controls: 17, part: ".fp-places ul", overrides: FILES_PAGE },
+  {
+    path: "/w/acme/files/main/raw/landing",
+    ready: "Files",
+    controls: 27,
+    part: ".fp-files input[type=file]",
+    overrides: FILES_PAGE,
   },
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
   { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
@@ -181,7 +200,7 @@ const PAGES: {
   // External databases (J15.3): a new connection's form, the second step, and a connection's page.
   {
     path: "/w/acme/catalog/__connect",
-    ready: "Register a database",
+    ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
     controls: 22,
     part: "[id$='-secret']",
     overrides: {
@@ -194,7 +213,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
-    controls: 20,
+    controls: CONNECTION_TEST_SERVED ? 20 : 19,
     part: "[id$='-schemas']",
     overrides: EXTERNAL,
   },
@@ -202,8 +221,8 @@ const PAGES: {
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 17,
-    part: "table",
+    controls: 15 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
+    part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
   // A table's Grants tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).

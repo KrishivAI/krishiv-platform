@@ -2,7 +2,10 @@
 // Copyright 2026 Krishiv AI
 //! J16 Governed access: governed tags and tag-based grants, time-bound grants; no masks or row filters in 0.2. Checkpoint: Sat 01-23.
 
-use super::common::{Step, pending};
+use axum::http::{Method, StatusCode};
+use serde_json::json;
+
+use super::common::{Install, Step, pending};
 
 #[test]
 #[ignore = "ID-2"]
@@ -46,13 +49,36 @@ fn s05_a_time_bound_grant_ends() -> Step {
     )
 }
 
-#[test]
-#[ignore = "ID-2"]
-fn s06_no_grant_is_not_found() -> Step {
-    pending(
-        "ID-2",
-        "a person with no grant gets not found, not forbidden",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "ID-2: tags; the plain-grant half runs"]
+async fn s06_no_grant_is_not_found() -> Step {
+    let install = Install::start().await?;
+    let (outsider, token) = install.service_principal("outsider").await?;
+    let queries = format!("/api/v1/w/{}/saved-queries", install.ws);
+    install
+        .call(&token, Method::GET, &queries, None, None)
+        .await?
+        .expect(StatusCode::NOT_FOUND)?;
+    let workspace = format!("workspace/{}", install.ws);
+    let explain = format!("/api/v1/w/{}/access:explain", install.ws);
+    let grants = format!("/api/v1/w/{}/grants", install.ws);
+    let asked = json!({ "principal": outsider, "verb": "USE", "object": workspace });
+    let before = install
+        .admin(Method::POST, &explain, Some(&asked))
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(before["allowed"], false, "{before}");
+    let change = json!({ "object": workspace, "grantee": outsider, "verbs": ["USE"] });
+    install
+        .admin(Method::POST, &grants, Some(&change))
+        .await?
+        .expect(StatusCode::OK)?;
+    let after = install
+        .admin(Method::POST, &explain, Some(&asked))
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(after["allowed"], true, "{after}");
+    install.stop().await
 }
 
 #[test]

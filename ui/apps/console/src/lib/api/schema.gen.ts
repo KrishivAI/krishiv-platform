@@ -1804,7 +1804,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The versions of a file whose bytes are still held, or the files deleted at its path. Not yet on main: the catalog's shape from its pending branch. */
+    /** The versions of a file whose bytes are still held, or the files deleted at its path. */
     get: operations["list_file_versions"];
     put?: never;
     post?: never;
@@ -1823,7 +1823,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Makes an earlier version of a file its current one, or brings back a deleted file. Not yet on main: the catalog's shape from its pending branch. */
+    /** Makes an earlier version of a file its current one, or brings back a deleted file. */
     post: operations["restore_file"];
     delete?: never;
     options?: never;
@@ -2300,7 +2300,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A volume's files whose path starts with prefix, by path, cursor-paged (TA4.3); `.staging/` and `.versions/` are never listed. Draft shapes of the files API: not yet in openapi.json. */
+    /** The files of a volume by path, flat or one level at a time. */
     get: operations["list_files"];
     put?: never;
     post?: never;
@@ -2317,10 +2317,28 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A file's entry and a short-lived download URL: open the URL with no credentials; 404 from it means the file was written meanwhile, ask again; 409 KRISHIV_FILE_URL_UNAVAILABLE on a folder store. Draft shapes of the files API: not yet in openapi.json. */
+    /** A file of a volume, with a URL to download it from for a few minutes. */
     get: operations["read_file"];
     put?: never;
     post?: never;
+    /** Deletes a file; its versions are kept as the volume's rules say. */
+    delete: operations["delete_file"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Moves or renames a file inside its volume or, with a path that ends in `/`, a folder of at most 1,000 files. */
+    post: operations["move_file"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2336,7 +2354,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Starts an upload of a declared plan: one URL a part; 400 KRISHIV_FILE_TOO_LARGE or KRISHIV_UPLOAD_PLAN_INVALID before any handle. Idempotency-Key required. Draft shapes of the files API: not yet in openapi.json. */
+    /** Starts an upload of one file in declared parts, each with a URL to send it to. */
     post: operations["start_file_upload"];
     delete?: never;
     options?: never;
@@ -2353,7 +2371,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Ends an upload: the server checks each stored part against its declared size and SHA-256 and makes the file's new version. Idempotency-Key required. Draft shapes of the files API: not yet in openapi.json. */
+    /** Makes the uploaded parts the file's current version. */
     post: operations["complete_file_upload"];
     delete?: never;
     options?: never;
@@ -2370,7 +2388,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Drops an upload's parts; nothing of it stays. Idempotency-Key required. Draft shapes of the files API: not yet in openapi.json. */
+    /** Ends an upload and removes its parts. */
     post: operations["abort_file_upload"];
     delete?: never;
     options?: never;
@@ -2386,7 +2404,7 @@ export interface paths {
       cookie?: never;
     };
     /** An open upload: the parts the store holds, and a new URL for each of the others. */
-    get: operations["read_upload"];
+    get: operations["get_file_upload"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2965,59 +2983,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/w/{ws}/webhooks": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The webhooks of the workspace, by name. */
-    get: operations["list_webhooks"];
-    put?: never;
-    /** Adds a webhook. The signing secret is in this answer only. */
-    post: operations["create_webhook"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/webhooks/{webhook}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Removes a webhook and its delivery records. */
-    delete: operations["delete_webhook"];
-    options?: never;
-    head?: never;
-    /** Changes a webhook, or pauses and resumes it with `state`. */
-    patch: operations["update_webhook"];
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/webhooks/{webhook}/deliveries": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The attempts to send events to a webhook, newest first; they are kept 7 days. */
-    get: operations["list_webhook_deliveries"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/w/{ws}/secrets": {
     parameters: {
       query?: never;
@@ -3142,60 +3107,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/w/{ws}/compute-policies": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none. */
-    get: operations["list_compute_policies"];
-    put?: never;
-    /** Makes the policy of a team or a principal; `409` when it has one. */
-    post: operations["create_compute_policy"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/compute-policies/compliance": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The workspace's computes that do not meet their owner's compute policies. */
-    get: operations["list_compute_policy_compliance"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/compute-policies/{policy}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** One compute policy. */
-    get: operations["get_compute_policy"];
-    put?: never;
-    post?: never;
-    /** Deletes a compute policy; `If-Match` takes the `version`. */
-    delete: operations["delete_compute_policy"];
-    options?: never;
-    head?: never;
-    /** A merge patch of a policy (`null` removes a restriction); `If-Match` takes the `version`. */
-    patch: operations["update_compute_policy"];
-    trace?: never;
-  };
   "/api/v1/org/flags": {
     parameters: {
       query?: never;
@@ -3265,6 +3176,113 @@ export interface paths {
     options?: never;
     head?: never;
     patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/webhooks": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The webhooks of the workspace, by name. */
+    get: operations["list_webhooks"];
+    put?: never;
+    /** Adds a webhook. The signing secret is in this answer only. */
+    post: operations["create_webhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/webhooks/{webhook}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a webhook and its delivery records. */
+    delete: operations["delete_webhook"];
+    options?: never;
+    head?: never;
+    /** Changes a webhook, or pauses and resumes it with `state`. */
+    patch: operations["update_webhook"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/webhooks/{webhook}/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The attempts to send events to a webhook, newest first; they are kept 7 days. */
+    get: operations["list_webhook_deliveries"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/compute-policies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none. */
+    get: operations["list_compute_policies"];
+    put?: never;
+    /** Makes the policy of a team or a principal; `409` when it has one. */
+    post: operations["create_compute_policy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/compute-policies/compliance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's computes that do not meet their owner's compute policies. */
+    get: operations["list_compute_policy_compliance"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/compute-policies/{policy}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One compute policy. */
+    get: operations["get_compute_policy"];
+    put?: never;
+    post?: never;
+    /** Deletes a compute policy; `If-Match` takes the `version`. */
+    delete: operations["delete_compute_policy"];
+    options?: never;
+    head?: never;
+    /** A merge patch of a policy (`null` removes a restriction); `If-Match` takes the `version`. */
+    patch: operations["update_compute_policy"];
     trace?: never;
   };
 }
@@ -3345,16 +3363,16 @@ export interface components {
       /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       full_name: string;
     };
-    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. */
+    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
     ConnectionOptions: {
       host: string;
       port?: number;
       database: string;
-      user: string;
+      user?: string | null;
       /** @description 1 to 64; 4 by default. */
-      "read.max_sessions"?: number;
-      "read.statement_timeout_seconds"?: number;
-      "read.max_estimated_rows"?: number;
+      "read.max_sessions"?: number | null;
+      "read.statement_timeout_seconds"?: number | null;
+      "read.max_estimated_rows"?: number | null;
       "read.replica_host"?: string | null;
     };
     /** @description A connection. */
@@ -3364,8 +3382,8 @@ export interface components {
       /** @description postgres; open value. */
       kind: string;
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The secret's name; its value never leaves the server. */
-      secret_ref: string;
+      /** @description The secret's name; its value never leaves the server. Null for a caller without `MANAGE` or who does not see the secret, and when the secret is gone. */
+      secret_ref?: string | null;
       owner: string;
       created_at: string;
       version: number;
@@ -3526,58 +3544,83 @@ export interface components {
       /** @description The trash period in days a drop gets now (7 in the open edition), for the page's text only: each row counts down from its own purge_after. */
       retention_days: number;
     };
-    /** @description One declared part of an upload. Draft shapes of the files API: not yet in openapi.json. */
+    /** @description One declared part of an upload. */
     UploadPart: {
-      /** @description 1..n, no gap; at most 1,000 parts. */
+      /**
+       * Format: int32
+       * @description 1..n, no gap.
+       */
       number: number;
-      /** @description Bytes; every part but the last at least 5 MiB. */
-      size: number;
-      /** @description SHA-256 of the part, base64. */
+      /** @description SHA-256, base64. */
       sha256: string;
+      /**
+       * Format: int64
+       * @description Bytes.
+       */
+      size: number;
     };
-    /** @description POST …/files:upload. Draft shapes of the files API: not yet in openapi.json. */
+    /** @description `POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused. */
     UploadRequest: {
+      /** @description The version token the upload replaces; absent for a new file. */
+      if_version?: string;
+      /** @description The parts, in order. */
+      parts: components["schemas"]["UploadPart"][];
       /** @description The file's path in the volume. */
       path: string;
-      /** @description Bytes; at most 5 GB; the parts' sizes sum to it. */
-      size: number;
-      parts: components["schemas"]["UploadPart"][];
       /**
-       * Format: uuid
-       * @description The version token the upload replaces; absent for a new file.
+       * Format: int64
+       * @description The file's size: at most 5 GB.
        */
-      if_version?: string;
+      size: number;
     };
-    /** @description PUT the part's bytes to url with exactly headers (no cookie). Draft shapes of the files API: not yet in openapi.json. */
+    /** @description A part's URL: `PUT` the part's bytes there with exactly `headers`. */
     UploadPartUrl: {
-      number: number;
-      /** @description Pre-signed for the store's public address, or the file proxy's; never the console's own origin, so connect-src names that host. */
-      url: string;
-      /** @description [name, value] pairs signed with the URL (content-length, x-amz-checksum-sha256). */
+      /** @description The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`). */
       headers: string[][];
+      /**
+       * Format: int32
+       * @description The part's number.
+       */
+      number: number;
+      /**
+       * @description The URL: pre-signed for the store's public address, or the file proxy's. Never on the console's own origin,
+       *     so the console's `connect-src` names that host.
+       */
+      url: string;
     };
-    /** @description The 201 answer to files:upload. Draft shapes of the files API: not yet in openapi.json. */
+    /** @description The answer to `files:upload`: `201`. */
     UploadAnswer: {
-      /** @description The upload's handle (`fwh_...`). */
-      handle: string;
-      /** @description The file's id (`fil_...`). */
-      file_id: string;
-      /** @description RFC 3339; 24 h after the start, then housekeeping aborts it. */
+      /**
+       * Format: date-time
+       * @description When the handle ends, RFC 3339 (24 h after the start; housekeeping aborts it then). The parts' URLs end
+       *     sooner.
+       */
       expires_at: string;
+      /** @description The file's id (kept across moves). */
+      file_id: components["schemas"]["FileId"];
+      /** @description The upload's handle: `:complete`, `:abort` and the resume read name it. */
+      handle: components["schemas"]["FileWriteHandleId"];
+      /** @description One URL per declared part. */
       parts: components["schemas"]["UploadPartUrl"][];
     };
-    /** @description files:abort. Draft shapes of the files API: not yet in openapi.json. */
+    /** @description `POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional. */
     HandleRequest: {
-      /** @description The upload's handle (`fwh_...`). */
-      handle: string;
+      /** @description The upload's handle. */
+      handle: components["schemas"]["FileWriteHandleId"];
     };
-    /** @description GET …/files. Draft shapes of the files API: not yet in openapi.json. */
+    /**
+     * @description `GET /volumes/{vol}/files?prefix=&delimiter=&page_token=&page_size=`: cursor-paged by path (TA4.3); `.staging/`
+     *     and `.versions/` never shown. Without `delimiter` every file under the prefix, flat. With `delimiter=/` (the only
+     *     one) one level: the files directly under the prefix and its `folders`, which page together in one byte order, so
+     *     `page_size` counts both.
+     */
     FileList: {
+      /** @description The page. */
       files: components["schemas"]["FileEntry"][];
-      /** @description Absent on the last page. */
-      next_page_token?: string | null;
-      /** @description With delimiter=/: the page's folders, each the path from the volume's root with its final /; absent when there are none. Folders and files page together in byte order. */
+      /** @description With `delimiter=/`: the page's folders, each the path from the volume's root with its final `/`. */
       folders?: string[];
+      /** @description The next page's token; absent on the last page. */
+      next_page_token?: components["schemas"]["PageToken"];
     };
     /**
      * @description The error codes (TA4.6's list). Open to clients: a client treats a code it does not know by the HTTP
@@ -3943,11 +3986,18 @@ export interface components {
       grants: number;
       version: number;
     };
-    /** @description One stored part, as the store answered its PUT. Draft shapes of the files API: not yet in openapi.json. */
+    /** @description One stored part, as the store answered its `PUT`. */
     CompletedPart: {
-      number: number;
-      /** @description The ETag header of the part's PUT, with its quotes. */
+      /**
+       * @description The `ETag` header of the part's `PUT`, with its quotes. A browser reads it only when the store's CORS rules
+       *     expose `ETag`.
+       */
       etag: string;
+      /**
+       * Format: int32
+       * @description The part's number.
+       */
+      number: number;
     };
     /** @description files:complete. Draft shapes of the files API: not yet in openapi.json. */
     FileCompleteRequest: {
@@ -3956,25 +4006,41 @@ export interface components {
       /** @description Every declared part, in order. */
       parts: components["schemas"]["CompletedPart"][];
     };
-    /** @description The answer to read_file. Draft shapes of the files API: not yet in openapi.json. */
+    /**
+     * @description The answer to `GET /volumes/{vol}/files/{path}` (`{path}` is one percent-encoded segment): the file, and
+     *     where its bytes are. No content passes through this API.
+     */
     FileRead: {
+      /** @description The file as it was when the URL was made. */
       file: components["schemas"]["FileEntry"];
-      /** @description GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes. */
+      /**
+       * @description `GET` it with no credentials: the store sends the bytes as a download. It reads this one object for at most 15
+       *     minutes, maybe less; anyone who has it can use it. A write to the file may end it sooner (`404`) or make it
+       *     read the new bytes: ask again for another.
+       */
       url: string;
     };
-    /** @description An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json. */
+    /**
+     * @description The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with
+     *     it. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`.
+     */
     UploadState: {
       /**
        * Format: date-time
        * @description When the handle ends, RFC 3339. Reading the upload does not move it.
        */
       expires_at: string;
-      file_id: string;
-      handle: string;
+      /** @description The file's id. */
+      file_id: components["schemas"]["FileId"];
+      /** @description The handle. */
+      handle: components["schemas"]["FileWriteHandleId"];
+      /** @description The other parts, each with a new URL. */
       missing: components["schemas"]["UploadPartUrl"][];
+      /** @description The parts as `files:upload` declared them, so a client can check it holds the same bytes. */
       parts: components["schemas"]["UploadPart"][];
       /** @description The file's path in the volume. */
       path: string;
+      /** @description The parts the store holds with their declared size and SHA-256. */
       stored: components["schemas"]["CompletedPart"][];
     };
     CreateNotebookSession: {
@@ -4652,10 +4718,7 @@ export interface components {
        * @description Bytes.
        */
       size: number;
-      /**
-       * Format: uuid
-       * @description The current version's token (`If-Match` / `if_version` of the next write).
-       */
+      /** @description The current version's token (`If-Match` / `if_version` of the next write). */
       version: string;
     };
     /**
@@ -4670,6 +4733,8 @@ export interface components {
        * @description RFC 3339.
        */
       committed_at: string;
+      /** @description Whether it is the live file's current version, which a restore of it leaves as it is. A deleted file has none. */
+      current: boolean;
       /** @description What made it. */
       kind: components["schemas"]["VersionKind"];
       /**
@@ -5621,6 +5686,10 @@ export interface components {
       comment?: string | null;
       /** @description Masked for the caller (X9). */
       masked?: boolean;
+      /** @description A metric view's column: the dimension or measure it is, by its name in the definition. */
+      field?: string;
+      /** @description A metric view's column is a measure. Left out of every other column. */
+      measure?: boolean;
     };
     ObjectList: {
       items: components["schemas"]["ObjectItem"][];
@@ -7176,6 +7245,122 @@ export interface components {
       /** @description Its name. */
       name: string;
     };
+    /**
+     * @description Whether what the budget counts is still there.
+     * @enum {string}
+     */
+    ScopeState: "active" | "deleted" | "not_declared";
+    /** @description Where in the text the engine failed, 1-based (the engine's position). */
+    StatementPosition: {
+      line: number;
+      column?: number;
+    };
+    /**
+     * @description A file write handle id.
+     * @example fwh_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    FileWriteHandleId: string;
+    /** @description `POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional. */
+    CompleteRequest: {
+      /** @description The upload's handle. */
+      handle: components["schemas"]["FileWriteHandleId"];
+      /** @description Every declared part, in order. Their checksums are the ones `files:upload` declared. */
+      parts: components["schemas"]["CompletedPart"][];
+    };
+    /** @description The answer to `:move`. */
+    MoveAnswer: {
+      /** @description The file at its new path; absent for a folder. Its `file_id` and `version` are the same as before the move. */
+      file?: components["schemas"]["FileEntry"];
+      /**
+       * Format: int32
+       * @description How many files moved; `0` when the file was at that path already.
+       */
+      moved: number;
+    };
+    /**
+     * @description `POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file
+     *     of a folder.
+     */
+    MoveRequest: {
+      /** @description The file's `version` as the caller read it. Required for a file, refused for a folder. */
+      if_version?: string;
+      /** @description The new path in the same volume. A folder's ends in `/`. */
+      to: string;
+    };
+    /**
+     * @description The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
+     *     an undelete (`:restore` with `file_id`) names.
+     */
+    DeleteAnswer: {
+      /** @description The file's id. */
+      file_id: components["schemas"]["FileId"];
+      /** @description The deleted row's token. */
+      version: string;
+    };
+    /** @description The organization's flags, by key. */
+    FlagList: {
+      /** @description Every declared flag, and every changed flag that is no longer declared. */
+      items: components["schemas"]["FlagView"][];
+    };
+    /** @description A value given to the organization or to a workspace. */
+    FlagRule: {
+      /** @description From when it no longer applies. */
+      expires_at?: string | null;
+      /** @description `org` or `workspace`. */
+      scope: string;
+      /** @description `org_...` or `ws_...`. */
+      scope_id: string;
+      /** @description The value. */
+      value: components["schemas"]["FlagValue"];
+    };
+    /** @description The body of a change; a field left out is kept, and `null` takes the organization's own back. */
+    FlagUpdate: {
+      default?: components["schemas"]["FlagValue"] | null;
+      /** @description At most 500 characters. */
+      description?: string | null;
+      /** @description `active` or `archived`. */
+      state?: string | null;
+    };
+    /** @description A flag's value: on or off, or one of its variants. */
+    FlagValue: boolean | string;
+    /** @description A flag, with what the organization changed about it. */
+    FlagView: {
+      /** @description Sent to the console. */
+      client_visible: boolean;
+      /** @description Whether this server's code declares it. One it does not declare can only be removed. */
+      declared: boolean;
+      declared_default?: components["schemas"]["FlagValue"] | null;
+      default?: components["schemas"]["FlagValue"] | null;
+      /** @description The organization's description, else the declared one. */
+      description?: string | null;
+      /** @description Its key. */
+      key: string;
+      /** @description The rules, the organization's first. */
+      rules: components["schemas"]["FlagRule"][];
+      /** @description `active` or `archived`. An archived flag is at its declared default. */
+      state: string;
+      /** @description The values of a variant flag; none for an on/off flag. */
+      variants?: string[] | null;
+      /**
+       * Format: int64
+       * @description The version, also the `ETag`.
+       */
+      version: number;
+    };
+    /** @description The body of a rule. */
+    NewFlagRule: {
+      /** @description An RFC 3339 time from which the rule no longer applies. */
+      expires_at?: string | null;
+      /** @description The value. */
+      value: components["schemas"]["FlagValue"];
+    };
+    /** @description The flags' values in a workspace. */
+    WorkspaceFlags: {
+      /** @description The value of each flag the console may see, by key. */
+      flags: {
+        [key: string]: components["schemas"]["FlagValue"];
+      };
+    };
     /** @description An endpoint as the API answers it. */
     Webhook: {
       /** @description When it was made. */
@@ -7258,16 +7443,6 @@ export interface components {
     WebhookDeliveryList: {
       items: components["schemas"]["WebhookDelivery"][];
       next_page_token?: string;
-    };
-    /**
-     * @description Whether what the budget counts is still there.
-     * @enum {string}
-     */
-    ScopeState: "active" | "deleted" | "not_declared";
-    /** @description Where in the text the engine failed, 1-based (the engine's position). */
-    StatementPosition: {
-      line: number;
-      column?: number;
     };
     /** @description The computes that break their owner's policy. */
     ComputeComplianceList: {
@@ -7380,70 +7555,6 @@ export interface components {
       profiles_allowed?: string[] | null;
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
-    };
-    /** @description The organization's flags, by key. */
-    FlagList: {
-      /** @description Every declared flag, and every changed flag that is no longer declared. */
-      items: components["schemas"]["FlagView"][];
-    };
-    /** @description A value given to the organization or to a workspace. */
-    FlagRule: {
-      /** @description From when it no longer applies. */
-      expires_at?: string | null;
-      /** @description `org` or `workspace`. */
-      scope: string;
-      /** @description `org_...` or `ws_...`. */
-      scope_id: string;
-      /** @description The value. */
-      value: components["schemas"]["FlagValue"];
-    };
-    /** @description The body of a change; a field left out is kept, and `null` takes the organization's own back. */
-    FlagUpdate: {
-      default?: components["schemas"]["FlagValue"] | null;
-      /** @description At most 500 characters. */
-      description?: string | null;
-      /** @description `active` or `archived`. */
-      state?: string | null;
-    };
-    /** @description A flag's value: on or off, or one of its variants. */
-    FlagValue: boolean | string;
-    /** @description A flag, with what the organization changed about it. */
-    FlagView: {
-      /** @description Sent to the console. */
-      client_visible: boolean;
-      /** @description Whether this server's code declares it. One it does not declare can only be removed. */
-      declared: boolean;
-      declared_default?: components["schemas"]["FlagValue"] | null;
-      default?: components["schemas"]["FlagValue"] | null;
-      /** @description The organization's description, else the declared one. */
-      description?: string | null;
-      /** @description Its key. */
-      key: string;
-      /** @description The rules, the organization's first. */
-      rules: components["schemas"]["FlagRule"][];
-      /** @description `active` or `archived`. An archived flag is at its declared default. */
-      state: string;
-      /** @description The values of a variant flag; none for an on/off flag. */
-      variants?: string[] | null;
-      /**
-       * Format: int64
-       * @description The version, also the `ETag`.
-       */
-      version: number;
-    };
-    /** @description The body of a rule. */
-    NewFlagRule: {
-      /** @description An RFC 3339 time from which the rule no longer applies. */
-      expires_at?: string | null;
-      /** @description The value. */
-      value: components["schemas"]["FlagValue"];
-    };
-    /** @description The flags' values in a workspace. */
-    WorkspaceFlags: {
-      /** @description The value of each flag the console may see, by key. */
-      flags: {
-        [key: string]: components["schemas"]["FlagValue"];
-      };
     };
   };
   responses: never;
@@ -13020,7 +13131,7 @@ export interface operations {
       };
       header?: never;
       path: {
-        /** @description The workspace's id or its name. */
+        /** @description The workspace's id, not its name. */
         ws: string;
         /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
@@ -13034,6 +13145,8 @@ export interface operations {
       /** @description A page of versions, or of deleted files with `deleted=true`, newest first. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -13043,10 +13156,12 @@ export interface operations {
       /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -13055,13 +13170,13 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description Makes a repeat of this request safe for 24 hours. */
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
         "Idempotency-Key"?: string;
         /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
         "X-Krishiv-Csrf"?: string;
       };
       path: {
-        /** @description The workspace's id or its name. */
+        /** @description The workspace's id, not its name. */
         ws: string;
         /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
@@ -13079,6 +13194,8 @@ export interface operations {
       /** @description The file. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -13088,6 +13205,8 @@ export interface operations {
       /** @description The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished. */
       409: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content?: never;
@@ -13095,10 +13214,12 @@ export interface operations {
       /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -14367,38 +14488,46 @@ export interface operations {
   list_files: {
     parameters: {
       query?: {
+        /** @description Only the paths that start with this text. */
         prefix?: string;
-        /** @description Only "/": one level, files directly under the prefix and its folders. */
+        /** @description With `/`, one level: the files directly under `prefix`, and its folders. */
         delimiter?: "/";
-        page_size?: string;
+        /** @description The most files and folders of one page. */
+        page_size?: number;
+        /** @description The `next_page_token` of the page before. */
         page_token?: string;
       };
       header?: never;
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The volume's id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description A page of files, and of folders with `delimiter=/`. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["FileList"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -14408,32 +14537,163 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The volume's id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
-        /** @description The file's whole path as one percent-encoded segment (`raw%2Fa.csv`). */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         path: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description The file and its URL. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["FileRead"];
         };
       };
-      /** @description The error object (TA4.6). */
-      default: {
+      /** @description This install's storage gives no URLs. */
+      409: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_file: {
+    parameters: {
+      query: {
+        /** @description The `version` of the file as the caller read it. */
+        if_version: string;
+      };
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        vol: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The file's id and its new token, which an undelete names. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DeleteAnswer"];
+        };
+      };
+      /** @description The file was changed since `if_version`. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  move_file: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        vol: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveRequest"];
+      };
+    };
+    responses: {
+      /** @description How many files moved, and the file when one was named. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MoveAnswer"];
+        };
+      };
+      /** @description The file was changed since `if_version`, a file of the folder changed during the move, another file is at a new path, or the file or the folder is too large. Nothing moved. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -14441,10 +14701,16 @@ export interface operations {
   start_file_upload: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The volume's id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
       };
       cookie?: never;
@@ -14455,22 +14721,35 @@ export interface operations {
       };
     };
     responses: {
-      /** @description OK */
+      /** @description The upload's handle and its parts' URLs. */
       201: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["UploadAnswer"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description The file was changed since `if_version`, or this install's storage takes no uploads. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -14478,36 +14757,55 @@ export interface operations {
   complete_file_upload: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The volume's id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
       };
       cookie?: never;
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["FileCompleteRequest"];
+        "application/json": components["schemas"]["CompleteRequest"];
       };
     };
     responses: {
-      /** @description OK */
+      /** @description The file. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["FileEntry"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description The file was changed since the upload began, or the upload has ended. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -14515,10 +14813,16 @@ export interface operations {
   abort_file_upload: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The volume's id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
       };
       cookie?: never;
@@ -14529,32 +14833,49 @@ export interface operations {
       };
     };
     responses: {
-      /** @description OK */
+      /** @description The upload has ended. */
       204: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content?: never;
       };
-      /** @description The error object (TA4.6). */
-      default: {
+      /** @description The upload had ended already, or became the file. */
+      409: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
   };
-  read_upload: {
+  get_file_upload: {
     parameters: {
       query?: never;
       header?: never;
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The volume's id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         vol: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         handle: string;
       };
       cookie?: never;
@@ -14564,19 +14885,32 @@ export interface operations {
       /** @description The upload. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["UploadState"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description The upload has ended, or this install's storage takes no uploads. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -16274,186 +16608,6 @@ export interface operations {
       };
     };
   };
-  list_webhooks: {
-    parameters: {
-      query?: {
-        /** @description At most this many. */
-        page_size?: string;
-        /** @description From the last page. */
-        page_token?: string;
-      };
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["WebhookList"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  create_webhook: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["NewWebhook"];
-      };
-    };
-    responses: {
-      /** @description OK */
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["CreatedWebhook"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  delete_webhook: {
-    parameters: {
-      query?: never;
-      header: {
-        /** @description The version the page last showed (TA4.5). */
-        "If-Match": string;
-      };
-      path: {
-        ws: string;
-        webhook: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  update_webhook: {
-    parameters: {
-      query?: never;
-      header: {
-        /** @description The version the page last showed (TA4.5). */
-        "If-Match": string;
-      };
-      path: {
-        ws: string;
-        webhook: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["WebhookChange"];
-      };
-    };
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Webhook"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  list_webhook_deliveries: {
-    parameters: {
-      query?: {
-        /** @description At most this many. */
-        page_size?: string;
-        /** @description From the last page. */
-        page_token?: string;
-      };
-      header?: never;
-      path: {
-        ws: string;
-        webhook: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["WebhookDeliveryList"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
   list_secrets: {
     parameters: {
       query?: {
@@ -16937,258 +17091,6 @@ export interface operations {
       };
     };
   };
-  list_compute_policies: {
-    parameters: {
-      query?: {
-        /** @description Items on the page (default 50). */
-        page_size?: number;
-        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
-        page_token?: string;
-      };
-      header?: never;
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description A page of policies. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ComputePolicyList"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  create_compute_policy: {
-    parameters: {
-      query?: never;
-      header?: {
-        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-        "Idempotency-Key"?: string;
-        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-        "X-Krishiv-Csrf"?: string;
-      };
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ComputePolicyCreate"];
-      };
-    };
-    responses: {
-      /** @description The policy. */
-      201: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ComputePolicy"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  list_compute_policy_compliance: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The computes that break a policy, with what each breaks. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ComputeComplianceList"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  get_compute_policy: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        policy: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The policy. */
-      200: {
-        headers: {
-          /** @description The resource's `version`. */
-          ETag?: string;
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ComputePolicy"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  delete_compute_policy: {
-    parameters: {
-      query?: never;
-      header?: {
-        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-        "If-Match"?: string;
-        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-        "X-Krishiv-Csrf"?: string;
-      };
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        policy: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Deleted. */
-      204: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  update_compute_policy: {
-    parameters: {
-      query?: never;
-      header?: {
-        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-        "If-Match"?: string;
-        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-        "X-Krishiv-Csrf"?: string;
-      };
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        policy: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ComputePolicyPatch"];
-      };
-    };
-    responses: {
-      /** @description The policy. */
-      200: {
-        headers: {
-          /** @description The resource's `version`. */
-          ETag?: string;
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ComputePolicy"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
   list_flags: {
     parameters: {
       query?: never;
@@ -17470,6 +17372,438 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_webhooks: {
+    parameters: {
+      query?: {
+        /** @description At most this many. */
+        page_size?: string;
+        /** @description From the last page. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebhookList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_webhook: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewWebhook"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CreatedWebhook"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_webhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  update_webhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WebhookChange"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Webhook"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_webhook_deliveries: {
+    parameters: {
+      query?: {
+        /** @description At most this many. */
+        page_size?: string;
+        /** @description From the last page. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebhookDeliveryList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_compute_policies: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of policies. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicyList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ComputePolicyCreate"];
+      };
+    };
+    responses: {
+      /** @description The policy. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicy"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_compute_policy_compliance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The computes that break a policy, with what each breaks. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputeComplianceList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The policy. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicy"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ComputePolicyPatch"];
+      };
+    };
+    responses: {
+      /** @description The policy. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicy"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

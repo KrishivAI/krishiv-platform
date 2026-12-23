@@ -709,6 +709,8 @@ jobs:
         run: .github/scripts/third-party-scan-test.sh
       - name: compute image cases
         run: deploy/images/compute-image-test.sh
+      - name: egress proxy and sandbox probe image cases
+        run: deploy/images/program-image-test.sh
       - name: postgres image cases
         run: deploy/images/postgres-image-cases.sh
       - name: sample bundle check cases

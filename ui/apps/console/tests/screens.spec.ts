@@ -5,6 +5,7 @@
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -13,12 +14,15 @@ import {
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
   EXTERNAL,
+  FILES_PAGE,
   lookedUp,
+  NO_VOLUMES,
   SCHEMA_PAGE,
   NOW,
   setupLink,
   stubApi,
   type Overrides,
+  METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
 
@@ -157,6 +161,14 @@ const PAGES: Screen[] = [
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
+    name: "catalog-metric-view",
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    at: NOW,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
+  },
+  {
     name: "catalog-files",
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
@@ -164,6 +176,15 @@ const PAGES: Screen[] = [
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
+  {
+    name: "files",
+    path: "/w/acme/files/main/raw/landing",
+    ready: "Files",
+    at: NOW,
+    part: ".fp-files input[type=file]",
+    overrides: FILES_PAGE,
+  },
+  { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {
     name: "catalog-deleted",
     path: "/w/acme/catalog/__deleted",
@@ -185,7 +206,7 @@ const PAGES: Screen[] = [
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     at: NOW,
-    part: "table",
+    part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
