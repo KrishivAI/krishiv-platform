@@ -1,0 +1,29 @@
+{
+  "title": "Changes outside the project",
+  "intro": "Where the workspace differs from what was last deployed to {project}, target {target}.",
+  "checkAgain": "Check again",
+  "checked": "Checked {time}",
+  "against": "Current deployment: {version}",
+  "notDeployed": "Nothing is deployed here yet, so there is nothing to compare with.",
+  "applying": "A deployment is being applied. This page checks again until it ends.",
+  "partial": "The last deployment ended partly applied. Each object is compared with what was last applied to it.",
+  "noneTitle": "No changes outside the project",
+  "noneBody": "What the last deployment set is still as it left it.",
+  "tableLabel": "Objects changed outside the project",
+  "summary": {
+    "one": "{count} object was changed outside the project.",
+    "other": "{count} objects were changed outside the project."
+  },
+  "next": "The next deployment can undo a change. To keep it, put it in the project's files, then make a plan to see what the deployment would do.",
+  "colObject": "Object",
+  "colField": "Field",
+  "colDeployed": "As deployed",
+  "colNow": "Now",
+  "deleted": "Deleted",
+  "notSet": "Not set",
+  "hidden": "Not shown",
+  "showWhole": "Show whole values",
+  "showWholeOf": "Show whole values: {address} {field}",
+  "shorten": "Shorten values",
+  "shortenOf": "Shorten values: {address} {field}"
+}

@@ -15,6 +15,18 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/agents/{agent}", Class::Agent),
     ("/api/v1/org/agents/{agent}/credentials", Class::Agent),
     ("/api/v1/w/{ws}/agents", Class::Workspace),
+    (
+        "/api/v1/w/{ws}/proposals",
+        Class::NotInSuite(
+            "proposals, the inbox of agents' changes: this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/proposals/{proposal}",
+        Class::NotInSuite(
+            "proposals, the inbox of agents' changes: this suite does not mount it yet",
+        ),
+    ),
 ];
 
 /// An agent of the other organization, by id: `404` as an absent one, to a read, a change, a transfer, a credential

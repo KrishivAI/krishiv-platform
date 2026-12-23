@@ -27,6 +27,7 @@ use krishiv_platform_mcp::internal::{
     McpTokenRows as _, StatementAudit as _, StatementCaps, StatementComputes as _,
     StatementOutcome, StatementRecord,
 };
+use krishiv_platform_mcp::proposals::{McpProposals as _, ProposeRequest};
 use krishiv_platform_mcp::reads::READS;
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::onboarding::{StepName, onboarding_state};
@@ -38,6 +39,7 @@ use krishiv_platform_types::{
     ComputeId, ErrorCode, OrgId, PersonId, PlatformId, PrincipalKind, PrincipalRef,
     ServicePrincipalId, SupportId, WorkspaceId,
 };
+use platformd::mcp_proposals::StoreProposals;
 use platformd::mcp_statements::{StoreAudit, StoreComputes, StoreTokens};
 use platformd::serve::{ServeConfig, ServeError, start};
 use serde_json::{Value, json};
@@ -212,6 +214,40 @@ impl Fixture {
         .await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// An agent of the organization admitted to the workspace.
+    async fn agent(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key) \
+             VALUES ($1, $2, 'agent', 'helper', 'helper')",
+        )
+        .bind(self.org)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.exec(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'viewer', $4)",
+            &[self.org, self.ws, id, self.person],
+        )
+        .await?;
+        Ok(id)
+    }
+
+    /// How many refused filings are on record.
+    async fn refused_filings(&self) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_records WHERE action = 'mcp_proposal.file' AND outcome = 'denied'",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(count)
     }
 
     /// The fixture's person as a `viewer` of the workspace.
@@ -1243,5 +1279,124 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
             tokens.verify(&token).await?;
         }
     }
+    Ok(())
+}
+
+/// An agent's proposal is stored and read back, and the same one again answers the open one.
+#[tokio::test]
+async fn an_agent_files_a_proposal_once() -> TestResult {
+    let f = fixture().await?;
+    let agent = f.agent().await?;
+    let filing = json!({
+        "kind": "api",
+        "summary": "Delete a stale term",
+        "operation": "delete_context_item",
+        "arguments": {"path": {"ws": WorkspaceId::from_uuid(f.ws).to_string(), "item": "i"}},
+    });
+    let request = ProposeRequest {
+        org_id: OrgId::from_uuid(f.org).to_string(),
+        workspace_id: WorkspaceId::from_uuid(f.ws).to_string(),
+        principal: PrincipalRef {
+            kind: PrincipalKind::Agent,
+            id: ServicePrincipalId::from_uuid(agent).to_string(),
+            name: Some("helper".to_owned()),
+        },
+        client_id: "cl1".to_owned(),
+        jti: "j1".to_owned(),
+        arguments: filing.as_object().cloned().ok_or("an object")?,
+    };
+    let proposals = StoreProposals::new(f.db.store.clone(), Arc::new(SystemClock));
+    let first = proposals.propose(&request).await?;
+    let again = proposals.propose(&request).await?;
+    assert_eq!(first.result["state"], "open");
+    assert_eq!(again.result["proposal"], first.result["proposal"]);
+    // A proposal past its time is not the open one, even before the housekeeping expires it.
+    f.exec(
+        "UPDATE proposals SET expires_at = now() - interval '1 second' WHERE workspace_id = $1",
+        &[f.ws],
+    )
+    .await?;
+    let anew = proposals.propose(&request).await?;
+    assert_ne!(anew.result["proposal"], first.result["proposal"]);
+    // A diff is free text: it is refused until the organization's storage takes it.
+    let diff =
+        json!({"kind": "diff", "summary": "s", "file": "a.sql", "base_version": "1", "diff": "-a"});
+    let refused = proposals
+        .propose(&ProposeRequest {
+            arguments: diff.as_object().cloned().ok_or("an object")?,
+            ..request
+        })
+        .await;
+    assert_eq!(
+        refused.err().map(|e| e.code()),
+        Some(ErrorCode::InvalidRequest)
+    );
+    Ok(())
+}
+
+/// A person, a suspended agent and one removed from the workspace file nothing, and each refusal is on record.
+#[tokio::test]
+async fn a_refused_filing_is_on_record() -> TestResult {
+    let f = fixture().await?;
+    let agent = f.agent().await?;
+    let filing = json!({
+        "kind": "api",
+        "summary": "Delete a stale term",
+        "operation": "delete_context_item",
+        "arguments": {"path": {"ws": WorkspaceId::from_uuid(f.ws).to_string(), "item": "i"}},
+    });
+    let by_agent = ProposeRequest {
+        org_id: OrgId::from_uuid(f.org).to_string(),
+        workspace_id: WorkspaceId::from_uuid(f.ws).to_string(),
+        principal: PrincipalRef {
+            kind: PrincipalKind::Agent,
+            id: ServicePrincipalId::from_uuid(agent).to_string(),
+            name: Some("helper".to_owned()),
+        },
+        client_id: "cl1".to_owned(),
+        jti: "j1".to_owned(),
+        arguments: filing.as_object().cloned().ok_or("an object")?,
+    };
+    let by_person = ProposeRequest {
+        principal: PrincipalRef {
+            kind: PrincipalKind::Person,
+            id: PersonId::from_uuid(f.person).to_string(),
+            name: None,
+        },
+        ..by_agent.clone()
+    };
+    let proposals = StoreProposals::new(f.db.store.clone(), Arc::new(SystemClock));
+    let code = |filed: Result<_, krishiv_platform_types::ApiError>| filed.err().map(|e| e.code());
+    let denied = Some(ErrorCode::PermissionDenied);
+    assert_eq!(code(proposals.propose(&by_person).await), denied);
+    assert_eq!(f.refused_filings().await?, 1);
+    f.exec(
+        "UPDATE principals SET state = 'deactivated' WHERE id = $1",
+        &[agent],
+    )
+    .await?;
+    assert_eq!(code(proposals.propose(&by_agent).await), denied);
+    f.exec(
+        "UPDATE principals SET state = 'active' WHERE id = $1",
+        &[agent],
+    )
+    .await?;
+    f.exec(
+        "DELETE FROM role_bindings WHERE principal_id = $1",
+        &[agent],
+    )
+    .await?;
+    assert_eq!(code(proposals.propose(&by_agent).await), denied);
+    assert!(f.refused_filings().await? >= 2);
+
+    // No record, no answer of refusal: the client tries again.
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query("ALTER TABLE audit_records RENAME TO audit_records_away")
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(
+        code(proposals.propose(&by_person).await),
+        Some(ErrorCode::Unavailable)
+    );
     Ok(())
 }
