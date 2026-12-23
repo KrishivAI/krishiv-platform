@@ -31,7 +31,7 @@ use crate::auto::Auto;
 use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
 use crate::home::{REGISTERED_FRESH_SECONDS, page_state, page_word, parsed};
 use crate::member::MemberState;
-use crate::settings::Limits;
+use crate::settings::{Limits, Profile};
 use crate::statement_token::capability;
 
 /// Every word `state` takes, the filter's closed list.
@@ -62,6 +62,8 @@ pub(super) struct Row {
     pub(super) spark_version: String,
     pub(super) idle_timeout: Option<i32>,
     pub(super) limits: String,
+    /// `computes.limits_confirmed`: the limits an admin named since 0.1 (`Limits::confirmed_by`).
+    pub(super) limits_confirmed: String,
     pub(super) mode: String,
     pub(super) auto_bounds: serde_json::Value,
     pub(super) pinned: Vec<String>,
@@ -89,6 +91,7 @@ struct Member {
     accepts_new: bool,
     engine_version: Option<String>,
     client_endpoints: Option<String>,
+    groups_version: Option<String>,
     ready_us: Option<i64>,
     idle_us: Option<i64>,
 }
@@ -111,6 +114,7 @@ async fn members(
     let live = sqlx::query_as!(
         Member,
         "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, \
+                groups_version, \
                 (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
                 (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us \
          FROM compute_members \
@@ -243,14 +247,37 @@ fn wire(
         .map_err(internal)?;
     let own_idle = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
     let idle_timeout = auto.idle_timeout(own_idle);
+    let confirmed =
+        Limits::from_json(&serde_json::from_str(&row.limits_confirmed).map_err(internal)?)
+            .map_err(internal)?;
+    let in_force = auto.limits(limits.confirmed_by(&confirmed));
     let in_effect = auto.limits(limits);
+    let profile = Profile::parse(&row.profile).map_err(internal)?;
+    let held = live.iter().all(|m| {
+        m.state != "running"
+            || crate::resource_groups::holds_limits(
+                m.groups_version.as_deref(),
+                profile,
+                in_force,
+                m.engine_version.as_deref(),
+            )
+    });
     let mut compute = Compute {
         id: ComputeId::from_uuid(row.id).to_string(),
         name: row.name,
         kind: row.kind,
         size: row.size,
         profile: row.profile,
-        enforcement: LimitEnforcement::of(&in_effect, &row.backend),
+        enforcement: LimitEnforcement::of(
+            &in_effect,
+            &in_force,
+            &row.backend,
+            held,
+            !live.is_empty()
+                && live
+                    .iter()
+                    .all(|m| crate::resource_groups::takes_time_limit(m.engine_version.as_deref())),
+        ),
         backend: row.backend,
         workload: row.workload,
         state: String::new(),
@@ -434,7 +461,7 @@ async fn answer(
     Ok(items)
 }
 
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, NO_STORE);
@@ -594,7 +621,7 @@ async fn page_of(
         let rows = sqlx::query_as!(
             Row,
             "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                    limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
+                    limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                     trusts_install_root, trust_stale, \
                     coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", \
                     health_reason, stop_reason, start_refusal, generation, \
@@ -694,7 +721,7 @@ pub(super) async fn one(
 }
 
 /// The compute [`one`] answers, and its generation.
-async fn found(
+pub(super) async fn found(
     api: &ComputeApi,
     caller: &Caller,
     workspace_id: Uuid,
@@ -710,7 +737,7 @@ async fn found(
     let row = sqlx::query_as!(
         Row,
         "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
+                limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                 trusts_install_root, trust_stale, \
                 coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", \
                 health_reason, stop_reason, start_refusal, generation, \

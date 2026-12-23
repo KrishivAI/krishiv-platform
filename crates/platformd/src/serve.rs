@@ -67,7 +67,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -111,7 +111,7 @@ use krishiv_platform_catalog::iceberg::routes::{
 };
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
-use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
@@ -156,10 +156,14 @@ use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
+use listen::published_on_loopback;
 use reports::{log_diagnoses_failure, memory_of_size};
 
 mod events;
+mod listen;
 mod reports;
+
+pub use listen::{check_plain_listener, listen_loopback};
 
 use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
@@ -179,7 +183,9 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
+use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use sqlx::postgres::PgConnectOptions;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
@@ -193,11 +199,11 @@ use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
+use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
-use crate::program_engine::ProgramEngine;
+use crate::program_engine::{Assertions, ProgramEngine};
 use crate::sandbox_loop::{self, LocalSandboxSettings};
-use crate::sandbox_seams::SignerTokens;
 use crate::settings_file::Settings;
 use crate::statement_access::DecisionStatements;
 use crate::system_health::{
@@ -935,7 +941,11 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
-    let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
+    // The `platform` signer, set by the compute loop, for compute tokens and for act-as assertions (their issuer: below).
+    let signer = TokenSignerSlot::default();
+    let assertions = Assertions::new(signer.clone());
+    let engine: Arc<dyn StatementEngine> =
+        Arc::new(ProgramEngine::new(authority.clone()).signing(assertions.clone()));
     // Without an install authority this process runs no members, so there are no sessions to end.
     let agent_sweep = authority.as_ref().map(|authority| {
         let sessions = MemberSessions::new(Arc::clone(authority), Arc::clone(&metrics));
@@ -986,13 +996,15 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         rules,
     );
     let sandboxes = crate::sandboxes_mount::api(&store, Arc::clone(&clock));
-    let signer = TokenSignerSlot::default();
     computes.metrics = Arc::clone(&metrics);
-    // Setup's redeem also makes the compute `default` (I12).
+    computes.engine = authority
+        .clone()
+        .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
     let sandbox_manager = config
         .sandboxes
         .clone()
         .map(|settings| (settings, Arc::clone(&clock)));
+    // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
         store.clone(),
         sign_in_host(&config.console_url),
@@ -1253,6 +1265,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         .protocol(iceberg)?
         .finish(public_state, frame.clone())?;
     let keys = PlatformKeys::new();
+    let exchange_metrics = Arc::clone(&metrics);
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
     let public_router = match mcp_mount::router(
         &config.console_url,
@@ -1286,26 +1299,26 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
 
     // One records ingest for the members that post over HTTP and the collectors this process runs.
     let ingest = IngestService::new(store.clone(), Arc::default());
-    let compute_internal_router = match config.compute_internal {
-        Some(_) => Some(compute_internal::router_over(
-            iceberg_state,
-            &ingest,
-            keys.clone(),
-            FrameConfig::default(),
-        )?),
-        None => None,
-    };
-
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
-    let compute_internal = match (config.compute_internal, compute_internal_router) {
-        (Some(addr), Some(router)) => {
+    let compute_internal = match config.compute_internal {
+        Some(addr) => {
             let listener = bind(addr).await?;
             let bound = listener.local_addr().unwrap_or(addr);
             log("compute_internal", &bound.to_string());
+            let parts = compute_internal::Parts {
+                state: iceberg_state,
+                ingest: &ingest,
+                store: store.clone(),
+                keys: keys.clone(),
+                signer: signer.clone(),
+                assertions: &assertions,
+                metrics: exchange_metrics,
+            };
+            let router = compute_internal::router_at(bound, parts)?;
             Some((listener, router))
         }
-        _ => None,
+        None => None,
     };
     let programs = match &config.programs_socket {
         Some(path) => {
@@ -1625,6 +1638,14 @@ impl Started {
                 &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
             ))
             .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
+            .chain([Arc::new(WorkspacePurge::new(
+                Kinds {
+                    rows_only: &ROWS_ONLY_KINDS,
+                    hard: &HARD_KINDS,
+                },
+                krishiv_platform_records::hours::KEPT,
+                Arc::new(|held| log("workspace_purge_held", held)),
+            )) as _])
             .chain(self.extra_work)
         {
             loop_.register(work)?;
@@ -1741,32 +1762,14 @@ impl Started {
             }
         });
         // The sandbox manager stops with the compute loop. A sandbox it leaves behind ends with its lease.
-        let mut manager = tokio::spawn({
-            let stop = at(staged.clone(), 1);
-            let setup = match (self.sandbox_manager, self.authority.clone()) {
-                (Some((settings, clock)), Some(authority)) => Some((
-                    sandbox_loop::Deps {
-                        store: self.store.clone(),
-                        authority,
-                        tokens: Arc::new(SignerTokens(self.signer.clone())),
-                        clock,
-                        metrics: Arc::clone(&self.ready.metrics),
-                    },
-                    settings,
-                )),
-                (Some(_), None) => {
-                    log("sandbox_manager", "not started: no install authority");
-                    None
-                }
-                (None, _) => None,
-            };
-            async move {
-                match setup {
-                    Some((deps, settings)) => sandbox_loop::run(deps, settings, stop).await,
-                    None => stop.await,
-                }
-            }
-        });
+        let mut manager = sandbox_loop::spawn(
+            self.sandbox_manager,
+            self.authority.clone(),
+            self.store.clone(),
+            self.signer.clone(),
+            Arc::clone(&self.ready.metrics),
+            at(staged.clone(), 1),
+        );
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -1929,67 +1932,6 @@ impl Started {
         });
         failed.map_or(Ok(()), |e| Err(ServeError::Serve(e)))
     }
-}
-
-/// Whether [`CONTAINER_PUBLISHED_ON_LOOPBACK`] is on: `1`; unset or empty is off.
-///
-/// # Errors
-/// [`ServeError::Config`] naming the variable for any other value.
-fn published_on_loopback(var: impl Fn(&str) -> Option<String>) -> Result<bool, ServeError> {
-    match var(CONTAINER_PUBLISHED_ON_LOOPBACK).as_deref() {
-        None | Some("") => Ok(false),
-        Some("1") => Ok(true),
-        Some(other) => Err(ServeError::Config(format!(
-            "{CONTAINER_PUBLISHED_ON_LOOPBACK}: `{other}` is not `1` (unset it to turn it off)"
-        ))),
-    }
-}
-
-/// Whether `addr` is a loopback address (`127.0.0.0/8`, `::1`).
-///
-/// # Errors
-/// [`ServeError::Config`] with [`LISTEN_MAPPED_ADDRESS`] naming `name` for an IPv4-mapped IPv6 address, loopback
-/// or not.
-pub fn listen_loopback(name: &str, addr: SocketAddr) -> Result<bool, ServeError> {
-    match addr.ip() {
-        IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some() => Err(ServeError::Config(format!(
-            "{LISTEN_MAPPED_ADDRESS}: {name}: `{addr}` is an IPv4-mapped address; give the IPv4 address itself"
-        ))),
-        ip => Ok(ip.is_loopback()),
-    }
-}
-
-/// Refuses a plain-HTTP listener's address (public, ops) that is not loopback: `serve` has no TLS certificate
-/// and key, and a session cookie, a token or a password must never cross a network in clear text. A wildcard
-/// address is refused too: it listens on every interface. With `published_on_loopback`
-/// ([`CONTAINER_PUBLISHED_ON_LOOPBACK`]) a non-loopback address is taken, and a warning naming the variable is
-/// logged.
-///
-/// # Errors
-/// [`ServeError::Config`] naming `name`: [`PUBLIC_BIND_NEEDS_TLS`] for a non-loopback address,
-/// [`LISTEN_MAPPED_ADDRESS`] for an IPv4-mapped one.
-pub fn check_plain_listener(
-    name: &str,
-    addr: SocketAddr,
-    published_on_loopback: bool,
-) -> Result<SocketAddr, ServeError> {
-    if listen_loopback(name, addr)? {
-        return Ok(addr);
-    }
-    if published_on_loopback {
-        log(
-            "listen_not_loopback",
-            &format!(
-                "{name} binds `{addr}` because {CONTAINER_PUBLISHED_ON_LOOPBACK} is set: only the compose form, \
-                 whose container port is published on the host's loopback, may set it"
-            ),
-        );
-        return Ok(addr);
-    }
-    Err(ServeError::Config(format!(
-        "{PUBLIC_BIND_NEEDS_TLS}: {name}: `{addr}` is not a loopback address (127.0.0.0/8, ::1), and this listener \
-         speaks plain HTTP: no TLS certificate and key are configured"
-    )))
 }
 
 /// The object store's address for the console's `connect-src`, or `None` with a log line when the policy header cannot

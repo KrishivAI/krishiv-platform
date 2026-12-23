@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::sandbox_key::SandboxControlKey;
 use krishiv_platform_sandbox_backend::{InCellEndpoint, InstallId, InstallKind, IpRange, Policy};
 use krishiv_platform_sandbox_local::{KIND, LocalConfig, LocalSandboxes};
@@ -26,12 +27,13 @@ use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
 use krishiv_sandbox_protocol::ServiceKind;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::compute_loop::{WAIT_INSTALL, boolean};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::error_text;
-use crate::sandbox_seams::{OwnerRights, StoredSettings};
+use crate::sandbox_seams::{OwnerRights, SignerTokens, StoredSettings};
 use crate::serve::{ServeError, log};
 
 /// The sandbox agent, `krishiv-sandboxd`; set, the sandboxes run as processes of this host.
@@ -210,6 +212,40 @@ pub struct Deps {
     pub clock: Arc<dyn Clock>,
     /// The process's metrics.
     pub metrics: Arc<Metrics>,
+}
+
+/// The task of the manager: [`run`] until `stop`, or only the wait for `stop` without settings or an authority.
+pub(crate) fn spawn(
+    setup: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
+    authority: Option<Arc<InstallAuthority>>,
+    store: Store,
+    signer: TokenSignerSlot,
+    metrics: Arc<Metrics>,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> JoinHandle<()> {
+    let setup = match (setup, authority) {
+        (Some((settings, clock)), Some(authority)) => Some((
+            Deps {
+                store,
+                authority,
+                tokens: Arc::new(SignerTokens(signer)),
+                clock,
+                metrics,
+            },
+            settings,
+        )),
+        (Some(_), None) => {
+            log("sandbox_manager", "not started: no install authority");
+            None
+        }
+        (None, _) => None,
+    };
+    tokio::spawn(async move {
+        match setup {
+            Some((deps, settings)) => run(deps, settings, stop).await,
+            None => stop.await,
+        }
+    })
 }
 
 /// Runs the sandbox manager until `stop` resolves. Before `init`, and after a start that failed, it tries again every
