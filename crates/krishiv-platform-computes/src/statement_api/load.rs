@@ -23,7 +23,7 @@ use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use super::engine::{
-    CANCEL_CALL, EngineFailure, NoAnswer, Progress, SUBMIT_CALL, Submitted, Target,
+    ActAs, CANCEL_CALL, EngineFailure, NoAnswer, Progress, SUBMIT_CALL, Submitted, Target,
 };
 use super::mcp::outcome_unknown;
 use super::read::{PROGRESS_SLACK, release};
@@ -245,7 +245,7 @@ impl Work<'_> {
                     NotAsked::Store(e) => store_internal(e).0,
                 })
             })?;
-        let (member_id, address) = self.member(outside, until).await?;
+        let (member_id, address, act_as_statement) = self.member(outside, until).await?;
         match statements::submitting(
             &api.store,
             &self.owner,
@@ -264,6 +264,7 @@ impl Work<'_> {
                 operation_id: new.operation_id,
                 mode: self.mode,
                 engine_handle: None,
+                act_as: ActAs::on(act_as_statement, self.id, new.created_at),
             }),
             Ok(Submitting::Other(..) | Submitting::Closed) => Err(LoadEnd::NotRun(not_submitted())),
             Err(e) => {
@@ -278,13 +279,22 @@ impl Work<'_> {
         }
     }
 
-    /// The member that serves, once there is one. A load that gets none ends its row.
-    async fn member(&self, outside: &Outside, until: Instant) -> Result<(Uuid, String), LoadEnd> {
+    /// The member that serves, once there is one, and whether its catalogs act for a statement. A load that gets none
+    /// ends its row.
+    async fn member(
+        &self,
+        outside: &Outside,
+        until: Instant,
+    ) -> Result<(Uuid, String, bool), LoadEnd> {
         let api = self.api;
         loop {
             let (why, error) =
                 match statements::waiting_for_start(&api.store, &self.compute, outside).await {
-                    Ok(Waiting::Serving { member_id, address }) => return Ok((member_id, address)),
+                    Ok(Waiting::Serving {
+                        member_id,
+                        address,
+                        act_as_statement,
+                    }) => return Ok((member_id, address, act_as_statement)),
                     Ok(Waiting::Off(why)) => (why, stopped_before()),
                     // A store error is retried at the next poll; the time bounds the retries.
                     Ok(Waiting::Starting | Waiting::Queued) | Err(_) => {

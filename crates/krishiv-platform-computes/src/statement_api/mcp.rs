@@ -25,8 +25,8 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 
 use super::engine::{
-    CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead, Progress, Submission,
-    Submitted, Target,
+    ActAs, CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
+    Submission, Submitted, Target,
 };
 use super::read::release;
 use super::session_mode::{ENGINE_NOT_READ_ONLY, READ_ONLY};
@@ -226,7 +226,7 @@ struct Work {
 
 impl Work {
     async fn drive(self, mut answer: Answer) {
-        let (member_id, address) = match self.reach(&mut answer).await {
+        let (member_id, address, act_as) = match self.reach(&mut answer).await {
             Ok(member) => member,
             Err(refused) => {
                 let _ = answer.send(Err(refused));
@@ -242,6 +242,7 @@ impl Work {
                 operation_id: self.operation_id,
                 engine_handle: None,
                 mode: SessionMode::Read,
+                act_as,
             },
             text: self.statement.text.clone(),
             catalog: None,
@@ -296,7 +297,10 @@ impl Work {
 
     /// Writes the row, asks for the compute's start and waits for a member: until the statement's time, or until
     /// the client hangs up. A row that gets no member ends here.
-    async fn reach(&self, answer: &mut Answer) -> Result<(Uuid, String), McpRefused> {
+    async fn reach(
+        &self,
+        answer: &mut Answer,
+    ) -> Result<(Uuid, String, Option<ActAs>), McpRefused> {
         let api = &self.api;
         let now = api.clock.now();
         let new = NewStatement {
@@ -334,7 +338,7 @@ impl Work {
             NotAsked::Refused(error) => McpRefused::api(error),
             NotAsked::Store(e) => McpRefused::store(e),
         })?;
-        let (member_id, address) = loop {
+        let (member_id, address, act_as_statement) = loop {
             let waiting =
                 statements::waiting_for_start(&api.store, &self.compute, &self.statement.outside)
                     .await;
@@ -346,8 +350,13 @@ impl Work {
                 end_unsubmitted(api, &self.owner, self.id, &End::NotStarted).await;
                 return Err(McpRefused::Starting);
             }
-            if let Ok(Waiting::Serving { member_id, address }) = waiting {
-                break (member_id, address);
+            if let Ok(Waiting::Serving {
+                member_id,
+                address,
+                act_as_statement,
+            }) = waiting
+            {
+                break (member_id, address, act_as_statement);
             }
             // A store error is retried at the next poll; the time bounds the retries.
             tokio::select! {
@@ -366,7 +375,11 @@ impl Work {
         )
         .await
         {
-            Ok(Submitting::Recorded | Submitting::Same(_)) => Ok((member_id, address)),
+            Ok(Submitting::Recorded | Submitting::Same(_)) => Ok((
+                member_id,
+                address,
+                ActAs::on(act_as_statement, self.id, now),
+            )),
             Ok(Submitting::Other(..) | Submitting::Closed) => Err(McpRefused::NoAnswer(
                 Cause::new("the statement ended before its submit"),
             )),

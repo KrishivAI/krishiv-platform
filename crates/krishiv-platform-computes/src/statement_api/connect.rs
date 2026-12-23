@@ -76,7 +76,7 @@ use uuid::Uuid;
 use super::cursor::{PageCursor, Position, position};
 use super::engine::{
     CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
-    Submission, Submitted, Target, own_task,
+    StatementSigner, Submission, Submitted, Target, own_task,
 };
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
@@ -129,6 +129,7 @@ impl Kept {
 
 struct Inner {
     tls: Option<TlsSource>,
+    signer: Option<Arc<dyn StatementSigner>>,
     keep_every: Duration,
     result_life: Duration,
     page_wait: Duration,
@@ -145,6 +146,7 @@ impl std::fmt::Debug for ConnectEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConnectEngine")
             .field("tls", &self.0.tls.is_some())
+            .field("signer", &self.0.signer.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -157,23 +159,38 @@ impl ConnectEngine {
     /// Presents `tls`'s material to every member, keeping operations every `keep_every` ([`KEEP_EVERY`]).
     #[must_use]
     pub fn new(tls: TlsSource, keep_every: Duration) -> Self {
-        Self::with(Some(tls), keep_every, RESULT_LIFE, PAGE_WAIT)
+        Self::with(Some(tls), None, keep_every, RESULT_LIFE, PAGE_WAIT)
+    }
+
+    /// As [`ConnectEngine::new`], and every call of a target with [`Target::act_as`] carries the assertion `signer`
+    /// signs for it (C-6).
+    #[must_use]
+    pub fn signing(tls: TlsSource, signer: Arc<dyn StatementSigner>, keep_every: Duration) -> Self {
+        Self::with(Some(tls), Some(signer), keep_every, RESULT_LIFE, PAGE_WAIT)
     }
 
     /// Plain gRPC, for tests: a member takes act-as over it from a loopback peer only.
     #[must_use]
     pub fn plain(keep_every: Duration) -> Self {
-        Self::with(None, keep_every, RESULT_LIFE, PAGE_WAIT)
+        Self::with(None, None, keep_every, RESULT_LIFE, PAGE_WAIT)
+    }
+
+    /// As [`ConnectEngine::plain`], signing as [`ConnectEngine::signing`] does, for tests.
+    #[must_use]
+    pub fn plain_signing(signer: Arc<dyn StatementSigner>, keep_every: Duration) -> Self {
+        Self::with(None, Some(signer), keep_every, RESULT_LIFE, PAGE_WAIT)
     }
 
     fn with(
         tls: Option<TlsSource>,
+        signer: Option<Arc<dyn StatementSigner>>,
         keep_every: Duration,
         result_life: Duration,
         page_wait: Duration,
     ) -> Self {
         Self(Arc::new(Inner {
             tls,
+            signer,
             keep_every,
             result_life,
             page_wait,
@@ -237,7 +254,7 @@ impl ConnectEngine {
     }
 
     async fn keep_task(self, target: Target, task: Uuid) {
-        let owned = OwnedIds::of(&target);
+        let owned = self.owned(&target);
         loop {
             tokio::time::sleep(self.0.keep_every).await;
             let Some(kept) = lock(&self.0.kept)
@@ -292,24 +309,42 @@ struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
+    assertion: Option<String>,
 }
 
-impl OwnedIds {
-    fn of(target: &Target) -> Self {
-        Self {
+impl ConnectEngine {
+    /// The ids of `target`'s calls in its own mode.
+    fn owned(&self, target: &Target) -> OwnedIds {
+        self.owned_as(target, target.mode)
+    }
+
+    /// The ids of `target`'s calls in `mode`, with the assertion for `mode`'s groups when the target acts for a
+    /// statement. One that cannot be signed is left out: the member then refuses the statement's catalogs.
+    fn owned_as(&self, target: &Target, mode: SessionMode) -> OwnedIds {
+        let assertion = match (&self.0.signer, target.act_as) {
+            (Some(signer), Some(act_as)) => {
+                signer.assertion(target.member_id, target.principal, groups(mode), act_as)
+            }
+            _ => None,
+        };
+        OwnedIds {
             session: target.session_id.to_string(),
             operation: target.operation_id.to_string(),
             user: target.principal.to_string(),
-            mode: target.mode,
+            mode,
+            assertion,
         }
     }
+}
 
+impl OwnedIds {
     fn with_operation(&self, operation: Uuid) -> Self {
         Self {
             session: self.session.clone(),
             operation: operation.to_string(),
             user: self.user.clone(),
             mode: self.mode,
+            assertion: self.assertion.clone(),
         }
     }
 
@@ -320,6 +355,7 @@ impl OwnedIds {
             user_id: &self.user,
             groups: groups(self.mode),
             mode: self.mode,
+            assertion: self.assertion.as_deref(),
             observed: None,
         }
     }
@@ -452,10 +488,7 @@ impl ConnectEngine {
 
     async fn takes_writes_inner(&self, target: &Target) -> Result<bool, NoAnswer> {
         let client = self.client(target)?;
-        let writes = OwnedIds {
-            mode: SessionMode::Write,
-            ..OwnedIds::of(target)
-        };
+        let writes = self.owned_as(target, SessionMode::Write);
         match client.confirm_mode(writes.ids()).await {
             Ok(()) => Ok(true),
             // An engine without the mode; a member that does not know the writes group refuses the caller.
@@ -467,7 +500,7 @@ impl ConnectEngine {
     async fn submit_inner(&self, submission: &Submission) -> Result<Submitted, NoAnswer> {
         let target = &submission.target;
         let client = self.client(target)?;
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         if let Some(position) =
             position(submission.catalog.as_deref(), submission.schema.as_deref())
         {
@@ -521,7 +554,7 @@ impl ConnectEngine {
 
     async fn submit_load_inner(&self, t: &Target, load: LoadPlan) -> Result<Submitted, NoAnswer> {
         let client = self.client(t)?;
-        let owned = OwnedIds::of(t);
+        let owned = self.owned(t);
         let sent = async {
             let mut stream = client.execute_load(owned.ids(), load).await?;
             Ok(stream.message().await.map(|_| ())?)
@@ -607,7 +640,7 @@ impl ConnectEngine {
 
     async fn progress_inner(&self, target: &Target, wait: Duration) -> Result<Progress, NoAnswer> {
         let client = self.client(target)?;
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let state = match client.status(owned.ids()).await {
@@ -654,7 +687,7 @@ impl ConnectEngine {
         let page_wait = self.0.page_wait.min(limits.wait);
         // A read is a use: the result's life counts from it.
         self.keep(target);
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         let mut last = start.after;
         let mut skip = start.skip;
         let mut filling = Filling::default();
@@ -795,7 +828,7 @@ impl ConnectEngine {
 
     async fn cancel_inner(&self, target: &Target) -> Result<CancelAnswer, NoAnswer> {
         let client = self.client(target)?;
-        let owned = OwnedIds::of(target);
+        let owned = self.owned(target);
         match client.interrupt(owned.ids()).await {
             Ok(true) => return Ok(CancelAnswer::Cancelled),
             Ok(false) => {}
@@ -987,7 +1020,7 @@ impl StatementEngine for ConnectEngine {
                 return;
             };
             // Not answered: the engine frees the idle session itself.
-            let _ = client.release_session(OwnedIds::of(target).ids()).await;
+            let _ = client.release_session(self.owned(target).ids()).await;
         })
     }
 
@@ -1036,8 +1069,9 @@ mod tests {
             operation_id: Uuid::now_v7(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         };
-        let engine = ConnectEngine::with(None, KEEP, LIFE, wait);
+        let engine = ConnectEngine::with(None, None, KEEP, LIFE, wait);
         let submission = Submission {
             target: target.clone(),
             text: "RUNNING".to_owned(),
@@ -1109,7 +1143,7 @@ mod tests {
 
     #[test]
     fn a_keep_ends_unless_used_since_and_never_another_tasks() {
-        let engine = ConnectEngine::with(None, KEEP, LIFE, WAIT);
+        let engine = ConnectEngine::with(None, None, KEEP, LIFE, WAIT);
         let target = Target {
             member_id: Uuid::nil(),
             address: "127.0.0.1:1".to_owned(),
@@ -1118,6 +1152,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         };
         let read = Kept {
             task: Uuid::now_v7(),
@@ -1148,7 +1183,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_keep_whose_client_cannot_be_built_ends() {
         let source: super::TlsSource = std::sync::Arc::new(|_| Ok(material("not PEM")));
-        let engine = ConnectEngine::with(Some(source), KEEP, LIFE, WAIT);
+        let engine = ConnectEngine::with(Some(source), None, KEEP, LIFE, WAIT);
         engine.keep(&Target {
             member_id: Uuid::nil(),
             address: "127.0.0.1:1".to_owned(),
@@ -1157,6 +1192,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         });
         tokio::time::sleep(LIFE / 2).await;
         assert!(!lock(&engine.0.kept).is_empty());
@@ -1172,7 +1208,7 @@ mod tests {
             lock(&seen).push(member);
             Err(NoAnswer("no program certificate".into()))
         });
-        let engine = ConnectEngine::with(Some(source), KEEP, LIFE, WAIT);
+        let engine = ConnectEngine::with(Some(source), None, KEEP, LIFE, WAIT);
         let member = Uuid::new_v4();
         let target = Target {
             member_id: member,
@@ -1182,6 +1218,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         };
         let answer = engine.cancel(&target).await;
         assert_eq!(

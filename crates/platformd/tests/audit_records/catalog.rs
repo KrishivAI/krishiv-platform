@@ -13,15 +13,58 @@ use platformd::trash::trash;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, World, stale, text, to, with};
+use super::{Area, Run, TestResult, World, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "catalog",
-    operations: 31,
+    operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[&FILES, &CATALOG],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        context(run).await?;
+        objects(run).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 31] = [
+    "abort_file_upload",
+    "complete_file_upload",
+    "create_branch",
+    "create_catalog",
+    "create_context_item",
+    "create_schema",
+    "delete_context_item",
+    "delete_file",
+    "discard_branch",
+    "drop_catalog",
+    "drop_object",
+    "drop_schema",
+    "install_samples",
+    "load_table",
+    "move_file",
+    "mute_table_stats",
+    "patch_catalog",
+    "patch_object",
+    "patch_schema",
+    "purge_catalog",
+    "purge_object",
+    "purge_schema",
+    "read_file",
+    "rename_object",
+    "restore_file",
+    "start_file_upload",
+    "undrop_catalog",
+    "undrop_object",
+    "undrop_schema",
+    "unmute_table_stats",
+    "update_context_item",
+];
 
 /// No failing call here, and why.
 const WITHOUT_FAILED: [&str; 1] = [
@@ -64,8 +107,7 @@ const FILES: [&str; 8] = [
 ];
 
 /// The samples, and what the workspace wrote about its tables.
-pub(crate) async fn context(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn context(run: &mut Run<'_>) -> TestResult {
     let mut admin = run.w.db.connect_admin().await?;
     // Another catalog has the name of the samples'.
     sqlx::query(
@@ -108,8 +150,7 @@ pub(crate) async fn context(run: &mut Run<'_>) -> TestResult {
 }
 
 /// The catalog's comment change, and the trash's undrops and purges.
-pub(crate) async fn objects(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn objects(run: &mut Run<'_>) -> TestResult {
     let lake = Lake::new(run.w).await?;
     run.made("patch_object", with(&lake.notes, json!({"comment": "raw"})))
         .await?;

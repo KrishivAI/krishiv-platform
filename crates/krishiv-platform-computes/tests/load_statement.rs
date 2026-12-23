@@ -13,8 +13,8 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    CancelAnswer, Column, EngineFailure, LoadEnd, NoAnswer, Page, PageLimits, PageRead, Progress,
-    ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
+    ActAs, CancelAnswer, Column, EngineFailure, LoadEnd, NoAnswer, Page, PageLimits, PageRead,
+    Progress, ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
     Submitted, TableLoad, Target, load_page, run_load,
 };
 use krishiv_platform_computes::statements::{
@@ -346,6 +346,7 @@ async fn an_append_runs_once_to_its_end_and_its_session_is_released() -> TestRes
         let (target, plan) = script.loads.first().ok_or("nothing submitted")?;
         assert_eq!(target.mode, SessionMode::Load(LoadStep::Append));
         assert_eq!(target.principal, w.owner.principal);
+        assert_eq!(target.act_as, None);
         assert!(*plan == append()?);
     }
     // The rows of a load that writes are nobody's to read, and neither is another person's.
@@ -527,6 +528,42 @@ async fn a_second_run_of_one_load_submits_nothing() -> TestResult {
         "{end:?}"
     );
     assert_eq!(w.engine.script().loads.len(), 1);
+    Ok(())
+}
+
+/// On a member whose catalogs act for the statement (C-6), a load is sent as its own row: the listener finds the
+/// load's write scope by that id, and the assertion's `iat` is the time the row holds.
+#[tokio::test]
+async fn a_load_acts_as_its_own_row_on_a_member_that_takes_statements() -> TestResult {
+    let w = World::serving("load13", vec![DONE]).await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE compute_members SET act_as_path = 'statement' WHERE compute_id = $1")
+        .bind(w.key.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let load = w.load(append()?);
+    let id = load.id;
+    let end = run_load(&w.api, load).await;
+    assert!(matches!(end, LoadEnd::Succeeded { .. }), "{end:?}");
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let created: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM console_statements WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let script = w.engine.script();
+    let (target, _) = script.loads.first().ok_or("nothing submitted")?;
+    let row = ActAs::on(true, id, Timestamp::from_microsecond(created)?);
+    assert!(row.is_some());
+    assert_eq!(target.act_as, row);
     Ok(())
 }
 

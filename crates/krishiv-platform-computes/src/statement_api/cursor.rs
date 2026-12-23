@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Where a page of a result starts, and the session's position for a request's catalog and schema.
+//! Where a page of a statement's result starts, and what sets its session's catalog and schema.
 
 /// Where a page starts: after the response `after` (`None`: the first), `skip` rows into the next batch.
 #[derive(Debug, Clone, PartialEq, Eq)]

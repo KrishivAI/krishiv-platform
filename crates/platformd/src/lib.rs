@@ -32,6 +32,7 @@ pub mod mcp_tokens;
 
 mod cli;
 pub mod ext;
+mod member_admin;
 pub mod migrate;
 mod mounts;
 mod notebooks_mount;
@@ -45,6 +46,7 @@ pub mod settings_file;
 pub mod setup;
 mod signer_keys;
 mod statement_access;
+pub mod statement_exchange;
 pub mod status;
 pub mod system_health;
 pub mod table_loads;
