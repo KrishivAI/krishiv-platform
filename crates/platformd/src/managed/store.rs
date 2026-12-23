@@ -614,7 +614,8 @@ mod tests {
         keys_are_ready(&commits).await?;
 
         let schema = format!("o/{org}/w/{ws}/c/{}", Uuid::new_v4());
-        let own = format!("{schema}/t/{}", Uuid::new_v4());
+        let id = Uuid::new_v4();
+        let own = format!("{schema}/t/{id}");
         // The second starts with the table's own folder name: a key's prefix ends at the `/`.
         let others = [format!("{schema}/t/{}", Uuid::new_v4()), format!("{own}2")];
         for folder in others.iter().chain([&own]) {
@@ -632,7 +633,10 @@ mod tests {
                 .map_err(|e| e.to_string())?;
             assert_eq!(put.status, 200, "{path}");
         }
-        let row = table(&format!("{}{own}", root.url()));
+        let row = TableRow {
+            id,
+            ..table(&format!("{}{own}", root.url()))
+        };
         let ask = |access| KeyAsk {
             org_id: org,
             workspace_id: ws,
@@ -711,15 +715,29 @@ mod tests {
             access: Access::Read,
             support_id: "sup_1",
         };
-        let at = |org: Uuid, ws: Uuid| table(&format!("{}o/{org}/w/{ws}/c/a/t/b", root.url()));
+        let at = |org: Uuid, ws: Uuid| {
+            let mut row = table("");
+            let (url, catalog, id) = (root.url(), Uuid::new_v4(), row.id);
+            row.location = format!("{url}o/{org}/w/{ws}/c/{catalog}/t/{id}");
+            row
+        };
+        // The folder of a whole catalog, and another table's.
+        let catalog = Uuid::new_v4();
+        let wide = table(&format!("{}o/{org}/w/{ws}/c/{catalog}", root.url()));
+        let others = table(&at(org, ws).location);
         let elsewhere = [
             at(org, Uuid::new_v4()),
             at(Uuid::new_v4(), ws),
             table("s3://another-bucket/lake/t"),
             table(root.url()),
+            wide,
+            others,
         ];
         for row in &elsewhere {
             assert!(commits.cut(ask(row)).await?.is_none(), "{}", row.location);
+        }
+        for row in &elsewhere[1..] {
+            assert!(!commits.offers(org, row), "{}", row.location);
         }
         assert_eq!(records(&db, org).await?, []);
 

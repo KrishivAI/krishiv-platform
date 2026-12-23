@@ -75,7 +75,8 @@ pub fn config(prefix: Prefix) -> CatalogConfig {
     }
 }
 
-/// What a table load's `ETag` covers: any change of one ends every `304`.
+/// What a table load's `ETag` covers: any change of one ends every `304`. What the answer's key may do is not a field
+/// of its own: it follows from the caller's grants, and `permission_version` moves with every change of those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EtagInputs<'a> {
     /// The table's current metadata file.

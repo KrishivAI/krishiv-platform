@@ -4,7 +4,9 @@
 //! refusal says, records and does not say. The real keys on a real object store are tested in `platformd`.
 
 use axum::http::HeaderMap;
-use krishiv_platform_api::internal::{InternalCaller, Program, ProgramCaller};
+use krishiv_platform_api::internal::{
+    InternalCaller, Profile, Program, ProgramCaller, TokenCaller, TokenKind,
+};
 use krishiv_platform_catalog::iceberg::keys::{
     ACCESS, Access, DELEGATION, KeyAsk, KeyError, KeyFuture, StorePlace, TableKey, TableKeys,
 };
@@ -99,7 +101,8 @@ struct Keyed {
     t: Table,
     keys: Arc<FakeKeys>,
     clock: Arc<ManualClock>,
-    engine: bool,
+    /// Who sends the request, when it is a caller of ours.
+    internal: Option<InternalCaller>,
 }
 
 const LOAD: &str = "";
@@ -122,7 +125,7 @@ impl Keyed {
             t,
             keys,
             clock,
-            engine: false,
+            internal: None,
         })
     }
 
@@ -158,12 +161,8 @@ impl Keyed {
             }
         });
         let mut app = router(state).layer(Extension(self.t.w.caller));
-        if self.engine {
-            app = app.layer(Extension(InternalCaller::Program(ProgramCaller {
-                program: Program::Dataplane,
-                role: "default".to_owned(),
-                install_id: Uuid::new_v4(),
-            })));
+        if let Some(caller) = &self.internal {
+            app = app.layer(Extension(caller.clone()));
         }
         let uri = format!(
             "/iceberg/v1/{}/namespaces/n/tables/t{path}",
@@ -205,6 +204,18 @@ impl Keyed {
             .filter(|r| r.starts_with("table.read"))
             .collect())
     }
+}
+
+fn holder(kind: TokenKind) -> InternalCaller {
+    InternalCaller::Token(TokenCaller {
+        kind,
+        holder_id: Uuid::new_v4(),
+        workspace_id: Uuid::new_v4(),
+        org_id: Uuid::new_v4(),
+        workload: None,
+        person_id: None,
+        statement: None,
+    })
 }
 
 fn every() -> Fixed {
@@ -254,12 +265,28 @@ async fn a_loads_key_does_what_the_caller_may() -> TestResult {
     k.get(readers(0), LOAD, &[DELEGATED]).await?;
     assert_eq!(k.asked()?, [Access::Read]);
     // Our engine asks for a writing key when it writes.
-    k.engine = true;
-    k.get(every(), LOAD, &[DELEGATED]).await?;
-    assert_eq!(k.asked()?, [Access::Read]);
+    for kind in [TokenKind::Compute, TokenKind::Statement] {
+        k.internal = Some(holder(kind));
+        k.get(every(), LOAD, &[DELEGATED]).await?;
+        assert_eq!(k.asked()?, [Access::Read], "{kind:?}");
+    }
     let got = k.get(every(), CREDENTIALS, &[WRITE]).await?;
     assert_eq!(got.status, StatusCode::OK, "{}", got.body);
     assert_eq!(k.asked()?, [Access::ReadWrite]);
+    // Nobody else of ours is the engine.
+    for other in [
+        holder(TokenKind::Collector),
+        holder(TokenKind::Sandbox(Profile::Session)),
+        InternalCaller::Program(ProgramCaller {
+            program: Program::Dataplane,
+            role: "default".to_owned(),
+            install_id: Uuid::new_v4(),
+        }),
+    ] {
+        k.internal = Some(other);
+        k.get(every(), LOAD, &[DELEGATED]).await?;
+        assert_eq!(k.asked()?, [Access::ReadWrite], "{:?}", k.internal);
+    }
     Ok(())
 }
 
@@ -348,6 +375,10 @@ async fn the_system_catalog_gives_reading_keys_only() -> TestResult {
     let got = k.get(every(), CREDENTIALS, &[WRITE]).await?;
     assert_eq!(got.status, StatusCode::FORBIDDEN, "{}", got.body);
     assert!(k.asked()?.is_empty());
+    assert_eq!(
+        k.records().await?,
+        ["table.read denied table system.n.t WRITE"]
+    );
     Ok(())
 }
 
@@ -355,8 +386,8 @@ async fn the_system_catalog_gives_reading_keys_only() -> TestResult {
 async fn a_table_with_a_row_policy_is_refused_to_every_caller() -> TestResult {
     let mut k = Keyed::new().await?;
     k.t.exec("UPDATE tables SET policy_version = 1").await?;
-    for engine in [false, true] {
-        k.engine = engine;
+    for internal in [None, Some(holder(TokenKind::Compute))] {
+        k.internal = internal;
         for (path, headers) in [(LOAD, &[][..]), (LOAD, &[DELEGATED]), (CREDENTIALS, &[])] {
             let got = k.get(every(), path, headers).await?;
             assert_eq!(got.status, StatusCode::FORBIDDEN, "{}", got.body);
@@ -443,6 +474,15 @@ async fn a_304_is_given_only_while_the_clients_key_has_two_minutes_left() -> Tes
     let got = k.get(readers(1), LOAD, &again[1..]).await?;
     assert_eq!(got.status, StatusCode::OK, "{}", got.body);
     assert_eq!(k.asked()?.len(), 2);
+
+    // WRITE given while the client holds a key that reads: a full answer, with a key that writes.
+    let writes = Fixed {
+        verbs: all_verbs(),
+        ..readers(2)
+    };
+    let got = k.get(writes, LOAD, &again).await?;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    assert_eq!(k.asked()?, [Access::ReadWrite]);
 
     // READ taken away while the client holds a key: refused, not a 304.
     let blind = Fixed {

@@ -47,7 +47,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use krishiv_platform_api::internal::InternalCaller;
+use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{
     Caller, CallerClient, CallerToken, ErrorLine, ErrorLog, REQUEST_ID, TokenCap, database_cause,
     new_support_id, store_cause,
@@ -402,7 +402,8 @@ pub(crate) struct Caught {
     cap: Option<TokenCap>,
     token: Option<CallerToken>,
     sent: Sent,
-    /// The request came through the compute-internal listener: a caller of ours, not a client.
+    /// One of our computes makes the call, for itself or for a statement's owner. A program, a collector and a
+    /// sandbox do not count: a sandbox runs its user's code, which is a client like any other.
     engine: bool,
 }
 
@@ -421,7 +422,11 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
             caller: parts.extensions.get::<Caller>().copied(),
             cap: parts.extensions.get::<TokenCap>().cloned(),
             token: parts.extensions.get::<CallerToken>().copied(),
-            engine: parts.extensions.get::<InternalCaller>().is_some(),
+            engine: matches!(
+                parts.extensions.get::<InternalCaller>(),
+                Some(InternalCaller::Token(token))
+                    if matches!(token.kind, TokenKind::Compute | TokenKind::Statement)
+            ),
             sent: Sent {
                 client: parts.extensions.get::<CallerClient>().map(|c| match c {
                     CallerClient::Console => Client::Console,

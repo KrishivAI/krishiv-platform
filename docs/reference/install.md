@@ -169,8 +169,8 @@ The key of a load also writes when the caller has `WRITE` on the table. `GET …
 key without loading the table again: one that reads, or with the header `X-Krishiv-Access: write`, which needs `WRITE`,
 one that writes too.
 
-- **A key works for at most 15 minutes, and taking a right away does not end it.** From then on no new key is given,
-  but one that is already out works until it expires.
+- **A key works for at most 15 minutes, and until then nothing ends it.** When a right is taken away no new key is
+  given, but one that is already out works until it expires.
 - **A key opens the folder of one table.** That includes its metadata and the files of its older snapshots, so a holder
   of `READ` can read rows that were deleted since, while those files are kept.
 - **A write key adds files and cannot delete any.** With `KRISHIV_OBJECT_STORE_STS_DIALECT=minio` it can also overwrite
@@ -184,7 +184,9 @@ one that writes too.
 - A store that does not answer gives `503 KRISHIV_STORAGE_KEYS_UNAVAILABLE`, and too many keys in a short time give
   `429` with `Retry-After`.
 
-A key that is refused is written to the audit log; each key that is given is recorded in the table `vended_keys`.
+Each key that is given is recorded in the table `vended_keys`. A key that is refused, and one over the limit, is written
+to the audit log as a refused `table.read` with the privilege that was asked for: `WRITE` for a key that writes. A `503`
+is only in `platformd`'s log.
 
 ## What this form does not do
 

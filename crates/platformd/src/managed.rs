@@ -387,13 +387,13 @@ impl Commits for ManagedCommits {
 
 impl TableKeys for ManagedCommits {
     fn offers(&self, org_id: Uuid, table: &TableRow) -> bool {
-        self.root.backend.place().is_some() && folder_of(&self.root, org_id, table).is_some()
+        self.root.backend.place().is_some() && key_folder(&self.root, org_id, table).is_some()
     }
 
     fn cut<'a>(&'a self, ask: KeyAsk<'a>) -> KeyFuture<'a> {
         Box::pin(async move {
             // A table whose files are not in its own workspace's folder gets no key, whatever its row says.
-            let Some((folder, _)) = folder_of(&self.root, ask.org_id, ask.table)
+            let Some((folder, _)) = key_folder(&self.root, ask.org_id, ask.table)
                 .filter(|(_, workspace_id)| *workspace_id == ask.workspace_id)
             else {
                 return Ok(None);
@@ -525,6 +525,23 @@ fn folder_of(root: &Managed, org_id: Uuid, table: &TableRow) -> Option<(String, 
     let folder = format!("{}/", key.strip_suffix('/').unwrap_or(key));
     let workspace_id = workspace_of(&folder, org_id)?;
     Some((folder, workspace_id))
+}
+
+/// [`folder_of`] for a client's key: only the folder the catalog makes for this very table. A wider location or another
+/// table's gives none, whatever the row says.
+fn key_folder(root: &Managed, org_id: Uuid, table: &TableRow) -> Option<(String, Uuid)> {
+    folder_of(root, org_id, table).filter(|(folder, _)| is_folder_of(folder, table.id))
+}
+
+/// Whether a key under the root is `o/<org>/w/<ws>/c/<catalog>/t/<table>/` or, for a person's own table,
+/// `o/<org>/w/<ws>/users/<person>/t/<table>/`, for this table.
+fn is_folder_of(folder: &str, table_id: Uuid) -> bool {
+    let segments: Vec<&str> = folder.split('/').collect();
+    matches!(
+        segments[..],
+        ["o", _, "w", _, "c" | "users", owner, "t", table, ""]
+            if Uuid::parse_str(owner).is_ok() && table == table_id.to_string()
+    )
 }
 
 /// The workspace of a key `o/<org>/w/<ws>/...` of the caller's organization.
@@ -1375,5 +1392,30 @@ mod tests {
         assert_eq!(workspace_of(&format!("x/{org}/w/{ws}/"), org), None);
         assert_eq!(workspace_of(&format!("o/{org}/w/nope/"), org), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_clients_key_is_only_for_the_folder_of_its_own_table() {
+        let [org, ws, owner, id] = [(); 4].map(|()| Uuid::new_v4());
+        let base = format!("o/{org}/w/{ws}");
+        assert!(is_folder_of(&format!("{base}/c/{owner}/t/{id}/"), id));
+        assert!(is_folder_of(&format!("{base}/users/{owner}/t/{id}/"), id));
+        for folder in [
+            String::new(),
+            format!("{base}/"),
+            format!("{base}/c/{owner}/"),
+            format!("{base}/c/{owner}/t/"),
+            format!("{base}/c/{owner}/t/{id}"),
+            format!("{base}/c/{owner}/t/{id}/data/"),
+            format!("{base}/c/{owner}/t/{}/", Uuid::new_v4()),
+            format!("{base}/c/{owner}/t/{}/", id.simple()),
+            format!("{base}/c/a/t/{id}/"),
+            format!("{base}/c//t/{id}/"),
+            format!("{base}/volumes/{owner}/t/{id}/"),
+            format!("{base}/c/{owner}/v/{id}/"),
+            format!("/{base}/c/{owner}/t/{id}/"),
+        ] {
+            assert!(!is_folder_of(&folder, id), "{folder}");
+        }
     }
 }

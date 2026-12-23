@@ -334,8 +334,11 @@ impl Refusals<'_> {
 }
 
 /// Refuses a table with a row filter or a column mask: a key reaches whole files, and the stored metadata holds
-/// column bounds, so neither can go to a client. Nothing applies a policy yet, so our engine is refused too; the
-/// policies' module takes this over.
+/// column bounds, so neither can go to a client. Nothing applies a policy yet, so our engine is refused too.
+///
+/// `policy_version` stands in for the policies themselves, which have no table yet. It is right only while nothing
+/// moves the version: a version also moves on a grant change and stays above 0 after the last policy is gone. The
+/// policies' module must look the policies up here before anything moves it.
 pub(crate) const fn no_row_policy(table: &TableRow) -> Result<(), IcebergError> {
     if table.policy_version == 0 {
         Ok(())
@@ -371,9 +374,6 @@ async fn credentials(
     let mut scope = open_any(state, caller, &cap, &prefix).await?;
     let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
     let table = scope.table(&schema, &name).await?;
-    if access == Access::ReadWrite && scope.catalog.read_only() {
-        return Err(IcebergError::ReadOnlyCatalog);
-    }
     let subject = Subject::table(&scope.catalog, &schema, &table);
     let object = Object::Table {
         catalog: &scope.catalog,
@@ -386,6 +386,9 @@ async fn credentials(
     if allowed.is_ok() && access == Access::ReadWrite {
         verb = Verb::Write;
         allowed = scope.require(verb, object, "a storage key that writes to this table");
+        if allowed.is_ok() && scope.catalog.read_only() {
+            allowed = Err(IcebergError::ReadOnlyCatalog);
+        }
     }
     if let Err(no) = allowed.and_then(|()| no_row_policy(&table)) {
         let asked = Asked {
