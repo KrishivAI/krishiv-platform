@@ -4,31 +4,29 @@ description: "Proposals in the Krishiv Platform: an agent never changes anything
 
 # Approvals
 
-> **Draft.** Proposals are the design: no part is on `main` or in review yet. For now proposals are
-> approved from the `krishiv` CLI; the console's Approvals page comes later.
+An agent does not change things. A tool of class `write`, `propose_change`, files a proposal, and a person decides
+on it.
 
-An agent does not change things. A tool of class `write`, such as `propose_change`, files a proposal, and a person
-decides on it.
+Only an agent principal can file one. An agent cannot sign in yet ([Agents](index.md)), so in this release no
+client can file a proposal; the routes and commands below are what a person decides with.
 
 ## What can be proposed
 
-| Kind | A proposal of this kind is |
-|---|---|
-| `api` | One call to a platform API route that accepts proposals. |
-| `diff` | A change to one file of a volume, against the version the agent read. |
-
-Proposals of other kinds come later; one filed now is refused with `KRISHIV_PROPOSAL_KIND_NOT_AVAILABLE`.
+A proposal of kind `api` is one call to a platform API operation that takes proposals. Today those are changing and
+deleting a [context item](context.md) (`update_context_item`, `delete_context_item`). A change to a file (kind
+`diff`) and other kinds are refused with `KRISHIV_PROPOSAL_KIND_NOT_AVAILABLE`.
 
 The same proposal filed again within 10 minutes returns the one already open.
 
 ## Who approves
 
-A person, never an agent. For an agent principal, any person who holds the rights the change needs may approve.
-The agent's owner is told at once; the other people who could approve are told after an hour if the owner has
-not decided. A person who does not hold those rights does not see the proposal at all.
+A person, never an agent: any person who holds the rights the change needs. For the context items that is `MANAGE`
+on the workspace. A person who does not hold them does not see the proposal at all. Nobody is notified yet: the
+people who may decide look for open proposals. *(design: the agent's owner is told at once, the others after an
+hour.)*
 
-An approved change runs as the person who approved it, bound by their rights, and records the agent as the one
-that asked.
+Accepting applies the change at once, as the person who accepted it and bound by their rights. The answer is
+`applied`, or `failed` with the error's class.
 
 ## States
 
@@ -37,19 +35,18 @@ open ── approved ── applying ── applied
   │                         └── failed
   ├── rejected
   ├── withdrawn   (by the agent that filed it)
-  └── expired     (after 24 hours, the workspace's approval_expiry_seconds)
+  └── expired     (after 24 hours)
 ```
 
-An approved proposal that nothing could start within an hour also expires.
-
-Only an open proposal can be approved; a second approver gets `KRISHIV_PROPOSAL_NOT_APPROVABLE` with its current
-state. An expired proposal cannot be applied (`KRISHIV_PROPOSAL_EXPIRED`). A `diff` whose file changed since the
-agent read it is refused with `KRISHIV_PROPOSAL_STALE`.
+Only an open proposal can be decided; a second decision, or a decision on an expired proposal, is refused with
+`KRISHIV_PROPOSAL_NOT_APPROVABLE`.
 
 ## Deciding
 
 Read the operation and its arguments, not only the summary: the agent wrote the summary, and the platform derived the
 operation, the object and the right it needs.
+
+The `krishiv` CLI will have these commands *(design)*:
 
 ```sh
 krishiv approvals list
@@ -62,9 +59,9 @@ krishiv approvals reject <id>
 |---|---|
 | `GET /api/v1/w/{ws}/proposals` | The proposals you may see. |
 | `GET /api/v1/w/{ws}/proposals/{p}` | One proposal with what it would do, in full. |
-| `POST /api/v1/w/{ws}/proposals/{p}:accept`, `:reject` | Decide. `:accept` takes an `Idempotency-Key`; a change that takes longer than 10 seconds answers `202` with an operation. |
+| `POST /api/v1/w/{ws}/proposals/{p}:accept`, `:reject` | Decide. |
 | `POST /api/v1/w/{ws}/proposals/{p}:withdraw` | The agent takes its proposal back. |
 
-Each step is an audit record (`proposal.create`, `proposal.accept`, `proposal.apply` and so on), and the tool call
-that filed it is a row of [`system.ai.agent_activity`](../reference/system/agent-activity.md) with its
+Filing and each later step is an audit record (`mcp_proposal.file`, `proposal.accept`, `proposal.apply` and so on),
+and the tool call that filed it is a row of [`system.ai.agent_activity`](../reference/system/agent-activity.md) with its
 `proposal_id`.

@@ -27,6 +27,8 @@ pub const READ_ONLY_UNAVAILABLE: &str = "KRISHIV_MCP_READ_ONLY_UNAVAILABLE";
 pub const STATEMENT_NOT_ALLOWED: &str = "KRISHIV_MCP_STATEMENT_NOT_ALLOWED";
 /// A vocabulary version or major address not served.
 pub const VOCABULARY_VERSION_UNSUPPORTED: &str = "KRISHIV_MCP_VOCABULARY_VERSION_UNSUPPORTED";
+/// The activity spool of the workspace is full or cannot be written: its calls are refused until it drains.
+pub const RECORDS_BACKLOG: &str = "KRISHIV_MCP_RECORDS_BACKLOG";
 /// An argument that is not what the tool's schema says (the engine's class for the same case).
 pub const INVALID_PARAMETER_VALUE: &str = "INVALID_PARAMETER_VALUE";
 
@@ -114,6 +116,17 @@ pub fn statement_not_allowed(reason: &str) -> ApiError {
     .with_class(STATEMENT_NOT_ALLOWED, None)
 }
 
+/// [`RECORDS_BACKLOG`]: a call that could not be recorded is not answered.
+#[must_use]
+pub fn records_backlog() -> ApiError {
+    ApiError::new(
+        ErrorCode::Unavailable,
+        "This workspace's agent activity records are waiting to be written, so no tool call is answered. \
+         Try again shortly.",
+    )
+    .with_class(RECORDS_BACKLOG, None)
+}
+
 /// An argument error, worded as the engine words it.
 #[must_use]
 pub fn invalid_argument(message: String) -> ApiError {
@@ -134,7 +147,12 @@ pub(crate) fn is_token_not_live(error: &ApiError) -> bool {
 /// The `tools/call` result of a refusal: `isError: true`, one text block holding the error object.
 #[must_use]
 pub fn tool_error(error: ApiError) -> Value {
-    let envelope = error.into_envelope(new_support_id());
+    tool_error_as(error, new_support_id())
+}
+
+/// [`tool_error`] under the request's own support id.
+pub(crate) fn tool_error_as(error: ApiError, support_id: SupportId) -> Value {
+    let envelope = error.into_envelope(support_id);
     let mut body = serde_json::to_value(&envelope.error).unwrap_or(Value::Null);
     if let Value::Object(map) = &mut body
         && let Some(class) = map.remove("class")

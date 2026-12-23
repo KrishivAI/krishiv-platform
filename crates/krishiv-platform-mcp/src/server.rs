@@ -13,26 +13,33 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use krishiv_platform_types::PrincipalRef;
+use axum::{Extension, Router};
+use krishiv_platform_agent::activity::ToolClass;
+use krishiv_platform_types::{ApiError, PrincipalRef, SupportId};
 use serde_json::{Map, Value};
 
+use crate::activity::{self, Call};
 use crate::config::McpConfig;
-use crate::errors::{invalid_argument, is_token_not_live, secret_in_argument, tool_error};
+use crate::errors::{
+    invalid_argument, is_token_not_live, new_support_id, records_backlog, secret_in_argument,
+    tool_error_as,
+};
 use crate::proposals;
 use crate::protocol::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
 use crate::reads::{READ_TOOLS, Read, ReadRequest};
+use crate::redact;
 use crate::secret::find_secret_argument;
+use crate::spool::Spool;
 use crate::statement::{RunQueryArgs, StatementRequest, StatementRoute};
 use crate::status::{SERVER_NAME, SERVER_VERSION, status_result};
 use crate::token::{TokenRefused, TokenVerifier, VerifiedToken, is_mcp_audience};
-use crate::vocabulary::{DATA_FRAMING, Vocabulary};
+use crate::vocabulary::{DATA_FRAMING, ToolDef, Vocabulary};
 
 /// The session header.
 pub const SESSION_HEADER: &str = "mcp-session-id";
@@ -70,6 +77,8 @@ struct Inner<V, S> {
     sessions: Mutex<HashMap<String, Session>>,
     /// The next [`Session::used_seq`]; read and bumped under the `sessions` lock.
     next_seq: AtomicU64,
+    /// Where each tool call is recorded.
+    activity: Option<Arc<Spool>>,
 }
 
 /// The MCP role's HTTP service.
@@ -105,8 +114,19 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 statements,
                 sessions: Mutex::new(HashMap::new()),
                 next_seq: AtomicU64::new(0),
+                activity: None,
             }),
         }
+    }
+
+    /// Records every tool call in `spool`. Set before the service is cloned or routed; on a shared service this
+    /// does nothing.
+    #[must_use]
+    pub fn with_activity(mut self, spool: Arc<Spool>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.activity = Some(spool);
+        }
+        self
     }
 
     /// The routes: the MCP endpoint with and without a compute, and their protected-resource metadata
@@ -320,6 +340,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         compute: Option<String>,
         headers: HeaderMap,
         body: Bytes,
+        support_id: SupportId,
     ) -> Response {
         let token = match self.authenticate(&headers, &workspace).await {
             Ok(token) => token,
@@ -402,7 +423,9 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             "ping" => protocol::ok(&id, serde_json::json!({})),
             "tools/list" => protocol::ok(&id, self.tools_list()),
             "tools/call" => {
-                match self.tools_call(&id, &params, &token, compute.clone()).await {
+                let call =
+                    self.tools_call(&id, &params, &token, compute.clone(), session, support_id);
+                match call.await {
                     Ok(answer) => answer,
                     // The token died inside the verifier's cache window: a failed sign-in is a protocol
                     // answer, so the agent signs in again instead of reading "not found" as a tool result.
@@ -421,7 +444,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             .tool_names()
             .iter()
             .filter_map(|n| self.inner.vocabulary.tool(n))
-            .map(crate::vocabulary::ToolDef::list_entry)
+            .map(ToolDef::list_entry)
             .collect();
         serde_json::json!({ "tools": tools })
     }
@@ -432,6 +455,8 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         params: &Map<String, Value>,
         token: &VerifiedToken,
         compute: Option<String>,
+        session: &str,
+        support_id: SupportId,
     ) -> Result<Value, TokenRefused> {
         let names = self.tool_names();
         let Some(name) = params.get("name").and_then(Value::as_str) else {
@@ -451,29 +476,77 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 ));
             }
         };
-        // Platform policy before anything runs: a secret in any argument is refused and never logged.
-        if let Some((argument, kind)) = find_secret_argument(&args) {
-            let form = self.inner.config.connection_form_url.as_deref();
-            return Ok(protocol::ok(
-                id,
-                tool_error(secret_in_argument(&argument, kind, form)),
-            ));
+        let (started, at) = (Instant::now(), jiff::Timestamp::now());
+        let refused = |error| Ok(protocol::ok(id, tool_error_as(error, support_id)));
+        // A call that could not be recorded does not run.
+        if let Some(spool) = &self.inner.activity
+            && !spool.has_room(&token.org_id, &token.workspace_id)
+        {
+            return refused(records_backlog());
         }
-        let result = match name {
-            "server_status" => {
-                if let Some(key) = args.keys().next() {
-                    tool_error(invalid_argument(format!("unknown argument `{key}`")))
-                } else {
-                    let address = self.resource(&token.workspace_name, None);
-                    status_result(&self.inner.vocabulary, &address, &names)
+        // Platform policy before anything runs: a secret in any argument is refused and never logged.
+        let secret = find_secret_argument(&args);
+        let result: Result<Value, ApiError> = if let Some((argument, kind)) = &secret {
+            let form = self.inner.config.connection_form_url.as_deref();
+            Err(secret_in_argument(argument, *kind, form))
+        } else {
+            match name {
+                "server_status" => {
+                    if let Some(key) = args.keys().next() {
+                        Err(invalid_argument(format!("unknown argument `{key}`")))
+                    } else {
+                        let address = self.resource(&token.workspace_name, None);
+                        Ok(status_result(&self.inner.vocabulary, &address, &names))
+                    }
                 }
+                "run_query" => self.run_query(&args, token, compute).await?,
+                proposals::TOOL => self.propose(&args, token).await?,
+                tool if READ_TOOLS.contains(&tool) => self.read(tool, &args, token).await?,
+                _ => return Ok(protocol::error(id, INVALID_PARAMS, "tool not found")),
             }
-            "run_query" => self.run_query(&args, token, compute).await?,
-            proposals::TOOL => self.propose(&args, token).await?,
-            tool if READ_TOOLS.contains(&tool) => self.read(tool, &args, token).await?,
-            _ => return Ok(protocol::error(id, INVALID_PARAMS, "tool not found")),
         };
-        Ok(protocol::ok(id, result))
+        if let Some(spool) = &self.inner.activity
+            && let Some(tool) = self.inner.vocabulary.tool(name)
+        {
+            let call = Call {
+                token: token.clone(),
+                session: session.to_owned(),
+                tool: name.to_owned(),
+                class: tool_class(tool),
+                vocabulary_version: self.inner.vocabulary.vocabulary_version.clone(),
+                // Nothing of a call that carried a secret is kept.
+                inputs_redacted: match secret {
+                    Some(_) => "{}".to_owned(),
+                    None => redact::inputs(&tool.input, &args),
+                },
+                proposal_id: result
+                    .as_ref()
+                    .ok()
+                    .filter(|_| name == proposals::TOOL)
+                    .and_then(|r| r["structuredContent"]["proposal"].as_str())
+                    .map(str::to_owned),
+                support_id,
+                at,
+            };
+            let spool = Arc::clone(spool);
+            let (latency, error) = (started.elapsed(), result.as_ref().err().cloned());
+            // The write syncs the file.
+            let written = tokio::task::spawn_blocking(move || {
+                activity::record(&spool, call, latency, error.as_ref())
+            })
+            .await;
+            // The answer is withheld: nothing leaves without its record. Running a read again changes nothing. A
+            // `propose_change` run again answers with the proposal it repeats only while that one is open and inside
+            // the repeat window, and files a second one for a person to decide on after that. Any other tool that
+            // writes must record before it runs.
+            if !matches!(written, Ok(Ok(()))) {
+                return refused(records_backlog());
+            }
+        }
+        match result {
+            Ok(result) => Ok(protocol::ok(id, result)),
+            Err(error) => refused(error),
+        }
     }
 
     async fn run_query(
@@ -481,10 +554,10 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         args: &Map<String, Value>,
         token: &VerifiedToken,
         compute: Option<String>,
-    ) -> Result<Value, TokenRefused> {
+    ) -> Result<Result<Value, ApiError>, TokenRefused> {
         let args = match RunQueryArgs::parse(args) {
             Ok(a) => a,
-            Err(message) => return Ok(tool_error(invalid_argument(message))),
+            Err(message) => return Ok(Err(invalid_argument(message))),
         };
         let request = StatementRequest {
             org_id: token.org_id.clone(),
@@ -500,14 +573,14 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             allow_heavy: args.allow_heavy,
         };
         match self.inner.statements.run(request).await {
-            Ok(answer) => Ok(serde_json::json!({
+            Ok(answer) => Ok(Ok(serde_json::json!({
                 "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{}", answer.text)}],
                 "isError": false,
-            })),
+            }))),
             // `platformd` names a dead `jti` with this class; the agent never sees the class, only the 401
             // and its challenge.
             Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
-            Err(error) => Ok(tool_error(error)),
+            Err(error) => Ok(Err(error)),
         }
     }
 
@@ -517,10 +590,10 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         tool: &str,
         args: &Map<String, Value>,
         token: &VerifiedToken,
-    ) -> Result<Value, TokenRefused> {
+    ) -> Result<Result<Value, ApiError>, TokenRefused> {
         let read = match Read::parse(tool, args) {
             Ok(read) => read,
-            Err(message) => return Ok(tool_error(invalid_argument(message))),
+            Err(message) => return Ok(Err(invalid_argument(message))),
         };
         let request = ReadRequest {
             org_id: token.org_id.clone(),
@@ -534,14 +607,14 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             Ok(answer) => {
                 let content = Value::Object(answer.result);
                 // Names and statements are what people of the workspace wrote, so the text has the sentence too.
-                Ok(serde_json::json!({
+                Ok(Ok(serde_json::json!({
                     "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{content:#}")}],
                     "structuredContent": content,
                     "isError": false,
-                }))
+                })))
             }
             Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
-            Err(error) => Ok(tool_error(error)),
+            Err(error) => Ok(Err(error)),
         }
     }
 
@@ -550,10 +623,10 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         &self,
         args: &Map<String, Value>,
         token: &VerifiedToken,
-    ) -> Result<Value, TokenRefused> {
+    ) -> Result<Result<Value, ApiError>, TokenRefused> {
         let arguments = match proposals::parse(args) {
             Ok(arguments) => arguments,
-            Err(message) => return Ok(tool_error(invalid_argument(message))),
+            Err(message) => return Ok(Err(invalid_argument(message))),
         };
         let request = proposals::ProposeRequest {
             org_id: token.org_id.clone(),
@@ -566,14 +639,14 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         match self.inner.statements.propose(request).await {
             Ok(answer) => {
                 let content = Value::Object(answer.result);
-                Ok(serde_json::json!({
+                Ok(Ok(serde_json::json!({
                     "content": [{"type": "text", "text": format!("{content:#}")}],
                     "structuredContent": content,
                     "isError": false,
-                }))
+                })))
             }
             Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
-            Err(error) => Ok(tool_error(error)),
+            Err(error) => Ok(Err(error)),
         }
     }
 
@@ -728,23 +801,40 @@ async fn not_allowed() -> Response {
         .into_response()
 }
 
+/// The row's class of a vocabulary tool. A class with no row value of its own (`memory`) writes.
+fn tool_class(tool: &ToolDef) -> ToolClass {
+    match tool.class.as_str() {
+        "read" => ToolClass::Read,
+        "run" => ToolClass::Run,
+        _ => ToolClass::Write,
+    }
+}
+
 async fn post_plain<V: TokenVerifier, S: StatementRoute>(
     State(service): State<McpService<V, S>>,
     Path(workspace): Path<String>,
+    support: Option<Extension<SupportId>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    service.handle_post(workspace, None, headers, body).await
+    // The request frame gives each request its id; a router without the frame makes one.
+    let support_id = support.map_or_else(new_support_id, |Extension(id)| id);
+    service
+        .handle_post(workspace, None, headers, body, support_id)
+        .await
 }
 
 async fn post_compute<V: TokenVerifier, S: StatementRoute>(
     State(service): State<McpService<V, S>>,
     Path((workspace, compute)): Path<(String, String)>,
+    support: Option<Extension<SupportId>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    // The request frame gives each request its id; a router without the frame makes one.
+    let support_id = support.map_or_else(new_support_id, |Extension(id)| id);
     service
-        .handle_post(workspace, Some(compute), headers, body)
+        .handle_post(workspace, Some(compute), headers, body, support_id)
         .await
 }
 

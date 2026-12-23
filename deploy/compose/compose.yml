@@ -73,6 +73,8 @@ services:
       # image has the folder: a missing or broken bundle stops the start, and platformd also needs
       # KRISHIV_STORAGE_ROOT with it (managed storage, where the samples are copied).
       KRISHIV_SAMPLES_DIR: /usr/share/krishiv/samples
+      # MCP tool calls wait here until they are written to the activity table.
+      KRISHIV_MCP_SPOOL_DIR: /var/lib/krishiv/mcp-spool
       # Single sign-on (docs/reference/identity/index.md), all optional. Ranges no identity provider may resolve to:
       # KRISHIV_EGRESS_CELL_RANGES: 172.16.0.0/12
       # Identity providers on a private network, by host name (their certificate must be from a public authority):

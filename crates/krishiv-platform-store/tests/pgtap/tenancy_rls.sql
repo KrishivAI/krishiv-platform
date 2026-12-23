@@ -692,6 +692,12 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'subject_id, figures) VALUES ({org}, {ws}, ''alr_00000000000000000000000001'', ''r'', ''queue_wait'', '
          'now(), ''workspace'', gen_random_uuid()::text, ''{}'')',
          'notified_at = now()', false, NULL, false, NULL),
+        ('agent_activity', 'org_id', 'workspace',
+         'INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, '
+         'surface, tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id) '
+         'VALUES ({org}, {ws}, now(), gen_random_uuid()::text, ''p'', ''agent'', ''platform_mcp'', ''server_status'', '
+         '''read'', ''v1'', ''{}'', ''ok'', 1, ''s'')',
+         'tool = ''renamed''', false, NULL, true, 'tool'),
         ('audit_records', 'org_id', 'workspace',
          'INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) '
          'VALUES ({org}, {ws}, now(), gen_random_uuid(), ''platform'', ''job.create'', ''allowed'')',
@@ -1242,6 +1248,11 @@ BEGIN
                               figures)
     SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long', now(), 'query',
            'cmp-1/ses-1/q-1', '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, surface,
+                                tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), now(), 'c-1', 'p', 'agent', 'platform_mcp', 'server_status', 'read', 'v1',
+           '{}', 'ok', 1, 's'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), gen_random_uuid(), 'platform', 'job.create', 'allowed'
