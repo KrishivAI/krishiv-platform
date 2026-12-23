@@ -35,6 +35,6 @@ Workspace admins can read it.
 ## What it does not record
 
 Only a writer that reports its lineage has rows. A missing row does not show that nothing read or wrote a table: the
-writer may not report yet, or may have started to later than the run.
+writer may not report yet, or may have started to report later than the run.
 
 What a view reads is not a run, so it has no rows here.
