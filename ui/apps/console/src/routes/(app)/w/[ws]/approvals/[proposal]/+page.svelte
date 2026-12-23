@@ -6,6 +6,7 @@
   import "#lib/alerts/alerts.css";
   import "#lib/approvals/approvals.css";
   import "#lib/queries/queries.css";
+  import { afterNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -55,15 +56,21 @@
   const decidedBy = $derived(p?.decided_by ? (p.decided_by.id === me.data?.id ? m.you() : whoText(p.decided_by)) : "");
   const at = (iso: string): string => startedText(iso, now, locale());
 
-  let asking = $state<"accept" | "reject" | undefined>();
+  type Decision = { ws: string; id: string; what: "accept" | "reject" };
+  // An open dialog belongs to the proposal it was opened on: Back and Forward change `id` under this same page, and
+  // the dialog neither follows to the next proposal nor opens again on the way back.
+  let asking = $state<Decision | undefined>();
+  const asked = $derived(asking?.ws === ws && asking.id === id ? asking : undefined);
+  const ask = (what: Decision["what"]) => (asking = { ws, id, what });
+  const confirmed = () => asked && decide.mutate({ ...asked });
+  afterNavigate(() => (asking = undefined));
   // The proposal decided on travels with the call: its outcome is shown on that proposal's page only.
   const decide = createMutation(() => ({
-    mutationFn: (o: { ws: string; id: string; what: "accept" | "reject" }) =>
-      o.what === "accept" ? accept(o.ws, o.id) : reject(o.ws, o.id),
+    mutationFn: (o: Decision) => (o.what === "accept" ? accept(o.ws, o.id) : reject(o.ws, o.id)),
     // Either way the state moved, or may have: the page and the lists are read again before a second try.
     onSettled: async (_data, _error, o) => {
       await client.invalidateQueries({ queryKey: proposalsKey(o.ws) });
-      asking = undefined;
+      if (asking?.ws === o.ws && asking.id === o.id) asking = undefined;
     },
   }));
   const mine = $derived(decide.variables?.id === id && !decide.isPending);
@@ -95,7 +102,7 @@
       </div>
       {#if status === "open"}
         <div class="actions">
-          <button class="k-btn" type="button" disabled={decide.isPending} onclick={() => (asking = "reject")}>
+          <button class="k-btn" type="button" disabled={decide.isPending} onclick={() => ask("reject")}>
             {m.reject()}
           </button>
           {#if payload !== undefined}
@@ -103,7 +110,7 @@
               class="k-btn k-btn--primary"
               type="button"
               disabled={decide.isPending}
-              onclick={() => (asking = "accept")}
+              onclick={() => ask("accept")}
             >
               {m.accept()}
             </button>
@@ -177,22 +184,22 @@
     </div>
 
     <Confirm
-      bind:open={() => asking === "accept", (open) => (asking = open ? "accept" : undefined)}
+      bind:open={() => asked?.what === "accept", (open) => (open ? ask("accept") : (asking = undefined))}
       title={m.acceptTitle()}
       action={m.accept()}
       busy={decide.isPending || status !== "open"}
-      onconfirm={() => decide.mutate({ ws, id, what: "accept" })}
+      onconfirm={confirmed}
     >
       <p>{m.acceptBody({ target: p.target, agent })}</p>
       <p>{m.acceptOnce()}</p>
     </Confirm>
     <Confirm
-      bind:open={() => asking === "reject", (open) => (asking = open ? "reject" : undefined)}
+      bind:open={() => asked?.what === "reject", (open) => (open ? ask("reject") : (asking = undefined))}
       title={m.rejectTitle()}
       action={m.reject()}
       danger
       busy={decide.isPending || status !== "open"}
-      onconfirm={() => decide.mutate({ ws, id, what: "reject" })}
+      onconfirm={confirmed}
     >
       <p>{m.rejectBody({ target: p.target, agent })}</p>
     </Confirm>

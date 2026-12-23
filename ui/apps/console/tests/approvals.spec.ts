@@ -89,21 +89,12 @@ test("a proposal shows the whole payload, the operation before the agent's words
 });
 
 test("Approve asks first, sends one decision, and says the change was made", async ({ page }) => {
-  let done = false;
   const stubs = await open(page, `${LIST}/${WAITING_UPDATE}`);
-  await page.route(`**${ONE}`, (route) =>
-    done
-      ? route.fulfill({
-          json: { ...waiting, state: "applied", decided_by: { kind: "person", id: "m-1" }, payload: PAYLOAD },
-        })
-      : route.fallback(),
-  );
   await button(page, "Approve").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("update_context_item runs now, as you and with your rights.");
   await expect(dialog).toContainText("the agent sales-helper");
   expect(posts(stubs)).toEqual([]);
-  done = true;
   await dialog.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(page.getByRole("status").getByText("Approved, and the change was made.")).toBeVisible();
   await expect(button(page, "Approve")).toHaveCount(0);
@@ -145,7 +136,10 @@ test("Reject sends one decision and says the change will not be made", async ({ 
   const stubs = await open(page, `${LIST}/${WAITING_UPDATE}`);
   await decide(page, "Reject");
   await expect(page.getByText("Rejected. The change will not be made.")).toBeVisible();
+  await expect(button(page, "Reject")).toHaveCount(0);
   expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:reject`]);
+  await page.getByRole("main").getByRole("link", { name: "Approvals" }).click();
+  await expect(rows(page, "Waiting")).toHaveCount(1);
 });
 
 for (const [status, words] of [
@@ -179,6 +173,44 @@ test("a payload kept elsewhere, or with a number a browser rounds, can be reject
     await expect(button(page, "Reject")).toBeVisible();
     await expect(button(page, "Approve")).toHaveCount(0);
   }
+});
+
+test("an open dialog closes when the page moves to another proposal, and stays closed on the way back", async ({
+  page,
+}) => {
+  const stubs = await open(page, LIST);
+  const to = async (id: string, by: () => Promise<unknown>) => {
+    await by();
+    await page.waitForURL(`**${LIST}/${id}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      id === WAITING_UPDATE ? "update_context_item" : "delete_context_item",
+    );
+  };
+  // From one proposal straight to the other, in the same page: the case that Back and Forward make.
+  const row = (id: string) => rows(page, "Waiting").locator(`a[href$="${id}"]`);
+  await to(WAITING_UPDATE, () => row(WAITING_UPDATE).click());
+  await page.goBack();
+  await to(WAITING_DELETE, () => row(WAITING_DELETE).click());
+  await page.evaluate((href) => {
+    const link = Object.assign(document.createElement("a"), { href });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }, `${LIST}/${WAITING_UPDATE}`);
+  await to(WAITING_UPDATE, () => Promise.resolve());
+
+  for (const name of ["Approve", "Reject"]) {
+    await button(page, name).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await to(WAITING_DELETE, () => page.goBack());
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await to(WAITING_UPDATE, () => page.goForward());
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  expect(posts(stubs)).toEqual([]);
+  await decide(page, "Reject");
+  await expect(page.getByText("Rejected. The change will not be made.")).toBeVisible();
+  expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:reject`]);
 });
 
 test("a decided and an expired proposal offer no decision", async ({ page }) => {

@@ -63,13 +63,21 @@ export const PAYLOAD: Payload = {
   },
 };
 
-/** The stub's answer for a proposals path, or `undefined` when it is none. A decision answers as decided by the caller. */
-export function proposalAnswer(method: string, path: string): unknown {
-  if (path === LIST) return method === "GET" ? { items: PROPOSALS, next_page_token: null } : undefined;
+/** What was decided through one stub, by proposal id. */
+export type Decisions = Map<string, Partial<Proposal>>;
+
+/**
+ * The stub's answer for a proposals path, or `undefined` when it is none. A decision answers as decided by the caller,
+ * is kept in `decisions`, and later reads show it.
+ */
+export function proposalAnswer(method: string, path: string, decisions: Decisions): unknown {
+  const proposals = PROPOSALS.map((p) => ({ ...p, ...decisions.get(p.id) }));
+  if (path === LIST) return method === "GET" ? { items: proposals, next_page_token: null } : undefined;
   const match = path.startsWith(`${LIST}/`) ? /^([^/:]+)(:accept|:reject)?$/.exec(path.slice(LIST.length + 1)) : null;
-  const found = match && PROPOSALS.find((p) => p.id === match[1]);
+  const found = match && proposals.find((p) => p.id === match[1]);
   if (!found) return undefined;
   if (method === "GET" && !match[2]) return { ...found, payload: PAYLOAD };
   if (method !== "POST" || !match[2]) return undefined;
-  return { ...found, state: match[2] === ":accept" ? "applied" : "rejected", decided_by: ME };
+  decisions.set(found.id, { state: match[2] === ":accept" ? "applied" : "rejected", decided_by: ME });
+  return { ...found, ...decisions.get(found.id) };
 }

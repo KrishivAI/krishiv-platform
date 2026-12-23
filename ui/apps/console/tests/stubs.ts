@@ -10,7 +10,7 @@ import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
-import { proposalAnswer } from "./stubs-proposals";
+import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
 export const ME = {
   id: "m-1",
@@ -1691,6 +1691,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let quietSince = Date.now();
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
+  const decisions: Decisions = new Map();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -1827,7 +1828,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         return;
       }
     }
-    const json = answerFor(method, url, route.request());
+    const json = answerFor(method, url, route.request(), decisions);
     if (json === undefined) {
       await route.fulfill({
         status: 404,
@@ -1870,7 +1871,7 @@ function servicePrincipalConflict(method: string, path: string, request: Request
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
 }
 
-function answerFor(method: string, url: URL, request: Request): unknown {
+function answerFor(method: string, url: URL, request: Request, decisions: Decisions): unknown {
   const path = url.pathname;
   if (method === "GET") {
     switch (path) {
@@ -2033,7 +2034,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
-  const proposal = proposalAnswer(method, path);
+  const proposal = proposalAnswer(method, path, decisions);
   if (proposal) return proposal;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
