@@ -216,6 +216,8 @@ pub enum Holder {
     Collector,
     /// A sandbox of a profile.
     Sandbox(Profile),
+    /// A member acting for a statement's owner: it carries no workload.
+    Statement,
 }
 
 /// A kind of caller an internal route admits: data in the route entry.
@@ -547,6 +549,19 @@ pub enum TokenKind {
     Collector,
     /// A sandbox of a profile.
     Sandbox(Profile),
+    /// A member acting for the owner of one statement: the token the compute-internal token route gives for a
+    /// statement assertion (C-6). Only the Iceberg routes' act-as check takes it; no [`CallerKind`] admits it, so
+    /// every route of the table refuses it.
+    Statement,
+}
+
+/// What a `statement` token names besides its member: the statement and the principal it acts for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatementClaim {
+    /// The statement's id.
+    pub statement_id: Uuid,
+    /// The statement's owner, whom the member acts for.
+    pub principal_id: Uuid,
 }
 
 /// A program, proven by its certificate's subject or by its socket peer.
@@ -578,6 +593,8 @@ pub struct TokenCaller {
     pub workload: Option<Workload>,
     /// For a `session` sandbox, the person the kernel belongs to; no other holder has one.
     pub person_id: Option<Uuid>,
+    /// For a `statement` token, its statement and principal; no other holder has one.
+    pub statement: Option<StatementClaim>,
 }
 
 /// The proven caller of an internal route, put into the request's extensions by the check: a handler reads it
@@ -625,7 +642,7 @@ impl ClaimProblem {
 pub struct InternalClaims {
     /// The audience: [`COMPUTE_INTERNAL_AUDIENCE`] (a string or a list holding it).
     pub aud: Audience,
-    /// `compute`, `collector` or `sandbox`.
+    /// `compute`, `collector`, `sandbox` or `statement`.
     pub kind: String,
     /// A compute's or a collector's member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -646,6 +663,12 @@ pub struct InternalClaims {
     /// A `session` sandbox's person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person_id: Option<Uuid>,
+    /// A `statement` token's statement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement_id: Option<Uuid>,
+    /// A `statement` token's principal: the statement's owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal_id: Option<Uuid>,
     /// Everything else; refused unless it is a registered claim.
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
@@ -701,18 +724,19 @@ impl InternalClaims {
         let profile = self.profile.as_deref().map(Profile::parse).transpose()?;
         let (kind, holder) = match (self.kind.as_str(), profile) {
             ("compute", None) => (TokenKind::Compute, Holder::Compute),
+            ("statement", None) => (TokenKind::Statement, Holder::Statement),
             ("collector", None) => (TokenKind::Collector, Holder::Collector),
             ("sandbox", Some(p)) => (TokenKind::Sandbox(p), Holder::Sandbox(p)),
             ("sandbox", None) => {
                 return Err(ClaimProblem::new("a sandbox's token names its profile"));
             }
-            ("compute" | "collector", Some(_)) => {
+            ("compute" | "collector" | "statement", Some(_)) => {
                 return Err(ClaimProblem::new("only a sandbox's token has a profile"));
             }
             (other, _) => return Err(ClaimProblem::new(format!("`{other}` is not a caller kind"))),
         };
         let holder_id = match (kind, self.member_id, self.sandbox_id) {
-            (TokenKind::Compute | TokenKind::Collector, Some(m), None) => m,
+            (TokenKind::Compute | TokenKind::Collector | TokenKind::Statement, Some(m), None) => m,
             (TokenKind::Sandbox(_), None, Some(s)) => s,
             _ => {
                 return Err(ClaimProblem::new(
@@ -735,6 +759,20 @@ impl InternalClaims {
                 "a `session` sandbox's token names its person, and no other token does",
             ));
         }
+        let statement = match (kind, self.statement_id, self.principal_id) {
+            (TokenKind::Statement, Some(statement_id), Some(principal_id)) => {
+                Some(StatementClaim {
+                    statement_id,
+                    principal_id,
+                })
+            }
+            (TokenKind::Statement, _, _) | (_, Some(_), _) | (_, _, Some(_)) => {
+                return Err(ClaimProblem::new(
+                    "a `statement` token names its statement and principal, and no other token does",
+                ));
+            }
+            _ => None,
+        };
         Ok(TokenCaller {
             kind,
             holder_id,
@@ -742,6 +780,7 @@ impl InternalClaims {
             org_id: self.org_id,
             workload,
             person_id: self.person_id,
+            statement,
         })
     }
 }
@@ -963,9 +1002,9 @@ pub async fn check(
 
 /// One caller of every kind there is, for the generated test of TA6.10 ([`crate::RouteTable`]'s internal
 /// entries are called with each): every program, a compute with and without each workload it may carry, a
-/// collector, a sandbox of each profile with each workload it may carry, and a connection without a certificate.
-/// The token callers share `workspace_id`, `org_id` and `holder_id`, so the test can name their own objects; the
-/// programs carry `install_id`.
+/// collector, a sandbox of each profile with each workload it may carry, a statement token, and a connection
+/// without a certificate. The token callers share `workspace_id`, `org_id` and `holder_id`, so the test can name
+/// their own objects; the programs carry `install_id`.
 #[must_use]
 pub fn every_caller(
     install_id: Uuid,
@@ -981,6 +1020,7 @@ pub fn every_caller(
             org_id,
             workload,
             person_id,
+            statement: None,
         })
     };
     let mut all = Vec::new();
@@ -1010,6 +1050,19 @@ pub fn every_caller(
             all.push(token(kind, Some(*w), person));
         }
     }
+    // A statement token, which every route of the table refuses (the Iceberg routes are not in the table).
+    all.push(InternalCaller::Token(TokenCaller {
+        kind: TokenKind::Statement,
+        holder_id,
+        workspace_id,
+        org_id,
+        workload: None,
+        person_id: None,
+        statement: Some(StatementClaim {
+            statement_id: holder_id,
+            principal_id: holder_id,
+        }),
+    }));
     all.push(InternalCaller::Bootstrap);
     all
 }
