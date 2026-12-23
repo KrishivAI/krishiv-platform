@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `loadTable`: `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}`, the un-keyed half. The caller needs
-//! `READ` on the table; the answer is its stored metadata file, read through
-//! [`Commits::files`](crate::iceberg::commit::route::Commits::files) after the transaction ends, with the `ETag`.3
-//! step 5 and a `304` for an `If-None-Match` that holds it (decided before the file is read).
+//! `loadTable`: `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}`. The caller needs `READ` on the table; the
+//! answer is its stored metadata file, read through
+//! [`Commits::files`](crate::iceberg::commit::route::Commits::files) after the transaction ends, with the `ETag` a
+//! commit answers and a `304` for an `If-None-Match` that holds it (decided before the file is read).
 //!
 //! `snapshots=refs` keeps only the snapshots a branch or tag points at, as Iceberg's
 //! `TableMetadata.Builder.suppressHistoricalSnapshots`; `all` (the default) keeps every one.
@@ -11,9 +11,12 @@
 //! Through a branch's warehouse the answer is the table's stored metadata with the branch's head as `main`
 //! ([`crate::branches::view::as_main`]).
 //!
-//! **Not here yet:** vended keys and `loadCredentials` (CT-T3b: the answer's `config` stays empty and the `ETag`'s
-//! key bucket `None`, whatever `X-Iceberg-Access-Delegation` asks); the refusal of a table with a row filter or
-//! column mask to a client that is not our engine (with the policies' module); the audited read (AU-T4b).
+//! **Keys.** A client that asks for them (`X-Iceberg-Access-Delegation: vended-credentials`) gets a storage key for
+//! the table in `config` ([`crate::iceberg::keys`]), cut last, so an answer that fails leaves no key behind. The
+//! `ETag` then names the key's ten minutes too, and a `304` is never given for a key about to end. A table with a row
+//! policy is refused to every caller, keys or not, until reads through our engine apply the policy.
+//!
+//! **Not here yet:** the audited read (AU-T4b).
 
 use std::collections::BTreeSet;
 
@@ -22,7 +25,7 @@ use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::branches::through::Through;
 use crate::iceberg::address::namespace_from_path;
@@ -31,6 +34,9 @@ use crate::iceberg::commit::route::{defect, stored};
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Object, Verb};
+use crate::iceberg::keys::{
+    Access, KeyAsk, Refusals, TableKey, asks_for_keys, live_buckets, no_row_policy,
+};
 use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, caller, open_any, path};
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::LoadTableResponse;
@@ -123,6 +129,7 @@ async fn load(
     headers: &HeaderMap,
     support_id: &str,
 ) -> Result<Response, IcebergError> {
+    let engine = caught.is_engine();
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace, name) = path(names)?;
     let query = raw
@@ -132,41 +139,66 @@ async fn load(
     let mut scope = open_any(state, caller, &cap, &prefix).await?;
     let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
     let table = scope.table(&schema, &name).await?;
-    if let Err(no) = scope.require(
-        Verb::Read,
-        Object::Table {
-            catalog: &scope.catalog,
-            schema: &schema,
-            table: &table,
-        },
-        "loading this table",
-    ) {
+    let object = Object::Table {
+        catalog: &scope.catalog,
+        schema: &schema,
+        table: &table,
+    };
+    let subject = Subject::table(&scope.catalog, &schema, &table);
+    let allowed = scope
+        .require(Verb::Read, object, "loading this table")
+        .and_then(|()| no_row_policy(&table));
+    if let Err(no) = allowed {
         let asked = Asked {
             act: Act::LoadTable,
             verb: Verb::Read,
-            subject: Subject::table(&scope.catalog, &schema, &table),
+            subject,
         };
         return Err(scope.refused(state, support_id, &asked, no).await);
     }
+    // An outside client gets one key for what it may do here; our engine asks `loadCredentials` when it writes.
+    let writes = !engine
+        && !scope.catalog.read_only()
+        && scope
+            .require(Verb::Write, object, "writing to this table")
+            .is_ok();
+    let access = if writes {
+        Access::ReadWrite
+    } else {
+        Access::Read
+    };
     let permission_version = scope.permission_version();
     let held = scope.held(&table).await?;
     let workspace_id = scope.writer.workspace_id;
     scope.tx.rollback().await?;
     let absent = || IcebergError::NoSuchTable(format!("{}.{name}", schema.name));
     let metadata_location = table.metadata_location.clone().ok_or_else(absent)?;
-    let etag = table_etag(&EtagInputs {
-        metadata_location: &metadata_location,
-        permission_version,
-        policy_version: table.policy_version,
-        key_bucket: None,
-        branch_id: held.as_ref().map(|h| h.branch_id),
-    });
-    let tag = HeaderValue::from_str(&etag).map_err(|_| defect("the ETag is no header value"))?;
+    let tag_of = |key_bucket| {
+        table_etag(&EtagInputs {
+            metadata_location: &metadata_location,
+            permission_version,
+            policy_version: table.policy_version,
+            key_bucket,
+            branch_id: held.as_ref().map(|h| h.branch_id),
+        })
+    };
+    let keys = state
+        .commits
+        .keys()
+        .filter(|k| asks_for_keys(headers) && k.offers(caller.org_id, &table));
     let asked = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
-    if not_modified(asked, &etag) {
-        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
+    let kept = match keys {
+        None => Some(tag_of(None)).filter(|tag| not_modified(asked, tag)),
+        // `*` says nothing about the key the client holds, so it gets a new one.
+        Some(_) if asked.is_some_and(|a| a.trim() == "*") => None,
+        Some(_) => live_buckets(state.clock.now())
+            .map(|bucket| tag_of(Some(bucket)))
+            .find(|tag| not_modified(asked, tag)),
+    };
+    if let Some(etag) = kept {
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag(&etag)?)]).into_response());
     }
     let files = state
         .commits
@@ -182,12 +214,52 @@ async fn load(
     if snapshots == Snapshots::Refs {
         metadata = only_referenced(metadata);
     }
+    // Last, so that a load that fails on its metadata leaves no key behind.
+    let key = match keys {
+        None => None,
+        Some(keys) => {
+            let ask = KeyAsk {
+                org_id: caller.org_id,
+                workspace_id,
+                principal_id: caller.principal_id,
+                table: &table,
+                access,
+                support_id,
+            };
+            match keys.cut(ask).await {
+                Ok(key) => key,
+                Err(error) => {
+                    let refusals = Refusals {
+                        state,
+                        caller,
+                        cap: &cap,
+                        prefix: &prefix,
+                        support_id,
+                    };
+                    return Err(refusals.of(subject, access, error).await);
+                }
+            }
+        }
+    };
+    let etag = tag(&tag_of(key.as_ref().map(TableKey::bucket)))?;
     let answer = LoadTableResponse {
         metadata_location: Some(metadata_location),
         metadata: Value::Object(metadata.as_map().clone()),
-        config: Map::new(),
+        config: key.as_ref().map(TableKey::config).unwrap_or_default(),
     };
-    Ok(([(header::ETAG, tag)], Json(answer)).into_response())
+    let mut response = ([(header::ETAG, etag)], Json(answer)).into_response();
+    if key.is_some() {
+        // A private cache may keep it for its own `If-None-Match`, a shared one may not.
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
+    }
+    Ok(response)
+}
+
+fn tag(etag: &str) -> Result<HeaderValue, IcebergError> {
+    HeaderValue::from_str(etag).map_err(|_| defect("the ETag is no header value"))
 }
 
 #[cfg(test)]

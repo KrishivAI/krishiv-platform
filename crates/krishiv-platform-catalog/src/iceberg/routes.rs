@@ -40,13 +40,14 @@ use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::Extensions;
-use axum::http::header::USER_AGENT;
+use axum::http::header::{RETRY_AFTER, USER_AGENT};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use krishiv_platform_api::internal::InternalCaller;
 use krishiv_platform_api::{
     Caller, CallerClient, CallerToken, ErrorLine, ErrorLog, REQUEST_ID, TokenCap, database_cause,
     new_support_id, store_cause,
@@ -71,6 +72,7 @@ use crate::iceberg::commit::swap::COMMIT_WITHIN;
 use crate::iceberg::create_table::create_table;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
+use crate::iceberg::keys::load_credentials;
 use crate::iceberg::load::load_table;
 use crate::iceberg::register::register_table;
 use crate::iceberg::store::{self, CatalogRow, SchemaRow, TableRow, Writer};
@@ -262,6 +264,12 @@ impl IcebergState {
         if let Ok(value) = HeaderValue::from_str(support_id) {
             response.headers_mut().insert(REQUEST_ID, value);
         }
+        if let Some(wait) = error.retry_after() {
+            let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(seconds.max(1)));
+        }
         response
     }
 }
@@ -274,6 +282,7 @@ pub(crate) fn log_cause(error: &IcebergError) -> Cause {
         IcebergError::Store(e) => cause.words(": ").cause(&database_cause(e)),
         IcebergError::Transaction(e) => cause.words(": ").cause(&store_cause(e)),
         IcebergError::ObjectStore(message) => cause.words(": object store: ").length_of(message),
+        IcebergError::KeysUnavailable(e) => cause.words(": ").cause(e),
         _ => cause,
     }
 }
@@ -346,6 +355,10 @@ pub fn routes(state: IcebergState) -> Router {
                 .post(update_table)
                 .delete(drop_table),
         )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
+            get(load_credentials),
+        )
         .route("/v1/{prefix}/tables/rename", post(rename_table))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), admit))
         .with_state(state)
@@ -389,6 +402,15 @@ pub(crate) struct Caught {
     cap: Option<TokenCap>,
     token: Option<CallerToken>,
     sent: Sent,
+    /// The request came through the compute-internal listener: a caller of ours, not a client.
+    engine: bool,
+}
+
+impl Caught {
+    /// Whether our engine makes the call.
+    pub(crate) const fn is_engine(&self) -> bool {
+        self.engine
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Caught {
@@ -399,6 +421,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
             caller: parts.extensions.get::<Caller>().copied(),
             cap: parts.extensions.get::<TokenCap>().cloned(),
             token: parts.extensions.get::<CallerToken>().copied(),
+            engine: parts.extensions.get::<InternalCaller>().is_some(),
             sent: Sent {
                 client: parts.extensions.get::<CallerClient>().map(|c| match c {
                     CallerClient::Console => Client::Console,

@@ -160,6 +160,32 @@ folder if you need either.
 **Set the root before the first table is made.** Tables keep the place they were made in. `platformd` does not move
 them, and a table made under another root can no longer be read or changed through it.
 
+### Keys for a table's files
+
+With the root in an object store and `KRISHIV_OBJECT_STORE_KEY_MODE=sts`, an Iceberg client can read and write the
+files of a managed table itself, with a key the catalog gives it. The client sends the header
+`X-Iceberg-Access-Delegation: vended-credentials` when it loads the table, and the key is in the answer's `config`.
+The key of a load also writes when the caller has `WRITE` on the table. `GET …/tables/{table}/credentials` gives a fresh
+key without loading the table again: one that reads, or with the header `X-Krishiv-Access: write`, which needs `WRITE`,
+one that writes too.
+
+- **A key works for at most 15 minutes, and taking a right away does not end it.** From then on no new key is given,
+  but one that is already out works until it expires.
+- **A key opens the folder of one table.** That includes its metadata and the files of its older snapshots, so a holder
+  of `READ` can read rows that were deleted since, while those files are kept.
+- **A write key adds files and cannot delete any.** With `KRISHIV_OBJECT_STORE_STS_DIALECT=minio` it can also overwrite
+  files of that table, its metadata included, because MinIO's STS refuses the create-only condition. Give `WRITE` there
+  only to those you trust with the whole table.
+- **A table with a row policy gets no key and cannot be loaded through the Iceberg catalog**, by anyone and with or
+  without the header: its files hold every row. The answer is `403 KRISHIV_TABLE_HAS_ROW_POLICY`.
+- **The store needs an address that clients reach.** Without one no keys are offered, a table load answers without them,
+  and `platformd` writes `table_keys_unavailable` to its log when it starts. The same holds, without the log line, in the
+  `static` mode and for a root in a folder.
+- A store that does not answer gives `503 KRISHIV_STORAGE_KEYS_UNAVAILABLE`, and too many keys in a short time give
+  `429` with `Retry-After`.
+
+A key that is refused is written to the audit log; each key that is given is recorded in the table `vended_keys`.
+
 ## What this form does not do
 
 - **For production, use an external managed Postgres.** The `postgres` container is the publisher's official image as

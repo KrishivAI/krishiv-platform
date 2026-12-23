@@ -11,6 +11,7 @@ pub mod commit;
 pub mod create_table;
 pub mod error;
 pub mod gate;
+pub mod keys;
 pub mod load;
 pub mod register;
 pub mod routes;
@@ -40,6 +41,7 @@ pub const ENDPOINTS: &[&str] = &[
     "POST /v1/{prefix}/namespaces/{namespace}/register",
     "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "POST /v1/{prefix}/tables/rename",
@@ -54,6 +56,7 @@ pub const BRANCH_ENDPOINTS: &[&str] = &[
     "GET /v1/{prefix}/namespaces/{namespace}/tables",
     "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
 ];
 
@@ -82,7 +85,7 @@ pub struct EtagInputs<'a> {
     /// The table's `policy_version`: a row filter or column mask change.
     pub policy_version: i64,
     /// The start of the answer's key expiry bucket (10 minutes wide), in Unix seconds; `None` for an answer
-    /// without a key (CT-T3b fills it).
+    /// without a key.
     pub key_bucket: Option<i64>,
     /// The branch the table is loaded through. With the metadata file it says which head the answer shows: a branch's
     /// base never changes, and its ref is in the file.

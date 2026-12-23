@@ -5,6 +5,9 @@
 //! variant says which.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
+
+use krishiv_platform_types::log::Cause;
 
 use crate::branches::view::BranchCommitError;
 use crate::iceberg::commit::admission::AdmissionRefusal;
@@ -113,6 +116,21 @@ pub enum IcebergError {
     /// `ErrorHandlers.CommitErrorHandler`). The cause goes to the log only.
     #[error("the table's storage did not answer; retry the commit")]
     ObjectStore(String),
+    /// The table has a row filter or a column mask, which nothing here can apply.
+    #[error("this table has a row or column policy, so its files are not given out")]
+    RowPolicy,
+    /// The object store or a rule refused a key for the table.
+    #[error("the object store does not give a key for this table")]
+    KeyRefused,
+    /// The object store gives keys, and gave none now. The cause goes to the log only.
+    #[error("the object store gives no keys now; try again")]
+    KeysUnavailable(Cause),
+    /// The principal or the install asked for too many keys.
+    #[error("too many storage keys were asked for; try again later")]
+    TooManyKeys {
+        /// When to ask again.
+        retry_after: Duration,
+    },
     /// The store failed.
     #[error("the catalog's store failed")]
     Store(#[from] sqlx::Error),
@@ -163,7 +181,13 @@ impl IcebergError {
             Self::Branch(_) => 400,
             Self::NotOffered(_) => 501,
             Self::NotAuthorized => 401,
-            Self::ReadOnlyCatalog | Self::Forbidden(_) | Self::PrincipalRequired(_) => 403,
+            Self::ReadOnlyCatalog
+            | Self::Forbidden(_)
+            | Self::PrincipalRequired(_)
+            | Self::RowPolicy
+            | Self::KeyRefused => 403,
+            Self::TooManyKeys { .. } => 429,
+            Self::KeysUnavailable(_) => 503,
             Self::Admission(e) => e.status(),
             Self::Hook(e) => e.status(),
             Self::Store(_) | Self::Transaction(_) => 500,
@@ -203,7 +227,11 @@ impl IcebergError {
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
+            | Self::RowPolicy
+            | Self::KeyRefused
             | Self::Hook(_) => "ForbiddenException",
+            Self::TooManyKeys { .. } => "TooManyRequestsException",
+            Self::KeysUnavailable(_) => "ServiceUnavailableException",
             Self::Store(_) | Self::Transaction(_) => "ServiceFailureException",
         }
     }
@@ -228,6 +256,18 @@ impl IcebergError {
             }
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
+            Self::RowPolicy => Some("KRISHIV_TABLE_HAS_ROW_POLICY"),
+            Self::KeyRefused => Some("KRISHIV_STORAGE_KEY_REFUSED"),
+            Self::KeysUnavailable(_) => Some("KRISHIV_STORAGE_KEYS_UNAVAILABLE"),
+            _ => None,
+        }
+    }
+
+    /// When the client may ask again, for the `Retry-After` header.
+    #[must_use]
+    pub const fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::TooManyKeys { retry_after } => Some(*retry_after),
             _ => None,
         }
     }
@@ -378,6 +418,20 @@ mod tests {
                 "BadRequestException",
             ),
             (IcebergError::ReadOnlyCatalog, 403, "ForbiddenException"),
+            (IcebergError::RowPolicy, 403, "ForbiddenException"),
+            (IcebergError::KeyRefused, 403, "ForbiddenException"),
+            (
+                IcebergError::KeysUnavailable(Cause::new("x")),
+                503,
+                "ServiceUnavailableException",
+            ),
+            (
+                IcebergError::TooManyKeys {
+                    retry_after: std::time::Duration::from_secs(1),
+                },
+                429,
+                "TooManyRequestsException",
+            ),
             (IcebergError::RegisterNotAllowed, 400, "BadRequestException"),
             (
                 IcebergError::NotOffered("x"),

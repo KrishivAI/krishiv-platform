@@ -52,6 +52,7 @@ use crate::iceberg::commit::swap::{
 use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
+use crate::iceberg::keys::TableKeys;
 use crate::iceberg::routes::{
     Asked, Call, Caught, FailureLog, IcebergState, Scope, body, caller, json, open_any, path,
 };
@@ -151,6 +152,11 @@ pub trait Commits: Send + Sync {
 
     /// The managed storage root a new table of the workspace goes under, ending in `/`.
     fn managed_root(&self, org_id: Uuid, workspace_id: Uuid) -> String;
+
+    /// What cuts the keys clients read the tables' files with; `None` where the tables' store gives none.
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        None
+    }
 }
 
 pub(crate) async fn update_table(

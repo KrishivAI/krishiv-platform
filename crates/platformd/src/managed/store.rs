@@ -14,6 +14,7 @@ use std::sync::{Arc, Weak};
 
 use krishiv_platform_catalog::iceberg::commit::route::WriteError;
 use krishiv_platform_catalog::iceberg::commit::swap::Committer;
+use krishiv_platform_catalog::iceberg::keys::{KeyAsk, KeyError, StorePlace, TableKey, granted};
 use krishiv_platform_catalog::vended_keys::KeyRecords;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{
@@ -21,16 +22,17 @@ use krishiv_platform_ext::storage::{
     StorageBackend, StorageError, StsBackend,
 };
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, TableId};
 use uuid::Uuid;
 
 use crate::log_text::log_error;
-use crate::object_store::{ObjectStoreConfig, StoreKeys};
+use crate::object_store::{ObjectStoreConfig, PUBLIC_URL, StoreKeys};
 use crate::s3_transport::StoreTransport;
 use crate::serve::{ServeError, log};
 use crate::volume_files::{STORE_WAITS, not_ready};
 
-type TableKeys = StsBackend<StoreTransport, KeyRecords>;
+type TableCutter = StsBackend<StoreTransport, KeyRecords>;
 
 /// The key [`Backend::answers`] looks for; nothing writes it.
 const LOOKED_FOR: &str = "krishiv-storage-check";
@@ -47,7 +49,7 @@ pub(crate) enum Backend {
     /// The object store, a commit's write under a key cut for its table.
     Sts {
         files: S3Store<StoreTransport>,
-        keys: Arc<TableKeys>,
+        keys: Arc<TableCutter>,
         /// Tells a person from a service.
         store: Box<Store>,
     },
@@ -136,19 +138,79 @@ pub(super) fn write_error(e: &StorageError) -> WriteError {
     }
 }
 
+/// One key a client asked for, its access checked.
+pub(super) struct ClientKey<'a> {
+    pub(super) ask: KeyAsk<'a>,
+    /// The table's folder.
+    pub(super) folder: Prefix,
+}
+
 impl Backend {
-    /// The tables under `prefix` in the bucket of `config`. With key mode `sts`, starts the probe of its keys on the
-    /// current runtime; it ends when the keys are ready or this backend is dropped.
+    /// Where clients find the store; `None` when they get no keys: a folder, one shared key, or no public address.
+    pub(super) fn place(&self) -> Option<StorePlace> {
+        let Self::Sts { files, .. } = self else {
+            return None;
+        };
+        Some(StorePlace {
+            endpoint: files.public_address()?,
+            region: files.region().to_owned(),
+        })
+    }
+
+    /// Cuts `key` for a client. The STS answers and the record is committed before this returns it.
+    pub(super) async fn cut(&self, key: ClientKey<'_>) -> Result<Option<TableKey>, KeyError> {
+        let (Some(place), Self::Sts { keys, store, .. }) = (self.place(), self) else {
+            return Ok(None);
+        };
+        let ClientKey { ask, folder } = key;
+        let principal_id = public_principal(store, ask.org_id, ask.principal_id)
+            .await
+            .map_err(|e| {
+                log_error("table_key_principal_not_read", None, &e);
+                KeyError::Unavailable(Cause::new("the principal could not be read"))
+            })?;
+        let request = KeyRequest {
+            org_id: ask.org_id.to_string(),
+            workspace_id: ask.workspace_id.to_string(),
+            principal_id,
+            object_id: TableId::from_uuid(ask.table.id).to_string(),
+            prefix: folder,
+            mode: ask.access.mode(),
+            caller: StorageCaller::Client,
+            member_id: None,
+            support_id: ask.support_id.to_owned(),
+        };
+        granted(keys.cut_key(&request).await)?
+            .map(|key| TableKey::new(&ask.table.location, place, key))
+            .transpose()
+    }
+
+    /// The tables under `prefix` in the bucket of `config`; clients get keys at its public address, or none when it
+    /// has no address people reach (`console_url` tells whether they do). With key mode `sts`, starts the probe of
+    /// its keys on the current runtime; it ends when the keys are ready or this backend is dropped.
     pub(crate) fn in_bucket(
         config: &ObjectStoreConfig,
         prefix: &str,
+        console_url: &str,
         store: &Store,
     ) -> Result<Self, ServeError> {
-        let files = config.open(prefix)?;
+        let mut files = config.open(prefix)?;
         let StoreKeys::Sts(sts) = &config.keys else {
             let keys = Box::new(StaticBackend::new(files.clone()));
             return Ok(Self::Static { files, keys });
         };
+        if let Some(address) = config.public_address(console_url) {
+            files = files
+                .with_public_endpoint(address)
+                .map_err(|e| ServeError::Config(format!("the object store: {e}")))?;
+        } else {
+            log(
+                "table_keys_unavailable",
+                &format!(
+                    "no storage keys for the clients of tables: {PUBLIC_URL} is not set to an address people reach"
+                ),
+            );
+        }
         let keys = StsBackend::with_recorder(
             files.clone(),
             &sts.endpoint,
@@ -229,7 +291,7 @@ impl Backend {
 }
 
 /// Probes the STS until it passes or the backend is gone; each failure is logged with what to look at.
-async fn probe(keys: Weak<TableKeys>) {
+async fn probe(keys: Weak<TableCutter>) {
     let (mut wait, longest) = STORE_WAITS;
     while let Some(cutter) = keys.upgrade() {
         match cutter.probe().await {
@@ -251,8 +313,10 @@ mod tests {
 
     use krishiv_platform_catalog::iceberg::commit::check::ReadError;
     use krishiv_platform_catalog::iceberg::commit::route::Commits as _;
+    use krishiv_platform_catalog::iceberg::keys::{Access, TableKeys as _};
     use krishiv_platform_catalog::iceberg::store::TableRow;
     use krishiv_platform_catalog::samples::bundle::ObjectWrites as _;
+    use krishiv_platform_ext::storage::VendedKey;
     use krishiv_platform_ext::storage::policy::PolicyDialect;
     use krishiv_platform_ext::storage::sigv4::Method;
     use krishiv_platform_ext::storage::sts::is_id;
@@ -266,6 +330,9 @@ mod tests {
     use crate::object_store::StsSettings;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The console's address: this machine, so the store's own address is one its clients reach.
+    const CONSOLE_URL: &str = "http://localhost:8080";
 
     /// The test's MinIO as the install's object store.
     fn store_at(minio: &Minio, sts: bool) -> Result<ObjectStoreConfig, std::env::VarError> {
@@ -347,7 +414,7 @@ mod tests {
             sts.endpoint = "http://127.0.0.1:9".to_owned();
         }
         let root = StorageRoot::parse(&format!("s3://{}/lake/", minio.bucket()))?;
-        let commits = ManagedCommits::open(&root, Some(&config), &db.store)?;
+        let commits = ManagedCommits::open(&root, Some(&config), CONSOLE_URL, &db.store)?;
         let row = table(&format!("{}o/{org}/w/{ws}/c/a/t/b", root.url()));
         let by = Committer::Caller {
             principal: person,
@@ -378,7 +445,7 @@ mod tests {
         let (org, ws, person, service) = org(&db).await?;
         let config = store_at(&minio, sts)?;
         let root = StorageRoot::parse(&format!("s3://{}/lake/", minio.bucket()))?;
-        let commits = ManagedCommits::open(&root, Some(&config), &db.store)?;
+        let commits = ManagedCommits::open(&root, Some(&config), CONSOLE_URL, &db.store)?;
 
         let folder = format!("o/{org}/w/{ws}/c/{}/t/{}", Uuid::new_v4(), Uuid::new_v4());
         let row = table(&format!("{}{folder}", root.url()));
@@ -481,7 +548,7 @@ mod tests {
         let mut gone = config;
         gone.bucket = format!("{}-gone", minio.bucket());
         let root = StorageRoot::parse(&format!("s3://{}/lake/", gone.bucket))?;
-        let commits = ManagedCommits::open(&root, Some(&gone), &db.store)?;
+        let commits = ManagedCommits::open(&root, Some(&gone), CONSOLE_URL, &db.store)?;
         assert!(commits.answers().await.is_err(), "no such bucket");
         Ok(())
     }
@@ -494,6 +561,189 @@ mod tests {
     #[tokio::test]
     async fn minio_managed_tables_live_in_a_bucket_under_a_key_per_table() -> TestResult {
         tables_in_a_bucket(true).await
+    }
+
+    /// The key as the client that got it uses it.
+    fn as_client(key: &TableKey) -> VendedKey {
+        let config = key.config();
+        let of = |name: &str| config[name].as_str().unwrap_or_default().to_owned();
+        VendedKey {
+            access_key_id: of("s3.access-key-id"),
+            secret_access_key: of("s3.secret-access-key"),
+            session_token: Some(of("s3.session-token")),
+            expires_at: None,
+        }
+    }
+
+    /// Waits until the STS has cut the probe's key.
+    async fn keys_are_ready(commits: &ManagedCommits) -> TestResult {
+        for _ in 0..100 {
+            if commits.answers().await.is_ok() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err("no key within 10 s".into())
+    }
+
+    /// The modes of every recorded key of clients, with their holder, table and prefix.
+    async fn records(
+        db: &TestDb,
+        org: Uuid,
+    ) -> Result<Vec<(String, String, String, String)>, Box<dyn std::error::Error>> {
+        let mut tx = db.store.organization(org).await?;
+        let rows = sqlx::query_as(
+            "SELECT principal_id, object_id, mode, prefix FROM vended_keys \
+             WHERE mode IN ('read', 'write') ORDER BY at",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// The store itself holds a client's key to the table's folder and to reading or writing.
+    #[tokio::test]
+    async fn minio_a_clients_key_opens_its_own_table_only() -> TestResult {
+        let minio = Minio::new().await.map_err(|e| e.to_string())?;
+        let db = TestDb::new().await?;
+        let (org, ws, person, _) = org(&db).await?;
+        let config = store_at(&minio, true)?;
+        let root = StorageRoot::parse(&format!("s3://{}/lake/", minio.bucket()))?;
+        let commits = ManagedCommits::open(&root, Some(&config), CONSOLE_URL, &db.store)?;
+        keys_are_ready(&commits).await?;
+
+        let schema = format!("o/{org}/w/{ws}/c/{}", Uuid::new_v4());
+        let own = format!("{schema}/t/{}", Uuid::new_v4());
+        // The second starts with the table's own folder name: a key's prefix ends at the `/`.
+        let others = [format!("{schema}/t/{}", Uuid::new_v4()), format!("{own}2")];
+        for folder in others.iter().chain([&own]) {
+            let path = format!("lake/{folder}/data/a.parquet");
+            let put = minio
+                .send(
+                    minio.root_key(),
+                    Method::Put,
+                    &path,
+                    b"PAR1".to_vec(),
+                    &[],
+                    &[],
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            assert_eq!(put.status, 200, "{path}");
+        }
+        let row = table(&format!("{}{own}", root.url()));
+        let ask = |access| KeyAsk {
+            org_id: org,
+            workspace_id: ws,
+            principal_id: person,
+            table: &row,
+            access,
+            support_id: "sup_1",
+        };
+        assert!(commits.offers(org, &row));
+
+        for (access, writes) in [(Access::Read, false), (Access::ReadWrite, true)] {
+            let key = commits.cut(ask(access)).await?.ok_or("a key")?;
+            let key = as_client(&key);
+            let status = async |method, path: &str, body: &[u8], query: &[(&str, &str)]| {
+                minio
+                    .send(&key, method, path, body.to_vec(), query, &[])
+                    .await
+                    .map(|answer| answer.status)
+                    .map_err(|e| e.to_string())
+            };
+            let list = async |prefix: &str| {
+                status(
+                    Method::Get,
+                    "",
+                    b"",
+                    &[("list-type", "2"), ("prefix", prefix)],
+                )
+                .await
+            };
+            let file = format!("lake/{own}/data/a.parquet");
+            assert_eq!(status(Method::Get, &file, b"", &[]).await?, 200);
+            assert_eq!(list(&format!("lake/{own}/")).await?, 200);
+            let new = format!("lake/{own}/data/b.parquet");
+            let put = status(Method::Put, &new, b"PAR1", &[]).await?;
+            assert_eq!(put, if writes { 200 } else { 403 }, "{access:?}");
+            for other in &others {
+                let file = format!("lake/{other}/data/a.parquet");
+                assert_eq!(status(Method::Get, &file, b"", &[]).await?, 403, "{file}");
+                assert_eq!(status(Method::Put, &file, b"", &[]).await?, 403, "{file}");
+                assert_eq!(list(&format!("lake/{other}/")).await?, 403, "{other}");
+            }
+            for wider in ["", "lake/", &format!("lake/{schema}/")] {
+                assert_eq!(list(wider).await?, 403, "{wider:?}");
+            }
+        }
+        let who = PersonId::from_uuid(person).to_string();
+        let object = TableId::from_uuid(row.id).to_string();
+        let record = |mode: &str| {
+            (
+                who.clone(),
+                object.clone(),
+                mode.to_owned(),
+                format!("{own}/"),
+            )
+        };
+        assert_eq!(records(&db, org).await?, [record("read"), record("write")]);
+        Ok(())
+    }
+
+    /// A key goes out only for a folder of the asked workspace, and only when its record is kept.
+    #[tokio::test]
+    async fn minio_no_key_for_another_workspace_and_none_without_its_record() -> TestResult {
+        let minio = Minio::new().await.map_err(|e| e.to_string())?;
+        let db = TestDb::new().await?;
+        let (org, ws, person, _) = org(&db).await?;
+        let config = store_at(&minio, true)?;
+        let root = StorageRoot::parse(&format!("s3://{}/lake/", minio.bucket()))?;
+        let commits = ManagedCommits::open(&root, Some(&config), CONSOLE_URL, &db.store)?;
+        keys_are_ready(&commits).await?;
+
+        let ask = |table| KeyAsk {
+            org_id: org,
+            workspace_id: ws,
+            principal_id: person,
+            table,
+            access: Access::Read,
+            support_id: "sup_1",
+        };
+        let at = |org: Uuid, ws: Uuid| table(&format!("{}o/{org}/w/{ws}/c/a/t/b", root.url()));
+        let elsewhere = [
+            at(org, Uuid::new_v4()),
+            at(Uuid::new_v4(), ws),
+            table("s3://another-bucket/lake/t"),
+            table(root.url()),
+        ];
+        for row in &elsewhere {
+            assert!(commits.cut(ask(row)).await?.is_none(), "{}", row.location);
+        }
+        assert_eq!(records(&db, org).await?, []);
+
+        // An install that hands its one key to nobody, and one whose store is no address of its people.
+        let row = at(org, ws);
+        let shared = store_at(&minio, false)?;
+        for (config, console) in [
+            (&shared, CONSOLE_URL),
+            (&config, "https://console.krishiv.test"),
+        ] {
+            let commits = ManagedCommits::open(&root, Some(config), console, &db.store)?;
+            assert!(!commits.offers(org, &row), "{console}");
+            assert!(commits.cut(ask(&row)).await?.is_none(), "{console}");
+        }
+
+        let mut admin = db.connect_admin().await?;
+        sqlx::query("ALTER TABLE vended_keys ADD CONSTRAINT no_more CHECK (false) NOT VALID")
+            .execute(&mut admin)
+            .await?;
+        assert!(matches!(
+            commits.cut(ask(&row)).await,
+            Err(KeyError::Unavailable(_))
+        ));
+        Ok(())
     }
 
     #[test]

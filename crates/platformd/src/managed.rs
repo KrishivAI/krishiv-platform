@@ -16,6 +16,10 @@
 //! under the root reads and writes nothing here). A folder store opens every component below the root with
 //! `O_NOFOLLOW`, so a symbolic link a compute planted under the root fails the call. A write is create-only.
 //!
+//! **The keys.** A client outside the install gets a storage key for one table ([`TableKeys`]) when the install cuts
+//! keys (key mode `sts`) and its store has an address people reach. The key opens the table's own folder, and only
+//! when that folder is in the workspace the table is asked for in; any other table gets none.
+//!
 //! **The recheck** ([`Recheck::flags`]) is one statement over rows locked `FOR SHARE`: the caller is suspended when
 //! its principal is gone or not `active`, or its organization is `suspended`; the workspace is frozen
 //! (`offboarding`) when the organization is `deleting`; a schema is frozen when it is the personal schema of a
@@ -43,6 +47,7 @@ use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::keys::{KeyAsk, KeyError, KeyFuture, TableKeys};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::samples::bundle::ObjectWrites;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -51,7 +56,7 @@ use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::PlatformId as _;
 use uuid::Uuid;
 
-use self::store::{Backend, Write};
+use self::store::{Backend, ClientKey, Write};
 use crate::object_store::{BUCKET, ObjectStoreConfig, URL};
 use crate::serve::ServeError;
 
@@ -314,6 +319,7 @@ impl ManagedCommits {
     pub(crate) fn open(
         root: &StorageRoot,
         object_store: Option<&ObjectStoreConfig>,
+        console_url: &str,
         store: &Store,
     ) -> Result<Self, ServeError> {
         let refused = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
@@ -321,7 +327,7 @@ impl ManagedCommits {
         let backend = match (&root.place, object_store) {
             (RootPlace::Folder(folder), _) => Backend::Folder(FolderBackend::new(folder)),
             (RootPlace::Bucket { prefix, .. }, Some(config)) => {
-                Backend::in_bucket(config, prefix, store)?
+                Backend::in_bucket(config, prefix, console_url, store)?
             }
             (RootPlace::Bucket { .. }, None) => {
                 return Err(refused("no object store is set".to_owned()));
@@ -372,6 +378,29 @@ impl Commits for ManagedCommits {
     /// The one root of every workspace: the catalog's store appends `o/<org>/w/<ws>/c/<catalog>/t/<table>`.
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
         self.root.url.clone()
+    }
+
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        Some(self)
+    }
+}
+
+impl TableKeys for ManagedCommits {
+    fn offers(&self, org_id: Uuid, table: &TableRow) -> bool {
+        self.root.backend.place().is_some() && folder_of(&self.root, org_id, table).is_some()
+    }
+
+    fn cut<'a>(&'a self, ask: KeyAsk<'a>) -> KeyFuture<'a> {
+        Box::pin(async move {
+            // A table whose files are not in its own workspace's folder gets no key, whatever its row says.
+            let Some((folder, _)) = folder_of(&self.root, ask.org_id, ask.table)
+                .filter(|(_, workspace_id)| *workspace_id == ask.workspace_id)
+            else {
+                return Ok(None);
+            };
+            let folder = Prefix::folder(&folder).map_err(|_| KeyError::Refused)?;
+            self.root.backend.cut(ClientKey { ask, folder }).await
+        })
     }
 }
 
@@ -467,19 +496,7 @@ const NOT_MANAGED: &str = "the table's location is not under the managed storage
 
 impl TableFolder {
     fn new(root: Arc<Managed>, org_id: Uuid, by: &Committer, table: &TableRow) -> Self {
-        let folder = table
-            .location
-            .strip_prefix(root.url.as_str())
-            .filter(|key| !key.is_empty())
-            .map(|key| {
-                let mut key = key.to_owned();
-                if !key.ends_with('/') {
-                    key.push('/');
-                }
-                key
-            });
-        let workspace_id = folder.as_deref().and_then(|key| workspace_of(key, org_id));
-        let folder = folder.filter(|_| workspace_id.is_some());
+        let (folder, workspace_id) = folder_of(&root, org_id, table).unzip();
         Self {
             root,
             folder,
@@ -499,6 +516,15 @@ impl TableFolder {
             .ok_or_else(|| format!("`{path}` does not lie under the table's folder"))?;
         Prefix::key(key).map_err(|e| e.to_string())
     }
+}
+
+/// The table's folder as a key under the root (ending in `/`) and the workspace it is in; `None` when it is in no
+/// workspace folder of the organization.
+fn folder_of(root: &Managed, org_id: Uuid, table: &TableRow) -> Option<(String, Uuid)> {
+    let key = table.location.strip_prefix(root.url.as_str())?;
+    let folder = format!("{}/", key.strip_suffix('/').unwrap_or(key));
+    let workspace_id = workspace_of(&folder, org_id)?;
+    Some((folder, workspace_id))
 }
 
 /// The workspace of a key `o/<org>/w/<ws>/...` of the caller's organization.

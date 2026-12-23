@@ -30,6 +30,7 @@ use krishiv_platform_catalog::iceberg::commit::route::{
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::gate::{Gate, Kind, Object, Verb, View, ViewFuture};
+use krishiv_platform_catalog::iceberg::keys::TableKeys;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
@@ -43,6 +44,8 @@ use uuid::Uuid;
 
 #[path = "iceberg_routes/branch_warehouse.rs"]
 mod branch_warehouse;
+#[path = "iceberg_routes/keys.rs"]
+mod keys;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -108,6 +111,8 @@ struct Memory {
     revoked: Option<CallerToken>,
     /// The token the route handed to `recheck`.
     token: Option<CallerToken>,
+    /// The storage keys of tables; `None` for an install that gives none.
+    keys: Option<Arc<keys::FakeKeys>>,
 }
 
 impl Recheck for Memory {
@@ -223,6 +228,10 @@ impl Commits for Memory {
 
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
         "s3://root/".to_owned()
+    }
+
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        self.keys.as_deref().map(|k| k as &dyn TableKeys)
     }
 }
 

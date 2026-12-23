@@ -37,7 +37,12 @@ impl ManagedStorage {
                 root.prepare()
                     .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
                 log("storage", &format!("managed root {root:?}"));
-                let commits = ManagedCommits::open(root, config.object_store.as_ref(), store)?;
+                let commits = ManagedCommits::open(
+                    root,
+                    config.object_store.as_ref(),
+                    &config.console_url,
+                    store,
+                )?;
                 if let Some(folder) = root.folder() {
                     // The system health's storage part checks later that the root is still this folder.
                     let kept = KeptRoot::at_start(folder)
