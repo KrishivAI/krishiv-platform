@@ -518,6 +518,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/product-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes the console's product analytics events, and drops them while the organization has it off. */
+        post: operations["send_product_events"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -4277,6 +4294,22 @@ export interface components {
             items: components["schemas"]["AutoDecision"][];
             /** @description The next page's token, or null on the last page. */
             next_page_token?: string | null;
+        };
+        /** @description The console's events. */
+        BeaconBatch: {
+            /** @description At most 100. */
+            events: components["schemas"]["BeaconEvent"][];
+        };
+        /** @description One event of the console. */
+        BeaconEvent: {
+            /** @description A declared event the browser may send. */
+            event: string;
+            /** @description The event's declared properties. */
+            props?: {
+                [key: string]: string;
+            };
+            /** @description The console's route template, such as `/w/{ws}/dashboards/{dashboard}`: never the address. */
+            route: string;
         };
         /** @description `POST /branches` body. */
         BranchCreate: {
@@ -10492,6 +10525,46 @@ export interface operations {
         responses: {
             /** @description Denied. */
             204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    send_product_events: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeaconBatch"];
+            };
+        };
+        responses: {
+            /** @description Taken. */
+            202: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;

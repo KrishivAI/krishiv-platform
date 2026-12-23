@@ -130,6 +130,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     ("crates/platformd/src/serve.rs", ".cross_organization()"),
+    // `platformd serve` reads or makes the install-wide actor key of product events once, at start: one secret
+    // that belongs to no organization, read in a transaction of the cross-organization role; no tenant row.
+    (
+        "crates/platformd/src/serve/events.rs",
+        ".cross_organization()",
+    ),
     // `platformd init` writes the install identity and the one setup or recover link (TN0-2, ID1-1): install-wide
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
