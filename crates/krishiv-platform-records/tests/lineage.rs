@@ -407,6 +407,34 @@ async fn the_kind_the_key_and_the_copy_flag_come_from_the_run() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_install_without_copies_marks_no_pipeline_as_a_copy() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let sink: Arc<dyn LineageSink> = Arc::new(Lineage::new(Arc::new(NoCopies)));
+    let copies: Arc<dyn PipelineCopies> = Arc::new(NoCopies);
+    assert_eq!(format!("{sink:?} {copies:?}"), "LineageSink PipelineCopies");
+    let people = [LineagePrincipalKind::Person, LineagePrincipalKind::Agent];
+    for (n, principal_kind) in (1..).zip(people) {
+        let mut record = f.record(vec![table(1, "a")], vec![table(2, "b")]);
+        record.run = LineageRun::Pipeline {
+            update_id: Uuid::from_u128(n),
+        };
+        record.pipeline_id = Some(Uuid::from_u128(50));
+        record.principal_kind = principal_kind;
+        assert_eq!(f.send(&record).await?, stored(1));
+    }
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT principal_kind, is_copy FROM lineage_events ORDER BY principal_kind",
+    )
+    .fetch_all(&mut f.admin)
+    .await?;
+    assert_eq!(
+        rows,
+        [("agent".to_owned(), false), ("person".to_owned(), false)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn no_secret_of_an_address_is_stored() -> TestResult {
     let mut f = Fixture::new().await?;
     let record = f.record(
