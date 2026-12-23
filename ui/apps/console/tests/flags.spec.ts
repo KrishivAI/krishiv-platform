@@ -8,6 +8,7 @@ import { ERROR } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { FLAGS } from "./stubs-flags";
+import { fitsEverywhere } from "./widths";
 
 const LIST = "/api/v1/org/flags";
 const ORG = "org_01jde6x3rgf8xsrbaebxn7q33a";
@@ -111,6 +112,7 @@ test("Archive asks first and says the default that applies; Restore does not ask
   const stubs = await open(page, "/org/flags/new_editor");
   await page.getByRole("button", { name: "Archive" }).click();
   const dialog = page.getByRole("dialog", { name: "Archive new_editor?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("the default Krishiv ships: Off");
   await dialog.getByRole("button", { name: "Archive" }).click();
   await expect(page.getByRole("status")).toHaveText("new_editor is archived.");
@@ -141,6 +143,7 @@ test("the values name their place and end; one is changed with its end kept, and
   expect(bodies(stubs, "PUT", rule)).toEqual([{ value: false, expires_at: "2027-01-15T08:00:00Z" }]);
   expect(await versionOf(stubs, "PUT", rule)).toBe('"7"');
   await page.getByRole("button", { name: "Remove the value for Whole organization" }).click();
+  await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status")).toHaveText("The value for Whole organization is removed.");
   expect(sentTo(stubs, "DELETE", `${LIST}/new_editor/rules/org/${ORG}`)).toHaveLength(1);
