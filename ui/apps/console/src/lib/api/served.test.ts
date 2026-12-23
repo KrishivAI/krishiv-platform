@@ -10,7 +10,10 @@ import { describe, expect, it } from "vitest";
 import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
+import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { DRIFT_SERVED } from "#lib/projects/served.ts";
+import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -43,6 +46,13 @@ const WAITING: Record<string, readonly string[]> = {
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   // Backfill: the same file keeps its button and its progress off the job page.
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
+  // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
+  "ACC-S": [
+    "GET /w/{}/access-requests",
+    "POST /w/{}/access-requests",
+    "POST /w/{}/access-requests/{}:approve",
+    "POST /w/{}/access-requests/{}:decline",
+  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // Connections to outside databases and their foreign catalogs.
@@ -64,7 +74,24 @@ const WAITING: Record<string, readonly string[]> = {
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
   ],
+  // What changed outside a project: `projects/served.ts` keeps the page out of reach.
+  "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
 };
+
+/** What the notebook page's Git panel calls; `notebooks/served.ts` keeps it out of reach (NB2-6). */
+const GIT_ROUTES: readonly string[] = [
+  "GET /w/{}/git-copies",
+  "GET /w/{}/git-copies/{}",
+  "GET /w/{}/git-copies/{}/operations/{}",
+  "POST /w/{}/git-copies/{}:abort-merge",
+  "POST /w/{}/git-copies/{}:checkout",
+  "POST /w/{}/git-copies/{}:commit",
+  "POST /w/{}/git-copies/{}:discard",
+  "POST /w/{}/git-copies/{}:pull",
+  "POST /w/{}/git-copies/{}:push",
+  "POST /w/{}/git-copies/{}:resolve",
+  "POST /w/{}/git-copies/{}:status",
+];
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
 const CLOSED_PAGES = ["jobs", "notebooks", "files"];
@@ -96,6 +123,7 @@ describe("the routes the console calls", () => {
   const waiting = new Set(Object.values(WAITING).flat());
   const parts = Object.entries(COMPUTE_PARTS) as [ServedPart, readonly string[]][];
   const closed = new Set(parts.filter(([part]) => !SERVED[part]).flatMap(([, routes]) => routes));
+  if (!GIT_SERVED) for (const c of GIT_ROUTES) closed.add(c);
 
   it("are served, or wait for the row that brings them", () => {
     const missing = [...called]
@@ -118,8 +146,17 @@ describe("the routes the console calls", () => {
     }
   });
 
+  it("open the Git panel exactly when the server answers all of it", () => {
+    expect(GIT_ROUTES.filter((c) => !called.has(c))).toEqual([]);
+    expect(GIT_SERVED).toBe(GIT_ROUTES.every((c) => served.has(c)));
+  });
+
   it("open Replay on a finished run exactly when the server answers it", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("link to the access requests exactly when the server answers all of them", () => {
+    expect(ACCESS_REQUESTS_SERVED).toBe(WAITING["ACC-S"]?.every((c) => served.has(c)) ?? true);
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {
@@ -127,6 +164,10 @@ describe("the routes the console calls", () => {
     // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
     const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
     if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
+  });
+
+  it("open the changes outside a project exactly when the server answers them", () => {
+    expect(DRIFT_SERVED).toBe(served.has("GET /w/{}/projects/{}/targets/{}/drift"));
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {

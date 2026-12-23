@@ -4,70 +4,37 @@
 // menu has its own (`admin.ts`).
 import * as m from "#lib/i18n/gen/frame.ts";
 
-export function menuLabel(id: string): string {
-  switch (id) {
-    case "home":
-      return m.menuHome();
-    case "catalog":
-      return m.menuCatalog();
-    case "sql":
-      return m.menuSql();
-    case "files":
-      return m.menuFiles();
-    case "dashboards":
-      return m.menuDashboards();
-    case "alerts":
-      return m.menuAlerts();
-    case "jobs":
-      return m.menuJobs();
-    case "pipelines":
-      return m.menuPipelines();
-    case "computes":
-      return m.menuComputes();
-    case "queries":
-      return m.menuQueries();
-    case "monitoring":
-      return m.menuMonitoring();
-    case "access":
-      return m.menuAccess();
-    case "audit":
-      return m.menuAudit();
-    case "usage":
-      return m.menuUsage();
-    case "settings":
-      return m.menuSettings();
-    case "profile":
-      return m.myProfile();
-    case "tokens":
-      return m.myTokens();
-    default:
-      return id;
-  }
-}
+const MENU: Record<string, () => string> = {
+  home: m.menuHome,
+  catalog: m.menuCatalog,
+  sql: m.menuSql,
+  files: m.menuFiles,
+  dashboards: m.menuDashboards,
+  alerts: m.menuAlerts,
+  jobs: m.menuJobs,
+  pipelines: m.menuPipelines,
+  computes: m.menuComputes,
+  queries: m.menuQueries,
+  monitoring: m.menuMonitoring,
+  access: m.menuAccess,
+  audit: m.menuAudit,
+  usage: m.menuUsage,
+  settings: m.menuSettings,
+  profile: m.myProfile,
+  tokens: m.myTokens,
+};
+export const menuLabel = (id: string): string => MENU[id]?.() ?? id;
 
-export function newLabel(kind: string): string {
-  switch (kind) {
-    case "query":
-      return m.newQuery();
-    case "notebook":
-      return m.newNotebook();
-    case "file":
-      return m.newFile();
-    case "job":
-      return m.newJob();
-    case "pipeline":
-      return m.newPipeline();
-    case "compute":
-      return m.newCompute();
-    case "table":
-      return m.newTable();
-    case "ingest":
-      return m.newIngest();
-    case "catalog":
-      return m.newCatalog();
-    case "connection":
-      return m.newConnection();
-    default:
-      return kind;
-  }
-}
+const NEW: Record<string, () => string> = {
+  query: m.newQuery,
+  notebook: m.newNotebook,
+  file: m.newFile,
+  job: m.newJob,
+  pipeline: m.newPipeline,
+  compute: m.newCompute,
+  table: m.newTable,
+  ingest: m.newIngest,
+  catalog: m.newCatalog,
+  connection: m.newConnection,
+};
+export const newLabel = (kind: string): string => NEW[kind]?.() ?? kind;

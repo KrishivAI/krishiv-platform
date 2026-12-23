@@ -99,19 +99,24 @@ impl Violation {
 
 impl Policy {
     /// `sizes` is the install's list, smallest first. A size or `max_size` the list lacks is not allowed.
-    fn violations(&self, compute: Facts<'_>, sizes: &[&str]) -> Vec<Violation> {
+    fn allows_size(&self, size: &str, sizes: &[&str]) -> bool {
         let rank = |name: &str| sizes.iter().position(|s| *s == name);
         let listed = self
             .sizes_allowed
             .as_ref()
-            .is_none_or(|allowed| allowed.contains(compute.size));
+            .is_none_or(|allowed| allowed.contains(size));
         let under = self.max_size.as_deref().is_none_or(|max| {
-            rank(compute.size)
+            rank(size)
                 .zip(rank(max))
                 .is_some_and(|(size, max)| size <= max)
         });
+        listed && under
+    }
+
+    /// `sizes` as in [`Policy::allows_size`].
+    fn violations(&self, compute: Facts<'_>, sizes: &[&str]) -> Vec<Violation> {
         let mut found = Vec::new();
-        if !(listed && under) {
+        if !self.allows_size(compute.size, sizes) {
             found.push(Violation::Size);
         }
         if self
@@ -160,6 +165,12 @@ pub fn violations(applicable: &[&Policy], compute: Facts<'_>, sizes: &[&str]) ->
         .map(|p| p.violations(compute, sizes))
         .min_by_key(Vec::len)
         .unwrap_or_default()
+}
+
+/// Whether one of `applicable` allows the size, or none applies. The only limit of a job compute.
+#[must_use]
+pub fn allows_size(applicable: &[&Policy], size: &str, sizes: &[&str]) -> bool {
+    applicable.is_empty() || applicable.iter().any(|p| p.allows_size(size, sizes))
 }
 
 /// How many computes the applicable policies let one principal own; `None` is no limit.

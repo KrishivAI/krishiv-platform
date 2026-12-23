@@ -28,6 +28,8 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's quotas: 64 vCPUs running at once. */
+export const QUOTAS = { compute_vcpus: 64, version: 2 };
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -61,13 +63,16 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
-/** Each organization setting the sign-in page edits: the defaults of identity section 6a, one of them set. */
+/** Each organization setting the console edits: the sign-in page's (the defaults of identity section 6a, one of them
+ * set) and the product analytics of the settings page. */
 export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
+      { key: "analytics.events", value: "off", version: 0 },
+      { key: "analytics.retention_days", value: 90, version: 2 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -1334,6 +1339,40 @@ export const SHARED_PAGE: Overrides = {
     },
   },
 };
+/** Two requests that wait for the caller, and two of the caller's own. */
+const accessRequest = (id: string, object: string, name: string, verbs: string[], more: object = {}) => ({
+  id,
+  object,
+  name,
+  verbs,
+  requester: { kind: "person", id: "usr_ravi", name: "Ravi Shah" },
+  message: "",
+  state: "open",
+  created_at: "2026-11-20T09:00:00Z",
+  version: 1,
+  ...more,
+});
+const MINE = { requester: { kind: "person", id: ME.id, name: ME.name } };
+export const ACCESS_REQUESTS_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests": {
+    json: {
+      items: [
+        accessRequest("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
+          message: "I am on call this week and need to run the health checks.",
+        }),
+        accessRequest("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
+        accessRequest("arq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
+        accessRequest("arq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
+          ...MINE,
+          state: "approved",
+          decided_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+          decided_at: "2026-11-21T09:00:00Z",
+          version: 2,
+        }),
+      ],
+    },
+  },
+};
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
@@ -1618,7 +1657,6 @@ export const NOTEBOOK_SESSION = {
   id: "nbs_1",
   file_id: NB_FILE,
   compute: "default",
-  connect_session_id: "cs-7f3a",
   kernels: [],
   created_at: NOW,
 };
@@ -1971,7 +2009,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
-    (route) => route.fulfill({ json: { cells: [] } }),
+    (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
   /** How many calls each override has answered. */
@@ -2125,6 +2163,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/quotas":
+        return QUOTAS;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
@@ -2363,12 +2403,15 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org/quotas" && method === "PUT")
+    return { ...request.postDataJSON(), version: QUOTAS.version + 1 };
   if (path === "/api/v1/org" && method === "PATCH")
     return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
