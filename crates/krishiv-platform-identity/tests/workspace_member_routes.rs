@@ -673,3 +673,46 @@ async fn an_add_waits_for_a_deactivation_before_it_raises_the_version() -> TestR
     assert_eq!(adding.await?.status, StatusCode::CREATED);
     Ok(())
 }
+
+/// A deactivation raises the workspaces' permission versions and then suspends the agents of the one who left. An
+/// add of such an agent that waits for a version must not hold the agent against that change.
+#[tokio::test]
+async fn an_add_of_an_agent_lets_a_deactivation_suspend_it() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("Data").await?;
+    let agent = w.principal("agent", "Loader").await?;
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+         ON CONFLICT (org_id, workspace_id) \
+         DO UPDATE SET version = workspace_permission_versions.version + 1",
+    )
+    .bind(w.org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    let id = ServicePrincipalId::from_uuid(agent).to_string();
+    let adding = w.add(&token, ws, &id);
+    tokio::pin!(adding);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut adding)
+            .await
+            .is_err(),
+        "the add did not wait for the version"
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        sqlx::query(
+            "UPDATE principals SET state = 'deactivated', version = version + 1 \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(w.org)
+        .bind(agent)
+        .execute(&mut *tx),
+    )
+    .await??;
+    tx.commit().await?;
+    assert_eq!(adding.await?.status, StatusCode::CREATED);
+    Ok(())
+}
