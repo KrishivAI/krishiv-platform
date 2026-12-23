@@ -2068,6 +2068,21 @@ class PlanRequest(TypedDict):
     run_as: NotRequired[Union[str, None]]
 
 
+class PrincipalChoice(TypedDict):
+    """One principal the Share picker offers: nothing else of it (no state, credentials or bindings)."""
+
+    email: NotRequired[str]
+    id: Required[str]
+    kind: Required["PrincipalKind"]
+    name: Required[str]
+
+
+class PrincipalChoices(TypedDict):
+    """The picker's answer: at most 20, no page token."""
+
+    items: Required[list["PrincipalChoice"]]
+
+
 class PrincipalRef(TypedDict):
     """A principal by kind and id."""
 
@@ -2673,6 +2688,7 @@ class Tag(TypedDict):
     key: Required[str]
     owner: Required["PrincipalRef"]
     updated_at: Required[str]
+    version: Required[int]
 
 
 class TagAssignment(TypedDict):
@@ -3498,6 +3514,8 @@ __all__ = [
     "PlanDrift",
     "PlanIdentity",
     "PlanRequest",
+    "PrincipalChoice",
+    "PrincipalChoices",
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
@@ -3728,6 +3746,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "find_principals": ("GET", "/api/v1/w/{ws}/principals"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),

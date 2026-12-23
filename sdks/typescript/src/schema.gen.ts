@@ -2781,6 +2781,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/principals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Share picker: active members matching `q` (required, a prefix), at most 20; `scope=organization` searches the whole organization for an admin of the workspace (`403 KRISHIV_ADMIN_ONLY` for any other member). */
+        get: operations["find_principals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/projects": {
         parameters: {
             query?: never;
@@ -3459,7 +3476,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One governed tag; needs `USE` on it. */
+        /** One governed tag; needs `USE` on it. `ETag` is the `version`. */
         get: operations["get_tag"];
         put?: never;
         post?: never;
@@ -3467,7 +3484,7 @@ export interface paths {
         delete: operations["delete_tag"];
         options?: never;
         head?: never;
-        /** Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. */
+        /** Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on. */
         patch: operations["update_tag"];
         trace?: never;
     };
@@ -7213,6 +7230,22 @@ export interface components {
             /** @description The identity the target's jobs run as: the caller's own id or a service principal's. Absent, the deployer. */
             run_as?: string | null;
         };
+        /** @description One principal the Share picker offers: nothing else of it (no state, credentials or bindings). */
+        PrincipalChoice: {
+            /** @description A person's address. */
+            email?: string;
+            /** @description Its id. */
+            id: string;
+            /** @description Its kind. */
+            kind: components["schemas"]["PrincipalKind"];
+            /** @description Its name. */
+            name: string;
+        };
+        /** @description The picker's answer: at most 20, no page token. */
+        PrincipalChoices: {
+            /** @description The matches, exact names first. */
+            items: components["schemas"]["PrincipalChoice"][];
+        };
         /** @description The kinds of principal. */
         PrincipalKind: ("person" | "team" | "service_principal" | "agent") | string;
         /** @description A principal by kind and id. */
@@ -8297,6 +8330,11 @@ export interface components {
              * @description When it last changed.
              */
             updated_at: string;
+            /**
+             * Format: int64
+             * @description Its version, which each change raises: the `ETag`, for `If-Match`.
+             */
+            version: number;
         };
         /** @description A tag on an object or one of its columns. */
         TagAssignment: {
@@ -19215,6 +19253,49 @@ export interface operations {
             };
         };
     };
+    find_principals: {
+        parameters: {
+            query: {
+                /** @description A prefix of the name or the address, at least one character. */
+                q: string;
+                /** @description Only principals of this kind. */
+                kind?: "person" | "team" | "service_principal";
+                /** @description `workspace` (the default): the workspace's members; `organization`: the whole organization, for an admin of the workspace only. */
+                scope?: "workspace" | "organization";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matches. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrincipalChoices"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_project_targets: {
         parameters: {
             query?: {
@@ -21593,6 +21674,8 @@ export interface operations {
             /** @description The tag. */
             200: {
                 headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -21657,6 +21740,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -21677,6 +21762,8 @@ export interface operations {
             /** @description The tag. */
             200: {
                 headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -21684,6 +21771,15 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Tag"];
                 };
+            };
+            /** @description The tag changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

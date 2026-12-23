@@ -96,11 +96,12 @@ export const text = (number: number) => ({
 
 /** The alert pages: the list, one alert (with `change` applied), its evaluations, and its saved query at `at`. */
 export function alertPages(change: object = {}, at = 2): Overrides {
+  const verbs = { ...CAPABILITIES.verbs, alert: ["CREATE"] };
   const version = (number: number) => ({
     json: { id: `ver_${number}`, number, author: MEERA, saved_at: "2026-11-20T09:00:00Z", document: text(number) },
   });
   return {
-    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "alerts"] } },
+    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, verbs, pages: [...CAPABILITIES.pages, "alerts"] } },
     [`GET ${WS}/alerts`]: { json: { items: ALERTS } },
     [`GET ${WS}/alerts/${LATE}`]: { json: held(change) },
     [`GET ${WS}/alerts/${LATE}/evaluations`]: { json: { items: EVALUATIONS } },

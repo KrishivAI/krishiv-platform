@@ -1,16 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 
-//! The recorded calls of the notebook routes, for `audit_records`.
+//! The sessions and kernels of notebooks.
 
 use krishiv_platform_types::{FileId, KernelId, NotebookSessionId, PlatformId as _};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Run, TestResult, World, text, to, with};
+use super::{Area, Run, TestResult, World, computes, leaves_its_records, text, to, with};
 
-/// Opens, switches and ends a notebook session, and stops a kernel of it, on the compute named `compute`.
-pub(crate) async fn run(run: &mut Run<'_>, compute: &str) -> TestResult {
+pub(crate) const AREA: Area = Area {
+    name: "notebooks",
+    operations: &OPERATIONS,
+    without_allowed: &[],
+    without_failed: &WITHOUT_FAILED,
+    elsewhere: &[],
+};
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, walk)
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 4] = [
+    "create_notebook_session",
+    "delete_notebook_session",
+    "stop_kernel",
+    "switch_notebook_compute",
+];
+
+/// No failing call here, and why.
+const WITHOUT_FAILED: [&str; 2] = [
+    // `404` for a session that is not the caller's; else only an error of ours.
+    "delete_notebook_session",
+    // `404` for a kernel that the caller may not stop; else only an error of ours.
+    "stop_kernel",
+];
+
+/// Opens, switches and ends a notebook session, and stops a kernel of it.
+async fn walk(run: &mut Run<'_>) -> TestResult {
+    computes::two(run).await?;
     let id = notebook(run.w).await?;
     let file = FileId::from_uuid(id).to_string();
     run.fails(
@@ -21,7 +51,7 @@ pub(crate) async fn run(run: &mut Run<'_>, compute: &str) -> TestResult {
     let opened = run
         .made(
             "create_notebook_session",
-            with("", json!({"file_id": file, "compute": compute})),
+            with("", json!({"file_id": file, "compute": "bi"})),
         )
         .await?;
     let session = text(&opened, "id")?;
