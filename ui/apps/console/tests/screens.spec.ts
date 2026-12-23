@@ -33,6 +33,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
@@ -127,6 +128,8 @@ const PAGES: Screen[] = [
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
+  { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
+  { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
