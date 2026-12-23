@@ -13,7 +13,7 @@ export default defineConfig({
   testMatch: "notebook-git.spec.ts",
   webServer: {
     command:
-      "node scripts/gen-messages.js --check && svelte-kit sync && vite build && " +
+      "node scripts/gen-messages.js --check && node_modules/.bin/svelte-kit sync && node_modules/.bin/vite build && " +
       "node scripts/csp-hash.js build-git && node scripts/serve.js build-git",
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: false,
