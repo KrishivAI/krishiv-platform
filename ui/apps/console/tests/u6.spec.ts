@@ -41,6 +41,7 @@ import {
   VOLUME_PAGE,
   onboarding,
 } from "./stubs";
+import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
@@ -111,6 +112,13 @@ const PAGES: {
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
+  { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
+  {
+    path: `/w/acme/approvals/${WAITING_UPDATE}`,
+    ready: "update_context_item",
+    longReady: "update_context_item",
+    controls: 19,
+  },
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 30 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
