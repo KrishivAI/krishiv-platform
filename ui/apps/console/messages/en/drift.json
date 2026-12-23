@@ -22,5 +22,8 @@
   "deleted": "Deleted",
   "notSet": "Not set",
   "hidden": "Not shown",
-  "showWhole": "Show whole values"
+  "showWhole": "Show whole values",
+  "showWholeOf": "Show whole values: {address} {field}",
+  "shorten": "Shorten values",
+  "shortenOf": "Shorten values: {address} {field}"
 }

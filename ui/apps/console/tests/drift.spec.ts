@@ -65,8 +65,14 @@ test("a long value is cut around the difference, and shown whole when asked", as
   await open(page, `${TARGET}/drift`, { [API]: { json: { ...DRIFT, items } } });
   const now = page.getByRole("region", { name: "Objects changed" }).locator("code").nth(1);
   await expect(now).toHaveText(/^….*3 as y$/);
-  await page.getByRole("button", { name: "Show whole values: job/a sql" }).click();
+  const button = page.getByRole("button", { name: "Show whole values: job/a sql" });
+  await button.click();
   await expect(now).toHaveText(`${same}3 as y`);
+  // The button stays, keeps the focus and cuts the value again.
+  const shorten = page.getByRole("button", { name: "Shorten values: job/a sql" });
+  await expect(shorten).toBeFocused();
+  await shorten.click();
+  await expect(now).toHaveText(/^….*3 as y$/);
 });
 
 test("a check that fails says so and keeps what was found", async ({ page }) => {
@@ -82,6 +88,16 @@ test("nothing is deployed yet", async ({ page }) => {
   await open(page, `${TARGET}/drift`, { [API]: { json: { ...DRIFT, deployment: null, items: [] } } });
   await expect(page.getByText("Nothing is deployed here yet, so there is nothing to compare with.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(0);
+});
+
+test("a later check that fails is said where nothing was deployed", async ({ page }) => {
+  await open(page, `${TARGET}/drift`, { [API]: { json: { ...DRIFT, deployment: null, items: [] } } });
+  await expect(page.getByText("Nothing is deployed here yet")).toBeVisible();
+  await page.getByRole("link", { name: "sales / prod" }).click();
+  await page.route("**/targets/prod/drift*", (r) => r.fulfill({ status: 503, json: {} }));
+  await page.getByRole("link", { name: "Changes outside the project" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByText("Nothing is deployed here yet")).toBeVisible();
 });
 
 test("a deployment is being applied", async ({ page }) => {

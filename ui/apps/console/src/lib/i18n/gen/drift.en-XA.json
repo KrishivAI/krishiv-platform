@@ -22,5 +22,8 @@
   "deleted": "[Délétéd ·]",
   "notSet": "[Ñöt šét ·]",
   "hidden": "[Ñöt šhöwñ ··]",
-  "showWhole": "[Šhöw whölé válüéš ·····]"
+  "showWhole": "[Šhöw whölé válüéš ·····]",
+  "showWholeOf": "[Šhöw whölé válüéš: {address} {field} ·············]",
+  "shorten": "[Šhörtéñ válüéš ····]",
+  "shortenOf": "[Šhörtéñ válüéš: {address} {field} ············]"
 }

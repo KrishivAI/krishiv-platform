@@ -18,7 +18,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { driftRows, valueTexts } from "#lib/projects/drift.ts";
   import { applying, personSearch, shortVersion } from "#lib/projects/model.ts";
-  import { driftQuery } from "#lib/projects/queries.ts";
+  import { driftQuery, type Drift } from "#lib/projects/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -37,8 +37,10 @@
   const rows = $derived(driftRows(d?.items ?? []));
   const missing = $derived(read.error instanceof ApiError && read.error.status === 404);
   const loc = $derived(locale());
-  /** The rows whose long values are shown whole. */
+  /** The rows whose long values are shown whole, each with its page: another target starts with every value cut. */
   let whole = $state<string[]>([]);
+  const rowId = (key: string) => `${page.url.pathname}${page.url.search} ${key}`;
+  const toggle = (id: string) => (whole = whole.includes(id) ? whole.filter((w) => w !== id) : [...whole, id]);
   let now = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => (now = Date.now()), 60_000);
@@ -54,6 +56,83 @@
     <span class="jb-quiet">{m.notSet()}</span>
   {:else}
     <code>{text}</code>
+  {/if}
+{/snippet}
+
+{#snippet found(answer: Drift)}
+  {#if !answer.deployment}
+    <p class="jb-quiet">{m.notDeployed()}</p>
+  {:else}
+    {#if applying(answer.deployment)}
+      <p class="k-callout">{m.applying()}</p>
+    {:else if answer.deployment.state === "partial"}
+      <p class="k-callout k-callout--warn">{m.partial()}</p>
+    {/if}
+    <ul class="jb-facts">
+      <li>{m.against({ version: shortVersion(answer.deployment.version) })}</li>
+      <li><span role="status">{m.checked({ time: startedText(answer.checked_at, now, loc) })}</span></li>
+    </ul>
+    {#if rows.length === 0}
+      <Empty title={m.noneTitle()} body={m.noneBody()} icon="check" />
+    {:else}
+      <p class="summary">{m.summary({ count: answer.items.length })} {m.next()}</p>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tableLabel()}>
+        <table class="k-grid k-grid--cards pj-drift">
+          <thead>
+            <tr>
+              <th>{m.colObject()}</th>
+              <th>{m.colField()}</th>
+              <th>{m.colDeployed()}</th>
+              <th>{m.colNow()}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each rows as r (r.key)}
+              {@const f = r.field}
+              {@const full = valueTexts(f?.deployed, f?.now, Infinity)}
+              {@const short = valueTexts(f?.deployed, f?.now)}
+              {@const cut = !f?.hidden && short.some((text, i) => text !== full[i])}
+              {@const open = whole.includes(rowId(r.key))}
+              {@const [was, is] = open ? full : short}
+              <tr>
+                <td class="lead" data-label={m.colObject()}>
+                  {#if r.job}
+                    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: r.job })}>{r.address}</a>
+                  {:else}
+                    {r.address}
+                  {/if}
+                </td>
+                <td data-label={m.colField()}>
+                  {f?.name ?? pm.noValue()}
+                  {#if cut}
+                    <button
+                      class="k-btn k-btn--sm"
+                      aria-label={(open ? m.shortenOf : m.showWholeOf)({ address: r.address, field: f?.name ?? "" })}
+                      onclick={() => toggle(rowId(r.key))}
+                    >
+                      {open ? m.shorten() : m.showWhole()}
+                    </button>
+                  {/if}
+                </td>
+                <td class="value" data-label={m.colDeployed()}>
+                  {#if f}{@render value(was, f.hidden)}{:else}{pm.noValue()}{/if}
+                </td>
+                <td class="value" data-label={m.colNow()}>
+                  {#if r.gone}
+                    <span class="k-badge k-badge--warn">{m.deleted()}</span>
+                  {:else if f}
+                    {@render value(is, f.hidden)}
+                  {:else}
+                    {pm.noValue()}
+                  {/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
   {/if}
 {/snippet}
 
@@ -88,79 +167,9 @@
     <ErrorState read error={read.error} onRetry={() => read.refetch()} />
   {:else if !d}
     <Loading lines={6} />
-  {:else if !d.deployment}
-    <p class="jb-quiet">{m.notDeployed()}</p>
   {:else}
     {#if read.isError}<ErrorState error={read.error} onRetry={() => read.refetch()} />{/if}
-    {#if applying(d.deployment)}
-      <p class="k-callout">{m.applying()}</p>
-    {:else if d.deployment.state === "partial"}
-      <p class="k-callout k-callout--warn">{m.partial()}</p>
-    {/if}
-    <ul class="jb-facts">
-      <li>{m.against({ version: shortVersion(d.deployment.version) })}</li>
-      <li><span role="status">{m.checked({ time: startedText(d.checked_at, now, loc) })}</span></li>
-    </ul>
-    {#if rows.length === 0}
-      <Empty title={m.noneTitle()} body={m.noneBody()} icon="check" />
-    {:else}
-      <p class="summary">{m.summary({ count: d.items.length })} {m.next()}</p>
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tableLabel()}>
-        <table class="k-grid k-grid--cards pj-drift">
-          <thead>
-            <tr>
-              <th>{m.colObject()}</th>
-              <th>{m.colField()}</th>
-              <th>{m.colDeployed()}</th>
-              <th>{m.colNow()}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each rows as r (r.key)}
-              {@const f = r.field}
-              {@const full = valueTexts(f?.deployed, f?.now, Infinity)}
-              {@const short = valueTexts(f?.deployed, f?.now)}
-              {@const cut = !f?.hidden && short.some((text, i) => text !== full[i])}
-              {@const [was, is] = whole.includes(r.key) ? full : short}
-              <tr>
-                <td class="lead" data-label={m.colObject()}>
-                  {#if r.job}
-                    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: r.job })}>{r.address}</a>
-                  {:else}
-                    {r.address}
-                  {/if}
-                </td>
-                <td data-label={m.colField()}>
-                  {f?.name ?? pm.noValue()}
-                  {#if cut && !whole.includes(r.key)}
-                    <button
-                      class="k-btn k-btn--sm"
-                      aria-label="{m.showWhole()}: {r.address} {f?.name}"
-                      onclick={() => whole.push(r.key)}
-                    >
-                      {m.showWhole()}
-                    </button>
-                  {/if}
-                </td>
-                <td class="value" data-label={m.colDeployed()}>
-                  {#if f}{@render value(was, f.hidden)}{:else}{pm.noValue()}{/if}
-                </td>
-                <td class="value" data-label={m.colNow()}>
-                  {#if r.gone}
-                    <span class="k-badge k-badge--warn">{m.deleted()}</span>
-                  {:else if f}
-                    {@render value(is, f.hidden)}
-                  {:else}
-                    {pm.noValue()}
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
+    {@render found(d)}
   {/if}
 </div>
 

@@ -27,3 +27,6 @@ export const deleted = (): string => msg("drift", "deleted", "Deleted");
 export const notSet = (): string => msg("drift", "notSet", "Not set");
 export const hidden = (): string => msg("drift", "hidden", "Not shown");
 export const showWhole = (): string => msg("drift", "showWhole", "Show whole values");
+export const showWholeOf = (values: { address: string | number; field: string | number }): string => msg("drift", "showWholeOf", "Show whole values: {address} {field}", values);
+export const shorten = (): string => msg("drift", "shorten", "Shorten values");
+export const shortenOf = (values: { address: string | number; field: string | number }): string => msg("drift", "shortenOf", "Shorten values: {address} {field}", values);
