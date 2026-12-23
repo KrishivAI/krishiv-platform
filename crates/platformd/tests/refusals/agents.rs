@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Agents, their credentials and the workspaces they are admitted to.
 
-use krishiv_platform_types::{PersonId, PlatformId as _};
+use krishiv_platform_types::{PersonId, PlatformId as _, ProposalId, WorkspaceId};
 use serde_json::{Value, json};
 
 use crate::{Area, TestResult, World};
@@ -24,8 +24,13 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_agent", [404, 404, 404, 200]),
     ("get_agent_limits", [404, 404, 404, 200]),
     ("get_agent_settings", [403, 403, 404, 200]),
+    ("get_proposal", [404, 404, 404, 200]),
     ("list_agent_credentials", [404, 404, 404, 200]),
     ("list_agents", [200, 200, 200, 200]),
+    ("list_proposals", [200, 200, 404, 200]),
+    ("accept_proposal", [403, 403, 404, 200]),
+    ("reject_proposal", [403, 403, 404, 200]),
+    ("withdraw_proposal", [404, 404, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
     ("remove_agent", [403, 403, 404, 204]),
     ("resume_agent", [404, 404, 404, 200]),
@@ -55,6 +60,27 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         "delete_agent_credential.credential",
         made["id"].as_str().ok_or_else(|| made.to_string())?,
     );
+    // The admin's own proposals, one for each call that ends one: nobody else sees them, as they are not ones
+    // that need `manage` on the workspace.
+    for key in [
+        "proposal",
+        "accept_proposal.proposal",
+        "reject_proposal.proposal",
+        "withdraw_proposal.proposal",
+    ] {
+        let ws = WorkspaceId::from_uuid(w.ws);
+        let proposal = w
+            .plant(&format!(
+                "INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, \
+                 summary, target, object_type, object_id, verb, payload, payload_sha256, payload_bytes, \
+                 expires_at) \
+                 VALUES ($1, $2, gen_random_uuid(), 'api', $3, 'Asha Rao', 'mcp', '{key}', 'start_compute', \
+                 'workspace', '{ws}', 'use', '{{}}', decode(repeat('00', 32), 'hex'), 2, \
+                 now() + interval '1 day') RETURNING id"
+            ))
+            .await?;
+        w.name(key, ProposalId::from_uuid(proposal));
+    }
     Ok(())
 }
 

@@ -19,21 +19,29 @@
 //!
 //! The same engine is the housekeeping's [`EngineReattach`](krishiv_platform_computes::statement_api::EngineReattach)
 //! (`serve` registers it), so a process that took over another's rows asks their members with the same material.
+//!
+//! **Act-as (C-6):** given [`Assertions`] ([`ProgramEngine::signing`]), each call of a statement on a member of the
+//! `statement` path carries the assertion the `platform` signer signs for it, naming the compute-internal listener
+//! as its issuer and the program certificate's name as its actor. Before the signer is loaded or the listener is
+//! bound the call carries none, and the member's catalogs refuse it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use krishiv_platform_computes::backend::MemberId;
 use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
-    CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead, Progress, ResultTypes,
-    StatementEngine, Submission, Submitted, Target, TlsSource,
+    ActAs, CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead, Progress,
+    ResultTypes, StatementEngine, StatementSigner, Submission, Submitted, Target, TlsSource,
 };
 use krishiv_platform_engine_client::TlsMaterial;
-use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::authority::{ProgramCertificate, ROLE_STATEMENTS};
+use krishiv_platform_identity::compute_token::SignerSlot;
+use krishiv_platform_identity::signer::statement::StatementAssertion;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use tokio::sync::OnceCell;
+use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
@@ -75,11 +83,67 @@ pub fn tls_source(certificate: Arc<ProgramCertificate>) -> TlsSource {
     })
 }
 
+/// What act-as assertions are signed with: the `platform` signer's slot, and the issuer, the compute-internal
+/// listener's root URL, set once it is bound ([`Assertions::issued_at`]). Clones share both.
+#[derive(Debug, Clone)]
+pub struct Assertions {
+    slot: SignerSlot,
+    issuer: Arc<OnceLock<Arc<str>>>,
+}
+
+impl Assertions {
+    /// Over `slot`, with no issuer yet.
+    #[must_use]
+    pub fn new(slot: SignerSlot) -> Self {
+        Self {
+            slot,
+            issuer: Arc::new(OnceLock::new()),
+        }
+    }
+
+    /// Names `issuer` (the listener's root URL, as the exchange checks it); the first one named stays.
+    pub fn issued_at(&self, issuer: Arc<str>) {
+        let _ = self.issuer.set(issuer);
+    }
+}
+
+/// [`Assertions`] with the actor: the name on the program certificate the engine presents.
+struct Signing {
+    assertions: Assertions,
+    actor: String,
+}
+
+impl StatementSigner for Signing {
+    fn assertion(
+        &self,
+        member_id: Uuid,
+        principal: Uuid,
+        groups: &[&str],
+        act_as: ActAs,
+    ) -> Option<String> {
+        let issuer = self.assertions.issuer.get()?;
+        let signer = self.assertions.slot.get()?;
+        signer
+            .statement_assertion(&StatementAssertion {
+                issuer,
+                member_id,
+                principal_id: principal,
+                groups,
+                actor: &self.actor,
+                statement_id: act_as.statement_id,
+                submitted: act_as.submitted,
+            })
+            .inspect_err(|e| log("statement_engine", &format!("act-as assertion: {e}")))
+            .ok()
+    }
+}
+
 /// The statement engine over the install authority (see the module documentation).
 pub struct ProgramEngine {
     authority: Option<Arc<InstallAuthority>>,
     keep_every: Duration,
     retry_after: Duration,
+    assertions: Option<Assertions>,
     /// No certificate read before this (set when a read found none or failed).
     not_before: Mutex<Option<Instant>>,
     /// Whether the last certificate read failed (answered [`NO_READ`] until the next read).
@@ -118,10 +182,18 @@ impl ProgramEngine {
             authority,
             keep_every,
             retry_after,
+            assertions: None,
             not_before: Mutex::new(None),
             read_failed: AtomicBool::new(false),
             engine: OnceCell::new(),
         }
+    }
+
+    /// As this engine, signing act-as assertions with `assertions` (see the module documentation).
+    #[must_use]
+    pub fn signing(mut self, assertions: Assertions) -> Self {
+        self.assertions = Some(assertions);
+        self
     }
 
     /// Whether a read may be made now; if so, the next one waits [`Self::retry_after`] unless this one succeeds.
@@ -168,7 +240,20 @@ impl ProgramEngine {
         };
         Ok(self
             .engine
-            .get_or_init(|| async { ConnectEngine::new(tls_source(certificate), self.keep_every) })
+            .get_or_init(|| async {
+                let actor = certificate.authority().program_uri(ROLE_STATEMENTS);
+                let tls = tls_source(certificate);
+                match &self.assertions {
+                    Some(assertions) => {
+                        let signing = Signing {
+                            assertions: assertions.clone(),
+                            actor,
+                        };
+                        ConnectEngine::signing(tls, Arc::new(signing), self.keep_every)
+                    }
+                    None => ConnectEngine::new(tls, self.keep_every),
+                }
+            })
             .await)
     }
 }
@@ -236,6 +321,7 @@ mod tests {
             operation_id: Uuid::new_v4(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         }
     }
 
@@ -272,6 +358,72 @@ mod tests {
         assert_eq!(
             source(Uuid::from_u128(0x1234))?.domain,
             "m-00000000-0000-0000-0000-000000001234"
+        );
+        Ok(())
+    }
+
+    /// An assertion is signed once there are both a signer and an issuer, and the exchange of that issuer takes it
+    /// as the statement's; the first issuer named stays.
+    #[test]
+    fn an_assertion_needs_the_signer_and_the_issuer_and_names_the_statement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use krishiv_platform_identity::signer::Signer;
+        use krishiv_platform_identity::signer::statement::AssertedStatement;
+        use krishiv_platform_identity::verifier::PlatformKeys;
+
+        let now = SystemTime::now();
+        let slot = SignerSlot::default();
+        let assertions = Assertions::new(slot.clone());
+        let signing = Signing {
+            assertions: assertions.clone(),
+            actor: "spiffe://install/platformd/statements".to_owned(),
+        };
+        let (member, principal, statement) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let act_as = ActAs {
+            statement_id: statement,
+            submitted: now - Duration::from_secs(60),
+        };
+        let sign = || signing.assertion(member, principal, &["krishiv-statement"], act_as);
+        assert_eq!(sign(), None, "neither a signer nor an issuer");
+
+        let dir = tempfile::tempdir()?;
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )?;
+        let (signer, _) = Signer::load_or_create(dir.path(), now)?;
+        let keys = PlatformKeys::new();
+        keys.replace([(signer.kid().to_owned(), signer.public_key())]);
+        slot.put(Arc::new(signer));
+        assert_eq!(sign(), None, "no issuer: the listener is not bound");
+
+        assertions.issued_at(Arc::from("http://127.0.0.1:7400"));
+        assertions.issued_at(Arc::from("http://127.0.0.1:7401"));
+        let assertion = sign().ok_or("signed")?;
+        assert_eq!(
+            keys.verify_assertion_at(&assertion, "http://127.0.0.1:7400", now)?,
+            AssertedStatement {
+                member_id: member,
+                principal_id: principal,
+                statement_id: statement,
+            }
+        );
+        assert!(
+            keys.verify_assertion_at(&assertion, "http://127.0.0.1:7401", now)
+                .is_err(),
+            "the first issuer stays"
+        );
+
+        let bare = Assertions::new(SignerSlot::default());
+        bare.issued_at(Arc::from("http://127.0.0.1:7400"));
+        let unsigned = Signing {
+            assertions: bare,
+            actor: String::new(),
+        };
+        assert_eq!(
+            unsigned.assertion(member, principal, &[], act_as),
+            None,
+            "no signer: not loaded yet"
         );
         Ok(())
     }

@@ -421,6 +421,12 @@ impl CertificationRoutes {
                 return Err(hidden_target(target));
             }
         }
+        // A change of the view's definition waits for this write, so its trigger finds the mark.
+        sqlx::query("SELECT 1 FROM views WHERE object_id::text = $1 FOR SHARE")
+            .bind(allowed.node_id())
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
         Ok((tx, allowed))
     }
 
@@ -491,6 +497,10 @@ impl CertificationRoutes {
             )
             .await?;
         let node_id = allowed.node_id();
+        // Again on the resolved ids: two spellings of one id pass the check above.
+        if replacement.as_ref().is_some_and(|r| r.node_id == node_id) {
+            return Err(bad_replacement("is the object itself"));
+        }
         let object = allowed
             .path
             .last()

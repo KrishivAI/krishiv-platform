@@ -22,7 +22,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("assign_tag", [404, 404, 404, 200]),
     ("create_tag", [403, 403, 404, 201]),
     ("create_tag_policy", [404, 404, 404, 201]),
-    ("delete_tag", [404, 404, 404, 204]),
+    ("delete_tag", [404, 404, 404, 412]),
     ("delete_tag_policy", [404, 404, 404, 204]),
     ("explain_access", [403, 403, 404, 200]),
     ("find_principals", [200, 200, 404, 200]),

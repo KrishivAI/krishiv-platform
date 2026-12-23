@@ -97,6 +97,7 @@ pub(crate) fn principal_row(
             let id = principal.id.parse::<ServicePrincipalId>().ok()?;
             Some((id.as_uuid(), "service", id.to_string(), AuditKind::Service))
         }
+        // An agent's id is a service principal's (`sp_…`); its row is of the kind `agent`, which is also its audit kind.
         PrincipalKind::Agent => {
             let id = principal.id.parse::<ServicePrincipalId>().ok()?;
             Some((id.as_uuid(), "agent", id.to_string(), AuditKind::Agent))

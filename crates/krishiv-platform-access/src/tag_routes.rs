@@ -25,7 +25,8 @@
 //! A `DELETE` takes the tag's assignments and policies (the foreign keys cascade) and its grants ([`purge_grants`])
 //! with its row, in one transaction. No `grant.*` record or event is written. What carried the tag may have been read through
 //! it, so the workspace's permission version rises and a `tag.deleted` event drops the cached decisions. The
-//! `tag.delete` record carries the counts.
+//! `tag.delete` record carries the counts. `If-Match` is checked against the locked row, as for a `PATCH`: a stale
+//! one is `412` and deletes nothing. An assignment or a grant does not raise the tag's version.
 //!
 //! **Grants on a tag** ([`TagObject`]): `tag/tag_…` is the tag with any value, `tag/tag_…=<value>` one of its
 //! allowed values, which lies under the tag, so `MANAGE` on the tag reaches it. A `READ` on either reads what
@@ -172,10 +173,10 @@ pub(crate) fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
     ]
 }
 
-/// The tag a wire id names and, for `tag_…=<value>`, the value.
-fn tag_and_value(wire: &str) -> Option<(Uuid, Option<&str>)> {
+/// The tag a wire id names and, for `tag_…=<value>`, the value in NFC, as a tag's values are stored.
+fn tag_and_value(wire: &str) -> Option<(Uuid, Option<String>)> {
     match wire.split_once('=') {
-        Some((tag, value)) => Some((tag_of(tag)?, Some(value))),
+        Some((tag, value)) => Some((tag_of(tag)?, Some(nfc(value)))),
         None => Some((tag_of(wire)?, None)),
     }
 }
@@ -654,6 +655,7 @@ impl TagRoutes {
         caller: Caller,
         recorder: &Recorder,
         (workspace, wire): (Uuid, &str),
+        if_match: &IfMatch,
     ) -> Result<Response, ApiError> {
         let tx = self.begin(caller, workspace).await?;
         let (tx, row) = self
@@ -661,7 +663,11 @@ impl TagRoutes {
             .await?;
         let wire = TagId::from_uuid(row.0).to_string();
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
-        let made = delete_tag(attempt.tx(), caller.org_id, workspace, row.0).await;
+        let current = version_of(row.8).and_then(|v| if_match.check(v).map_err(|e| e.0));
+        let made = match current {
+            Ok(()) => delete_tag(attempt.tx(), caller.org_id, workspace, row.0).await,
+            Err(error) => Err(error),
+        };
         let (assignments, grants, policies) = made.as_ref().map_or((0, 0, 0), |counts| *counts);
         let (assignments, grants) = (assignments.to_string(), grants.to_string());
         let policies = policies.to_string();
@@ -671,6 +677,12 @@ impl TagRoutes {
             ("grants", grants.as_str()),
             ("policies", policies.as_str()),
         ];
+        // What a delete took along: a refused one took nothing, and a zero would read as a count.
+        let details = if made.is_ok() {
+            &details[..]
+        } else {
+            &details[..1]
+        };
         let on = Changed {
             table: RecordTable::Workspace,
             object: Object {
@@ -679,7 +691,7 @@ impl TagRoutes {
                 name: Some(&row.1),
             },
             changes: &[],
-            details: &details,
+            details,
             compute_id: None,
         };
         let made = match made {
@@ -1013,6 +1025,7 @@ async fn resolve(
     let Some((tag, value)) = tag_and_value(wire) else {
         return Ok(None);
     };
+    let value = value.as_deref();
     // A text column takes no U+0000, and no value has a control character.
     if value.is_some_and(|v| v.is_empty() || has_control(v)) {
         return Ok(None);
@@ -1173,10 +1186,11 @@ where
             &tags::TAG_DELETE,
             move |caller: Option<Extension<Caller>>,
                   recorder: Recorder,
-                  Path((ws, tag)): Path<(String, String)>| async move {
+                  Path((ws, tag)): Path<(String, String)>,
+                  if_match: IfMatch| async move {
                 let caller = signed_in(caller)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
-                e.delete(caller, &recorder, (ws, &tag))
+                e.delete(caller, &recorder, (ws, &tag), &if_match)
                     .await
                     .map_err(HttpError)
             },
