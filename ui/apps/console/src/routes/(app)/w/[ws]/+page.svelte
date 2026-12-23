@@ -7,6 +7,7 @@
   import { page } from "$app/state";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/frame.ts";
+  import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import { type Onboarding, onboardingKey, onboardingQuery, wantsSetupPage } from "#lib/onboarding.ts";
   import { takeSetupRedirect } from "#lib/prefs.ts";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -14,7 +15,7 @@
   const ws = $derived(page.params.ws ?? "");
 
   // No retry and no message: a server without the route, or a failed read, leaves the person on Home.
-  const onboarding = createQuery(() => ({ ...onboardingQuery(ws), retry: false }));
+  const onboarding = createQuery(() => ({ ...onboardingQuery(ws), retry: false, enabled: ONBOARDING_SERVED }));
   const client = useQueryClient();
   $effect(() => {
     // The answer is read from the cache by this workspace's own key: right after a switch of workspace the query's

@@ -5,6 +5,7 @@
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -90,7 +91,9 @@ const PAGES: Screen[] = [
   },
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
-  { name: "workspace-onboarding", path: "/w/acme/onboarding", ready: "Set up with your agent" },
+  ...(ONBOARDING_SERVED
+    ? [{ name: "workspace-onboarding", path: "/w/acme/onboarding", ready: "Set up with your agent" }]
+    : []),
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
   { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
   {

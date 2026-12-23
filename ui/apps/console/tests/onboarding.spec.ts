@@ -5,10 +5,14 @@
 // sample-data button (the person's click; one Idempotency-Key), the connection form's entry, and Hide / Show
 // again.
 import { expect, test, type Page } from "@playwright/test";
+import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { CAPABILITIES, onboarding, stubApi, WORKSPACE } from "./stubs";
 
 const READ_BETA = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding";
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding";
+
+/** The page is the console's not-found page until the release has the guided setup (AO1). */
+const pageTest = ONBOARDING_SERVED ? test : test.skip;
 
 const steps = (page: Page) => page.getByRole("main").getByRole("listitem");
 
@@ -26,7 +30,25 @@ const MAY_NOT_CONNECT = {
   },
 };
 
-test("a first run opens the setup page from Home, once per sign-in", async ({ page }) => {
+test("while the release has no guided setup, Home stays Home, Help does not name it and the page is not found", async ({
+  page,
+}) => {
+  test.skip(ONBOARDING_SERVED, "the guided setup is served");
+  const stubs = await stubApi(page, { [READ]: { json: onboarding(2) } });
+  await page.goto("/w/acme");
+  await stubs.idle();
+  await expect(page).toHaveURL(/\/w\/acme$/);
+  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await expect(page.getByRole("menuitem").first()).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Set up with your agent" })).toHaveCount(0);
+  await page.goto("/w/acme/onboarding");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
+  await stubs.settled();
+  expect(stubs.sent.filter((s) => s.path.includes("/onboarding"))).toEqual([]);
+});
+
+pageTest("a first run opens the setup page from Home, once per sign-in", async ({ page }) => {
   const stubs = await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
@@ -62,7 +84,7 @@ for (const [name, json] of [
   ["hidden", onboarding(2, { dismissed: true })],
   ["finished", onboarding(5)],
 ] as const) {
-  test(`Home stays Home when the setup page is ${name}`, async ({ page }) => {
+  pageTest(`Home stays Home when the setup page is ${name}`, async ({ page }) => {
     const stubs = await stubApi(page, { [READ]: { json } });
     await page.goto("/w/acme");
     await stubs.idle();
@@ -70,7 +92,7 @@ for (const [name, json] of [
   });
 }
 
-test("a session that ends with a 401 forgets the redirects: the next sign-in gets its own", async ({ page }) => {
+pageTest("a session that ends with a 401 forgets the redirects: the next sign-in gets its own", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
@@ -93,21 +115,24 @@ test("a session that ends with a 401 forgets the redirects: the next sign-in get
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
 });
 
-test("a server without the route: Home stays Home and offers the sample data, the page says so", async ({ page }) => {
-  const stubs = await stubApi(page, {
-    [READ]: { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } },
-  });
-  await page.goto("/w/acme");
-  await stubs.idle();
-  await expect(page).toHaveURL(/\/w\/acme$/);
-  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "SQL editor" })).toHaveAttribute("href", "/w/acme/sql");
-  await page.goto("/w/acme/onboarding");
-  await expect(page.getByText("This server does not offer the guided setup.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
-});
+pageTest(
+  "a server without the route: Home stays Home and offers the sample data, the page says so",
+  async ({ page }) => {
+    const stubs = await stubApi(page, {
+      [READ]: { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } },
+    });
+    await page.goto("/w/acme");
+    await stubs.idle();
+    await expect(page).toHaveURL(/\/w\/acme$/);
+    await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "SQL editor" })).toHaveAttribute("href", "/w/acme/sql");
+    await page.goto("/w/acme/onboarding");
+    await expect(page.getByText("This server does not offer the guided setup.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+  },
+);
 
-test("the MCP commands carry this install's address and no secret", async ({ page, baseURL }) => {
+pageTest("the MCP commands carry this install's address and no secret", async ({ page, baseURL }) => {
   // Fields the page must not show: a step's record (`from`, for people reading the API) and the operation id.
   const base = onboarding(2, { sample: "installing" });
   const json = {
@@ -141,24 +166,24 @@ test("the MCP commands carry this install's address and no secret", async ({ pag
   await expect(main).not.toContainText(/:\/\/[^/\s]*@/); // no user:pass@ anywhere
 });
 
-test("an address a shell would not read as one word gets no command, only the address and Cursor's entry", async ({
-  page,
-  baseURL,
-}) => {
-  await stubApi(page, {
-    [READ]: { json: onboarding(2) },
-    "GET /api/v1/org/workspaces": { json: { items: [{ ...WORKSPACE, name: "acme(eu)" }], next_page_token: null } },
-  });
-  await page.goto("/w/acme(eu)/onboarding");
-  const address = `${new URL(baseURL ?? "").origin}/w/acme(eu)/mcp`;
-  const mcp = steps(page).nth(2);
-  await expect(mcp.getByRole("code")).toHaveText(address);
-  await expect(mcp.getByRole("heading", { level: 3 })).toHaveText(["Cursor: merge into .cursor/mcp.json"]);
-  await expect(mcp.locator("pre")).toHaveText([JSON.stringify({ mcpServers: { krishiv: { url: address } } })]);
-  await expect(mcp).toContainText("there is no command to copy");
-});
+pageTest(
+  "an address a shell would not read as one word gets no command, only the address and Cursor's entry",
+  async ({ page, baseURL }) => {
+    await stubApi(page, {
+      [READ]: { json: onboarding(2) },
+      "GET /api/v1/org/workspaces": { json: { items: [{ ...WORKSPACE, name: "acme(eu)" }], next_page_token: null } },
+    });
+    await page.goto("/w/acme(eu)/onboarding");
+    const address = `${new URL(baseURL ?? "").origin}/w/acme(eu)/mcp`;
+    const mcp = steps(page).nth(2);
+    await expect(mcp.getByRole("code")).toHaveText(address);
+    await expect(mcp.getByRole("heading", { level: 3 })).toHaveText(["Cursor: merge into .cursor/mcp.json"]);
+    await expect(mcp.locator("pre")).toHaveText([JSON.stringify({ mcpServers: { krishiv: { url: address } } })]);
+    await expect(mcp).toContainText("there is no command to copy");
+  },
+);
 
-test("Load sample data installs it with one key, then shows it loaded", async ({ page }) => {
+pageTest("Load sample data installs it with one key, then shows it loaded", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   let installed = false;
   let key: string | null = null;
@@ -181,7 +206,7 @@ test("Load sample data installs it with one key, then shows it loaded", async ({
   await expect(page.getByRole("button", { name: "Load sample data" })).toBeHidden();
 });
 
-test("the sample install shows its progress: held POST, then installing polled to installed", async ({ page }) => {
+pageTest("the sample install shows its progress: held POST, then installing polled to installed", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   let release: () => void = () => undefined;
   const held = new Promise<void>((r) => (release = r));
@@ -219,7 +244,7 @@ test("the sample install shows its progress: held POST, then installing polled t
   await expect(steps(page).nth(3)).toContainText("Done");
 });
 
-test("a refused sample install shows the API's error and support id, and keeps Load again", async ({ page }) => {
+pageTest("a refused sample install shows the API's error and support id, and keeps Load again", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/samples:install", (route) =>
     route.fulfill({
@@ -243,7 +268,7 @@ test("a refused sample install shows the API's error and support id, and keeps L
   await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
 });
 
-test("a step done away from the page shows with no reload", async ({ page }) => {
+pageTest("a step done away from the page shows with no reload", async ({ page }) => {
   await page.clock.install();
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   let done = 2;
@@ -258,7 +283,7 @@ test("a step done away from the page shows with no reload", async ({ page }) => 
   await expect(steps(page).nth(2)).toContainText("Done");
 });
 
-test("a failed re-read keeps the steps and says so above them", async ({ page }) => {
+pageTest("a failed re-read keeps the steps and says so above them", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   let fail = false;
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding", (route) =>
@@ -273,7 +298,7 @@ test("a failed re-read keeps the steps and says so above them", async ({ page })
   await expect(steps(page)).toHaveCount(5);
 });
 
-test("a step this console does not know is skipped; a done step with no time reads Done", async ({ page }) => {
+pageTest("a step this console does not know is skipped; a done step with no time reads Done", async ({ page }) => {
   const base = onboarding(1);
   const json = {
     ...base,
@@ -286,21 +311,21 @@ test("a step this console does not know is skipped; a done step with no time rea
   await expect(steps(page).nth(0).locator(".k-badge")).toHaveText("Done");
 });
 
-test("a failed sample install says so and offers to load again", async ({ page }) => {
+pageTest("a failed sample install says so and offers to load again", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2, { sample: "failed" }) } });
   await page.goto("/w/acme/onboarding");
   await expect(page.getByRole("alert")).toHaveText("Loading the sample data failed.");
   await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
 });
 
-test("without the right to create a connection, own data says who can", async ({ page }) => {
+pageTest("without the right to create a connection, own data says who can", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) }, ...MAY_NOT_CONNECT });
   await page.goto("/w/acme/onboarding");
   await expect(page.getByText("Connecting your own data needs the right to create a connection.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
 });
 
-test("in a release without connections, own data shows neither the link nor who can", async ({ page }) => {
+pageTest("in a release without connections, own data shows neither the link nor who can", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme/onboarding");
   await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
@@ -310,7 +335,7 @@ test("in a release without connections, own data shows neither the link nor who 
   await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
 });
 
-test("while the capability report is not in, own data shows neither the link nor who can", async ({ page }) => {
+pageTest("while the capability report is not in, own data shows neither the link nor who can", async ({ page }) => {
   await stubApi(page, {
     [READ]: { json: onboarding(2) },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
@@ -324,7 +349,7 @@ test("while the capability report is not in, own data shows neither the link nor
   await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
 });
 
-test("own data goes to the console's connection form", async ({ page }) => {
+pageTest("own data goes to the console's connection form", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) }, ...CAN_CONNECT });
   await page.goto("/w/acme/onboarding");
   await expect(page.getByRole("link", { name: "Connect your own data" })).toHaveAttribute(
@@ -337,7 +362,7 @@ test("own data goes to the console's connection form", async ({ page }) => {
   );
 });
 
-test("Hide this page dismisses it and goes Home; Show it again restores it", async ({ page }) => {
+pageTest("Hide this page dismisses it and goes Home; Show it again restores it", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   let dismissed = false;
   const posted: string[] = [];
@@ -366,7 +391,7 @@ test("Hide this page dismisses it and goes Home; Show it again restores it", asy
   expect(dismissed).toBe(false);
 });
 
-test("a refused Hide says so and stays on the page", async ({ page }) => {
+pageTest("a refused Hide says so and stays on the page", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss", (route) =>
     route.fulfill({ status: 403, json: { error: { code: "permission_denied", message: "not a member" } } }),
@@ -378,7 +403,7 @@ test("a refused Hide says so and stays on the page", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Hide this page" })).toBeEnabled();
 });
 
-test("Hide holds on Home even when the re-read after it fails", async ({ page }) => {
+pageTest("Hide holds on Home even when the re-read after it fails", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   let dismissed = false;
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss", async (route) => {
@@ -397,7 +422,7 @@ test("Hide holds on Home even when the re-read after it fails", async ({ page })
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
-test("each workspace opens its own setup page once, also after a switch of workspace on Home", async ({ page }) => {
+pageTest("each workspace opens its own setup page once, also after a switch of workspace on Home", async ({ page }) => {
   const stubs = await stubApi(page, {
     [READ]: { json: onboarding(2) },
     [READ_BETA]: { json: { ...onboarding(2), workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37c" } },

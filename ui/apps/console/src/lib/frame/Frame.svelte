@@ -15,6 +15,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
+  import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
@@ -255,7 +256,7 @@
         <div class="lbl">
           {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
         </div>
-        {#if ws !== undefined}
+        {#if ONBOARDING_SERVED && ws !== undefined}
           <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
         {/if}
         {#if !head}
