@@ -78,7 +78,7 @@ impl Statement {
     }
 }
 
-/// What a holder of a SQL task's attempt starts from.
+/// What a holder of an attempt starts from.
 #[derive(Debug)]
 pub(crate) struct Started {
     /// The job, and its definition with it, is gone: there is nothing to run.
@@ -87,10 +87,16 @@ pub(crate) struct Started {
     pub(crate) run_as: Uuid,
     pub(crate) parameters: BTreeMap<String, String>,
     pub(crate) statements: Vec<String>,
+    /// A `python` task's file.
+    pub(crate) file: Option<String>,
+    /// The run-as principal is a service principal.
+    pub(crate) service: bool,
+    /// What runs the attempt outside this copy: the id of a `python` task's sandbox.
+    pub(crate) executor_ref: Option<String>,
     pub(crate) timeout: Option<Duration>,
     /// How long the attempt runs already.
     pub(crate) running_for: Duration,
-    /// [`crate::sql_task::now`] taken just before the read of `running_for` was sent: never later than the database
+    /// [`crate::held::now`] taken just before the read of `running_for` was sent: never later than the database
     /// sampled it, so a deadline from it does not pass the timeout, and after the transaction's other reads, so their
     /// time is not taken off the statements' share.
     pub(crate) asked: Duration,
@@ -219,10 +225,12 @@ impl Executor<'_> {
         let task = outcome::definition(&mut tx, &claim.holder, claim.job_version_id)
             .await?
             .and_then(|d| d.tasks.into_iter().find(|t| t.key == key.task_key));
-        let asked = crate::sql_task::now();
+        let asked = crate::held::now();
         let row = sqlx::query(
             "SELECT r.job_id, r.run_as_principal, r.parameters, a.query_ids, \
-                    a.engine_server_session_id, a.engine_member_id, \
+                    a.engine_server_session_id, a.engine_member_id, a.executor_ref, \
+                    EXISTS (SELECT 1 FROM principals p WHERE p.org_id = r.org_id AND p.id = r.run_as_principal \
+                            AND p.kind = 'service') AS service, \
                     greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
                     (SELECT count(*) FROM job_run_events e \
                      WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.run_id = a.run_id \
@@ -246,14 +254,18 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, timeout) =
-            task.map_or_else(Default::default, |t| (t.statements, t.timeout_seconds));
+        let (statements, file, timeout) = task.map_or_else(Default::default, |t| {
+            (t.statements, t.file, t.timeout_seconds)
+        });
         Ok(Started {
             deleted,
             job_id: row.try_get("job_id")?,
             run_as: row.try_get("run_as_principal")?,
             parameters: serde_json::from_value(row.try_get("parameters")?).map_err(decode)?,
             statements,
+            file,
+            service: row.try_get("service")?,
+            executor_ref: row.try_get("executor_ref")?,
             timeout: timeout.map(|s| Duration::from_secs(u64::from(s))),
             running_for: Duration::try_from_secs_f64(
                 row.try_get::<Option<f64>, _>("running_for")?.unwrap_or(0.0),
@@ -264,6 +276,36 @@ impl Executor<'_> {
             engine: engine_session(&row)?,
             ended: usize::try_from(ended).map_err(decode)?,
         })
+    }
+
+    /// Stores `reference` as what runs the attempt, under the fence, unless something is stored: the stored one is the
+    /// answer, so a repeat and a take-over go on with the same work. `None`: another copy holds the attempt.
+    pub(crate) async fn placed(
+        &self,
+        claim: &Claim,
+        reference: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let key = &claim.attempt;
+        let mut tx = self.begin(claim).await?;
+        let kept: Option<String> = sqlx::query_scalar(
+            "UPDATE task_attempts SET executor_ref = coalesce(executor_ref, $7) \
+             WHERE org_id = $8 AND workspace_id = $9 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6 \
+             RETURNING executor_ref",
+        )
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .bind(self.copy)
+        .bind(claim.lease_epoch)
+        .bind(reference)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(kept)
     }
 
     /// Records that `statement` ended and another one follows. A repeat writes nothing more.

@@ -49,7 +49,37 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/computes/{compute}/capabilities",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/computes/{compute}/decisions",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/computes/{compute}/events",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/computes/{compute}/sessions",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/computes/{compute}/workload",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/trust-roots.pem",
         Class::NotServed(
             "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
         ),

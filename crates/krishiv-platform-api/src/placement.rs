@@ -56,6 +56,12 @@ pub enum Placement {
         /// What holds it, as the run page shows it (a compute's or a team's name).
         holder: String,
     },
+    /// The run-as identity's compute policy does not allow the compute: the run ends `failed` with
+    /// `KRISHIV_COMPUTE_POLICY_VIOLATION` and the scheduler does not ask again.
+    OverPolicy {
+        /// What the policy does not allow, as the run page shows it.
+        holder: String,
+    },
     /// The run-as identity may not run it here: the run ends `failed` and the scheduler does not ask again.
     NotAllowed {
         /// What refused it, as the run page shows it.

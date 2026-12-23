@@ -12,6 +12,7 @@
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
+  import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -81,6 +82,9 @@
     <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })} aria-current={mine ? "page" : undefined}>
       {m.byMe()}
     </a>
+    {#if ACCESS_REQUESTS_SERVED}
+      <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })}>{m.requests()}</a>
+    {/if}
   </nav>
   <div class="row kinds">
     <label for="{id}-k">{m.listKind()}</label>

@@ -75,6 +75,8 @@
   import ResultTabs from "#lib/sql/ResultTabs.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import Empty from "#lib/states/Empty.svelte";
+  import { offerOf } from "#lib/requests/offer.ts";
+  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
@@ -111,6 +113,7 @@
   let opening = $state(false);
   let missing = $state(false);
   let openError = $state<unknown>();
+  const offer = $derived(offerOf(openError));
   let save: Autosave | undefined;
   let openedKey: string | undefined;
   let openToken = 0;
@@ -750,6 +753,8 @@
                 </a>
               {/snippet}
             </Empty>
+          {:else if offer}
+            <Refused {ws} {offer} heading={2} />
           {:else if openError}
             <ErrorState read error={openError} onRetry={() => void open(ws, file, true)} />
           {:else if opening}
