@@ -442,6 +442,15 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let viewer = w.session(viewer).await?;
     let outsider = w.person("outsider").await?;
     let outsider = w.session(outsider).await?;
+    // The whole organization is searched by an admin of the workspace only.
+    let everyone = format!(
+        "/api/v1/w/{}/principals?q=a&scope=organization",
+        WorkspaceId::from_uuid(w.ws)
+    );
+    for (who, want) in [(&member, 403), (&viewer, 403), (&outsider, 404)] {
+        let (status, answer) = w.send("GET", &everyone, who, "", &Value::Null).await?;
+        assert_eq!(status, want, "{answer}");
+    }
     let operations = operations()?;
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.

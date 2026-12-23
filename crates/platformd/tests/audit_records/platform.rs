@@ -8,15 +8,38 @@ use krishiv_platform_types::{PlatformId as _, WebhookId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Area, Call, Run, TestResult, stale, to, with};
+use super::{Area, Call, Run, TestResult, leaves_its_records, stale, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "platform",
-    operations: 9,
+    operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        let (ravi, _) = run.w.ravi().await?;
+        webhook(run, ravi).await?;
+        flag(run, ravi).await?;
+        backups(run).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 9] = [
+    "create_backup",
+    "create_webhook",
+    "delete_flag",
+    "delete_flag_rule",
+    "delete_webhook",
+    "set_flag_rule",
+    "update_backup_schedule",
+    "update_flag",
+    "update_webhook",
+];
 
 /// No allowed call here, and why.
 const WITHOUT_ALLOWED: [&str; 4] = [
@@ -38,8 +61,7 @@ const WITHOUT_FAILED: [&str; 3] = [
 ];
 
 /// A webhook, put in as the create would: the server here has no secrets store to make its secret.
-pub(crate) async fn webhook(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
-    run.area = AREA.name;
+async fn webhook(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
     let webhook = Uuid::now_v7();
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
     sqlx::query(
@@ -77,8 +99,7 @@ pub(crate) async fn webhook(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
 }
 
 /// A flag an earlier release declared.
-pub(crate) async fn flag(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
-    run.area = AREA.name;
+async fn flag(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
     let mut tx = run.w.db.store.organization(run.w.org).await?;
     sqlx::query("INSERT INTO flags (org_id, key, owner_id) VALUES ($1, 'old.flag', $2)")
         .bind(run.w.org)
@@ -93,8 +114,7 @@ pub(crate) async fn flag(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
 }
 
 /// The schedule of the backups, and a backup asked for before and after the host is ready for one.
-pub(crate) async fn backups(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn backups(run: &mut Run<'_>) -> TestResult {
     let nightly = || json!({"enabled": false, "cron": "0 2 * * *", "timezone": "UTC", "keep": 7, "target": "nas"});
     let as_read = Call {
         extra: "If-Match: \"1\"\r\n",
