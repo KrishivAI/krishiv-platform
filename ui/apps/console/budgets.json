@@ -35,6 +35,7 @@
     "/(app)/org/flags/[flag]": "home-or-list",
     "/(app)/org/audit": "home-or-list",
     "/(app)/org/system": "home-or-list",
+    "/(app)/org/system/backups": "home-or-list",
     "/(app)/me": "home-or-list",
     "/(app)/me/tokens": "home-or-list",
     "/(app)/w/[ws]/approvals": "home-or-list",

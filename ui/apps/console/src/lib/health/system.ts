@@ -16,6 +16,7 @@ const PARTS: Record<string, () => string> = {
   signing_key: m.partSigningKey,
   collector: m.partCollector,
   disk: m.partDisk,
+  backup: m.partBackup,
 };
 
 const REASONS: Record<string, () => string> = {
@@ -36,6 +37,15 @@ const REASONS: Record<string, () => string> = {
   very_low: m.reasonVeryLow,
 };
 
+/** What a shared reason means for the backups: their own sentences, as the shared ones are about statements or settings. */
+const BACKUP_REASONS: Record<string, () => string> = {
+  not_configured: m.reasonBackupNotConfigured,
+  not_running: m.reasonBackupNotRunning,
+  failures: m.reasonBackupFailures,
+  overdue: m.reasonOverdue,
+  kit_outdated: m.reasonKitOutdated,
+};
+
 /** Own keys only: a part the server names `constructor` is not a function of this table. */
 const known = (table: Record<string, () => string>, key: string) =>
   Object.hasOwn(table, key) ? table[key]?.() : undefined;
@@ -43,8 +53,10 @@ const known = (table: Record<string, () => string>, key: string) =>
 export const systemPart = (part: string): string => known(PARTS, part) ?? part;
 
 /** Why a part is in its state; the reasons every health page shares come from the Monitoring page's list. */
-export const systemReason = (p: Pick<Part, "reason" | "counts">): string | undefined =>
-  (p.reason ? known(REASONS, p.reason) : undefined) ?? reasonText(p);
+export const systemReason = (p: Partial<Pick<Part, "part">> & Pick<Part, "reason" | "counts">): string | undefined =>
+  (p.reason
+    ? ((p.part === "backup" ? known(BACKUP_REASONS, p.reason) : undefined) ?? known(REASONS, p.reason))
+    : undefined) ?? reasonText(p);
 
 /** `12 days`, `5 hours`, `1 minute`: whole units, rounded down, so a key never seems to last longer than it does. */
 export function spanText(seconds: number, locale?: string): string {
@@ -100,13 +112,6 @@ export function figures(p: Pick<Part, "state" | "counts">, locale?: string): Fig
   for (const [key, n] of [...left].sort(([a], [b]) => a.localeCompare(b)))
     rows.push({ key, name: key, value: number.format(n) });
   return rows;
-}
-
-/** The server's advice in pieces: what stands between backticks is a command or a setting. An odd backtick is text. */
-export function fixPieces(fix: string): { text: string; code: boolean }[] {
-  const parts = fix.split("`");
-  if (parts.length % 2 === 0) return [{ text: fix, code: false }];
-  return parts.map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text !== "");
 }
 
 /** Says whether the install is ready, and the cause on standard error: run in the install folder on the machine itself. */
