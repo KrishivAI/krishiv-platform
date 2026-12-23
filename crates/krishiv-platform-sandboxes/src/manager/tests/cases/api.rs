@@ -76,10 +76,13 @@ struct Answer {
 impl Answer {
     fn ids(&self) -> Vec<&str> {
         assert_eq!(self.status, StatusCode::OK, "{}", self.body);
-        let items = self.body["items"].as_array().expect("a list of items");
+        let items = self.body["items"].as_array();
+        assert!(items.is_some(), "a list of items: {}", self.body);
+        // An item without an id stays in the list, so that a count or a comparison sees it.
         items
-            .iter()
-            .map(|item| item["id"].as_str().expect("an id"))
+            .into_iter()
+            .flatten()
+            .map(|item| item["id"].as_str().unwrap_or("an item without an id"))
             .collect()
     }
 }
