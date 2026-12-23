@@ -7,7 +7,6 @@ import { msg, plural, register } from "../runtime.svelte";
 register("frame", { "en-XA": () => import("./frame.en-XA.json") });
 
 export const productName = (): string => msg("frame", "productName", "Krishiv Console");
-export const signInLink = (): string => msg("frame", "signInLink", "Sign in");
 export const notFoundTitle = (): string => msg("frame", "notFoundTitle", "Not found");
 export const notFoundBody = (): string => msg("frame", "notFoundBody", "This page does not exist, or you cannot see it.");
 export const errorTitle = (): string => msg("frame", "errorTitle", "Something went wrong");

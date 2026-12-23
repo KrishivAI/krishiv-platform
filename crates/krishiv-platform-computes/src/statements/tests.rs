@@ -104,6 +104,8 @@ fn pending_rows(n: usize, mcp: bool) -> Vec<HeldOperation> {
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
             address: Some("127.0.0.1:1".to_owned()),
+            act_as_statement: false,
+            created_at: Timestamp::UNIX_EPOCH,
             owner_principal: Uuid::nil(),
         })
         .collect()

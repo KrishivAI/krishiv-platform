@@ -11,6 +11,8 @@ import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { DRIFT_SERVED } from "#lib/projects/served.ts";
+import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -39,11 +41,17 @@ function sources(): { file: string; text: string }[] {
 const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
-  "ID1-l": ["GET /w/{}/principals"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   // Backfill: the same file keeps its button and its progress off the job page.
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
+  // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
+  "ACC-S": [
+    "GET /w/{}/access-requests",
+    "POST /w/{}/access-requests",
+    "POST /w/{}/access-requests/{}:approve",
+    "POST /w/{}/access-requests/{}:decline",
+  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // Connections to outside databases and their foreign catalogs.
@@ -65,6 +73,8 @@ const WAITING: Record<string, readonly string[]> = {
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
   ],
+  // What changed outside a project: `projects/served.ts` keeps the page out of reach.
+  "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
@@ -123,11 +133,19 @@ describe("the routes the console calls", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
   });
 
+  it("link to the access requests exactly when the server answers all of them", () => {
+    expect(ACCESS_REQUESTS_SERVED).toBe(WAITING["ACC-S"]?.every((c) => served.has(c)) ?? true);
+  });
+
   it("open Backfill on a job exactly when the server answers all of it", () => {
     expect(BACKFILL_SERVED).toBe(WAITING["JB-2 backfill"]?.every((c) => served.has(c)) ?? true);
     // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
     const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
     if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
+  });
+
+  it("open the changes outside a project exactly when the server answers them", () => {
+    expect(DRIFT_SERVED).toBe(served.has("GET /w/{}/projects/{}/targets/{}/drift"));
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {
