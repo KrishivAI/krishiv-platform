@@ -7,6 +7,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::release_uat::is_date;
+
 /// Test code counts at half weight, as the engine.
 const TEST_LINE_DIVISOR: u64 = 2;
 
@@ -1237,17 +1239,6 @@ pub(crate) fn deny_ignores(text: &str, today: &str) -> Vec<String> {
         }
     }
     errors
-}
-
-fn is_date(s: &str) -> bool {
-    s.len() == 10
-        && s.bytes().enumerate().all(|(i, b)| {
-            if i == 4 || i == 7 {
-                b == b'-'
-            } else {
-                b.is_ascii_digit()
-            }
-        })
 }
 
 /// Today's UTC date as YYYY-MM-DD (days to civil date, H. Hinnant's algorithm).
