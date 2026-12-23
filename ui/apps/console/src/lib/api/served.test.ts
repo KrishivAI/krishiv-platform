@@ -46,17 +46,6 @@ const WAITING: Record<string, readonly string[]> = {
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
-  // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
-  "DB-1": [
-    "GET /w/{}/alerts",
-    "POST /w/{}/alerts",
-    "GET /w/{}/alerts/{}",
-    "PATCH /w/{}/alerts/{}",
-    "DELETE /w/{}/alerts/{}",
-    "GET /w/{}/alerts/{}/evaluations",
-    "POST /w/{}/alerts/{}:evaluate",
-    "POST /w/{}/dashboards/{}:run",
-  ],
   // Connections to outside databases and their foreign catalogs.
   "PG-1 piece 12": [
     "GET /w/{}/connections",
