@@ -417,7 +417,7 @@ pub(crate) fn failure(error: &StoreError) -> ApiError {
     {
         return ApiError::new(
             ErrorCode::Unavailable,
-            "Another change of the same objects is running. Nothing was changed.",
+            "Another change of the same objects was running, so this request was not completed.",
         )
         .with_hint("Send the request again.")
         .with_cause(krishiv_platform_api::store_cause(error));
