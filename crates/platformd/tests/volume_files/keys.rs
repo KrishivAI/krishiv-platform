@@ -85,6 +85,16 @@ impl World {
         .await?;
         tx.commit().await?;
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        // A role counts only for a member.
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             VALUES ($1, $2, $3, $3)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
              VALUES ($1, $2, $3, 'viewer', $3)",
