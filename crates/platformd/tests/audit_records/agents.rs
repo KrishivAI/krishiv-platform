@@ -7,15 +7,34 @@ use krishiv_platform_types::{PersonId, PlatformId as _, TeamId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, stale, text, to, with};
+use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "agents",
-    operations: 10,
+    operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, walk)
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 10] = [
+    "admit_agent",
+    "create_agent",
+    "create_agent_credential",
+    "delete_agent",
+    "delete_agent_credential",
+    "remove_agent",
+    "resume_agent",
+    "suspend_agent",
+    "transfer_agent",
+    "update_agent",
+];
 
 /// No failing call here, and why.
 const WITHOUT_FAILED: [&str; 3] = [
@@ -28,8 +47,7 @@ const WITHOUT_FAILED: [&str; 3] = [
 ];
 
 /// An agent from its making to its end.
-pub(crate) async fn walk(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn walk(run: &mut Run<'_>) -> TestResult {
     let owner = json!({"kind": "person", "id": PersonId::from_uuid(run.w.person).to_string()});
     let reporter = json!({"name": "reporter", "owner": owner, "purpose": "Weekly numbers"});
     let agent = run.made("create_agent", with("", reporter.clone())).await?;
