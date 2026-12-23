@@ -299,7 +299,7 @@ impl<B: StorageBackend> Files<B> {
             .workspace(call.caller.org_id, call.workspace_id)
             .await
             .map_err(failed)?;
-        let path = uploads::path_of_upload(&mut tx, file)
+        let path = uploads::path_of_upload(&mut tx, call.volume_id, file)
             .await
             .map_err(failed)?;
         tx.commit().await.map_err(failed)?;

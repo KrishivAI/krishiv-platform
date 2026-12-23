@@ -9,10 +9,12 @@ use std::error::Error;
 use krishiv_platform_api::access::{AccessCheck as _, HoldsCheck as _};
 use krishiv_platform_api::{Caller, Credential, RouteEntry};
 use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
+use krishiv_platform_catalog::volumes::restore_route::RESTORE_FILE;
 use krishiv_platform_catalog::volumes::route::{DELETE_FILE, LIST_FILES, READ_FILE};
 use krishiv_platform_catalog::volumes::upload_route::{
     ABORT_UPLOAD, COMPLETE_UPLOAD, GET_UPLOAD, START_UPLOAD,
 };
+use krishiv_platform_catalog::volumes::versions_route::LIST_FILE_VERSIONS;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use platformd::volume_access::PublicCheck;
@@ -419,6 +421,22 @@ async fn a_grant_on_a_folder_reaches_the_files_under_it_and_no_other() -> TestRe
     let writer = w.entrant().await?;
     w.folder_grant("in/", "WRITE", writer).await?;
     assert_eq!(w.ask_file(writer, "in/a/x.csv").await?[1], 200);
+    // A file's versions and its restore name the file too.
+    let file = |path: &str| {
+        [
+            ("ws", WorkspaceId::from_uuid(w.ws).to_string()),
+            ("vol", VolumeId::from_uuid(w.volume).to_string()),
+            ("path", path.to_owned()),
+        ]
+    };
+    let inside = file("in/a/x.csv");
+    assert_eq!(w.ask_with(reader, &LIST_FILE_VERSIONS, &inside).await?, 200);
+    assert_eq!(w.ask_with(reader, &RESTORE_FILE, &inside).await?, 403);
+    assert_eq!(w.ask_with(writer, &RESTORE_FILE, &inside).await?, 200);
+    let outside = file("out/x.csv");
+    for entry in [&LIST_FILE_VERSIONS, &RESTORE_FILE] {
+        assert_eq!(w.ask_with(writer, entry, &outside).await?, 404);
+    }
     // A move's destination is in the body, which no folder decision sees: a move takes the volume's `WRITE`.
     let params = [
         ("ws", WorkspaceId::from_uuid(w.ws).to_string()),

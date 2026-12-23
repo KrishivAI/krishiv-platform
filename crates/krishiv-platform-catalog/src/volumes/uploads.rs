@@ -552,17 +552,19 @@ pub async fn file_of(
     .await
 }
 
-/// The path of file `file_id`, deleted or not: an abort takes a new file's row away, and the calls on its handle
+/// The path of file `file_id` of `volume_id`, deleted or not: an abort takes a new file's row away, and the calls on its handle
 /// still have to be decided on its path. `None` when there is no such file.
 ///
 /// # Errors
 /// The database failed.
 pub async fn path_of_upload(
     conn: &mut PgConnection,
+    volume_id: Uuid,
     file_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT path FROM volume_files WHERE id = $1")
+    sqlx::query_scalar("SELECT path FROM volume_files WHERE id = $1 AND volume_id = $2")
         .bind(file_id)
+        .bind(volume_id)
         .fetch_optional(conn)
         .await
 }
