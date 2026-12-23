@@ -15,6 +15,7 @@ use krishiv_platform_api::sandboxes::{
 };
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::loops::TaskRunner as _;
+use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::python_task::{
     Launch, LaunchRequest, PythonRunner, PythonTask, SANDBOX_LOST, SANDBOX_REFUSED, TASK_FAILED,
     TaskLaunch,
@@ -456,5 +457,50 @@ async fn the_reapers_stop_says_when_the_sandbox_is_gone() -> TestResult {
     assert_eq!(fake.stops(), [StopReason::Owner]);
     work.executor_ref = Some("not an id".to_owned());
     assert!(runner.stop(&claim.holder, &work, budget).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_loops_runner_runs_a_python_claim_and_counts_a_lost_lease() -> TestResult {
+    for lost in [false, true] {
+        let (db, w) = run(json!([python("a")])).await?;
+        let fake = Arc::new(Fake::new(Fate::Ends(End::Exited(0))));
+        let claim = claim_one(&db).await?;
+        if lost {
+            exec(
+                &db,
+                w,
+                "UPDATE task_attempts SET lease_epoch = lease_epoch + 1",
+            )
+            .await?;
+        }
+        let metrics = Arc::new(Metrics::default());
+        let runner = PythonRunner::new(
+            db.store.clone(),
+            COPY,
+            fake.clone(),
+            fake.clone(),
+            metrics.clone(),
+        );
+        assert_eq!(runner.kind(), TaskKind::Python);
+        assert!(format!("{runner:?}").starts_with("PythonRunner"));
+        let task = PythonTask {
+            executor: executor(&db),
+            sandboxes: &*fake,
+            launch: &*fake,
+            timing: timing(),
+            keep_every: Duration::from_millis(1),
+        };
+        assert!(format!("{task:?}").starts_with("PythonTask"));
+        runner.run(&claim).await;
+        let expected = if lost { "a 1 running" } else { "a 1 succeeded" };
+        assert_eq!(texts(&db, w, ATTEMPTS).await?, [expected]);
+        let counted = metrics.render();
+        assert_eq!(
+            counted.contains("krishiv_platform_jobs_leases_lost_total 1"),
+            lost,
+            "{counted}"
+        );
+    }
     Ok(())
 }
