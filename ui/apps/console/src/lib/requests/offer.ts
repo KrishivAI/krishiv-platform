@@ -25,6 +25,9 @@ export function offerOf(error: unknown): Offer | undefined {
   const name = text(at?.name);
   const by = record(at?.owner);
   const owner = text(by?.name) ?? text(by?.id);
-  if (!object || !name || !owner || !REQUESTABLE.includes(object.slice(0, object.indexOf("/")))) return undefined;
+  if (!object || !name || !owner) return undefined;
+  // `kind/id`: both parts, or there is nothing to ask for.
+  const slash = object.indexOf("/");
+  if (slash < 0 || slash === object.length - 1 || !REQUESTABLE.includes(object.slice(0, slash))) return undefined;
   return { object, name, owner };
 }

@@ -107,6 +107,28 @@ test("the request carries the level and the message, and the answer takes the fo
   ]);
 });
 
+test("the answer names the level that was sent, not one picked while it was on its way", async ({ page }) => {
+  const { posts } = await open(page, `/w/acme/notebooks/${NB_FILE}`, {
+    [`POST ${W}/notebook-tickets`]: offered("notebook/nb_health", "fleet-health", 403),
+    [`POST ${REQUESTS}`]: { status: 201, json: { id: "areq_9" } },
+  });
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(`**${REQUESTS}`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const level = page.getByRole("combobox", { name: "Ask for" });
+  await level.selectOption("run");
+  await send(page).click();
+  await expect(page.getByRole("button", { name: "Requesting…" })).toBeDisabled();
+  await level.selectOption("edit");
+  release();
+  await expect(page.getByRole("heading", { name: "Access requested" })).toBeFocused();
+  await expect(page.getByText("You asked for “Can run” on fleet-health.")).toBeVisible();
+  expect(posts()).toMatchObject([{ body: { verbs: ["READ", "RUN"] } }]);
+});
+
 test("a message that is too long is not sent, and keeps its text", async ({ page }) => {
   const { posts } = await open(page, DASHBOARD, refusedDashboard);
   await message(page).fill("x".repeat(501));

@@ -26,7 +26,7 @@ describe("a refused open", () => {
     for (const at of [undefined, null, "x", [], {}, { ...AT, name: "" }, { ...AT, name: 1 }, { ...AT, owner: null }])
       expect(offerOf(refused(404, { access_request: at })), JSON.stringify(at)).toBeUndefined();
     // Nothing to ask for on these, or a kind this console does not know.
-    for (const object of ["compute/cmp_1", "something_new/x", "notebook"])
+    for (const object of ["compute/cmp_1", "something_new/x", "notebook", "files", "notebook/", "/x"])
       expect(offerOf(refused(404, { access_request: { ...AT, object } })), object).toBeUndefined();
     expect(offerOf(refused(404, [{ field: "x", problem: "y" }]))).toBeUndefined();
     expect(offerOf(refused(404, undefined))).toBeUndefined();

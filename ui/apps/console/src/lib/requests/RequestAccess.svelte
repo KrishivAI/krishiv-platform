@@ -29,7 +29,7 @@
   /** Set at once: `isPending` turns true a moment later, and a double click would ask twice. */
   let busy = false;
   const ask = createMutation(() => ({
-    mutationFn: () => askFor(ws, offer.object, level, message.trim()),
+    mutationFn: (asked: Level) => askFor(ws, offer.object, asked, message.trim()),
     onSuccess: () => client.invalidateQueries({ queryKey: requestsKey(ws) }),
     onSettled: () => void (busy = false),
   }));
@@ -41,7 +41,7 @@
     if (count > MESSAGE_MAX) field?.focus();
     else {
       busy = true;
-      ask.mutate();
+      ask.mutate(level);
     }
   }
 </script>
@@ -52,7 +52,8 @@
     <svelte:element this={`h${heading}`} id="{id}-t" tabindex="-1" {@attach (node: HTMLElement) => node.focus()}>
       {m.sentTitle()}
     </svelte:element>
-    <p>{m.sentBody({ level: levelWord(level), name: offer.name })}</p>
+    <!-- The level that was sent: the select stays open to change while the answer is on its way. -->
+    <p>{m.sentBody({ level: levelWord(ask.variables), name: offer.name })}</p>
   {:else}
     <svelte:element this={`h${heading}`} id="{id}-t" class="title">{m.title({ name: offer.name })}</svelte:element>
     <p class="muted">{m.ownedBy({ owner: offer.owner, ws })}</p>
