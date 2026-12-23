@@ -23,6 +23,7 @@ use krishiv_platform_records::view_lineage::{
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::ApiError;
+use krishiv_platform_types::clock::Clock;
 use tokio::task::JoinSet;
 
 use crate::log_text::log_error;
@@ -163,6 +164,22 @@ pub(crate) struct ViewLineage {
 }
 
 impl ViewLineage {
+    /// The loop over the computes that run, which it reaches as the statement routes do.
+    pub(crate) fn over(
+        store: &Store,
+        statements: &Arc<StatementApi>,
+        clock: &Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            store: store.clone(),
+            plans: Arc::new(ComputePlans {
+                store: store.clone(),
+                statements: Arc::clone(statements),
+                access: DecisionStatements::new(store.clone(), Arc::clone(clock)),
+            }),
+        }
+    }
+
     /// Runs until `stop` ends. A view that is being analysed then is left; its claim ends by itself.
     pub(crate) async fn run(self, stop: impl Future<Output = ()> + Send) {
         tokio::pin!(stop);

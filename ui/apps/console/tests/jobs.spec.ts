@@ -197,6 +197,27 @@ test("a failed run names its failing task and error first; each attempt links it
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
 });
 
+test("a run's cost: shown with its unit once the server sends one, 0 included, and left out before", async ({
+  page,
+}) => {
+  const RUN = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212";
+  const url = "/w/acme/jobs/daily_device_stats/runs/run_212";
+  const cost = page.locator(".jb-facts").getByText(/^Cost /);
+  const overrides: Overrides = { [RUN]: { json: fullRun(212, "failed", { cost: 12_345 }) } };
+  await open(page, url, overrides);
+  await expect(cost).toHaveText("Cost 12,345, at today's rates, in the smallest unit of your operator's currency");
+  overrides[RUN] = { json: fullRun(212, "failed", { cost: 0 }) };
+  await page.reload();
+  await expect(cost).toContainText("Cost 0,");
+  // A size without a rate (null), and a server that has no such field: no figure rather than a wrong one.
+  for (const none of [{ cost: null }, {}]) {
+    overrides[RUN] = { json: fullRun(212, "failed", none) };
+    await page.reload();
+    await expect(page.locator(".jb-facts")).toContainText("Took ");
+    await expect(cost).toHaveCount(0);
+  }
+});
+
 test("a running run: how long it has run, Cancel moves it to cancelling", async ({ page }) => {
   const running = fullRun(213, "running", { ended_at: null, started_at: "2026-11-28T17:40:00Z" });
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_213", {
