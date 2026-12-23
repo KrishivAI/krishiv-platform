@@ -6,15 +6,44 @@
 use krishiv_platform_types::{PersonId, PlatformId as _};
 use serde_json::{Value, json};
 
-use super::{Area, Call, Run, TestResult, stale, text, to, with};
+use super::{Area, Call, Run, TestResult, World, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "computes",
-    operations: 16,
+    operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        let home = run.w.home();
+        walk(run, &home).await?;
+        policies(run).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 16] = [
+    "cancel_operation",
+    "cancel_statement",
+    "create_compute",
+    "create_compute_policy",
+    "create_compute_token",
+    "create_statement_token",
+    "delete_compute",
+    "delete_compute_policy",
+    "get_statement_result",
+    "resize_compute",
+    "restart_compute",
+    "run_statement",
+    "start_compute",
+    "stop_compute",
+    "update_compute",
+    "update_compute_policy",
+];
 
 /// No allowed call here: they need an operation that can be cancelled, a running compute and a loaded signer. The
 /// tests of their crates make them.
@@ -37,9 +66,8 @@ const WITHOUT_FAILED: [&str; 3] = [
     "get_statement_result",
 ];
 
-/// Computes, a statement and an operation. Leaves the compute `bi`, and `theirs`, a registered server.
-pub(crate) async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
-    run.area = AREA.name;
+/// Computes, a statement and an operation.
+async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     let etl = json!({"name": "etl", "size": "XS"});
     let keyed = || Call {
         body: etl.clone(),
@@ -80,16 +108,13 @@ pub(crate) async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     let statement = run.made("run_statement", with("", statement)).await?;
     run.made("cancel_statement", to(&text(&statement, "id")?))
         .await?;
-    // Krishiv does not run a registered server. This install makes none, so a compute's row is turned into one.
-    let theirs = json!({"name": "theirs", "size": "S"});
-    let theirs = run.made("create_compute", with("", theirs)).await?;
-    let mut admin = run.w.db.connect_admin().await?;
-    sqlx::query(
-        "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true', \
-         idle_timeout = NULL WHERE name_key = 'theirs'",
-    )
-    .execute(&mut admin)
-    .await?;
+    let theirs = run
+        .made(
+            "create_compute",
+            with("", json!({"name": "theirs", "size": "S"})),
+        )
+        .await?;
+    register(run.w).await?;
     // A registered server's statements are its own, so no statement token: `409 KRISHIV_STATEMENTS_UNAVAILABLE`.
     run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
         .await?;
@@ -104,8 +129,7 @@ pub(crate) async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
 }
 
 /// A compute policy: one per subject, so a second is refused.
-pub(crate) async fn policies(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn policies(run: &mut Run<'_>) -> TestResult {
     let subject = PersonId::from_uuid(run.w.person).to_string();
     let small = json!({"subject": subject, "max_size": "S"});
     let policy = run
@@ -129,12 +153,32 @@ pub(crate) async fn policies(run: &mut Run<'_>) -> TestResult {
     Ok(())
 }
 
-/// A compute called `name` that its user stopped.
+/// Turns the compute `theirs` into a registered server, which Krishiv does not run. This install makes none.
+async fn register(w: &World) -> TestResult {
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true', \
+         idle_timeout = NULL WHERE name_key = 'theirs'",
+    )
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
+/// For another area: the compute `bi`, and `theirs`, a registered server.
+pub(crate) async fn two(run: &mut Run<'_>) -> TestResult {
+    for name in ["bi", "theirs"] {
+        let body = json!({"name": name, "size": "XS"});
+        run.given("create_compute", with("", body)).await?;
+    }
+    register(run.w).await
+}
+
+/// For another area: a compute called `name` that its user stopped.
 pub(crate) async fn stopped(run: &mut Run<'_>, name: &str) -> TestResult {
-    run.area = AREA.name;
     let body = json!({"name": name, "size": "XS"});
-    run.made("create_compute", with("", body)).await?;
-    run.made("start_compute", to(name)).await?;
-    run.made("stop_compute", to(name)).await?;
+    run.given("create_compute", with("", body)).await?;
+    run.given("start_compute", to(name)).await?;
+    run.given("stop_compute", to(name)).await?;
     Ok(())
 }

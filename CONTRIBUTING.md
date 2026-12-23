@@ -36,6 +36,7 @@ The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on the fi
 git clone https://github.com/KrishivAI/krishiv-platform && cd krishiv-platform
 git config core.hooksPath .githooks          # once per clone: the commit and push hooks
 cargo build --workspace
+cargo xtask doctor                           # what is missing on this machine, with the fix for each
 ```
 
 Maintainers also name their private-terms list, a file outside the repository, once per clone:
