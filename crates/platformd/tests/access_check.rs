@@ -327,7 +327,7 @@ async fn a_platform_token_with_run_is_allowed_and_any_other_proof_is_not() -> Te
 async fn this_installs_statements_certificate_acts_for_a_principal() -> TestResult {
     let w = world().await?;
     let base = std::env::temp_dir().join(format!("platformd-access-{}", Uuid::new_v4()));
-    std::fs::create_dir(&base)?;
+    tokio::fs::create_dir(&base).await?;
     let dir = base.join("authority");
     let mut tx = w.db.store.cross_organization().await?;
     let install = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None)
@@ -348,7 +348,7 @@ async fn this_installs_statements_certificate_acts_for_a_principal() -> TestResu
     let by = |name: String| with(w.token(w.asha, "mtls"), "delegated_by", json!(name));
     let own = ask(&app, &by(made.program_uri(ROLE_STATEMENTS))).await;
     let other = ask(&app, &by(made.program_uri("status"))).await;
-    std::fs::remove_dir_all(&base)?;
+    tokio::fs::remove_dir_all(&base).await?;
     assert_eq!(own?, (StatusCode::OK, json!({ "allowed": true })));
     assert_eq!(other?, refused("unknown_subject"));
     Ok(())

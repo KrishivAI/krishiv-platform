@@ -297,7 +297,9 @@ impl SessionAccess {
         } else if !proven(request, trusted.as_deref()) {
             return Ok(AccessAnswer::refused(AccessReason::UnknownSubject));
         }
-        let Some(principal) = active_principal(&mut tx, &request.subject.name).await? else {
+        let Some(principal) =
+            active_principal(&mut tx, member.org_id, &request.subject.name).await?
+        else {
             return Ok(AccessAnswer::refused(AccessReason::UnknownSubject));
         };
         if let Some((actor, jti, _)) = program
@@ -425,16 +427,23 @@ async fn own_compute(tx: &mut TenantTx, member: &TokenCaller) -> Result<Uuid, Ap
     .ok_or_else(not_this_compute)
 }
 
-/// The active principal named `name` in the organization.
-async fn active_principal(tx: &mut TenantTx, name: &str) -> Result<Option<Uuid>, ApiError> {
+/// The active principal of `org_id` named `name`.
+async fn active_principal(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    name: &str,
+) -> Result<Option<Uuid>, ApiError> {
     let Some(id) = principal_uuid(name) else {
         return Ok(None);
     };
-    sqlx::query_scalar("SELECT id FROM principals WHERE id = $1 AND state = 'active'")
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|e| failure(&StoreError::Database(e)))
+    sqlx::query_scalar(
+        "SELECT id FROM principals WHERE org_id = $1 AND id = $2 AND state = 'active'",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| failure(&StoreError::Database(e)))
 }
 
 /// Why the token `jti` may not act for `principal` through `actor`; `None` when it may.
