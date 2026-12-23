@@ -1391,3 +1391,84 @@ async fn two_subjects_with_one_address_at_once_bind_the_first_only() -> TestResu
     assert_eq!(world.person(org, ann).await?.2, ["sub-a"]);
     Ok(())
 }
+
+/// `oidc_only`: the accept sends the person to the provider with the state cookie, and the code stays live for the
+/// sign-in there to use up.
+#[tokio::test]
+async fn an_accept_under_oidc_only_answers_the_providers_address() -> TestResult {
+    let world = World::new().await?;
+    let org = world.organization().await?;
+    world.setting(org, "oidc_only").await?;
+    let bo = world.pending(org, "Bo Li", "bo@example.com").await?;
+    let text = krishiv_platform_types::OrgId::from_uuid(org).to_string();
+    let code = format!(
+        "kinv_{}_{}",
+        text.strip_prefix("org_").ok_or("no prefix")?,
+        "a".repeat(52)
+    );
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query("UPDATE invitations SET hash = $2 WHERE principal_id = $1")
+        .bind(bo)
+        .bind(krishiv_platform_identity::invitation::hash(&code).as_slice())
+        .execute(&mut admin)
+        .await?;
+    let uri = format!("/api/v1/auth/invitations/{code}:accept");
+
+    // Before an admin switches a provider on there is nowhere to send the person.
+    let none = world.call("POST", &uri, None).await?;
+    assert_eq!(
+        none.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        none.body
+    );
+    assert!(none.cookies.is_empty());
+
+    world.provider(org, "Okta", ISSUER, true).await?;
+    let password = world
+        .call(
+            "POST",
+            &uri,
+            Some(json!({"password": "correct horse battery"})),
+        )
+        .await?;
+    assert_eq!(
+        password.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        password.body
+    );
+
+    let answer = world.call("POST", &uri, None).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert!(answer.body.get("state").is_none(), "{}", answer.body);
+    let url = answer.body["authorization_url"]
+        .as_str()
+        .ok_or("no authorization_url")?;
+    assert!(
+        url.starts_with("https://idp.example.com/authorize?"),
+        "{url}"
+    );
+    assert!(param(url, "state").is_some());
+    assert_eq!(answer.cookies.len(), 1);
+
+    let (state, live): (String, bool) = sqlx::query_as(
+        "SELECT p.state, i.used_at IS NULL FROM principals p \
+         JOIN invitations i ON i.org_id = p.org_id AND i.principal_id = p.id WHERE p.id = $1",
+    )
+    .bind(bo)
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!((state.as_str(), live), ("pending", true));
+    let records: Vec<Option<Value>> =
+        sqlx::query_scalar("SELECT details FROM org_audit_records WHERE action = 'person.accept'")
+            .fetch_all(&mut admin)
+            .await?;
+    assert_eq!(
+        records,
+        [Some(
+            json!({"purpose": "invite", "method": "oidc", "state": "redirect"})
+        )]
+    );
+    Ok(())
+}

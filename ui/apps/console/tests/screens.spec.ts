@@ -16,6 +16,7 @@ import {
   DROPPED_PAGE,
   EXTERNAL,
   FILES_PAGE,
+  SHARED_PAGE,
   lookedUp,
   MONITORING_OVERRIDES,
   NO_VOLUMES,
@@ -188,6 +189,13 @@ const PAGES: Screen[] = [
     at: NOW,
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
+  },
+  {
+    name: "files-shared",
+    path: "/w/acme/files/shared-with-me",
+    ready: "Shared with me",
+    at: NOW,
+    overrides: SHARED_PAGE,
   },
   { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {
