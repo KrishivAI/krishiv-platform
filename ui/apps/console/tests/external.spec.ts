@@ -5,7 +5,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
-import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES, CRM, FOREIGN, NOW, stubApi, type Overrides } from "./stubs";
 
 const DB_NOTHING = "Nothing to show here";
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -25,16 +25,6 @@ const CONNECTION = {
   owner: "usr_asha",
   created_at: NOW,
   version: 1,
-};
-const FOREIGN = {
-  id: "cat_crm",
-  name: "crm",
-  kind: "foreign",
-  owner: "usr_asha",
-  comment: null,
-  created_at: NOW,
-  version: 1,
-  connection: "con_crm",
 };
 const FOUND = {
   checked_at: NOW,
@@ -69,21 +59,6 @@ const ONE = {
   [`GET ${W}/connections`]: { json: { items: [CONNECTION] } },
   [`GET ${W}/connections/con_crm`]: { json: CONNECTION },
 };
-const CRM = {
-  [`GET ${W}/lookup`]: { json: { items: [{ id: "cat_crm", kind: "catalog", full_name: "crm" }] } },
-  [`GET ${W}/catalogs/cat_crm`]: { json: FOREIGN },
-  // As the server lists them: no id, a schema is its name.
-  [`GET ${W}/catalogs/cat_crm/schemas`]: { json: { items: [{ name: "public" }, { name: "sales" }] } },
-  [`GET ${W}/catalogs/cat_crm/schemas/sales/tables`]: {
-    json: {
-      items: [
-        { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
-        { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
-      ],
-    },
-  },
-};
-
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);

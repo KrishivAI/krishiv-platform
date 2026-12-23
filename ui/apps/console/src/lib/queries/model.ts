@@ -201,6 +201,15 @@ export function firstLine(text: string): string {
   );
 }
 
+/** The longest query text a list shows: it wraps there, and the query's own page has all of it. */
+const LIST_TEXT = 120;
+
+/** `firstLine`, cut for a list. */
+export function listText(text: string): string {
+  const line = [...firstLine(text)];
+  return line.length > LIST_TEXT ? `${line.slice(0, LIST_TEXT - 1).join("")}…` : line.join("");
+}
+
 const STATE_VIEW: Record<QueryState, () => { word: string; tone: Tone }> = {
   queued: () => ({ word: m.stateQueued(), tone: "info" }),
   running: () => ({ word: m.stateRunning(), tone: "info" }),

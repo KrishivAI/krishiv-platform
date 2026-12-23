@@ -5,6 +5,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { lookedUp, NOW, OBJECT_ORDER, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const B = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches";
 const days = (n: number) => new Date(Date.parse(NOW) + n * 86_400_000).toISOString();
@@ -82,6 +83,7 @@ test("branch a table from its page, then discard the branch", async ({ page }) =
 
   await page.getByRole("button", { name: "Discard fix-42…" }).click();
   const dialog = page.getByRole("dialog");
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("what was written on it is lost");
   await expect(dialog).not.toContainText("branch of all tables");
   state.items = [DEV, { ...FIX, state: "discarding" }];
