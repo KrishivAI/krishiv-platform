@@ -196,16 +196,21 @@ fn invalid(message: &str, field: &str, problem: &str) -> HttpError {
     ))
 }
 
-/// The text to search for: not blank, and [`searchable`].
+/// The longest search, in characters: longer than any address.
+const LONGEST_SEARCH: usize = 320;
+
+/// The text to search for, trimmed: not blank, not longer than [`LONGEST_SEARCH`], and [`searchable`].
 fn searched(q: Option<&str>) -> Result<&str, HttpError> {
     searchable(q)?;
-    q.filter(|q| !q.trim().is_empty()).ok_or_else(|| {
-        invalid(
-            "Give the start of a name or an e-mail address to search for.",
-            "q",
-            "At least 1 character.",
-        )
-    })
+    q.map(str::trim)
+        .filter(|q| !q.is_empty() && q.chars().count() <= LONGEST_SEARCH)
+        .ok_or_else(|| {
+            invalid(
+                "Give the start of a name or an e-mail address to search for.",
+                "q",
+                "From 1 to 320 characters.",
+            )
+        })
 }
 
 /// `GET /api/v1/w/{ws}/principals`: the first matches by name. Every member may ask about the workspace; the whole

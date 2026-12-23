@@ -766,6 +766,9 @@ async fn a_bad_search_is_refused_and_one_answer_has_at_most_twenty() -> TestResu
             refused.body
         );
     }
+    let long = format!("q={}", "a".repeat(321));
+    let refused = w.call(&token, "GET", &principals(ws, &long), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "too long");
     let refused = w
         .call(&token, "GET", &principals(ws, "q=a&page_size=3"), None)
         .await?;
@@ -788,6 +791,10 @@ async fn a_bad_search_is_refused_and_one_answer_has_at_most_twenty() -> TestResu
         .await?;
     assert_eq!(names(&found.body).len(), 20, "{}", found.body);
     assert!(found.body.get("next_page_token").is_none());
+
+    let spaced = principals(ws, "q=%20bot-07%20&scope=organization");
+    let found = w.call(&token, "GET", &spaced, None).await?;
+    assert_eq!(names(&found.body), ["bot-07"], "the ends are trimmed");
     Ok(())
 }
 

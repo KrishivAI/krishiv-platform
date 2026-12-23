@@ -103,7 +103,8 @@ Any member can look up who to share with, at `GET /api/v1/w/{ws}/principals?q=`.
 name of at most 20 active members whose name or address starts with `q`, and the address of a person; `kind` narrows
 it to people, teams or service principals. People who joined through a team are found too. An admin of the workspace
 adds `scope=organization` to search everyone in the organization; any other member gets `403` with the class
-`KRISHIV_ADMIN_ONLY`. A principal can search 120 times in a minute, then gets `429` until the minute is over.
+`KRISHIV_ADMIN_ONLY`. A principal can search 120 times in a minute, then gets `429`;
+`Retry-After` says how long to wait. `q` is at most 320 characters.
 
 ## What you can see
 
