@@ -540,7 +540,7 @@ fn is_plain(path: &Path) -> bool {
 }
 
 /// A host name of the DNS in lower case: no wildcard, no address, no port.
-fn is_host_name(name: &str) -> bool {
+pub(crate) fn is_host_name(name: &str) -> bool {
     let label_ok = |label: &str| {
         (1..=63).contains(&label.len())
             && !label.starts_with('-')
