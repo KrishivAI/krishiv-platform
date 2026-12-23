@@ -460,6 +460,59 @@ async fn an_open_waits_for_a_member_and_ends_with_a_stopped_compute() -> TestRes
     Ok(())
 }
 
+/// A start that waits for its slot keeps `desired_state = 'stopped'`: the open waits for the member, until the start
+/// is over.
+#[tokio::test]
+async fn an_open_waits_for_a_start_that_has_no_slot_yet() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.set("UPDATE compute_members SET state = 'stopped', accepts_new = false")
+        .await?;
+    lab.set("UPDATE computes SET desired_state = 'stopped'")
+        .await?;
+    lab.set(
+        "INSERT INTO compute_claims (org_id, workspace_id, compute_id, start_cause, start_turn) \
+         SELECT org_id, workspace_id, id, 'start', 1 FROM computes",
+    )
+    .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::NoAnswer);
+    // A member of the last run that still serves is not the one the start will bring.
+    lab.set("UPDATE compute_members SET state = 'running', accepts_new = true")
+        .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::NoAnswer);
+    // The start gets its slot.
+    lab.set("UPDATE computes SET desired_state = 'running'")
+        .await?;
+    assert!(matches!(
+        lab.sessions.open(&lab.session).await,
+        OpenAnswer::Open(_)
+    ));
+    Ok(())
+}
+
+/// A start that ended without a slot, and a deleted compute, end the open.
+#[tokio::test]
+async fn an_open_ends_with_a_start_that_got_no_slot() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.set("UPDATE compute_members SET state = 'stopped', accepts_new = false")
+        .await?;
+    lab.set("UPDATE computes SET desired_state = 'stopped'")
+        .await?;
+    lab.set(
+        "INSERT INTO compute_claims (org_id, workspace_id, compute_id, start_cause, start_turn) \
+         SELECT org_id, workspace_id, id, 'start', 1 FROM computes",
+    )
+    .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::NoAnswer);
+    lab.set("UPDATE compute_claims SET start_cause = NULL, start_turn = NULL")
+        .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
+    lab.set("UPDATE compute_claims SET start_cause = 'start', start_turn = 2")
+        .await?;
+    lab.set("UPDATE computes SET deleted_at = now()").await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_open_asks_for_the_run_as_identity_each_time() -> TestResult {
     let lab = Lab::open().await?;
