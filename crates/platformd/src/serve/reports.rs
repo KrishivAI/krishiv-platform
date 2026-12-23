@@ -9,7 +9,6 @@ use krishiv_platform_records::diagnoses::{DiagnosesFailure, MemoryOfSize};
 
 use super::log;
 use crate::log_text::log_error;
-
 /// A member's memory by its size name: the size's memory times its machines; `None` for a name the list no longer
 /// has or a product past `i64`.
 pub(super) fn memory_of_size(sizes: SizeList) -> MemoryOfSize {
