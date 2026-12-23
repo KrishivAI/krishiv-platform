@@ -52,9 +52,14 @@
       const next = await renameObject(ws, o.id, to);
       renaming = false;
       client.setQueryData(keys.object(ws, o.id), next);
+      // The old name is not looked up again before the page has left it.
+      const objects = { queryKey: ["w", ws, "object"] };
+      await client.invalidateQueries({ ...objects, refetchType: "none" });
+      const address = addressOf(ws, ...nameParts(next.full_name));
+      // The rename is done whatever happens to the page: a navigation that fails loads the new address whole.
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf
-      await goto(addressOf(ws, ...nameParts(next.full_name)), { replaceState: true });
-      void client.invalidateQueries({ queryKey: ["w", ws, "object"] });
+      await goto(address, { replaceState: true }).catch(() => location.replace(address));
+      void client.invalidateQueries(objects);
     } catch (e) {
       failed = e;
     } finally {

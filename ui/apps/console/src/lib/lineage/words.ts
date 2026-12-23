@@ -26,6 +26,7 @@ const HOWS: Record<string, () => string> = {
 };
 const FROM: Record<string, () => string> = {
   engine: m.sourceEngine,
+  dbt: m.sourceDbt,
   pipeline: m.sourcePipeline,
   ingest: m.sourceIngest,
   view: m.sourceView,

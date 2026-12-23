@@ -11,7 +11,7 @@
   let { ws, dropped }: { ws: string; dropped: DropAnswer } = $props();
 </script>
 
-<div class="k-callout" role="status">
+<div class="k-callout" role="status" tabindex="-1" {@attach (node: HTMLElement) => node.focus()}>
   <Icon name="info" />
   <div>
     <strong>{m.droppedTitle({ name: dropped.full_name })}</strong>

@@ -13,7 +13,8 @@ export const recorded = (values: { sources: string | number }): string => msg("l
 export const recordedSince = (values: { source: string | number; date: string | number }): string => msg("lineage", "recordedSince", "{source} since {date}", values);
 export const notRecorded = (values: { sources: string | number }): string => msg("lineage", "notRecorded", "Not recorded: {sources}.", values);
 export const coverageNone = (): string => msg("lineage", "coverageNone", "Nothing is recorded yet, so this page cannot say what depends on this object.");
-export const sourceEngine = (): string => msg("lineage", "sourceEngine", "notebooks, SQL and dbt");
+export const sourceEngine = (): string => msg("lineage", "sourceEngine", "notebooks and SQL");
+export const sourceDbt = (): string => msg("lineage", "sourceDbt", "dbt");
 export const sourcePipeline = (): string => msg("lineage", "sourcePipeline", "pipelines");
 export const sourceIngest = (): string => msg("lineage", "sourceIngest", "ingestion");
 export const sourceView = (): string => msg("lineage", "sourceView", "views");

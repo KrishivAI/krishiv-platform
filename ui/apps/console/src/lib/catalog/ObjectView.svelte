@@ -35,18 +35,25 @@
   import type { DropAnswer } from "#lib/lineage/lineage.ts";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
 
-  let { ws, id }: { ws: string; id: string } = $props();
+  let { ws, id, ondropped }: { ws: string; id: string; ondropped?: () => void } = $props();
 
   const client = useQueryClient();
-  const object = createQuery(() => ({ ...objectQuery(ws, id), retry: false }));
+  // What the drop answered. The object itself is gone, so its page is not read again.
+  let dropped = $state.raw<DropAnswer>();
+  const object = createQuery(() => ({ ...objectQuery(ws, id), enabled: dropped === undefined, retry: false }));
   const o = $derived(object.data);
   const owner = createQuery(() => ownerQuery(ws, o));
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
 
   const hasLineage = $derived(LINEAGE_SERVED && HAS_LINEAGE.includes(o?.kind ?? ""));
-  // What the drop answered. The object itself is gone, so its page is not read again.
-  let dropped = $state.raw<DropAnswer>();
+  function gone(answer: DropAnswer, schema: string) {
+    dropped = answer;
+    ondropped?.();
+    // Whatever was read of the workspace's objects is read again when it is next shown; the open list now.
+    void client.invalidateQueries({ queryKey: ["w", ws, "object"], refetchType: "none" });
+    void client.invalidateQueries({ queryKey: keys.objects(ws, schema) });
+  }
 
   type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "branches" | "lineage" | "grants";
   const ALL: readonly Tab[] = [
@@ -214,14 +221,7 @@
     {#if hasLineage}
       <Lazy load={objectActions} loading={Loading}>
         {#snippet children(ObjectActions)}
-          <ObjectActions
-            {ws}
-            {o}
-            ondropped={(answer) => {
-              dropped = answer;
-              void client.invalidateQueries({ queryKey: keys.objects(ws, o.schema_id) });
-            }}
-          />
+          <ObjectActions {ws} {o} ondropped={(answer) => gone(answer, o.schema_id)} />
         {/snippet}
       </Lazy>
     {/if}

@@ -4,6 +4,7 @@
      a step more on request. The table under the picture says the same in words (how, when, who, by what), and is all
      there is on a phone. An empty answer says what is recorded and what is not, never that nothing depends on it. -->
 <script lang="ts">
+  import { tick } from "svelte";
   import { resolve } from "$app/paths";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/lineage.ts";
@@ -37,8 +38,12 @@
   const uid = $props.id();
   const first = createQuery(() => ({ ...graphQuery(ws, id), retry: false }));
 
-  // The steps opened after the first answer, by the node they start from.
-  let steps = $state.raw<ReadonlyMap<string, LineageGraph>>(new Map());
+  // The steps opened after the first answer, by the node they start from. They belong to the answer they were opened on:
+  // once that is read again, an older step could bring back what is gone.
+  type Steps = ReadonlyMap<string, LineageGraph>;
+  const NONE: Steps = new Map();
+  let opened = $state.raw({ on: 0, steps: NONE });
+  const steps = $derived(opened.on === first.dataUpdatedAt ? opened.steps : NONE);
   let opening = $state<string>();
   let openFailed = $state.raw<{ error: unknown; card: Card }>();
   let selfEdges = $state(false);
@@ -82,14 +87,20 @@
     if (!card.more || opening !== undefined) return;
     opening = card.node.id;
     openFailed = undefined;
+    const on = first.dataUpdatedAt;
     try {
       const next = await client.fetchQuery({ ...graphQuery(ws, card.node.id, card.more, 1), retry: false });
-      steps = new Map([...steps, [card.node.id, next]]);
+      if (on === first.dataUpdatedAt) opened = { on, steps: new Map([...steps, [card.node.id, next]]) };
     } catch (error) {
       openFailed = { error, card };
     } finally {
       opening = undefined;
     }
+    await tick();
+    // The button is gone: the focus goes to its card, or on a phone to the table, unless it was moved meanwhile.
+    if (openFailed || document.activeElement !== document.body) return;
+    const at = document.getElementById(`${uid}-${card.node.id}`);
+    (at?.offsetParent ? at : document.getElementById(`${uid}-rows`))?.focus();
   }
 </script>
 
@@ -186,6 +197,7 @@
                 {@render marks(n)}
               </span>
               <button
+                id="{uid}-{n.id}"
                 class="l-pick"
                 type="button"
                 aria-pressed={n.id === only}
@@ -213,12 +225,16 @@
       </div>
       {#if openFailed}
         {@const again = openFailed.card}
-        <ErrorState read error={openFailed.error} onRetry={() => more(again)} />
+        <div tabindex="-1" {@attach (node: HTMLElement) => node.focus()}>
+          <ErrorState read error={openFailed.error} onRetry={() => more(again)} />
+        </div>
       {/if}
 
       <section aria-labelledby="{uid}-rows">
         <div class="l-rows-head">
-          <h2 id="{uid}-rows">{only === undefined ? m.connections() : m.connectionsOf({ name: nameOf(only) })}</h2>
+          <h2 id="{uid}-rows" tabindex="-1">
+            {only === undefined ? m.connections() : m.connectionsOf({ name: nameOf(only) })}
+          </h2>
           {#if only !== undefined}
             <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => (picked = undefined)}>
               {m.showAll()}
@@ -260,6 +276,13 @@
               {/each}
             </tbody>
           </table>
+        </div>
+        <div class="l-steps">
+          {#each placed.cards.filter((c) => c.more) as card (card.node.id)}
+            <button class="k-btn k-btn--sm" type="button" disabled={opening !== undefined} onclick={() => more(card)}>
+              {m.moreOf({ name: card.node.name })}
+            </button>
+          {/each}
         </div>
       </section>
     {/if}
@@ -425,11 +448,25 @@
   .l-rows .long {
     overflow-wrap: anywhere;
   }
-  /* A phone has no room for a picture of columns: the table holds the same. */
+  .l-steps {
+    display: none;
+  }
+  /* A phone has no room for a picture of columns: the table holds the same, and the steps on from it stand under it. */
   @media (max-width: 767px) {
     .l-scroll,
     .l-rows td:empty {
       display: none;
+    }
+    .l-steps {
+      display: grid;
+      gap: var(--space-2);
+      margin-top: var(--space-3);
+    }
+    .l-steps .k-btn {
+      height: auto;
+      min-height: 44px;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     .l-toggles .k-check {
       min-height: 44px;

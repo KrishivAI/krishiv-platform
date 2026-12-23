@@ -10,7 +10,8 @@
 
   let { ws, id, of }: { ws: string; id: string; of: Change } = $props();
 
-  const impact = createQuery(() => ({ ...impactQuery(ws, id, of), retry: false }));
+  // Read each time it is asked: an answer kept from an earlier look could miss what came since.
+  const impact = createQuery(() => ({ ...impactQuery(ws, id, of), staleTime: 0, gcTime: 0, retry: false }));
   const groups = $derived((impact.data?.groups ?? []).filter((g) => g.items.length > 0));
   const count = $derived(groups.reduce((n, g) => n + g.items.length, 0));
 </script>

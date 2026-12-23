@@ -33,6 +33,6 @@ describe("coverageOf", () => {
       { source: "new_one", since: "2026-12-03T00:00:00Z" },
     ]);
     expect(c.recorded.map((r) => r.source)).toEqual(["engine", "view", "new_one"]);
-    expect(c.missing).toEqual(["pipeline", "ingest", "sync"]);
+    expect(c.missing).toEqual(["dbt", "pipeline", "ingest"]);
   });
 });

@@ -72,9 +72,10 @@ export function titleOf(n: Pick<LineageNode, "name" | "full_name">): { title: st
 }
 
 /** The kinds of source lineage knows, in the order the coverage line names them. */
-export const SOURCES = ["engine", "pipeline", "ingest", "view", "sync"] as const;
+export const SOURCES = ["engine", "dbt", "pipeline", "ingest", "view", "sync"] as const;
 
-/** Which sources are recorded, and which of the known ones are not. A source this page does not know stays listed. */
+/** Which sources are recorded, and which of the known ones are not. External databases are named only once they are
+ * recorded: nothing copies to one before that. A source this page does not know stays listed. */
 export function coverageOf(coverage: readonly LineageCoverage[]) {
   const order = (s: string) => {
     const at = (SOURCES as readonly string[]).indexOf(s);
@@ -82,6 +83,6 @@ export function coverageOf(coverage: readonly LineageCoverage[]) {
   };
   return {
     recorded: [...coverage].sort((a, b) => order(a.source) - order(b.source)),
-    missing: SOURCES.filter((s) => !coverage.some((c) => c.source === s)),
+    missing: SOURCES.filter((s) => s !== "sync" && !coverage.some((c) => c.source === s)),
   };
 }

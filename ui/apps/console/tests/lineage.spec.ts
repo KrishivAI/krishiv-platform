@@ -5,7 +5,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { LINEAGE_SERVED } from "../src/lib/catalog/served";
 import { NOW, OBJECT_ORDER, type Overrides, stubApi } from "./stubs";
-import { API, GRAPH, LINEAGE_PATH, lineagePage, NO_IMPACT, NOTHING, STEP } from "./stubs-lineage";
+import { API, GRAPH, IMPACT, LINEAGE_PATH, lineagePage, NARROW, NO_IMPACT, NOTHING, STEP } from "./stubs-lineage";
 
 test.skip(!LINEAGE_SERVED, "the lineage routes are not served yet");
 
@@ -31,8 +31,8 @@ test("the graph shows what the table reads and feeds, and the table under it say
   // A dropped view and an outside path have no page.
   await expect(graph(page).getByRole("link", { name: "v_old" })).toHaveCount(0);
   await expect(graph(page).getByRole("link", { name: /acme-landing/ })).toHaveCount(0);
-  await expect(page.getByText(/Recorded: notebooks, SQL and dbt since .*2026/)).toContainText(
-    "Not recorded: pipelines",
+  await expect(page.getByText(/Recorded: notebooks and SQL since .*2026/)).toContainText(
+    "Not recorded: dbt, pipelines",
   );
 
   const row = page.getByRole("row").filter({ hasText: "raw_orders" });
@@ -63,6 +63,8 @@ test("one step more is read from the object at the edge", async ({ page }) => {
   await expect(graph(page).getByText("board_report")).toHaveCount(0);
   await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
   await expect(graph(page).getByRole("link", { name: "board_report" })).toBeVisible();
+  // The button is gone, and the focus stays with its card.
+  await expect(page.getByRole("button", { name: "Connections of main.sales.top_customers" })).toBeFocused();
   const last = stubs.sent.filter((s) => s.path === `${API}/lineage/graph`).at(-1);
   expect(new URL(last?.request.url() ?? "").search).toBe("?node=tbl_top&direction=down&depth=1");
 });
@@ -74,6 +76,34 @@ test("a step that cannot be read is said, and can be tried again", async ({ page
   await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(graph(page).getByRole("link", { name: "board_report" })).toBeVisible();
+});
+
+test("a step belongs to the answer it was opened on", async ({ page }) => {
+  await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }, { json: GRAPH }] });
+  await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
+  await expect(graph(page).getByRole("link", { name: "board_report" })).toBeVisible();
+  // Leaving the tab for longer than an answer is kept fresh reads the graph again on the way back.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  await expect(graph(page).getByText("board_report")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show more connected to main.sales.top_customers" })).toBeVisible();
+});
+
+test("a phone has the table, with the steps on from it", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }] });
+  await expect(graph(page)).toBeHidden();
+  await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
+  await expect(page.getByRole("row").filter({ hasText: "board_report" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connections" })).toBeFocused();
+});
+
+test("a reader who may not see every object learns that a path is hidden, and not how much", async ({ page }) => {
+  await open(page, lineagePage(NARROW));
+  const hidden = page.getByRole("row").filter({ hasText: "daily_returns" });
+  await expect(hidden).toContainText("Through objects you cannot see");
+  await expect(page.locator(".l-view")).not.toContainText(/\d+ (hidden|objects you cannot see)/);
+  await expect(graph(page).getByText("raw_orders")).toHaveCount(0);
 });
 
 test("the connections of one object can be shown alone", async ({ page }) => {
@@ -106,6 +136,21 @@ test("a change is checked before it is made, and hidden effects are always named
   expect(asked).toEqual(["?node=tbl_order&change=drop_column&column=amount"]);
 });
 
+test("a list that is cut says there are more, and counts what it shows", async ({ page }) => {
+  await open(page, lineagePage(GRAPH, { ...IMPACT, truncated: true }));
+  await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop it" });
+  const answer = page.getByRole("status").filter({ hasText: "This affects 4 objects:" });
+  await expect(answer.locator("dd li")).toHaveCount(4);
+  await expect(answer).toContainText("There are more than the list holds.");
+});
+
+test("effects the reader may not ask for are said to be unread, not absent", async ({ page }) => {
+  await open(page, { [`GET ${API}/lineage/impact`]: refusal(403, "Forbidden") });
+  await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop it" });
+  await expect(page.getByText("What this affects could not be read. You can go on without it.")).toBeVisible();
+  await expect(page.getByText("No dependent object is recorded.")).toHaveCount(0);
+});
+
 test("a table is dropped with the version that was shown", async ({ page }) => {
   const stubs = await open(page, {
     ...lineagePage(GRAPH, NO_IMPACT),
@@ -120,8 +165,13 @@ test("a table is dropped with the version that was shown", async ({ page }) => {
   await dialog.getByRole("button", { name: "Drop", exact: true }).click();
   await expect(page.getByText("main.sales.order was dropped")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open Recently deleted" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "was dropped" })).toBeFocused();
   const drop = stubs.sent.find((s) => s.method === "DELETE");
   expect(drop?.request.headers()["if-match"]).toBe('"1"');
+  // Nothing asks for the object or its name again, which would answer "not found" over what is said here.
+  await stubs.settled();
+  const after = stubs.sent.slice(stubs.sent.findIndex((s) => s.method === "DELETE") + 1).map((s) => s.path);
+  expect(after.filter((p) => p.endsWith("/lookup") || p.endsWith("/objects/tbl_order"))).toEqual([]);
 });
 
 test("a drop still goes ahead when its effects cannot be read, and a changed object is said", async ({ page }) => {
