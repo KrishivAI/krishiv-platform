@@ -3,6 +3,7 @@
 // The Files page: the volumes a person may read, the files of the open one, and files dropped onto them.
 import { expect, test, type Page } from "@playwright/test";
 import { FILES_PAGE, MY_FILES_LOOKUP, MY_FILES_PAGE, NO_VOLUMES, NOW, refusal, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const LANDING = "/w/acme/files/main/raw/landing";
@@ -165,6 +166,7 @@ test("a volume that keeps no versions asks before a delete here too", async ({ p
     [object]: { json: { ...volume, details: { kind: "managed", versions: false } } },
   });
   await page.getByRole("button", { name: "Delete readme.txt" }).click();
+  await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await expect(page.getByRole("dialog", { name: "Delete readme.txt?" })).toContainText("keeps no versions");
   expect(stubs.sent.filter((s) => s.method === "DELETE")).toEqual([]);
 });
