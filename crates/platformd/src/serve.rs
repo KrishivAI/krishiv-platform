@@ -128,7 +128,6 @@ use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
-use krishiv_platform_identity::throttle::ActAsLimits;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
@@ -162,7 +161,6 @@ use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::mcp_mount;
 use crate::object_store::ObjectStoreConfig;
-use crate::statement_exchange::Exchange;
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes::mount_trash;
@@ -919,9 +917,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
-    // The `platform` signer, put in place by the compute loop: the compute token route's and the act-as assertions'.
+    // The `platform` signer, set by the compute loop, for compute tokens and for act-as assertions (their issuer: below).
     let signer = TokenSignerSlot::default();
-    // The act-as assertions name the compute-internal listener, known once it is bound.
     let assertions = Assertions::new(signer.clone());
     let engine: Arc<dyn StatementEngine> =
         Arc::new(ProgramEngine::new(authority.clone()).signing(assertions.clone()));
@@ -1268,29 +1265,21 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let ingest = IngestService::new(store.clone(), Arc::default());
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
-    // Built after the bind: the exchange's issuer is the listener's root URL, its port known only now.
     let compute_internal = match config.compute_internal {
         Some(addr) => {
             let listener = bind(addr).await?;
             let bound = listener.local_addr().unwrap_or(addr);
             log("compute_internal", &bound.to_string());
-            let issuer: Arc<str> = Arc::from(format!("http://{bound}"));
-            assertions.issued_at(Arc::clone(&issuer));
-            let exchange = Exchange {
+            let parts = compute_internal::Parts {
+                state: iceberg_state,
+                ingest: &ingest,
                 store: store.clone(),
                 keys: keys.clone(),
                 signer: signer.clone(),
-                issuer,
-                limits: Arc::new(ActAsLimits::default()),
+                assertions: &assertions,
                 metrics: exchange_metrics,
             };
-            let router = compute_internal::router_over(
-                iceberg_state,
-                &ingest,
-                keys.clone(),
-                FrameConfig::default(),
-                Some(exchange),
-            )?;
+            let router = compute_internal::router_at(bound, parts)?;
             Some((listener, router))
         }
         None => None,
