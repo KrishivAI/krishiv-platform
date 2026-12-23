@@ -512,7 +512,8 @@ async fn an_open_ends_with_a_start_that_got_no_slot() -> TestResult {
     assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
     lab.set("UPDATE compute_claims SET start_cause = 'start', start_turn = 2")
         .await?;
-    lab.set("UPDATE computes SET deleted_at = now()").await?;
+    lab.set("UPDATE computes SET deleted_at = now(), start_refusal = 'deleted'")
+        .await?;
     assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
     Ok(())
 }
