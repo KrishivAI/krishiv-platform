@@ -46,7 +46,7 @@ async fn signs_in_over_tls_and_is_refused_with_a_wrong_password() -> TestResult 
         login.password.push('x');
         let refused = attempt(&login).await?.err();
         assert!(
-            matches!(&refused, Some(ConnectError::Server(state)) if state.starts_with("28") || state == "08P01"),
+            matches!(&refused, Some(ConnectError::Server(state)) if state.sqlstate().starts_with("28") || state.sqlstate() == "08P01"),
             "port {port}: {refused:?}"
         );
     }

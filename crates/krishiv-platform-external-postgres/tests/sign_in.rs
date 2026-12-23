@@ -202,7 +202,10 @@ async fn sasl_without_scram_gets_nothing() -> TestResult {
 async fn a_servers_error_keeps_its_code_and_not_its_words() -> TestResult {
     for (sent, kept) in [("3D000", "3D000"), ("a@b.c", "unknown")] {
         let (error, got) = plain_answer(error_message(sent), true).await?;
-        assert_eq!(error, ConnectError::Server(kept.to_owned()));
+        assert!(
+            matches!(&error, ConnectError::Server(refusal) if refusal.sqlstate() == kept),
+            "{error:?}"
+        );
         assert!(!error.to_string().contains("secret words"), "{error}");
         assert_eq!(got, b"");
     }
