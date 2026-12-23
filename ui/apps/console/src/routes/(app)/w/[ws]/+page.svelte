@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Home of a workspace: the frame's landing page. Its content (recent work) is UI1-11 (UI-G); until then it offers
-     the sample data. A first run goes on to the setup page, once per sign-in. -->
+<!-- Home of a workspace: the frame's landing page. A first run goes on to the setup page, once per sign-in. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -30,9 +29,9 @@
 <svelte:head><title>{m.menuHome()} · {page.params.ws} · {m.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head"><h1>{m.menuHome()}</h1></div>
-  <Lazy load={() => import("#lib/HomeSample.svelte")}>
-    {#snippet children(HomeSample)}
-      <HomeSample {ws} />
+  <Lazy load={() => import("#lib/Home.svelte")}>
+    {#snippet children(Home)}
+      <Home {ws} />
     {/snippet}
   </Lazy>
 </div>
