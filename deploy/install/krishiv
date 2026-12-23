@@ -325,6 +325,8 @@ restore_backup() {
   esac
   [ -n "$id" ] || { say_err "restore: $backup is no backup's id or folder"; return 1; }
   [ -f "$kit" ] && [ -r "$kit" ] || { say_err "restore: cannot read $kit"; return 1; }
+  # Without the sum, a restore that goes on could not tell another kit from its own.
+  sum=$(cksum <"$kit") && [ -n "$sum" ] || { say_err 'restore: cksum is needed and did not run; the install was not changed'; return 1; }
   if [ -e "$RESTORE" ]; then
     if [ "$(restore_field step)" = held ]; then
       say_err 'restore: the install is held after a restore; first: krishiv-host restore release, or: krishiv-host restore --undo'
@@ -334,7 +336,7 @@ restore_backup() {
       say_err "restore: the restore of $(restore_field backup) is not finished; run it again, or: krishiv-host restore --undo"
       return 1
     fi
-    if [ "$(restore_field kit)" != "$(cksum <"$kit")" ]; then
+    if [ "$(restore_field kit)" != "$sum" ]; then
       say_err "restore: $kit is not the kit this restore was begun with"
       return 1
     fi
@@ -375,7 +377,7 @@ restore_backup() {
     return 1
   fi
   trap - INT TERM HUP
-  if ! printf 'backup=%s\nnew=%s\nold=krishiv_before_%s\nkit=%s\n' "$id" "$new" "$(date -u +%Y%m%d%H%M%S)" "$(cksum <"$kit")" >"$RESTORE.new" \
+  if ! printf 'backup=%s\nnew=%s\nold=krishiv_before_%s\nkit=%s\n' "$id" "$new" "$(date -u +%Y%m%d%H%M%S)" "$sum" >"$RESTORE.new" \
     || ! mv -f "$RESTORE.new" "$RESTORE"; then
     rm -f "$RESTORE.new"
     restore_drop "$new"

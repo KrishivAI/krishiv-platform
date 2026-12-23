@@ -123,8 +123,9 @@ mod tests {
     }
 
     #[test]
-    fn a_record_outlives_the_worker_and_one_that_cannot_be_read_deletes_nothing() {
-        let folder = tempfile::tempdir().expect("a folder");
+    fn a_record_outlives_the_worker_and_one_that_cannot_be_read_deletes_nothing() -> io::Result<()>
+    {
+        let folder = tempfile::tempdir()?;
         let mut file = KeepFile::open(folder.path());
         file.observe(7, at(0));
         assert_eq!(file.in_force(), None);
@@ -139,21 +140,23 @@ mod tests {
             "{}",
             r#"{"format":2,"record":{"in_force":1,"next":null}}"#,
         ] {
-            fs::write(folder.path().join(NAME), text).expect("written");
+            fs::write(folder.path().join(NAME), text)?;
             assert_eq!(KeepFile::open(folder.path()).in_force(), None, "{text}");
         }
+        Ok(())
     }
 
     #[test]
-    fn a_record_that_could_not_be_written_is_written_when_it_can_be() {
-        let folder = tempfile::tempdir().expect("a folder");
+    fn a_record_that_could_not_be_written_is_written_when_it_can_be() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
         let later = folder.path().join("later");
         let mut file = KeepFile::open(&later);
         file.observe(7, at(0));
         file.observe(7, at(7 * 24));
         assert_eq!(file.in_force(), Some(7));
-        fs::create_dir(&later).expect("a folder");
+        fs::create_dir(&later)?;
         file.observe(7, at(7 * 24 + 1));
         assert_eq!(KeepFile::open(&later).in_force(), Some(7));
+        Ok(())
     }
 }

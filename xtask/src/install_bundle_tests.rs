@@ -389,6 +389,7 @@ const TOOLS: &[&str] = &[
     "cut",
     "date",
     "sha256sum",
+    "cksum",
     "tar",
     "gzip",
     "uname",

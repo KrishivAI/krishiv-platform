@@ -210,6 +210,16 @@ fn a_restore_that_stopped_half_way_goes_on_or_is_undone() {
 }
 
 #[test]
+fn a_restore_without_the_tool_that_compares_kits_is_refused() {
+    let r = Restoring::new("rst-cksum");
+    ok(std::fs::remove_file(r.m.bin.join("cksum")));
+    let o = r.restore();
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("cksum is needed"), "{}", stderr(&o));
+    assert!(!r.is_restored() && !r.state().exists());
+}
+
+#[test]
 fn an_undo_is_refused_after_the_release_and_keeps_the_restored_database() {
     let r = Restoring::new("rst-undo");
     assert_eq!(code(&r.restore()), 0);
