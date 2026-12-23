@@ -76,7 +76,7 @@ krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tower = { workspace = true, features = ["util"] }
 url = { workspace = true }
