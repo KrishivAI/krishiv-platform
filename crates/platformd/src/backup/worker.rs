@@ -5,8 +5,12 @@
 //!
 //! It is a process of its own because of what it holds: the URL of the role that reads every tenant's rows and the
 //! key that signs backups. `serve` holds neither. It has no port and takes its requests from the database.
+//!
+//! Whoever breaks into `serve` can write any row of `backups` and the schedule. So no row deletes a good backup:
+//! what a backup is, and when it finished, is read from its signed manifest, and a lower number of backups to keep
+//! waits for seven days ([`krishiv_platform_backup::KeepRecord`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +18,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_backup::{
     BackupError, Facts, Kept, MANIFEST_FORMAT, Manifest, PART_BYTES, Part, Place, Sealer, Vault,
-    Why, WorkerKeys, abandoned, expired, put_manifest, read_back, remove,
+    Why, WorkerKeys, abandoned, expired, own_manifest, put_manifest, read_back, remove,
 };
 use krishiv_platform_ext::storage::{S3Store, StorageError};
 use krishiv_platform_store::AUTHORITY_FINGERPRINT_KEY;
@@ -26,6 +30,7 @@ use uuid::Uuid;
 
 use super::db::{Due, INSTALLATION_ID_KEY, Job, KEYS_FINGERPRINT_KEY, Ledger, Reason, State};
 use super::dump::{DumpError, Source};
+use super::keep_file::KeepFile;
 use super::targets::BackupSettings;
 use crate::log_text::{error_text, log_error};
 use crate::object_store::ObjectStoreConfig;
@@ -35,6 +40,8 @@ use crate::settings_file::{SETTINGS_FILE, Settings};
 
 /// The file of the worker's keys ([`WorkerKeys`]), made by `backup init`.
 pub const KEY_FILE: &str = "KRISHIV_BACKUP_KEY_FILE";
+/// The worker's own folder, which no other service can write: how many backups it keeps, as it saw it over time.
+pub const STATE_DIR: &str = "KRISHIV_BACKUP_STATE_DIR";
 /// How often the worker looks for a request.
 const POLL: Duration = Duration::from_secs(5);
 /// How often the connection that carries the worker's lock is used while a backup runs.
@@ -64,6 +71,8 @@ pub struct Worker {
     pub settings_file: Option<String>,
     /// The install's own object store.
     pub install: Option<ObjectStoreConfig>,
+    /// The worker's own folder ([`STATE_DIR`]).
+    pub state_dir: PathBuf,
 }
 
 impl std::fmt::Debug for Worker {
@@ -125,6 +134,13 @@ fn store_reason(error: &StorageError) -> Reason {
     }
 }
 
+/// Why there is no manifest to go by.
+struct Unsigned {
+    /// The store answered that there is none.
+    absent: bool,
+    detail: String,
+}
+
 /// What every backup of this installation says of it.
 #[derive(Clone, Debug)]
 struct Install {
@@ -150,6 +166,9 @@ impl Worker {
                     .map_err(|e| ServeError::Config(format!("{SETTINGS_FILE}: {e}")))
             })
             .transpose()?;
+        let state_dir = var(STATE_DIR)
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| ServeError::Config(format!("{STATE_DIR} is not set")))?;
         Ok(Self {
             ledger: database_url(&var, XORG_URL_FILE)?,
             source: Source::from_vars(&var)?,
@@ -157,6 +176,7 @@ impl Worker {
             settings: Settings::from_vars(&var)?.backup,
             settings_file,
             install: ObjectStoreConfig::from_vars(&var)?,
+            state_dir: state_dir.into(),
         })
     }
 
@@ -182,13 +202,14 @@ impl Worker {
         log("backup.ready", "the backup worker takes requests");
         if let Some(job) = ledger.left_running().await.map_err(database)? {
             log("backup.interrupted", &job.id.to_string());
-            // It may have been stopped between its manifest and its row, so even a finished one goes.
-            self.delete(&install, job.id, &job.target).await;
-            ledger
-                .fail(&job, Reason::Interrupted)
-                .await
-                .map_err(database)?;
+            // It may have been stopped between its manifest and its row.
+            match self.settle(&install, &job).await {
+                Some(size) => ledger.complete(&job, size).await,
+                None => ledger.fail(&job, Reason::Interrupted).await,
+            }
+            .map_err(database)?;
         }
+        let mut keep = KeepFile::open(&self.state_dir);
         let mut swept: Option<Instant> = None;
         loop {
             if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
@@ -206,6 +227,7 @@ impl Worker {
             if present.as_deref() != Some(self.keys.fingerprint().as_str()) {
                 return Err(ServeError::Config(OLD_KEYS.to_owned()));
             }
+            keep.observe(ledger.keep().await.map_err(database)?, Timestamp::now());
             if ledger.queue_due(Timestamp::now()).await.map_err(database)? == Due::Unreadable {
                 log(
                     "backup.schedule_unreadable",
@@ -218,7 +240,7 @@ impl Worker {
                 .map_err(database)?;
             if let Some(job) = job
                 && self
-                    .take(&mut ledger, &install, &job, stop.as_mut())
+                    .take(&mut ledger, &install, &mut keep, &job, stop.as_mut())
                     .await?
             {
                 return Ok(());
@@ -234,6 +256,7 @@ impl Worker {
         &self,
         ledger: &mut Ledger,
         install: &Install,
+        keep: &mut KeepFile,
         job: &Job,
         mut stop: Pin<&mut (impl Future<Output = ()> + Send)>,
     ) -> Result<bool, ServeError> {
@@ -251,22 +274,27 @@ impl Worker {
                 }
             }
         };
+        let ended = match ended {
+            Some(Ok(Ok(size))) => Ok(size),
+            // The manifest may be there although the store did not say so.
+            Some(Ok(Err(failed))) => match self.settle(install, job).await {
+                Some(size) => Ok(size),
+                None => Err((failed.reason, failed.detail)),
+            },
+            // The last part may still be on its way, so its files wait for the sweep.
+            Some(Err(_)) => Err((Reason::Timeout, "it took longer than 24 hours".to_owned())),
+            None => Err((Reason::Interrupted, "the worker was stopped".to_owned())),
+        };
         let (reason, detail) = match ended {
-            Some(Ok(Ok(size))) => {
+            Ok(size) => {
                 ledger.complete(job, size).await.map_err(database)?;
                 log("backup.complete", &job.id.to_string());
                 if !ledger.held().await.map_err(database)? {
-                    self.expire(ledger, install).await?;
+                    self.expire(ledger, install, keep).await?;
                 }
                 return Ok(false);
             }
-            Some(Ok(Err(failed))) => {
-                self.delete(install, job.id, &job.target).await;
-                (failed.reason, failed.detail)
-            }
-            // The last part may still be on its way, so its files wait for the sweep.
-            Some(Err(_)) => (Reason::Timeout, "it took longer than 24 hours".to_owned()),
-            None => (Reason::Interrupted, "the worker was stopped".to_owned()),
+            Err(failed) => failed,
         };
         log(
             "backup.failed",
@@ -290,6 +318,7 @@ impl Worker {
                     installation_id: install.id,
                     backup_id: job.id,
                 },
+                why: job.why,
                 started_at: job.started_at,
                 authority_fingerprint: install.authority_fingerprint.clone(),
                 settings_file: self.settings_file.clone(),
@@ -308,22 +337,36 @@ impl Worker {
         }
     }
 
-    /// Deletes the backups the schedule no longer keeps: the files first, so a row that is gone has none.
-    async fn expire(&self, ledger: &mut Ledger, install: &Install) -> Result<(), ServeError> {
-        let (complete, keep) = ledger.complete_ones().await.map_err(database)?;
-        let kept: Vec<Kept> = complete
-            .iter()
-            .map(|b| Kept {
-                id: b.id,
-                why: if b.upgrade {
-                    Why::Upgrade
-                } else {
-                    Why::Regular
-                },
-                finished_at: b.finished_at,
-            })
-            .collect();
-        let over = expired(&kept, keep);
+    /// Deletes the backups that are no longer kept: the files first, so a row that is gone has none. Only a backup
+    /// with a manifest these keys signed counts, and only such a one is deleted.
+    async fn expire(
+        &self,
+        ledger: &mut Ledger,
+        install: &Install,
+        keep: &mut KeepFile,
+    ) -> Result<(), ServeError> {
+        keep.observe(ledger.keep().await.map_err(database)?, Timestamp::now());
+        let Some(keep) = keep.in_force() else {
+            return Ok(());
+        };
+        let complete = ledger.complete_ones().await.map_err(database)?;
+        let mut kept = Vec::with_capacity(complete.len());
+        for backup in &complete {
+            match self.manifest(install, backup.id, &backup.target).await {
+                Ok(manifest) => kept.push(Kept {
+                    id: backup.id,
+                    why: manifest.why,
+                    finished_at: manifest.finished_at,
+                }),
+                Err(failed) => log(
+                    "backup.not_counted",
+                    &format!("{}: {}", backup.id, failed.detail),
+                ),
+            }
+            // Each one asks a store, and nothing on the way may take the connection for dead.
+            ledger.ping().await.map_err(database)?;
+        }
+        let over = expired(&kept, usize::try_from(keep).unwrap_or(usize::MAX));
         for backup in complete.iter().filter(|b| over.contains(&b.id)) {
             if self.delete(install, backup.id, &backup.target).await {
                 ledger.forget(backup).await.map_err(database)?;
@@ -331,6 +374,48 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    /// The manifest of the backup `id`, signed by the worker's keys.
+    async fn manifest(
+        &self,
+        install: &Install,
+        id: Uuid,
+        target: &str,
+    ) -> Result<Manifest, Unsigned> {
+        let place = Place {
+            installation_id: install.id,
+            backup_id: id,
+        };
+        let store = self.store(target).map_err(|detail| Unsigned {
+            absent: false,
+            detail,
+        })?;
+        own_manifest(&store, &self.keys, place)
+            .await
+            .map_err(|e| Unsigned {
+                absent: matches!(e, BackupError::NoManifest { .. }),
+                detail: error_text(&e),
+            })
+    }
+
+    /// What became of a backup that did not end well: its size when it is one all the same. The files of one without
+    /// a manifest are deleted; those of one whose manifest cannot be read or trusted stay.
+    async fn settle(&self, install: &Install, job: &Job) -> Option<u64> {
+        match self.manifest(install, job.id, &job.target).await {
+            Ok(manifest) => manifest.size_bytes(),
+            Err(failed) => {
+                if failed.absent {
+                    self.delete(install, job.id, &job.target).await;
+                } else {
+                    log(
+                        "backup.files_left",
+                        &format!("{}: {}", job.id, failed.detail),
+                    );
+                }
+                None
+            }
+        }
     }
 
     /// Deletes the files of a backup; `false`, and a line in the log, when some may be left.
@@ -425,13 +510,15 @@ async fn sweep<V: Vault>(
 /// What a backup says of itself, besides what the database says.
 struct Subject {
     place: Place,
+    why: Why,
     started_at: Timestamp,
     authority_fingerprint: String,
     settings_file: Option<String>,
 }
 
 /// Makes one backup: the dump goes straight into the store, at most one part of it in memory; then every part is
-/// read back, and the manifest makes it a backup. Returns its size.
+/// read back, and the manifest makes it a backup. Returns its size. An id that has a manifest is never written to:
+/// its row was changed, and the backup is there.
 async fn back_up<V: Vault + Send + 'static>(
     vault: Arc<V>,
     source: &Source,
@@ -439,6 +526,11 @@ async fn back_up<V: Vault + Send + 'static>(
     subject: Subject,
     part_bytes: usize,
 ) -> Result<u64, Failed> {
+    match own_manifest(&*vault, &keys, subject.place).await {
+        Err(BackupError::NoManifest { .. }) => {}
+        Ok(there) => return Ok(there.size_bytes().unwrap_or(u64::MAX)),
+        Err(e) => return Err(e.into()),
+    }
     let mut snapshot = source.snapshot().await?;
     let facts = Facts {
         rows: std::mem::take(&mut snapshot.rows),
@@ -489,6 +581,7 @@ async fn back_up<V: Vault + Send + 'static>(
         format: MANIFEST_FORMAT,
         installation_id: subject.place.installation_id,
         backup_id: subject.place.backup_id,
+        why: subject.why,
         platform_version: env!("CARGO_PKG_VERSION").to_owned(),
         schema_release: snapshot.schema_release,
         newest_migration: snapshot.newest_migration,

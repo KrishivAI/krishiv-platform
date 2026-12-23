@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_backup::{
     BackupError, Kit, Place, Vault as _, WorkerKeys, fetch_manifest, new_keys, open,
 };
@@ -96,7 +96,44 @@ impl Install {
             settings: BackupSettings::default(),
             settings_file: Some("[backup]\n".to_owned()),
             install: Some(self.own_store()?),
+            state_dir: self.files.path().to_owned(),
         })
+    }
+
+    /// Sets what the worker remembers of `keep`: the number in force, and a lower one it has seen for `days`.
+    fn remembers(&self, in_force: u32, lower: Option<(u32, i64)>) -> TestResult {
+        let next = lower.map(|(keep, days)| {
+            let since = Timestamp::now() - SignedDuration::from_hours(days * 24);
+            serde_json::json!({"keep": keep, "since": since})
+        });
+        let record =
+            serde_json::json!({"format": 1, "record": {"in_force": in_force, "next": next}});
+        std::fs::write(self.files.path().join("keep.json"), record.to_string())?;
+        Ok(())
+    }
+
+    /// Changes the schedule as a break-in at `serve` could.
+    async fn schedule_keeps(&mut self, keep: i32) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE backup_schedule SET keep = $1")
+            .bind(keep)
+            .execute(&mut self.admin)
+            .await?;
+        Ok(())
+    }
+
+    /// Makes a backup with a worker of its own.
+    async fn back_up(&mut self, trigger: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = self.queue(trigger).await?;
+        let worker = self.worker(&format!("printf '{DUMP}'"))?;
+        self.run_until(worker, id, "complete").await?;
+        Ok(id)
+    }
+
+    /// The backup is on the list, and its manifest is in the store.
+    async fn is_whole(&mut self, id: Uuid) -> TestResult {
+        assert_eq!(self.row(id).await?, Some(("complete".to_owned(), None)));
+        fetch_manifest(&self.vault()?, &self.kit, self.place(id)).await?;
+        Ok(())
     }
 
     fn own_store(&self) -> Result<ObjectStoreConfig, Box<dyn Error>> {
@@ -330,24 +367,122 @@ async fn a_backup_a_gone_worker_left_is_named_by_migrate_and_failed_at_the_next_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_good_backup_expires_the_oldest_and_never_an_upgrades() -> TestResult {
     let mut install = Install::new().await?;
-    sqlx::query("UPDATE backup_schedule SET keep = 1")
-        .execute(&mut install.admin)
-        .await?;
-    let mut ids = Vec::new();
-    for trigger in ["upgrade", "schedule", "schedule"] {
-        let id = install.queue(trigger).await?;
-        let worker = install.worker(&format!("printf '{DUMP}'"))?;
-        install.run_until(worker, id, "complete").await?;
-        ids.push(id);
-    }
-    let [upgrade, old, new] = ids[..] else {
-        return Err("three backups were made".into());
-    };
+    install.schedule_keeps(1).await?;
+    install.remembers(1, None)?;
+    let upgrade = install.back_up("upgrade").await?;
+    let old = install.back_up("schedule").await?;
+    let new = install.back_up("schedule").await?;
     assert_eq!(install.row(old).await?, None);
     assert_eq!(install.files_of(old).await?, 0);
     assert_eq!(install.audited("backup.expire", old).await?, ["allowed"]);
     for kept in [upgrade, new] {
-        fetch_manifest(&install.vault()?, &install.kit, install.place(kept)).await?;
+        install.is_whole(kept).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lowered_keep_deletes_nothing_for_seven_days() -> TestResult {
+    let mut install = Install::new().await?;
+    install.remembers(7, None)?;
+    let first = install.back_up("schedule").await?;
+    let second = install.back_up("schedule").await?;
+    install.schedule_keeps(1).await?;
+    let third = install.back_up("schedule").await?;
+    for id in [first, second, third] {
+        install.is_whole(id).await?;
+    }
+
+    // Six days on, and then seven.
+    install.remembers(7, Some((1, 6)))?;
+    let fourth = install.back_up("schedule").await?;
+    for id in [first, second, third, fourth] {
+        install.is_whole(id).await?;
+    }
+    install.remembers(7, Some((1, 7)))?;
+    let fifth = install.back_up("schedule").await?;
+    install.is_whole(fifth).await?;
+    for gone in [first, second, third, fourth] {
+        assert_eq!(install.row(gone).await?, None);
+        assert_eq!(install.files_of(gone).await?, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_lost_its_record_deletes_nothing() -> TestResult {
+    let mut install = Install::new().await?;
+    install.schedule_keeps(1).await?;
+    let first = install.back_up("schedule").await?;
+    std::fs::write(install.files.path().join("keep.json"), "not a record")?;
+    let second = install.back_up("schedule").await?;
+    for id in [first, second] {
+        install.is_whole(id).await?;
+    }
+    Ok(())
+}
+
+/// Whoever breaks into `serve` can write every row, but not sign a backup.
+#[tokio::test(flavor = "multi_thread")]
+async fn forged_rows_delete_no_backup() -> TestResult {
+    let mut install = Install::new().await?;
+    install.schedule_keeps(2).await?;
+    install.remembers(2, None)?;
+    let first = install.back_up("schedule").await?;
+    let mut forged = Vec::new();
+    // Newer than any real one, and without files.
+    for trigger in ["schedule", "schedule", "upgrade"] {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO backups (id, state, trigger, target, started_at, finished_at, size_bytes, platform_version) \
+             VALUES ($1, 'complete', $2, 'install', now(), now() + interval '1 year', 1, '0.3.0')",
+        )
+        .bind(id)
+        .bind(trigger)
+        .execute(&mut install.admin)
+        .await?;
+        forged.push(id);
+    }
+    // One upgrade's backup is kept, so a real one that is called an upgrade's could go for the next.
+    sqlx::query("UPDATE backups SET trigger = 'upgrade', finished_at = '2020-01-01' WHERE id = $1")
+        .bind(first)
+        .execute(&mut install.admin)
+        .await?;
+    let second = install.back_up("schedule").await?;
+    for id in [first, second] {
+        install.is_whole(id).await?;
+    }
+    for id in forged {
+        assert!(install.row(id).await?.is_some(), "{id} was taken for one");
+    }
+
+    // The real ones still count: the third is one too many.
+    let third = install.back_up("schedule").await?;
+    assert_eq!(install.row(first).await?, None);
+    for id in [second, third] {
+        install.is_whole(id).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_whose_row_was_opened_again_stays_as_it_is() -> TestResult {
+    let mut install = Install::new().await?;
+    let id = install.back_up("schedule").await?;
+    let made = fetch_manifest(&install.vault()?, &install.kit, install.place(id)).await?;
+    for reopened in [
+        "UPDATE backups SET state = 'queued', started_at = NULL, finished_at = NULL, size_bytes = NULL WHERE id = $1",
+        "UPDATE backups SET state = 'running', finished_at = NULL, size_bytes = NULL WHERE id = $1",
+    ] {
+        sqlx::query(reopened)
+            .bind(id)
+            .execute(&mut install.admin)
+            .await?;
+        // This one would leave no backup behind.
+        let worker = install.worker("printf 'half a dump'; exit 1")?;
+        install.run_until(worker, id, "complete").await?;
+        let found = fetch_manifest(&install.vault()?, &install.kit, install.place(id)).await?;
+        assert_eq!(found, made);
     }
     Ok(())
 }
@@ -525,6 +660,7 @@ async fn while_the_install_is_held_only_an_asked_for_backup_is_made_and_none_goe
     )
     .execute(&mut install.admin)
     .await?;
+    install.remembers(1, None)?;
     install.db.hold(Timestamp::now()).await?;
     let mut ids = Vec::new();
     for _ in 0..2 {

@@ -106,6 +106,16 @@ every day at 02:00 UTC, and the newest seven are kept. An organization's admin c
 `PUT /api/v1/org/system/backup-schedule`, asks for a backup now with `POST /api/v1/org/system/backups` and lists them
 with `GET /api/v1/org/system/backups`. The system health page says when backups are not set up, fail or are overdue.
 
+**A lower number of backups to keep takes effect after seven days**, so that someone who gets into the console or the
+`platformd` service cannot have your backups deleted at once: until then you can put the number back. A higher number
+counts immediately. The worker remembers the change in its own volume, `krishiv-backup-worker`; when that is new or
+lost, it deletes nothing for seven days. Only backups that are in the store and signed with the worker's present keys
+count towards the number.
+
+This does not protect against someone who takes over the `backup-worker` service itself: its keys sign a backup of any
+content, and its store credentials can delete. Nor can the install protect files in its own store from someone who
+holds that store's credentials. For that, use a store of your own that keeps deleted versions.
+
 **Move the kit off this machine, and keep it.** Backups are encrypted, and only the kit opens them: nobody, Krishiv
 included, can open a backup whose kit is lost. Whoever holds the kit and a backup can read everything in it, and the
 kit also holds the install's authority folder. `backup init` cannot check that you moved it.
@@ -113,7 +123,7 @@ kit also holds the install's authority folder. `backup init` cannot check that y
 | Command | What it does |
 |---|---|
 | `./krishiv backup init <kit>` | Sets backups up. Refuses when they are |
-| `./krishiv backup init --replace <kit>` | Makes new keys for the backups from now on. Keep the old kit for the older ones |
+| `./krishiv backup init --replace <kit>` | Makes new keys for the backups from now on. Keep the old kit for the older ones: the worker no longer deletes those, so delete their folders yourself when you no longer need them |
 | `./krishiv backup kit <old kit> <new kit>` | Writes a kit with the same keys and the authority folder as it is now |
 
 **The first store protects against a mistake or a bad upgrade, not against losing this machine**, since the backups are
@@ -133,6 +143,9 @@ same_machine = false                # whether losing this machine loses the stor
 ```
 
 Mount the file into both the `platformd` and the `backup-worker` container and set `KRISHIV_PLATFORMD_CONFIG` in both.
+
+If you run `platformd backup-worker` without the compose file, set `KRISHIV_BACKUP_STATE_DIR` to a folder that stays
+across restarts, that the worker can write and that the `platformd` service cannot.
 Mount the credentials file into `backup-worker` alone. Backups lie under `_krishiv_backups/` in the bucket.
 
 [Restore a backup](../operations/backup-and-restore.md) says how to try a backup and how to put one back.

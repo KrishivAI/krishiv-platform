@@ -16,9 +16,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_backup::{
-    BackupError, Facts, Kept, Kit, MANIFEST_FORMAT, Manifest, Part, Place, Sealer, Vault, Why,
-    WorkerKeys, abandoned, expired, fetch_manifest, new_keys, open, put_manifest, read_back,
-    remove,
+    BackupError, Facts, KeepRecord, Kept, Kit, MANIFEST_FORMAT, Manifest, Part, Place, Sealer,
+    Vault, Why, WorkerKeys, abandoned, expired, fetch_manifest, new_keys, open, own_manifest,
+    put_manifest, read_back, remove,
 };
 use krishiv_platform_ext::storage::{ObjectEntry, Prefix, StorageError};
 use sha2::{Digest as _, Sha256};
@@ -194,6 +194,7 @@ impl Fixture {
             format: MANIFEST_FORMAT,
             installation_id: self.place.installation_id,
             backup_id: self.place.backup_id,
+            why: Why::Regular,
             platform_version: "0.3.0".to_owned(),
             schema_release: "0.3".to_owned(),
             newest_migration: 20_261_222_210_000,
@@ -385,6 +386,39 @@ fn a_kit_reads_only_its_installations_backups_of_its_keys() {
             if kit == newer.fingerprint().as_str() && backup == f.kit.fingerprint().as_str()),
         "{got:?}"
     );
+}
+
+/// What the worker counts a backup by: only one its own keys signed.
+#[test]
+fn the_worker_knows_its_own_backups_from_any_other() {
+    let f = fixture();
+    let own = |keys: &WorkerKeys| f.runtime.block_on(own_manifest(&f.vault, keys, f.place));
+    let got = own(&f.keys);
+    assert!(
+        matches!(got, Err(BackupError::NoManifest { backup }) if backup == f.place.backup_id),
+        "{got:?}"
+    );
+
+    let written = f.back_up();
+    assert_eq!(own(&f.keys).unwrap(), written);
+
+    let (newer, _) = keys_in(&f.folder, "newer.json", f.place.installation_id);
+    let got = own(&newer);
+    assert!(
+        matches!(&got, Err(BackupError::OtherKeys { kit, .. })
+            if kit == newer.fingerprint().as_str()),
+        "{got:?}"
+    );
+
+    // An upgrade's backup cannot be passed off as a regular one, nor the other way round.
+    f.vault.change("manifest.json", |bytes| {
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        let changed = text.replace("regular", "upgrade");
+        assert_ne!(changed, text);
+        *bytes = changed.into_bytes();
+    });
+    let got = own(&f.keys);
+    assert!(matches!(got, Err(BackupError::BadSignature)), "{got:?}");
 }
 
 #[test]
@@ -626,6 +660,114 @@ fn the_oldest_regular_backups_and_all_but_the_last_upgrades_expire() {
     // Never the last one.
     assert_eq!(ids(0), [1, 2, 3, 11]);
     assert!(expired(&[], 7).is_empty());
+}
+
+fn hour(hours: i64) -> Timestamp {
+    Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours)
+}
+
+/// The number in force after the schedule was seen to say each `keep` at its hour.
+fn in_force(seen: &[(u32, i64)]) -> Option<u32> {
+    seen.iter()
+        .fold(KeepRecord::default(), |record, (keep, at)| {
+            record.seen(*keep, hour(*at))
+        })
+        .in_force()
+}
+
+#[test]
+fn a_lower_number_of_backups_waits_seven_days_and_a_higher_one_does_not() {
+    const WEEK: i64 = 7 * 24;
+    // A new record deletes nothing at first.
+    assert_eq!(KeepRecord::default().in_force(), None);
+    assert_eq!(in_force(&[(7, 0), (7, WEEK - 1)]), None);
+    assert_eq!(in_force(&[(7, 0), (7, WEEK)]), Some(7));
+
+    let after = |more: &[(u32, i64)]| {
+        let mut seen = vec![(7, -WEEK), (7, 0)];
+        seen.extend(more);
+        in_force(&seen)
+    };
+    assert_eq!(after(&[]), Some(7));
+    assert_eq!(after(&[(9, 1)]), Some(9));
+    assert_eq!(after(&[(1, 1)]), Some(7));
+    assert_eq!(after(&[(1, 1), (1, WEEK)]), Some(7));
+    assert_eq!(after(&[(1, 1), (1, WEEK + 1)]), Some(1));
+    // Raised in time: the wait is over, and a later lowering starts its own.
+    assert_eq!(after(&[(1, 1), (7, 2), (1, 3), (1, WEEK + 2)]), Some(7));
+    // Lower still: the seven days start again.
+    assert_eq!(after(&[(3, 1), (1, 100), (1, WEEK + 1)]), Some(7));
+    assert_eq!(after(&[(3, 1), (1, 100), (1, WEEK + 100)]), Some(1));
+    // Less low: it has waited as long.
+    assert_eq!(after(&[(1, 1), (3, 100), (3, WEEK + 1)]), Some(3));
+}
+
+#[test]
+fn a_clock_that_was_ahead_does_not_stop_a_lower_number_for_good() {
+    const WEEK: i64 = 7 * 24;
+    assert_eq!(
+        in_force(&[(7, 100_000), (7, 0), (7, WEEK - 1)]),
+        None,
+        "the seven days count from the right time"
+    );
+    assert_eq!(in_force(&[(7, 100_000), (7, 0), (7, WEEK)]), Some(7));
+}
+
+/// The backup in `tests/fixtures/backup-v1`, made once by `make_the_fixture`.
+const OLD: Place = Place {
+    installation_id: Uuid::from_u128(0x019b_4b1e_0000_7000_8000_0000_0000_0001),
+    backup_id: Uuid::from_u128(0x019b_4b1e_0000_7000_8000_0000_0000_0002),
+};
+const OLD_DUMP: &[u8] = b"the dump of the first format";
+
+fn old_folder() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/backup-v1")
+}
+
+/// Every later version must open the backups of the first format. When this fails, the reading code is wrong, or
+/// `age` changed its format: do not make the files again.
+#[test]
+fn a_backup_of_the_first_format_still_opens() {
+    let folder = old_folder();
+    let mut f = fixture();
+    f.kit = Kit::read(&folder.join("kit")).unwrap();
+    f.place = OLD;
+    for name in ["manifest.json", "part-00001"] {
+        let key = format!(
+            "{}/{name}",
+            OLD.folder().unwrap().as_str().trim_end_matches('/')
+        );
+        let bytes = std::fs::read(folder.join(name)).unwrap();
+        f.vault.files.lock().unwrap().insert(key, bytes);
+    }
+    let manifest = f.fetch(&f.kit, OLD).unwrap();
+    assert_eq!(manifest.why, Why::Regular);
+    assert_eq!(manifest.finished_at, at("2026-12-22T21:01:00Z"));
+    let (facts, dump) = f.restore(&manifest).unwrap();
+    assert_eq!(facts, f.facts);
+    assert_eq!(dump, OLD_DUMP);
+    let authority: Vec<_> = f.kit.authority().collect();
+    assert_eq!(authority, [("root.key", b"root".as_slice())]);
+}
+
+/// Writes the files of the test above. Its keys are made here, protect nothing, and open only that backup.
+#[test]
+#[ignore = "run once for a new format, into a new folder"]
+fn make_the_fixture() {
+    let folder = old_folder();
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut f = fixture();
+    let (keys, kit) = keys_in(&f.folder, "old.json", OLD.installation_id);
+    f.keys = keys;
+    f.kit = kit;
+    f.place = OLD;
+    f.dump = OLD_DUMP.to_vec();
+    f.part_bytes = 1 << 20;
+    f.back_up();
+    std::fs::write(folder.join("kit"), &*f.kit.to_text().unwrap()).unwrap();
+    for (key, bytes) in f.vault.files.lock().unwrap().iter() {
+        std::fs::write(folder.join(key.rsplit('/').next().unwrap()), bytes).unwrap();
+    }
 }
 
 #[test]

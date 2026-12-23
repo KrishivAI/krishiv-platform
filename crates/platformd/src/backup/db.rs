@@ -5,6 +5,7 @@
 //! worker: it cannot know then whether it is still the only one.
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_backup::Why;
 use krishiv_platform_jobs::cron::Schedule;
 use krishiv_platform_store::roles::Role;
 use sqlx::postgres::PgConnectOptions;
@@ -86,21 +87,33 @@ pub struct Job {
     pub id: Uuid,
     /// The name of its target.
     pub target: String,
+    /// Why it was asked for.
+    pub why: Why,
     /// When it was claimed.
     pub started_at: Timestamp,
 }
 
-/// A finished backup.
+/// Id, target, whether an upgrade asked for it, and the start in microseconds.
+type JobRow = (Uuid, String, bool, i64);
+
+impl Job {
+    fn read((id, target, upgrade, started): JobRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id,
+            target,
+            why: if upgrade { Why::Upgrade } else { Why::Regular },
+            started_at: moment(started)?,
+        })
+    }
+}
+
+/// A backup the table has as complete.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Complete {
     /// Its id.
     pub id: Uuid,
     /// The name of its target.
     pub target: String,
-    /// Whether an upgrade asked for it.
-    pub upgrade: bool,
-    /// When it finished.
-    pub finished_at: Timestamp,
 }
 
 /// Where a backup is, for the one who waits for it.
@@ -301,20 +314,13 @@ impl Ledger {
     /// # Errors
     /// The database's.
     pub async fn left_running(&mut self) -> Result<Option<Job>, sqlx::Error> {
-        let row: Option<(Uuid, String, i64)> = sqlx::query_as(
-            "SELECT id, target, (extract(epoch FROM started_at) * 1000000)::bigint
+        let row: Option<JobRow> = sqlx::query_as(
+            "SELECT id, target, trigger = 'upgrade', (extract(epoch FROM started_at) * 1000000)::bigint
              FROM backups WHERE state = 'running'",
         )
         .fetch_optional(&mut self.conn)
         .await?;
-        row.map(|(id, target, started)| {
-            Ok(Job {
-                id,
-                target,
-                started_at: moment(started)?,
-            })
-        })
-        .transpose()
+        row.map(Job::read).transpose()
     }
 
     /// Queues a backup when the schedule says one is due, and moves the schedule past `now` in the same
@@ -404,22 +410,15 @@ impl Ledger {
     /// # Errors
     /// The database's.
     pub async fn claim(&mut self, platform_version: &str) -> Result<Option<Job>, sqlx::Error> {
-        let row: Option<(Uuid, String, i64)> = sqlx::query_as(
+        let row: Option<JobRow> = sqlx::query_as(
             "UPDATE backups SET state = 'running', started_at = clock_timestamp(), platform_version = $1
              WHERE state = 'queued'
-             RETURNING id, target, (extract(epoch FROM started_at) * 1000000)::bigint",
+             RETURNING id, target, trigger = 'upgrade', (extract(epoch FROM started_at) * 1000000)::bigint",
         )
         .bind(platform_version)
         .fetch_optional(&mut self.conn)
         .await?;
-        row.map(|(id, target, started)| {
-            Ok(Job {
-                id,
-                target,
-                started_at: moment(started)?,
-            })
-        })
-        .transpose()
+        row.map(Job::read).transpose()
     }
 
     /// Records that `job` is complete with `size` bytes.
@@ -468,33 +467,31 @@ impl Ledger {
         tx.commit().await
     }
 
-    /// Every complete backup, and how many of them the schedule keeps.
+    /// Every backup the table has as complete. Whether it is one, only its manifest says.
     ///
     /// # Errors
     /// The database's.
-    pub async fn complete_ones(&mut self) -> Result<(Vec<Complete>, usize), sqlx::Error> {
+    pub async fn complete_ones(&mut self) -> Result<Vec<Complete>, sqlx::Error> {
+        let rows: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, target FROM backups WHERE state = 'complete'")
+                .fetch_all(&mut self.conn)
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, target)| Complete { id, target })
+            .collect())
+    }
+
+    /// How many backups the schedule says to keep.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn keep(&mut self) -> Result<u32, sqlx::Error> {
         let keep: i32 = sqlx::query_scalar("SELECT keep FROM backup_schedule")
             .fetch_one(&mut self.conn)
             .await?;
-        let rows: Vec<(Uuid, String, bool, i64)> = sqlx::query_as(
-            "SELECT id, target, trigger = 'upgrade', (extract(epoch FROM finished_at) * 1000000)::bigint
-             FROM backups WHERE state = 'complete'",
-        )
-        .fetch_all(&mut self.conn)
-        .await?;
-        let complete = rows
-            .into_iter()
-            .map(|(id, target, upgrade, finished)| {
-                Ok(Complete {
-                    id,
-                    target,
-                    upgrade,
-                    finished_at: moment(finished)?,
-                })
-            })
-            .collect::<Result<_, sqlx::Error>>()?;
         // The table keeps it between 1 and 90.
-        Ok((complete, usize::try_from(keep).unwrap_or(usize::MAX)))
+        Ok(u32::try_from(keep).unwrap_or(u32::MAX))
     }
 
     /// Takes a complete backup off the list, once its files are gone.

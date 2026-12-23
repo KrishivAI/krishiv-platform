@@ -155,6 +155,7 @@ impl Install {
             settings: BackupSettings::default(),
             settings_file: None,
             install: Some(install.own_store()?),
+            state_dir: files.path().to_owned(),
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let running = tokio::spawn(async move {

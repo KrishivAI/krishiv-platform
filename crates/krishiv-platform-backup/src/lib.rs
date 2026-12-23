@@ -24,10 +24,10 @@ mod seal;
 mod vault;
 
 pub use error::BackupError;
-pub use keep::{Kept, Why, abandoned, expired};
+pub use keep::{KeepRecord, Kept, Why, abandoned, expired};
 pub use keys::{Fingerprint, WorkerKeys, new_keys};
 pub use kit::Kit;
-pub use manifest::{MANIFEST_FORMAT, Manifest, Part, fetch_manifest, put_manifest};
+pub use manifest::{MANIFEST_FORMAT, Manifest, Part, fetch_manifest, own_manifest, put_manifest};
 pub use open::{Opened, open};
 pub use place::Place;
 pub use seal::{Facts, PART_BYTES, RowCounts, Sealer, read_back};

@@ -9,8 +9,9 @@ use krishiv_platform_ext::storage::StorageError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::keys::VerifyingKey;
 use crate::vault::put_sure;
-use crate::{BackupError, Fingerprint, Kit, Place, Vault, WorkerKeys};
+use crate::{BackupError, Fingerprint, Kit, Place, Vault, Why, WorkerKeys};
 
 /// The manifest format written here.
 pub const MANIFEST_FORMAT: u32 = 1;
@@ -37,6 +38,8 @@ pub struct Manifest {
     pub installation_id: Uuid,
     /// The backup.
     pub backup_id: Uuid,
+    /// Why it was made: signed, because it decides how long the backup is kept.
+    pub why: Why,
     /// The version of `platformd` that made it.
     pub platform_version: String,
     /// The release of the database's schema.
@@ -80,7 +83,7 @@ struct FormatOnly {
     format: u32,
 }
 
-/// The one field read of a manifest that is not signed by the kit's keys, to say which kit is needed.
+/// The one field read of a manifest that is not signed by the expected keys, to say which ones are needed.
 #[derive(Deserialize)]
 struct KeysOnly {
     keys: Fingerprint,
@@ -130,6 +133,27 @@ pub async fn fetch_manifest<V: Vault>(
             backup: place.installation_id,
         });
     }
+    fetch(vault, kit.verifying(), kit.fingerprint(), place).await
+}
+
+/// [`fetch_manifest`] for the worker, which has no kit: `Ok` only for a backup these very keys signed.
+///
+/// # Errors
+/// As [`fetch_manifest`], without [`BackupError::OtherInstallation`].
+pub async fn own_manifest<V: Vault>(
+    vault: &V,
+    keys: &WorkerKeys,
+    place: Place,
+) -> Result<Manifest, BackupError> {
+    fetch(vault, keys.verifying(), &keys.fingerprint(), place).await
+}
+
+async fn fetch<V: Vault>(
+    vault: &V,
+    verifying: &VerifyingKey,
+    fingerprint: &Fingerprint,
+    place: Place,
+) -> Result<Manifest, BackupError> {
     let bytes = match vault.read(&place.manifest()?, MAX_BYTES).await {
         Err(StorageError::NotFound { .. }) => {
             return Err(BackupError::NoManifest {
@@ -143,12 +167,12 @@ pub async fn fetch_manifest<V: Vault>(
     let signature = STANDARD
         .decode(&file.signature)
         .map_err(|_| BackupError::BadSignature)?;
-    if !kit.verifying().verify(&message(&file.payload), &signature) {
-        // Only a hint for the message: nothing here is signed by a key this kit knows.
+    if !verifying.verify(&message(&file.payload), &signature) {
+        // Only a hint for the message: nothing here is signed by a known key.
         return Err(match serde_json::from_str::<KeysOnly>(&file.payload) {
-            Ok(named) if is_sum(named.keys.as_str()) && named.keys != *kit.fingerprint() => {
+            Ok(named) if is_sum(named.keys.as_str()) && named.keys != *fingerprint => {
                 BackupError::OtherKeys {
-                    kit: kit.fingerprint().to_string(),
+                    kit: fingerprint.to_string(),
                     backup: named.keys.to_string(),
                 }
             }
@@ -169,7 +193,7 @@ pub async fn fetch_manifest<V: Vault>(
     if manifest.installation_id != place.installation_id || manifest.backup_id != place.backup_id {
         return Err(bad("it is of another backup"));
     }
-    if manifest.keys != *kit.fingerprint() {
+    if manifest.keys != *fingerprint {
         return Err(bad("it names other keys than it is signed with"));
     }
     if manifest.parts.is_empty() || manifest.size_bytes().is_none() {

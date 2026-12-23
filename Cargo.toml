@@ -35,7 +35,7 @@ todo = "deny"
 [workspace.dependencies]
 # Encrypts a backup on its way out (the age format, streaming). Without its default `legacy` feature the only key type
 # is the hybrid of ML-KEM-768 and X25519; no ring, no openssl.
-age = { version = "0.13.0", default-features = false }
+age = { version = "=0.13.0", default-features = false }
 # Password hashing: argon2id, OWASP minimum read 2026-11-30. Result pages of the statement path: Arrow IPC
 # from the member's Spark Connect, read into JSON rows. At the engine's Arrow major (krishiv-engine's
 # workspace).

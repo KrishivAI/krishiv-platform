@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_ext::storage::{BACKUPS_FOLDER, ObjectEntry};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::place::MANIFEST;
@@ -13,8 +14,12 @@ use crate::place::MANIFEST;
 /// How long the files of a backup without a manifest stay: a look at what went wrong, and any clock difference.
 const LEFTOVERS: SignedDuration = SignedDuration::from_hours(24);
 
+/// How long a lowered number of backups waits: time to see that it was lowered, and to raise it again.
+const LOWERED: SignedDuration = SignedDuration::from_hours(7 * 24);
+
 /// Why a backup was made, as far as keeping goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Why {
     /// By the schedule or by hand: counted.
     Regular,
@@ -45,6 +50,59 @@ pub fn expired(complete: &[Kept], keep: usize) -> Vec<Uuid> {
     beyond(Why::Regular, keep)
         .chain(beyond(Why::Upgrade, 1))
         .collect()
+}
+
+/// How many backups are kept, as the worker saw it over time. The schedule's own number can be changed by whoever
+/// breaks into the API, so a lower one deletes nothing until it has stood for seven days. The worker keeps this where
+/// the API cannot write.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepRecord {
+    /// The number backups are deleted by; `None` deletes nothing.
+    in_force: Option<u32>,
+    /// A lower one that waits.
+    next: Option<Lowered>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Lowered {
+    keep: u32,
+    since: Timestamp,
+}
+
+impl KeepRecord {
+    /// The number backups are deleted by now; `None` deletes nothing.
+    #[must_use]
+    pub fn in_force(&self) -> Option<u32> {
+        self.in_force
+    }
+
+    /// The record after the schedule was seen to say `keep` at `now`. A higher number counts at once. A lower one
+    /// counts after seven days in which the schedule never said more than the number in force before it and never
+    /// less than `keep`. A record that is new, or was lost, has no number in force and waits too.
+    #[must_use]
+    pub fn seen(&self, keep: u32, now: Timestamp) -> Self {
+        if self.in_force.is_some_and(|in_force| keep >= in_force) {
+            return Self {
+                in_force: Some(keep),
+                next: None,
+            };
+        }
+        let since = match &self.next {
+            // A time to come is of a clock that was wrong.
+            Some(next) if keep >= next.keep => next.since.min(now),
+            _ => now,
+        };
+        if now.duration_since(since) >= LOWERED {
+            return Self {
+                in_force: Some(keep),
+                next: None,
+            };
+        }
+        Self {
+            in_force: self.in_force,
+            next: Some(Lowered { keep, since }),
+        }
+    }
 }
 
 /// The backups of `installation_id` among `files` that have no manifest and were started over a day before `now`.

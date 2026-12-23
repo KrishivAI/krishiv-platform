@@ -1893,16 +1893,20 @@ fn only_the_backup_worker_holds_the_backup_roles_url() {
         "profiles: [\"backup\"]",
         "- database_backup_url",
         "- backup_worker_key",
+        // What it remembers of the schedule is out of the reach of the service that can change the schedule.
+        "    volumes:\n      - krishiv-backup-worker:/var/lib/krishiv\n    secrets:",
     ] {
         assert!(worker.contains(want), "{want} not in {worker}");
     }
-    for never in ["ports:", "_APP_URL", "OWNER_URL", "volumes:"] {
+    for never in ["ports:", "_APP_URL", "OWNER_URL", "krishiv-platformd"] {
         assert!(!worker.contains(never), "{never} in {worker}");
     }
     for other in ["platformd", "migrate", "postgres", "minio"] {
         let service = compose_service(&b.compose, other).join("\n");
         assert!(
-            !service.contains("backup_url") && !service.contains("backup_worker_key"),
+            ["backup_url", "backup_worker_key", "krishiv-backup-worker"]
+                .iter()
+                .all(|own| !service.contains(own)),
             "{other}: {service}"
         );
     }

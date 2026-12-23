@@ -145,9 +145,13 @@ services:
       KRISHIV_DATABASE_BACKUP_URL_FILE: /run/secrets/database_backup_url
       KRISHIV_DATABASE_XORG_URL_FILE: /run/secrets/database_xorg_url
       KRISHIV_BACKUP_KEY_FILE: /run/secrets/backup_worker_key
+      # Its own folder: since when a lower number of backups is asked for. `platformd` must not write it.
+      KRISHIV_BACKUP_STATE_DIR: /var/lib/krishiv
       KRISHIV_OBJECT_STORE_URL: http://minio:9000
       KRISHIV_OBJECT_STORE_BUCKET: krishiv
       KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
+    volumes:
+      - krishiv-backup-worker:/var/lib/krishiv
     secrets:
       - database_backup_url
       - database_xorg_url
@@ -202,6 +206,7 @@ services:
 
 volumes:
   krishiv-platformd:
+  krishiv-backup-worker:
   krishiv-postgres:
   krishiv-minio:
 
