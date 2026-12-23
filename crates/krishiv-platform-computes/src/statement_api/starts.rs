@@ -103,6 +103,7 @@ impl StatementApi {
             catalog: None,
             schema: None,
             parameters: request.statement.parameters,
+            query_tag: None,
             only_reads: true,
         };
         let row = begin(self, &compute, run).await.map_err(|e| e.0)?;
@@ -196,6 +197,7 @@ impl StatementApi {
                 catalog: None,
                 schema: None,
                 parameters: statement.parameters,
+                query_tag: None,
                 // Another module (a dashboard, a notebook's shared cell) may run SQL that someone else wrote, with
                 // the caller's rights: it only reads, so a reader is never made to write. A caller that must write
                 // gets an argument of its own, never this default.

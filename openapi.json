@@ -8247,6 +8247,13 @@
             "description": "The engine's query id.",
             "type": "string"
           },
+          "query_tag": {
+            "description": "The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has\nended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "queued_ns": {
             "description": "Nanoseconds queued.",
             "format": "int64",
@@ -8820,6 +8827,15 @@
             "items": {},
             "type": [
               "array",
+              "null"
+            ]
+          },
+          "query_tag": {
+            "description": "The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no\ncontrol characters.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": [
+              "string",
               "null"
             ]
           },

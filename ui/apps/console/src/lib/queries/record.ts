@@ -26,6 +26,7 @@ export type QueryDetail = {
   source: QuerySource;
   source_name: string | null;
   source_link: string | null;
+  query_tag: string | null;
   compute: string;
   session: string;
   compute_present: boolean;
@@ -80,6 +81,7 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
     source: (SOURCES.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,
     source_link: null,
+    query_tag: r.query_tag ?? null,
     compute: computeName ?? r.compute_name ?? r.compute_id,
     session: r.session_id,
     compute_present: computePresent,

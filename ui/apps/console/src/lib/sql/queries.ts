@@ -12,12 +12,22 @@ import { isTerminal } from "./statement.ts";
 /** Read a running statement's state this often. */
 export const POLL_MS = 2_000;
 
-/** Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. */
-export async function runStatement(ws: string, text: string, compute: string, key?: string): Promise<Statement> {
+/**
+ * Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. `tag`,
+ * when not blank, is the query's tag.
+ */
+export async function runStatement(
+  ws: string,
+  text: string,
+  compute: string,
+  key?: string,
+  tag?: string,
+): Promise<Statement> {
+  const query_tag = tag?.trim();
   return body(
     await api.POST("/api/v1/w/{ws}/statements", {
       params: { path: { ws } },
-      body: { text, compute, wait_timeout: 0 },
+      body: { text, compute, wait_timeout: 0, ...(query_tag ? { query_tag } : {}) },
       ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
     }),
   );

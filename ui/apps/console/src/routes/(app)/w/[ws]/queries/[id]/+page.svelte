@@ -126,6 +126,7 @@
               <span>{sourceText(q.source, q.source_name)}</span>
             {/if}
           {/if}
+          {#if q.query_tag}<span>{m.taggedAs({ tag: q.query_tag })}</span>{/if}
           {#if q.started_at ?? q.submitted_at}
             <span>{startedText(q.started_at ?? q.submitted_at ?? "", Date.now(), loc)}</span>
           {/if}

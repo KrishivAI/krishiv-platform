@@ -8,6 +8,8 @@
   "runKey": "Ctrl ↵",
   "cancel": "Cancel",
   "cancelling": "Cancelling",
+  "queryTag": "Query tag",
+  "queryTagHint": "Shown in the query list; usage and cost can be grouped by it.",
   "priceLine": "{price} an hour while running",
   "noComputeTitle": "No compute to run on",
   "noComputeBody": "You can read and edit SQL here, but no compute in this workspace is shared with you. Ask an admin for a compute.",

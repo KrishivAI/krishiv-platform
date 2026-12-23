@@ -6208,6 +6208,11 @@ export interface components {
             /** @description The engine's query id. */
             query_id: string;
             /**
+             * @description The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has
+             *     ended.
+             */
+            query_tag?: string | null;
+            /**
              * Format: int64
              * @description Nanoseconds queued.
              */
@@ -6416,6 +6421,11 @@ export interface components {
              *     with `parameters`.
              */
             positional_parameters?: unknown[] | null;
+            /**
+             * @description The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no
+             *     control characters.
+             */
+            query_tag?: string | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */

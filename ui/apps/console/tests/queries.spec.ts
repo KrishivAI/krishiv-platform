@@ -149,6 +149,19 @@ async function myFiles(page: Page, taken: readonly string[] = []) {
   return puts;
 }
 
+test("a query's page shows its tag, and a query without one shows none", async ({ page }) => {
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  await page.clock.setFixedTime(new Date(NOW));
+  const at = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1";
+  await stubApi(page, { [at]: { json: { ...cx, query_tag: "nightly" } } });
+  await page.goto("/w/acme/queries/q_cx1");
+  await expect(page.getByText("Tag: nightly")).toBeVisible();
+  await stubApi(page, { [at]: { json: cx } });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByText(/^Tag:/)).toHaveCount(0);
+});
+
 test("run again opens a cancelled query's text in the SQL editor, never runs the masked text", async ({ page }) => {
   const text = "DELETE FROM main.ops.readings WHERE day < ?";
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");

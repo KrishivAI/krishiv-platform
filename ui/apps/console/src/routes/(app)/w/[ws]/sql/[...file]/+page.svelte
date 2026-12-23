@@ -422,6 +422,7 @@
   type Pending = {
     text: string;
     compute: string;
+    tag?: string;
     from: { line: number; column: number };
     again?: boolean;
     /** `docVersion` of the editor text it was read from. */
@@ -429,6 +430,7 @@
   };
   // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
   let lastRun: Pending | undefined;
+  let queryTag = $state("");
 
   // A new workspace is a new editor: nothing of the last one's run carries over.
   let runWs = "";
@@ -438,6 +440,7 @@
     runToken++;
     runId = undefined;
     lastRun = undefined;
+    queryTag = "";
     callError = undefined;
     submitting = false;
     cancelling = false;
@@ -496,6 +499,7 @@
       p = {
         text,
         compute: compute.name,
+        tag: queryTag,
         from: selection ? { line: r.selectionLine, column: r.selectionColumn } : { line: 0, column: 0 },
         version: docVersion,
       };
@@ -519,7 +523,7 @@
     cancelling = false;
     cancelQueued = undefined;
     try {
-      const st = await runStatement(ws, p.text, p.compute);
+      const st = await runStatement(ws, p.text, p.compute, undefined, p.tag);
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;
@@ -650,6 +654,15 @@
             </button>
           {/if}
           <ComputePicker {ws} compact />
+          <input
+            class="k-input sqlx-tag hide-phone"
+            bind:value={queryTag}
+            maxlength="128"
+            placeholder={m.queryTag()}
+            aria-label={m.queryTag()}
+            title={m.queryTagHint()}
+            autocomplete="off"
+          />
           {#if cost}<span class="cost hide-phone">{m.priceLine({ price: cost })}</span>{/if}
         {:else}
           <span class="sqlx-note">{m.readOnlyNote()}</span>
