@@ -1112,6 +1112,32 @@ async fn a_way_out_leads_through_the_proxy_only() {
     assert_eq!(proxy.network.as_deref(), Some("krishiv-roles"));
 }
 
+/// An ingest names its hosts and no endpoint in the cell. It finds the proxy all the same.
+#[tokio::test]
+async fn a_way_out_without_an_endpoint_in_the_cell_leads_through_the_proxy_too() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let mut spec = with_way_out(&config);
+    spec.in_cell_endpoints.clear();
+    backend.create(&spec).await.expect("a sandbox");
+    let listen = fake.proxy_at(&spec).expect("the proxy is a member");
+
+    let state = fake.state();
+    let wanted = state.proxy.wanted.as_ref().expect("a list");
+    let attachment = wanted.sandboxes.get(&key(&spec)).expect("the sandbox");
+    assert!(attachment.forwards.is_empty(), "nothing of the cell");
+    let network = network_of(&key(&spec));
+    let made = state.created.iter().find(|c| c.name == network);
+    let proxy = HostName {
+        name: "krishiv-proxy".to_owned(),
+        address: Some(listen),
+    };
+    assert_eq!(made.expect("the sandbox").host_names.to_vec(), [proxy]);
+    let files = state.uploads.get(&network).expect("the agent's files");
+    let files = String::from_utf8_lossy(files);
+    assert!(files.contains("http://krishiv-proxy:3128"), "{files}");
+}
+
 #[tokio::test]
 async fn a_network_goes_after_the_proxy_has_closed_the_sandbox() {
     // The fake refuses to remove a network that the proxy serves or is a member of.

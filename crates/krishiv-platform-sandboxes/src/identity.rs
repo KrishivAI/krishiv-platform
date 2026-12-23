@@ -131,8 +131,11 @@ impl IdentityMaker {
         ]);
         // No wildcard: a new kind of sandbox does not get a token until someone says so here.
         match &by {
-            RequestedBy::GitOperation { .. } => remove.push(name("token")?),
-            RequestedBy::Notebook(_) | RequestedBy::Run { .. } => {
+            // An ingest reads a source outside the cell: no token of the platform is ever put into it.
+            RequestedBy::GitOperation { .. } | RequestedBy::Ingest { .. } => {
+                remove.push(name("token")?);
+            }
+            RequestedBy::Notebook(_) | RequestedBy::Run { .. } | RequestedBy::Route { .. } => {
                 if sandbox.compute.is_none() {
                     return Err(unavailable("the sandbox has no compute"));
                 }
@@ -153,16 +156,30 @@ impl IdentityMaker {
     }
 
     fn endpoints(&self, sandbox: &Row, by: &RequestedBy) -> Result<Sensitive, IdentityError> {
-        let services = match by {
-            RequestedBy::GitOperation { .. } => &self.config.git_services,
-            RequestedBy::Notebook(_) | RequestedBy::Run { .. } => &self.config.services,
+        let services: Vec<&Service> = match by {
+            RequestedBy::GitOperation { .. } => self.config.git_services.iter().collect(),
+            RequestedBy::Ingest { .. } => Vec::new(),
+            RequestedBy::Notebook(_) | RequestedBy::Run { .. } => {
+                self.config.services.iter().collect()
+            }
+            // The routes it names and nothing else, as its network has them.
+            RequestedBy::Route { routes, .. } => self
+                .config
+                .services
+                .iter()
+                .filter(|service| {
+                    routes
+                        .iter()
+                        .any(|route| route.endpoint() == service.at.name)
+                })
+                .collect(),
         };
         let backend = sandbox
             .backend
             .as_ref()
             .ok_or_else(|| unavailable("the sandbox has no backend"))?;
         let by_address = self.config.without_hosts_file.contains(backend);
-        let list = services.iter().map(|service| ServiceEndpoint {
+        let list = services.into_iter().map(|service| ServiceEndpoint {
             kind: service.kind,
             url: url(service, by_address),
         });

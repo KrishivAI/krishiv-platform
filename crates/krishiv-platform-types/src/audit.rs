@@ -698,7 +698,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 7);
+        assert_eq!(starts, 8);
     }
 
     #[test]

@@ -232,7 +232,7 @@ impl Inner {
         let unavailable = |e: AgentError| IdentityError::Unavailable(e.to_string());
         let epoch = self.renewals.epoch();
         let renewing = async {
-            let files = self.parts.identities.files(row, self.now()).await?;
+            let files = self.identity(row).await?;
             let renew_at = files.renew_at;
             agent
                 .put_identity(put_identity(files))

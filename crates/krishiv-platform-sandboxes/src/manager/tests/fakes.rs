@@ -3,7 +3,7 @@
 //! A backend, an agent, the identity files and the settings of a test, all over one [`World`]: what they hold, what
 //! they were asked, and what they answer next.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -15,7 +15,9 @@ use krishiv_platform_sandbox_backend::{
     SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec,
 };
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
-use krishiv_sandbox_protocol::{Credential, PutIdentity, Sensitive, Status, UserState};
+use krishiv_sandbox_protocol::{
+    Credential, FileNameError, PutIdentity, Sensitive, Status, UserState,
+};
 use serde_json::{Map, json};
 
 use crate::network::WorkspaceNetwork;
@@ -62,6 +64,8 @@ pub(super) struct State {
     pub said: Vec<String>,
     /// The identity files' error, if any.
     pub identity: Option<IdentityError>,
+    /// The names of the identity files.
+    pub identity_names: Vec<&'static str>,
     /// How long the identity files are good.
     pub renew_after: SignedDuration,
     pub settings: Result<WorkspaceSettings, SettingsUnavailable>,
@@ -107,9 +111,11 @@ impl World {
             },
             said: Vec::new(),
             identity: None,
+            identity_names: vec!["token"],
             renew_after: SignedDuration::from_mins(5),
             settings: Ok(WorkspaceSettings {
                 network: WorkspaceNetwork::Open,
+                package_hosts: BTreeSet::new(),
                 image: None,
                 min_isolation: None,
                 idle_limit: Some(Duration::from_secs(600)),
@@ -352,11 +358,14 @@ impl Identities for FakeIdentities {
             if let Some(error) = &state.identity {
                 return Err(error.clone());
             }
-            let name = "token"
-                .parse()
+            let files = state
+                .identity_names
+                .iter()
+                .map(|name| Ok((name.parse()?, Sensitive::new("t".to_owned()))))
+                .collect::<Result<_, FileNameError>>()
                 .map_err(|_| IdentityError::Unavailable("no such name".to_owned()))?;
             Ok(IdentityFiles {
-                files: BTreeMap::from([(name, Sensitive::new("t".to_owned()))]),
+                files,
                 remove: Vec::new(),
                 renew_at: now + state.renew_after,
             })

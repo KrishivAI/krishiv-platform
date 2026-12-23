@@ -154,6 +154,8 @@ impl Settings for StoredSettings {
                 } else {
                     WorkspaceNetwork::Allowlist(set.hosts)
                 },
+                // No setting lists package hosts yet.
+                package_hosts: std::collections::BTreeSet::new(),
                 // No setting names an image yet: the backend's own.
                 image: None,
                 min_isolation: set.min_isolation,
@@ -200,6 +202,19 @@ impl Tokens for SignerTokens {
                     task_repair_pass: *repair_pass,
                     task_attempt: *attempt,
                 }),
+                // A route's token is that of a run of its task.
+                RequestedBy::Route { attempt, .. } => SandboxRun::Task(JobAttempt {
+                    job_id: attempt.job.as_uuid(),
+                    job_run_id: attempt.run.as_uuid(),
+                    task_key: attempt.task.clone(),
+                    task_repair_pass: attempt.repair_pass,
+                    task_attempt: attempt.attempt,
+                }),
+                RequestedBy::Ingest { .. } => {
+                    return Err(IdentityError::Unavailable(
+                        "an ingest takes no token of the platform".to_owned(),
+                    ));
+                }
                 // Its token names a working copy and a remote, which `git_sandbox_token` signs.
                 RequestedBy::GitOperation { .. } => {
                     return Err(IdentityError::Unavailable(

@@ -3,7 +3,7 @@
 //! The manager over a real database and a fake backend: the start, the stops, the looks after a restart, the usage
 //! and the sweep.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -11,12 +11,13 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, RequestedBy, SandboxKey, SandboxOwner,
-    SandboxService, SandboxState, SandboxView, StopReason,
+    ComputeRoute, CreateSandbox, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, MAX_SOURCE_HOSTS,
+    RequestedBy, SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, SourceHost,
+    StopReason, TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{
-    InstallId, InstallKind, IpRange, Isolation, ObservedState, Policy, Profile, SandboxError,
-    SandboxSize,
+    AllowedHost, Egress, InCellEndpoint, InstallId, InstallKind, IpRange, Isolation, ObservedState,
+    Policy, Profile, SandboxError, SandboxSize,
 };
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -30,7 +31,7 @@ use zeroize::Zeroizing;
 
 use super::fakes::{FakeAgents, FakeBackend, FakeIdentities, FakeSettings, Object, World, running};
 use crate::credential::ControlKey;
-use crate::manager::{Config, Manager, Parts};
+use crate::manager::{Config, Manager, Parts, invalid};
 use crate::network::WorkspaceNetwork;
 use crate::row::Row;
 use crate::seams::{IdentityError, SettingsUnavailable};
@@ -72,6 +73,11 @@ impl Bench {
 
     /// A manager of the install. A second one is the process after a restart, or another replica.
     fn manager(&self) -> Manager {
+        self.manager_with(Vec::new())
+    }
+
+    /// A manager of an install whose user code reaches `endpoints`.
+    fn manager_with(&self, endpoints: Vec<InCellEndpoint>) -> Manager {
         Manager::new(Parts {
             store: self.db.store.clone(),
             backends: vec![Arc::new(FakeBackend(self.world.clone()))],
@@ -89,7 +95,7 @@ impl Bench {
                     network: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)),
                     prefix: 8,
                 }],
-                endpoints: Vec::new(),
+                endpoints,
                 git_endpoints: Vec::new(),
                 default_image: None,
             },
@@ -133,6 +139,36 @@ impl Bench {
             mounts: Vec::new(),
             secret_files: BTreeMap::new(),
             deadline: Some(Duration::from_secs(600)),
+        }
+    }
+
+    /// A task's sandbox that reads a source on `hosts`.
+    fn ingest(&self, hosts: &[(&str, u16)]) -> CreateSandbox {
+        CreateSandbox {
+            requested_by: RequestedBy::Ingest {
+                attempt: attempt(),
+                hosts: hosts
+                    .iter()
+                    .map(|(name, port)| SourceHost {
+                        name: (*name).to_owned(),
+                        port: *port,
+                    })
+                    .collect(),
+            },
+            compute: None,
+            ..self.task()
+        }
+    }
+
+    /// A task's sandbox that sends its work to its compute.
+    fn route<const N: usize>(&self, routes: [ComputeRoute; N]) -> CreateSandbox {
+        CreateSandbox {
+            requested_by: RequestedBy::Route {
+                attempt: attempt(),
+                routes: BTreeSet::from(routes),
+                packages: true,
+            },
+            ..self.task()
         }
     }
 
@@ -208,6 +244,27 @@ impl Bench {
         .fetch_all(&mut admin)
         .await?)
     }
+}
+
+fn attempt() -> TaskAttempt {
+    TaskAttempt {
+        job: JobId::from_uuid(Uuid::from_u128(5)),
+        run: RunId::from_uuid(Uuid::from_u128(6)),
+        task: "load".to_owned(),
+        repair_pass: 0,
+        attempt: 1,
+    }
+}
+
+/// The ports of the router a sandbox can reach, and one more endpoint.
+fn endpoints() -> Vec<InCellEndpoint> {
+    [("other", 1), ("connect", 2), ("flight-sql", 3)]
+        .map(|(name, port)| InCellEndpoint {
+            name: name.to_owned(),
+            host: "10.0.0.7".to_owned(),
+            port,
+        })
+        .into()
 }
 
 /// A new organization with one workspace.
@@ -389,6 +446,27 @@ async fn a_request_that_cannot_be_made_writes_no_row() -> TestResult {
             ..bench.task()
         },
         CreateSandbox {
+            compute: bench.task().compute,
+            ..bench.ingest(&[])
+        },
+        CreateSandbox {
+            profile: Profile::Session,
+            deadline: None,
+            ..bench.ingest(&[])
+        },
+        CreateSandbox {
+            compute: None,
+            ..bench.route([ComputeRoute::SparkConnect])
+        },
+        CreateSandbox {
+            profile: Profile::Session,
+            deadline: None,
+            ..bench.route([ComputeRoute::SparkConnect])
+        },
+        bench.route([]),
+        // This install has no such endpoint.
+        bench.route([ComputeRoute::SparkConnect]),
+        CreateSandbox {
             deadline: Some(Duration::from_secs(5)),
             ..bench.session()
         },
@@ -418,7 +496,7 @@ async fn a_request_that_cannot_be_made_writes_no_row() -> TestResult {
     }
 
     if let Ok(settings) = &mut bench.world.state().settings {
-        settings.network = WorkspaceNetwork::Allowlist(std::collections::BTreeSet::new());
+        settings.network = WorkspaceNetwork::Allowlist(BTreeSet::new());
     }
     let request = CreateSandbox {
         requested_by: git,
@@ -1068,5 +1146,161 @@ async fn the_metrics_say_what_runs_how_it_started_and_why_it_stopped() -> TestRe
     ] {
         assert!(text.contains(&line), "{line} is not in {text}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ingest_gets_its_hosts_and_nothing_of_the_cell() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager_with(endpoints());
+    bench.world.state().identity_names = vec!["trust.pem"];
+    let request = bench.ingest(&[("api.example.com", 443)]);
+    let key = bench.start(&manager, request.clone()).await?;
+    let spec = bench.world.state().specs.remove(0);
+    assert_eq!(
+        spec.egress,
+        Egress::Allowlist(BTreeSet::from([AllowedHost {
+            name: "api.example.com".to_owned(),
+            port: Some(443),
+        }]))
+    );
+    assert_eq!(spec.in_cell_endpoints, []);
+    let row = bench.row(key).await?;
+    assert!(row.is_ingest());
+    assert_eq!(row.compute, None);
+    assert_eq!(
+        row.requested_by["hosts"],
+        serde_json::json!([{"name": "api.example.com", "port": 443}])
+    );
+
+    // It cannot be given a compute later either.
+    let compute = ComputeId::from_uuid(Uuid::from_u128(44));
+    assert!(manager.set_compute(key, compute).await.is_err());
+    assert_eq!(bench.row(key).await?.compute, None);
+
+    // A setting that has become narrower refuses the next one, and not this one asked for again.
+    if let Ok(settings) = &mut bench.world.state().settings {
+        settings.network =
+            WorkspaceNetwork::Allowlist(BTreeSet::from([AllowedHost::web("example.com")]));
+    }
+    assert_eq!(manager.create(request).await?.id, key.id);
+    let next = bench.ingest(&[("api.example.com", 443)]);
+    assert_eq!(
+        refused(manager.create(next).await)?,
+        invalid(
+            "requested_by.hosts",
+            "the workspace's network does not allow api.example.com:443".to_owned(),
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ingest_names_only_so_many_hosts() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    bench.world.state().identity_names = vec!["trust.pem"];
+    let ports = (1u16..).take(MAX_SOURCE_HOSTS + 1);
+    let hosts: Vec<_> = ports.map(|port| ("api.example.com", port)).collect();
+    let request = bench.ingest(&hosts);
+    let key = request.key();
+    assert_eq!(
+        refused(manager.create(request).await)?,
+        invalid(
+            "requested_by.hosts",
+            format!("more than {MAX_SOURCE_HOSTS} hosts"),
+        )
+    );
+    assert!(store::get(&bench.db.store, &key).await?.is_none());
+    let most = hosts.get(1..).ok_or("no hosts")?;
+    bench.start(&manager, bench.ingest(most)).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    bench.world.state().identity_names = vec!["trust.pem", "endpoints.json"];
+    bench.world.state().renew_after = SignedDuration::from_secs(60);
+    let key = bench.start(&manager, bench.ingest(&[])).await?;
+    let good = "files endpoints.json trust.pem".to_owned();
+    assert!(bench.world.said().contains(&good));
+
+    // The last one is a name that no list has yet.
+    for token in ["token", "internal-token", "later-token"] {
+        // At a renewal: it goes on with the files it has.
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json", token];
+        manager.keep(key).await?;
+        bench.advance(61);
+        pass(&manager).await?;
+        assert_eq!(manager.get(key).await?.state, SandboxState::Running);
+        let said = bench.world.said();
+        assert!(!said.iter().any(|s| s.starts_with("files")), "{said:?}");
+        // The renewal is still due: the next look, ten seconds later, makes it once the token is gone.
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json"];
+        bench.advance(10);
+        pass(&manager).await?;
+        let said = bench.world.said();
+        assert!(said.contains(&good), "{said:?}");
+
+        // At a start: it does not run before the token is gone.
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json", token];
+        let request = bench.ingest(&[]);
+        let next = request.key();
+        manager.create(request).await?;
+        let mut said = Vec::new();
+        for _ in 0..1000 {
+            said.extend(bench.world.said());
+            if said.len() > 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(said.len() > 1, "it was tried twice: {said:?}");
+        assert!(!said.iter().any(|s| s.starts_with("files")), "{said:?}");
+        assert_eq!(manager.get(next).await?.state, SandboxState::Starting);
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json"];
+        bench.until(&manager, next, SandboxState::Running).await?;
+        assert!(bench.world.said().contains(&good));
+        manager.stop(next, StopReason::Owner).await?;
+        pass(&manager).await?;
+        bench.world.said();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_route_reaches_the_endpoints_it_names_and_the_listed_packages() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager_with(endpoints());
+    let pypi = BTreeSet::from([AllowedHost::web("pypi.org")]);
+    let (connect, sql) = (ComputeRoute::SparkConnect, ComputeRoute::FlightSql);
+    bench.start(&manager, bench.route([connect])).await?;
+    if let Ok(settings) = &mut bench.world.state().settings {
+        settings.package_hosts = pypi.clone();
+    }
+    let both = bench.route([connect, sql]);
+    let key = both.key();
+    manager.create(both.clone()).await?;
+    bench.until(&manager, key, SandboxState::Running).await?;
+    // An install without the endpoints still knows the sandbox it made with them.
+    let without = bench.manager_with(Vec::new());
+    let known = without.create(both).await?;
+    assert_eq!(known.state, SandboxState::Running);
+    let state = bench.world.state();
+    let got: Vec<_> = state
+        .specs
+        .iter()
+        .map(|spec| (spec.egress.clone(), spec.in_cell_endpoints.clone()))
+        .collect();
+    let all = endpoints();
+    assert_eq!(
+        got,
+        [
+            (Egress::Allowlist(BTreeSet::new()), all[1..2].to_vec()),
+            (Egress::Allowlist(pypi), all[1..].to_vec()),
+        ]
+    );
     Ok(())
 }

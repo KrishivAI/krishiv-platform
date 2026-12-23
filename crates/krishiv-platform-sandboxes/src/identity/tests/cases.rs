@@ -4,7 +4,9 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use krishiv_platform_api::sandboxes::{SandboxKey, SandboxState};
+use krishiv_platform_api::sandboxes::{
+    ComputeRoute, SandboxKey, SandboxState, SourceHost, TaskAttempt,
+};
 use krishiv_platform_sandbox_backend::{Profile, SandboxSize};
 use krishiv_platform_types::{ComputeId, JobId, OrgId, PlatformId, RunId, SandboxId, WorkspaceId};
 use uuid::Uuid;
@@ -80,7 +82,10 @@ fn maker(fake: &Arc<Fake>) -> IdentityMaker {
 }
 
 fn row(by: &RequestedBy, backend: &str) -> Row {
-    let git = matches!(by, RequestedBy::GitOperation { .. });
+    let without_compute = matches!(
+        by,
+        RequestedBy::GitOperation { .. } | RequestedBy::Ingest { .. }
+    );
     Row {
         key: SandboxKey {
             org: OrgId::from_uuid(Uuid::from_u128(1)),
@@ -90,7 +95,7 @@ fn row(by: &RequestedBy, backend: &str) -> Row {
         profile: Profile::Task,
         owner: Uuid::from_u128(4),
         requested_by: crate::row::requested_by(by),
-        compute: (!git).then(|| ComputeId::from_uuid(Uuid::from_u128(5))),
+        compute: (!without_compute).then(|| ComputeId::from_uuid(Uuid::from_u128(5))),
         size: SandboxSize {
             cpu_millis: 1000,
             memory_bytes: 1 << 30,
@@ -135,6 +140,16 @@ fn git() -> RequestedBy {
     }
 }
 
+fn attempt() -> TaskAttempt {
+    TaskAttempt {
+        job: JobId::from_uuid(Uuid::from_u128(6)),
+        run: RunId::from_uuid(Uuid::from_u128(7)),
+        task: "load".to_owned(),
+        repair_pass: 1,
+        attempt: 2,
+    }
+}
+
 fn file<'a>(files: &'a IdentityFiles, name: &str) -> Option<&'a str> {
     files
         .files
@@ -170,6 +185,49 @@ async fn a_git_operation_gets_no_token_and_its_own_endpoints() {
     let endpoints = file(&files, "endpoints.json");
     assert_eq!(endpoints, Some(r#"{"version":1,"endpoints":[]}"#));
     assert_eq!(fake.tokens.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn an_ingest_gets_no_token_and_an_empty_list() {
+    let fake = fake(Ok(()), 15);
+    let ingest = RequestedBy::Ingest {
+        attempt: attempt(),
+        hosts: [SourceHost {
+            name: "api.example.com".to_owned(),
+            port: 443,
+        }]
+        .into(),
+    };
+    let files = maker(&fake).files(&row(&ingest, "docker"), NOW).await;
+    let files = files.unwrap();
+    let names: Vec<&str> = files.files.keys().map(FileName::as_str).collect();
+    assert_eq!(names, ["endpoints.json", "trust.pem"]);
+    assert_eq!(removed(&files), ["internal-token", "token"]);
+    let endpoints = file(&files, "endpoints.json");
+    assert_eq!(endpoints, Some(r#"{"version":1,"endpoints":[]}"#));
+    assert_eq!(fake.tokens.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_route_gets_a_token_and_only_the_routes_it_names() {
+    let fake = fake(Ok(()), 15);
+    let mut maker = maker(&fake);
+    maker.config.services = vec![
+        service(ServiceKind::Connect, "connect", "127.0.0.1", "sc"),
+        service(ServiceKind::FlightSql, "flight-sql", "127.0.0.1", "grpc"),
+        service(ServiceKind::Gateway, "gateway", "127.0.0.1", "https"),
+    ];
+    let route = RequestedBy::Route {
+        attempt: attempt(),
+        routes: [ComputeRoute::FlightSql].into(),
+        packages: true,
+    };
+    let files = maker.files(&row(&route, "docker"), NOW).await.unwrap();
+    assert!(file(&files, "token").is_some());
+    let endpoints = Endpoints::decode(file(&files, "endpoints.json").unwrap()).unwrap();
+    let urls: Vec<&str> = endpoints.list().iter().map(|e| e.url.as_str()).collect();
+    assert_eq!(urls, ["grpc://flight-sql:8443"]);
+    assert_eq!(fake.tokens.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@
 //! What the manager needs of other parts, as traits: the agent in a sandbox, the files of its identity, and the
 //! settings of its workspace. The parts come with later changes, and the tests have their own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::RequestedBy;
-use krishiv_platform_sandbox_backend::{Endpoint, Image, Isolation};
+use krishiv_platform_sandbox_backend::{AllowedHost, Endpoint, Image, Isolation};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
@@ -82,6 +82,10 @@ pub struct IdentityFiles {
 /// Makes identity files.
 pub trait Identities: Send + Sync + 'static {
     /// The files of `sandbox` for now. The owner's access is checked here, every time.
+    ///
+    /// An ingest gets `trust.pem` and an `endpoints.json` with an empty list at most. The manager gives it no files at
+    /// all when there is another one among them. It looks at the names only, not into the files: that the list is
+    /// empty is for the maker to keep, and for its tests to cover.
     fn files<'a>(
         &'a self,
         sandbox: &'a Row,
@@ -94,6 +98,9 @@ pub trait Identities: Send + Sync + 'static {
 pub struct WorkspaceSettings {
     /// Its network.
     pub network: WorkspaceNetwork,
+    /// The package hosts an admin has listed for the tasks that install packages. Empty unless one has. What stores
+    /// them checks each name: one that is no host name fails every task that installs packages.
+    pub package_hosts: BTreeSet<AllowedHost>,
     /// Its image. The backend's own without one.
     pub image: Option<Image>,
     /// The least isolation class it accepts. It can raise the install's, never lower it.

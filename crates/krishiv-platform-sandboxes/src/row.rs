@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, SandboxState, SandboxView, StopReason,
+    ComputeRoute, RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, SandboxState, SandboxView,
+    SourceHost, StopReason, TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{Endpoint, Profile, SandboxRef, SandboxSize};
 use krishiv_platform_store::StoreError;
@@ -109,6 +110,12 @@ pub struct Row {
 }
 
 impl Row {
+    /// Whether it reads a source outside the cell, and so never holds a token of the platform.
+    #[must_use]
+    pub fn is_ingest(&self) -> bool {
+        self.requested_by.get("kind").and_then(Value::as_str) == Some(INGEST)
+    }
+
     /// What [`crate::due::due`] decides on.
     #[must_use]
     pub const fn times(&self) -> Times {
@@ -251,7 +258,33 @@ pub fn requested_by(by: &RequestedBy) -> Value {
         } => json!({
             "kind": "git_operation", "copy": copy, "operation": operation, "host": host, "port": port,
         }),
+        RequestedBy::Ingest { attempt, hosts } => json!({
+            "kind": INGEST, "attempt": task_attempt(attempt),
+            "hosts": hosts
+                .iter()
+                .map(|h| json!({"name": h.name, "port": h.port}))
+                .collect::<Vec<_>>(),
+        }),
+        RequestedBy::Route {
+            attempt,
+            routes,
+            packages,
+        } => json!({
+            "kind": "route", "attempt": task_attempt(attempt),
+            "routes": routes.iter().map(|r| r.endpoint()).collect::<Vec<_>>(),
+            "packages": packages,
+        }),
     }
+}
+
+/// The kind of an ingest in `sandboxes.requested_by`.
+const INGEST: &str = "ingest";
+
+fn task_attempt(attempt: &TaskAttempt) -> Value {
+    json!({
+        "job": attempt.job.to_string(), "run": attempt.run.to_string(), "task": attempt.task,
+        "repair_pass": attempt.repair_pass, "attempt": attempt.attempt,
+    })
 }
 
 /// Reads back what [`requested_by`] wrote.
@@ -283,6 +316,33 @@ pub(crate) fn parse_requested_by(value: &Value) -> Result<RequestedBy, StoreErro
             host,
             port,
         },
+        Stored::Ingest { attempt, hosts } => RequestedBy::Ingest {
+            attempt: attempt.into(),
+            hosts: hosts
+                .into_iter()
+                .map(|h| SourceHost {
+                    name: h.name,
+                    port: h.port,
+                })
+                .collect(),
+        },
+        Stored::Route {
+            attempt,
+            routes,
+            packages,
+        } => RequestedBy::Route {
+            attempt: attempt.into(),
+            routes: routes
+                .iter()
+                .map(|name| {
+                    [ComputeRoute::SparkConnect, ComputeRoute::FlightSql]
+                        .into_iter()
+                        .find(|route| route.endpoint() == name)
+                        .ok_or_else(|| unreadable("requested_by", "a route"))
+                })
+                .collect::<Result<_, _>>()?,
+            packages,
+        },
     })
 }
 
@@ -306,6 +366,45 @@ enum Stored {
         host: String,
         port: u16,
     },
+    Ingest {
+        attempt: StoredAttempt,
+        hosts: Vec<StoredHost>,
+    },
+    Route {
+        attempt: StoredAttempt,
+        routes: Vec<String>,
+        packages: bool,
+    },
+}
+
+/// The JSON of [`task_attempt`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredAttempt {
+    job: JobId,
+    run: RunId,
+    task: String,
+    repair_pass: u32,
+    attempt: u32,
+}
+
+impl From<StoredAttempt> for TaskAttempt {
+    fn from(s: StoredAttempt) -> Self {
+        Self {
+            job: s.job,
+            run: s.run,
+            task: s.task,
+            repair_pass: s.repair_pass,
+            attempt: s.attempt,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredHost {
+    name: String,
+    port: u16,
 }
 
 /// The word of a profile in `sandboxes.profile`.
@@ -442,6 +541,16 @@ fn unreadable(what: &str, value: &str) -> StoreError {
 mod tests {
     use super::*;
 
+    fn attempt() -> TaskAttempt {
+        TaskAttempt {
+            job: JobId::from_uuid(Uuid::from_u128(2)),
+            run: RunId::from_uuid(Uuid::from_u128(3)),
+            task: "load".to_owned(),
+            repair_pass: 1,
+            attempt: 2,
+        }
+    }
+
     #[test]
     fn what_it_is_for_reads_back() {
         let id = Uuid::from_u128;
@@ -460,6 +569,19 @@ mod tests {
                 host: "git.example".to_owned(),
                 port: 443,
             },
+            RequestedBy::Ingest {
+                attempt: attempt(),
+                hosts: [SourceHost {
+                    name: "api.example.com".to_owned(),
+                    port: 443,
+                }]
+                .into(),
+            },
+            RequestedBy::Route {
+                attempt: attempt(),
+                routes: [ComputeRoute::SparkConnect, ComputeRoute::FlightSql].into(),
+                packages: true,
+            },
         ] {
             let stored = requested_by(&by);
             assert_eq!(parse_requested_by(&stored).ok(), Some(by));
@@ -469,6 +591,8 @@ mod tests {
             json!({"kind": "notebook"}),
             json!({"kind": "notebook", "session": id(1), "as": "x"}),
             json!(null),
+            json!({"kind": "route", "packages": false, "routes": ["gateway"],
+                "attempt": task_attempt(&attempt())}),
         ] {
             assert!(parse_requested_by(&other).is_err(), "{other}");
         }
