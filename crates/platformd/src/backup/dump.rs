@@ -325,7 +325,16 @@ pub(super) fn pg_env(options: &PgConnectOptions) -> Option<Vec<(&'static str, St
             "hostaddr" if options.get_socket().is_none() => "PGHOSTADDR",
             _ => continue,
         };
-        env.push((variable, value.into_owned()));
+        // sqlx writes a certificate's path as `file: <path>`. A certificate given as text has no file for libpq: it
+        // is left out, and a server that needs it refuses `pg_dump`.
+        let value = match variable {
+            "PGHOSTADDR" => &*value,
+            _ => match value.strip_prefix("file: ") {
+                Some(path) => path,
+                None => continue,
+            },
+        };
+        env.push((variable, value.to_owned()));
     }
     Some(env)
 }
@@ -393,6 +402,12 @@ mod tests {
         ] {
             assert!(env.contains(&(name, value.to_owned())), "{name}: {env:?}");
         }
+        assert!(
+            of("sslkey=-----BEGIN%20KEY-----x-----END%20KEY-----")
+                .iter()
+                .all(|(name, _)| *name != "PGSSLKEY"),
+            "a key given as text is no path"
+        );
         assert!(
             of("hostaddr=10.0.0.7&host=/run/postgresql")
                 .iter()

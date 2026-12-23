@@ -108,9 +108,10 @@ with `GET /api/v1/org/system/backups`. The system health page says when backups 
 
 **A lower number of backups to keep takes effect after seven days**, so that someone who gets into the console or the
 `platformd` service cannot have your backups deleted at once: until then you can put the number back. A higher number
-counts immediately. The worker remembers the change in its own volume, `krishiv-backup-worker`; when that is new or
-lost, it deletes nothing for seven days. Only backups that are in the store and signed with the worker's present keys
-count towards the number.
+counts immediately. For the same reason no backup younger than seven days is deleted, except one made before an upgrade,
+so more backups than the number are kept when they are made more often than once a day. The worker remembers the change
+in its own volume, `krishiv-backup-worker`; when that is new or lost, it deletes nothing for seven days. Only backups
+that are in the store and signed with the worker's present keys count towards the number.
 
 This does not protect against someone who takes over the `backup-worker` service itself: its keys sign a backup of any
 content, and its store credentials can delete. Nor can the install protect files in its own store from someone who

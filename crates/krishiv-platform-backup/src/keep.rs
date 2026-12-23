@@ -17,6 +17,11 @@ const LEFTOVERS: SignedDuration = SignedDuration::from_hours(24);
 /// How long a lowered number of backups waits: time to see that it was lowered, and to raise it again.
 const LOWERED: SignedDuration = SignedDuration::from_hours(7 * 24);
 
+/// The age before which no regular backup is deleted, however many there are. The schedule's times and the requests can
+/// be written by whoever breaks into the API, so backup after backup could otherwise push the good ones out within
+/// hours.
+pub const YOUNG: SignedDuration = SignedDuration::from_hours(7 * 24);
+
 /// Why a backup was made, as far as keeping goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,17 +43,24 @@ pub struct Kept {
     pub finished_at: Timestamp,
 }
 
-/// The backups to delete after a good one: all but the newest `keep` regular ones and the newest of an upgrade. At
-/// least one regular backup always stays.
+/// The backups to delete after a good one: the regular ones that are `min_age` old at `now` ([`YOUNG`]) and not among
+/// the newest `keep`, and all but the newest of an upgrade. At least one regular backup always stays.
 #[must_use]
-pub fn expired(complete: &[Kept], keep: usize) -> Vec<Uuid> {
+pub fn expired(
+    complete: &[Kept],
+    keep: usize,
+    min_age: SignedDuration,
+    now: Timestamp,
+) -> Vec<Uuid> {
     let beyond = |why: Why, keep: usize| {
         let mut of: Vec<&Kept> = complete.iter().filter(|b| b.why == why).collect();
         of.sort_by_key(|b| std::cmp::Reverse((b.finished_at, b.id)));
-        of.into_iter().skip(keep.max(1)).map(|b| b.id)
+        of.into_iter().skip(keep.max(1))
     };
     beyond(Why::Regular, keep)
+        .filter(|b| now.duration_since(b.finished_at) >= min_age)
         .chain(beyond(Why::Upgrade, 1))
+        .map(|b| b.id)
         .collect()
 }
 

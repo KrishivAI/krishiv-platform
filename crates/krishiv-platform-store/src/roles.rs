@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The five database roles (the note's rule 1.1.2), the optional backup role, and the SQL that makes them.
+//! The five database roles, the optional backup role, and the SQL that makes them.
 //!
 //! Roles belong to the Postgres cluster, not to one database, so a migration cannot make them on a managed
 //! Postgres where the migration owner has no `CREATEROLE`. [`BOOTSTRAP_SQL`] is run once by the install's

@@ -26,8 +26,9 @@ as the one that made the backup, at the same patch version or a later one. `GET 
 ```
 
 It loads the backup into a new database, checks every part against the signed list and counts the rows of each table.
-Then it drops that database. The install keeps running and nothing in it changes, except that the backup is listed as
-tried. Do this now and then: a backup that was never restored is a hope.
+Then it drops that database. The install's own database stays as it is, except that the backup is listed as tried, and
+`platformd` keeps running. The database and the object store are started when they are stopped. Do this now and then: a
+backup that was never restored is a hope.
 
 ## Restore
 

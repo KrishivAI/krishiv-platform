@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `platformd backup init` and `backup kit`: the keys of the install's backups and the kit that opens them (0.3
-//! backup design, section 3).
+//! `platformd backup init` and `backup kit`: the keys of the install's backups and the kit that opens them.
 //!
 //! Neither writes a file. The two texts go to standard output and `krishiv-host` writes each to its own file: the
 //! container has no folder for them, and the kit must not stay on a volume of the machine it is to outlive. What

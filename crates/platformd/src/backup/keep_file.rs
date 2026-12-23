@@ -109,7 +109,12 @@ fn write(path: &Path, record: &KeepRecord) -> io::Result<()> {
     let mut file = File::create(&new)?;
     file.write_all(&text)?;
     file.sync_all()?;
-    fs::rename(&new, path)
+    fs::rename(&new, path)?;
+    // The new name outlives a power cut only once the folder is on the disk too.
+    match path.parent() {
+        Some(folder) => File::open(folder)?.sync_all(),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

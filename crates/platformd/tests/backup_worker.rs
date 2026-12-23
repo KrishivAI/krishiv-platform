@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_backup::{
-    BackupError, Kit, Place, Vault as _, WorkerKeys, fetch_manifest, new_keys, open,
+    BackupError, Kit, Place, Vault as _, WorkerKeys, YOUNG, fetch_manifest, new_keys, open,
 };
 use krishiv_platform_ext::storage::{BACKUPS_FOLDER, Prefix, S3Store};
 use krishiv_platform_ext_tests::minio::{ENDPOINT_VAR, Minio, REGION};
@@ -49,6 +49,8 @@ struct Install {
     files: tempfile::TempDir,
     id: Uuid,
     kit: Kit,
+    /// The workers' `min_age`. Every backup of a test is minutes old at most.
+    min_age: SignedDuration,
 }
 
 impl Install {
@@ -78,6 +80,7 @@ impl Install {
             files,
             id,
             kit,
+            min_age: SignedDuration::ZERO,
         })
     }
 
@@ -97,6 +100,7 @@ impl Install {
             settings_file: Some("[backup]\n".to_owned()),
             install: Some(self.own_store()?),
             state_dir: self.files.path().to_owned(),
+            min_age: self.min_age,
         })
     }
 
@@ -378,6 +382,22 @@ async fn a_good_backup_expires_the_oldest_and_never_an_upgrades() -> TestResult 
     assert_eq!(install.audited("backup.expire", old).await?, ["allowed"]);
     for kept in [upgrade, new] {
         install.is_whole(kept).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_flood_of_backups_pushes_out_one_of_the_last_seven_days() -> TestResult {
+    let mut install = Install::new().await?;
+    install.min_age = YOUNG;
+    install.schedule_keeps(1).await?;
+    install.remembers(1, None)?;
+    let mut made = Vec::new();
+    for trigger in ["schedule", "manual", "schedule", "manual"] {
+        made.push(install.back_up(trigger).await?);
+    }
+    for id in made {
+        install.is_whole(id).await?;
     }
     Ok(())
 }

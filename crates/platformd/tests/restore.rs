@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
 use krishiv_platform_backup::{
-    Kit, Place, Vault as _, WorkerKeys, fetch_manifest, new_keys, put_manifest,
+    Kit, Place, Vault as _, WorkerKeys, YOUNG, fetch_manifest, new_keys, put_manifest,
 };
 use krishiv_platform_ext::storage::{BACKUPS_FOLDER, Prefix};
 use krishiv_platform_ext_tests::minio::{ENDPOINT_VAR, Minio, REGION};
@@ -155,6 +155,7 @@ impl Install {
             settings_file: None,
             install: Some(install.own_store()?),
             state_dir: files.path().to_owned(),
+            min_age: YOUNG,
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let running = tokio::spawn(async move {

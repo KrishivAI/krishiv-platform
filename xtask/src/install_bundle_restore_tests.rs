@@ -229,7 +229,7 @@ fn an_undo_is_refused_after_the_release_and_keeps_the_restored_database() {
     assert_eq!(code(&o), 1);
     assert!(stderr(&o).contains("nothing was changed"), "{}", stderr(&o));
     assert!(r.is_restored());
-    r.m.set("held", "held");
+    ok(std::fs::remove_file(r.m.stub.join("held")));
     // Stopped after the names were put back: the next run does the rest.
     r.m.set("restore_fails", "authority");
     assert_eq!(code(&r.run(&["--undo"], "")), 1);
@@ -248,6 +248,25 @@ fn an_undo_is_refused_after_the_release_and_keeps_the_restored_database() {
         names.len() == 2 && names[1].starts_with("krishiv_undone_"),
         "{names:?}"
     );
+}
+
+#[test]
+fn an_undo_without_the_database_from_before_changes_nothing() {
+    let r = Restoring::new("rst-gone");
+    assert_eq!(code(&r.restore()), 0);
+    for name in r.databases() {
+        if name != "krishiv" {
+            ok(std::fs::remove_file(r.m.stub.join("db").join(name)));
+        }
+    }
+    let o = r.run(&["--undo"], "");
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("is not there"), "{}", stderr(&o));
+    assert!(r.is_restored() && r.state().exists());
+    assert!(!r.m.log("restore.log").contains("authority --undo"));
+    // The restored one can still be kept.
+    let o = r.run(&["release"], "");
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
 }
 
 #[test]

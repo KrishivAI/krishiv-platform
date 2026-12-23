@@ -17,8 +17,8 @@ use base64::engine::general_purpose::STANDARD;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_backup::{
     BackupError, Facts, KeepRecord, Kept, Kit, MANIFEST_FORMAT, Manifest, Part, Place, Sealer,
-    Vault, Why, WorkerKeys, abandoned, expired, fetch_manifest, new_keys, open, own_manifest,
-    put_manifest, read_back, remove,
+    Vault, Why, WorkerKeys, YOUNG, abandoned, expired, fetch_manifest, new_keys, open,
+    own_manifest, put_manifest, read_back, remove,
 };
 use krishiv_platform_ext::storage::{ObjectEntry, Prefix, StorageError};
 use sha2::{Digest as _, Sha256};
@@ -650,7 +650,10 @@ fn the_oldest_regular_backups_and_all_but_the_last_upgrades_expire() {
         kept(12, Why::Upgrade, 5),
     ];
     let ids = |keep| {
-        let mut ids: Vec<u128> = expired(&all, keep).iter().map(Uuid::as_u128).collect();
+        let mut ids: Vec<u128> = expired(&all, keep, SignedDuration::ZERO, hour(5))
+            .iter()
+            .map(Uuid::as_u128)
+            .collect();
         ids.sort_unstable();
         ids
     };
@@ -659,7 +662,20 @@ fn the_oldest_regular_backups_and_all_but_the_last_upgrades_expire() {
     assert_eq!(ids(90), [11]);
     // Never the last one.
     assert_eq!(ids(0), [1, 2, 3, 11]);
-    assert!(expired(&[], 7).is_empty());
+    assert!(expired(&[], 7, SignedDuration::ZERO, hour(5)).is_empty());
+}
+
+#[test]
+fn no_regular_backup_younger_than_seven_days_expires() {
+    // One good backup, then a hundred within hours, and one of a clock that was wrong.
+    let mut all = vec![kept(1, Why::Regular, 0)];
+    all.extend((2..102).map(|id| kept(id, Why::Regular, 1)));
+    all.push(kept(200, Why::Regular, 9_999));
+    let at = |hours| expired(&all, 7, YOUNG, hour(hours));
+    assert!(at(7 * 24 - 1).is_empty());
+    assert_eq!(at(7 * 24), [Uuid::from_u128(1)]);
+    // The newest seven stay at any age: the wrong clock's and six others.
+    assert_eq!(at(7 * 24 + 1).len(), 102 - 7);
 }
 
 fn hour(hours: i64) -> Timestamp {

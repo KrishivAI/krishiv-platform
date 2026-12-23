@@ -11,13 +11,13 @@ use std::path::{Path, PathBuf};
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
     // The daily partition work reads whether the install is held after a restore, a row of no organization, before
-    // it drops a day (BKP-S).
+    // it drops a day.
     (
         "crates/krishiv-platform-store/src/records/partitions.rs",
         ".cross_organization()",
     ),
     // The backup: the schedule's one fixed query with `FOR UPDATE` after it; the health part's fixed text with the
-    // crate's constants in it; and the row count of each table, whose name the server itself quoted (BKP-S).
+    // crate's constants in it; and the row count of each table, whose name the server itself quoted.
     ("crates/platformd/src/backup/routes.rs", "AssertSqlSafe"),
     ("crates/platformd/src/backup/health.rs", "AssertSqlSafe"),
     ("crates/platformd/src/backup/dump.rs", "AssertSqlSafe"),
@@ -395,8 +395,8 @@ fn cross_organization_entry_points_and_unchecked_sql_are_listed() -> Result<(), 
 /// [`ALLOWED`] lists them: `::connect(` also matches a `TcpStream::connect(`.
 const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // The backup worker is a program of its own beside `platformd serve`: it holds one connection as the
-    // cross-organization role (`db.rs`), and `dump.rs` one as the backup role for the snapshot `pg_dump` reads
-    // (BKP-S). `init.rs` and `worker.rs` call `Ledger::connect` of `db.rs`.
+    // cross-organization role (`db.rs`), and `dump.rs` one as the backup role for the snapshot `pg_dump` reads.
+    // `init.rs` and `worker.rs` call `Ledger::connect` of `db.rs`.
     ("crates/platformd/src/backup/db.rs", "PgConnectOptions"),
     ("crates/platformd/src/backup/dump.rs", "PgConnectOptions"),
     ("crates/platformd/src/backup/init.rs", "PgConnectOptions"),

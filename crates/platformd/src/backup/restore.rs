@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `platformd restore`: a backup made into a new database beside the running one (0.3 backup design, sections 7 and
-//! 8).
+//! `platformd restore`: a backup made into a new database beside the running one.
 //!
 //! [`prepare`] does all that can fail before anything stops: it reads the backup, loads it, checks it and applies the
 //! rules of a restore, so the database it leaves is one a service can start on, and is held. It never touches the

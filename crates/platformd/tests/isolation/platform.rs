@@ -49,11 +49,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/system/backup-schedule",
         // As the health page: one schedule and one list for the install, for organization admins only; the refusals
         // are in `tests/backup_routes.rs`.
-        Class::NotInSuite("backups, BKP-S: the install's state, no organization's object"),
+        Class::NotInSuite("backups: the install's state, no organization's object"),
     ),
     (
         "/api/v1/org/system/backups",
-        Class::NotInSuite("backups, BKP-S: the install's state, no organization's object"),
+        Class::NotInSuite("backups: the install's state, no organization's object"),
     ),
     (
         "/api/v1/w/{ws}/secrets",

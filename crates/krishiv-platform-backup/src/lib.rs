@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! A backup of the platform's database as files in an object store (0.3 backup design, section 3).
+//! A backup of the platform's database as files in an object store.
 //!
 //! A backup is one stream (its [`Facts`], then `pg_dump`'s custom format), encrypted with [`age`], cut into parts of
 //! at most [`PART_BYTES`] and followed by a signed [`Manifest`], which is written last: a backup without a manifest is
@@ -24,7 +24,7 @@ mod seal;
 mod vault;
 
 pub use error::BackupError;
-pub use keep::{KeepRecord, Kept, Why, abandoned, expired};
+pub use keep::{KeepRecord, Kept, Why, YOUNG, abandoned, expired};
 pub use keys::{Fingerprint, WorkerKeys, new_keys};
 pub use kit::Kit;
 pub use manifest::{MANIFEST_FORMAT, Manifest, Part, fetch_manifest, own_manifest, put_manifest};

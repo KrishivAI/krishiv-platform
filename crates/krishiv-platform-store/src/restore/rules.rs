@@ -429,6 +429,8 @@ pub const RULES: &[TableRule] = &[
     table("usage_hour_state", Rule::Keep),
     table("usage_hours", Rule::Keep),
     table("usage_late_records", Rule::Keep),
+    // The record of the storage keys that were cut; it holds none of them.
+    table("vended_keys", Rule::Keep),
     table("webhook_deliveries", Rule::Keep),
     table("workspace_agent_settings", Rule::Keep),
     table("workspace_members", Rule::Keep),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The backup routes of a self-hosted install (0.3 backup design, section 5): the schedule, the list and "Back up
+//! The backup routes of a self-hosted install: the schedule, the list and "Back up
 //! now". `serve` never touches a backup: these routes read and write the two tables and the worker does the rest.
 //!
 //! No route restores, deletes, downloads or verifies a backup, and none answers a store's address or an error's

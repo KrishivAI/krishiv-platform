@@ -275,7 +275,7 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         grants: &[
             (APP, "INSERT (<content>)"),
             (XORG, "SELECT"),
-            // The backup worker's entries (BKP-S).
+            // The backup worker's entries.
             (XORG, "INSERT (action)"),
             (XORG, "INSERT (at)"),
             (XORG, "INSERT (details)"),

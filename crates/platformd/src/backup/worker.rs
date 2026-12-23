@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `platformd backup-worker`: takes the backups the schedule, the API and an upgrade ask for, one at a time, and
-//! deletes those the schedule no longer keeps (0.3 backup design, section 6).
+//! deletes those the schedule no longer keeps.
 //!
 //! It is a process of its own because of what it holds: the URL of the role that reads every tenant's rows and the
 //! key that signs backups. `serve` holds neither. It has no port and takes its requests from the database.
 //!
 //! Whoever breaks into `serve` can write any row of `backups` and the schedule. So no row deletes a good backup:
 //! what a backup is, and when it finished, is read from its signed manifest, and a lower number of backups to keep
-//! waits for seven days ([`krishiv_platform_backup::KeepRecord`]).
+//! waits for seven days ([`krishiv_platform_backup::KeepRecord`]). Nor does a flood of backups push a good one out: no
+//! regular backup younger than seven days is deleted ([`krishiv_platform_backup::YOUNG`]).
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_backup::{
     BackupError, Facts, Kept, MANIFEST_FORMAT, Manifest, PART_BYTES, Part, Place, Sealer, Vault,
-    Why, WorkerKeys, abandoned, expired, own_manifest, put_manifest, read_back, remove,
+    Why, WorkerKeys, YOUNG, abandoned, expired, own_manifest, put_manifest, read_back, remove,
 };
 use krishiv_platform_ext::storage::{S3Store, StorageError};
 use krishiv_platform_store::AUTHORITY_FINGERPRINT_KEY;
@@ -73,6 +74,8 @@ pub struct Worker {
     pub install: Option<ObjectStoreConfig>,
     /// The worker's own folder ([`STATE_DIR`]).
     pub state_dir: PathBuf,
+    /// The age before which no regular backup is deleted: [`YOUNG`], but in tests.
+    pub min_age: SignedDuration,
 }
 
 impl std::fmt::Debug for Worker {
@@ -177,6 +180,7 @@ impl Worker {
             settings_file,
             install: ObjectStoreConfig::from_vars(&var)?,
             state_dir: state_dir.into(),
+            min_age: YOUNG,
         })
     }
 
@@ -399,7 +403,12 @@ impl Worker {
             // Each one asks a store, and nothing on the way may take the connection for dead.
             ledger.ping().await.map_err(database)?;
         }
-        let over = expired(&kept, usize::try_from(keep).unwrap_or(usize::MAX));
+        let over = expired(
+            &kept,
+            usize::try_from(keep).unwrap_or(usize::MAX),
+            self.min_age,
+            Timestamp::now(),
+        );
         for backup in complete.iter().filter(|b| over.contains(&b.id)) {
             if self.delete(install, backup.id, &backup.target).await {
                 ledger.forget(backup).await.map_err(database)?;

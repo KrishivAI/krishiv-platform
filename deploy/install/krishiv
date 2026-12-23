@@ -419,6 +419,13 @@ restore_undo() {
     echo "The restored database is kept as $undone."
     ;;
   *)
+    # Without the old database, only an install that still runs on it, or is back on it, may go on: the restored one is
+    # held. Anything else would put the old authority beside the restored database.
+    now=$(pdr held </dev/null) || { say_err "$again"; return 1; }
+    if [ "$now" = held ]; then
+      say_err "restore --undo: the database from before the restore ($old) is not there; nothing was changed"
+      return 1
+    fi
     if ! dcb stop platformd backup-worker >/dev/null 2>&1 || ! restore_drop "$new"; then
       say_err "$again"
       return 1

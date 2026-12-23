@@ -463,7 +463,7 @@ case " $* " in
     for f in $(cat "$S/restore_fails" 2>/dev/null); do
       case $a in $f*) echo "platformd restore: $f refused" >&2; exit 1 ;; esac
     done
-    case $a in held) cat "$S/held" 2>/dev/null || echo held ;; *) echo "did ${a%% *}" ;; esac ;;
+    case $a in held) cat "$S/held" 2>/dev/null || if [ -s "$S/db/krishiv" ]; then echo released; else echo held; fi ;; *) echo "did ${a%% *}" ;; esac ;;
   *" exec -T postgres psql "*" -d postgres "*)
     mkdir -p "$S/db"
     while read -r line; do

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
--- BKP-S: the schedule and the list of the install's backups. Both are install-wide: a backup holds the whole database.
+-- The schedule and the list of the install's backups. Both are install-wide: a backup holds the whole database.
 SET lock_timeout = '5s';
 
 -- One row, made here and off: a schedule is of use only once the backup worker is set up on the host. A backup is

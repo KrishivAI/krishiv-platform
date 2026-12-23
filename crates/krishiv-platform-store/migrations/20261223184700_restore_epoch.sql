@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
--- BKP-S: the times at which this database went back to an earlier point (`storage.md` section 6.5). Install-wide.
+-- The times at which this database went back to an earlier point. Install-wide.
 SET lock_timeout = '5s';
 
 -- Written by the restore itself, as the owner role, before any service starts. While `released_at` is empty the
