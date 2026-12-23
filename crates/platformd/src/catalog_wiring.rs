@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
 //! What `serve` takes from the catalog module for the sign-in routes and for the housekeeping task.
 
 use krishiv_platform_catalog::{defaults, personal, workspace_names::WorkspaceNames};
