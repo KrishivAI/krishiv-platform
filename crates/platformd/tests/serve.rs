@@ -797,6 +797,41 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
     running.stop().await
 }
 
+/// Over serve, the capabilities report says who may create dashboards and alerts: the workspace's admin may, and a
+/// member without a role may not, so the console offers each button only to a caller whose request would pass.
+#[tokio::test]
+async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let member = bearer(&db, acme.org, acme.ravi).await?;
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let path = format!("/api/v1/w/{}/me/capabilities", acme.ws);
+    for (auth, held) in [
+        (&admin, serde_json::json!(["CREATE"])),
+        (&member, serde_json::json!([])),
+    ] {
+        let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body)?;
+        for kind in ["dashboard", "alert"] {
+            assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
+        }
+    }
+    running.stop().await
+}
+
 /// Over serve, grants and tags take a table: a member without a role reads the table while it carries a tag they hold
 /// `READ` on, `access:explain` names that tag, and the table is absent for them again once the tag is off.
 #[tokio::test]
