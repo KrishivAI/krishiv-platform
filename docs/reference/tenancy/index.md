@@ -83,4 +83,4 @@ its rows. The job runs every hour.
 - The removal of files is not built yet. Tables, volumes and other objects with files are kept, together with
   their schemas and catalogs. So are the records of saved notebook outputs.
 - Audit and usage records are kept, and so is the workspace's own entry, which only an organization admin can
-  see.
+  see. In the open edition audit records are kept for 90 days by default.

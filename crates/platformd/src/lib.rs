@@ -5,6 +5,7 @@
 //! adding its `entries()` here. `init` and `config` are `platformd init`; `setup` is the single-binary form's
 //! `krishiv setup`.
 
+pub mod access_check;
 mod access_mount;
 mod act_as;
 pub mod agent_sessions;
@@ -26,6 +27,7 @@ mod log_text;
 pub mod managed;
 
 mod mcp_mount;
+pub mod mcp_proposals;
 pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
@@ -95,6 +97,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -107,6 +110,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_projects::routes::project_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
+    entries.push(&access_check::ACCESS_CHECK);
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
