@@ -83,7 +83,8 @@ pub trait Identities: Send + Sync + 'static {
     /// The files of `sandbox` for now. The owner's access is checked here, every time.
     ///
     /// An ingest gets `trust.pem` and an `endpoints.json` with an empty list at most. The manager gives it no files at
-    /// all when there is another one among them.
+    /// all when there is another one among them. It looks at the names only, not into the files: that the list is
+    /// empty is for the maker to keep, and for its tests to cover.
     fn files<'a>(
         &'a self,
         sandbox: &'a Row,

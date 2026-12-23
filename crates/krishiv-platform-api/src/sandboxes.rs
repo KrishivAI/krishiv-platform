@@ -127,7 +127,8 @@ pub enum RequestedBy {
     Ingest {
         /// The attempt.
         attempt: TaskAttempt,
-        /// The hosts of the connector's manifest. The workspace's network has to allow every one.
+        /// The hosts of the connector's manifest, at most [`MAX_SOURCE_HOSTS`]. The workspace's network has to allow
+        /// every one.
         hosts: BTreeSet<SourceHost>,
     },
     /// One attempt of a task that sends its work to its compute, as dbt and a pipeline's Python graph do. Inside the
@@ -150,6 +151,9 @@ pub const MAX_SECRET_FILES: usize = 128 * 1024;
 /// How many secret files one request may have. Each has JSON of its own around it, which [`MAX_SECRET_FILES`] does not
 /// count; with both limits the files always fit one frame.
 pub const MAX_SECRET_FILE_COUNT: usize = 64;
+
+/// How many hosts one ingest may name. They are kept with the sandbox and go to the egress proxy.
+pub const MAX_SOURCE_HOSTS: usize = 64;
 
 /// A request for a sandbox.
 #[derive(Debug, Clone)]

@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    ComputeRoute, CreateSandbox, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, RequestedBy, SandboxKey,
-    SandboxOwner, SandboxService, SandboxState, SandboxView, SourceHost, StopReason, TaskAttempt,
+    ComputeRoute, CreateSandbox, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, MAX_SOURCE_HOSTS,
+    RequestedBy, SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, SourceHost,
+    StopReason, TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{
     AllowedHost, Egress, InCellEndpoint, InstallId, InstallKind, IpRange, Isolation, ObservedState,
@@ -1136,19 +1137,41 @@ async fn an_ingest_gets_its_hosts_and_nothing_of_the_cell() -> TestResult {
 }
 
 #[tokio::test]
-async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
+async fn an_ingest_names_only_so_many_hosts() -> TestResult {
     let bench = Bench::new().await?;
     let manager = bench.manager();
     bench.world.state().identity_names = vec!["trust.pem"];
+    let ports = (1u16..).take(MAX_SOURCE_HOSTS + 1);
+    let hosts: Vec<_> = ports.map(|port| ("api.example.com", port)).collect();
+    let request = bench.ingest(&hosts);
+    let key = request.key();
+    assert_eq!(
+        refused(manager.create(request).await)?,
+        invalid(
+            "requested_by.hosts",
+            format!("more than {MAX_SOURCE_HOSTS} hosts"),
+        )
+    );
+    assert!(store::get(&bench.db.store, &key).await?.is_none());
+    let most = hosts.get(1..).ok_or("no hosts")?;
+    bench.start(&manager, bench.ingest(most)).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    bench.world.state().identity_names = vec!["trust.pem", "endpoints.json"];
     bench.world.state().renew_after = SignedDuration::from_secs(60);
     let key = bench.start(&manager, bench.ingest(&[])).await?;
-    let good = "files trust.pem".to_owned();
+    let good = "files endpoints.json trust.pem".to_owned();
     assert!(bench.world.said().contains(&good));
 
     // The last one is a name that no list has yet.
     for token in ["token", "internal-token", "later-token"] {
         // At a renewal: it goes on with the files it has.
-        bench.world.state().identity_names = vec!["trust.pem", token];
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json", token];
         manager.keep(key).await?;
         bench.advance(61);
         pass(&manager).await?;
@@ -1156,14 +1179,14 @@ async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
         let said = bench.world.said();
         assert!(!said.iter().any(|s| s.starts_with("files")), "{said:?}");
         // The renewal is still due: the next look, ten seconds later, makes it once the token is gone.
-        bench.world.state().identity_names = vec!["trust.pem"];
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json"];
         bench.advance(10);
         pass(&manager).await?;
         let said = bench.world.said();
         assert!(said.contains(&good), "{said:?}");
 
         // At a start: it does not run before the token is gone.
-        bench.world.state().identity_names = vec!["trust.pem", token];
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json", token];
         let request = bench.ingest(&[]);
         let next = request.key();
         manager.create(request).await?;
@@ -1178,7 +1201,7 @@ async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
         assert!(said.len() > 1, "it was tried twice: {said:?}");
         assert!(!said.iter().any(|s| s.starts_with("files")), "{said:?}");
         assert_eq!(manager.get(next).await?.state, SandboxState::Starting);
-        bench.world.state().identity_names = vec!["trust.pem"];
+        bench.world.state().identity_names = vec!["trust.pem", "endpoints.json"];
         bench.until(&manager, next, SandboxState::Running).await?;
         assert!(bench.world.said().contains(&good));
         manager.stop(next, StopReason::Owner).await?;

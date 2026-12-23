@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    ComputeRoute, CreateSandbox, LEASE, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, RequestedBy,
-    SandboxFuture, SandboxKey, SandboxService, SandboxView, StopReason,
+    ComputeRoute, CreateSandbox, LEASE, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, MAX_SOURCE_HOSTS,
+    RequestedBy, SandboxFuture, SandboxKey, SandboxService, SandboxView, StopReason,
 };
 use krishiv_platform_api::{store_cause, store_error};
 use krishiv_platform_sandbox_backend::{
@@ -47,7 +47,8 @@ pub const DAY_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest a task's deadline may be; a longer one is cut to it.
 pub const TASK_LIMIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The identity files an ingest may have; none of them opens anything. Its `endpoints.json` lists no endpoint.
+/// The identity files an ingest may have; none of them opens anything. Only the names are checked here: that its
+/// `endpoints.json` lists no endpoint is up to what makes the files ([`Identities::files`]).
 const INGEST_FILES: [&str; 2] = ["trust.pem", "endpoints.json"];
 
 /// How often the loop looks for sandboxes that are due.
@@ -503,6 +504,13 @@ fn check(request: &CreateSandbox) -> Result<(), ApiError> {
         return Err(invalid(
             "requested_by.routes",
             "at least one is required".to_owned(),
+        ));
+    }
+    if matches!(&request.requested_by, RequestedBy::Ingest { hosts, .. } if hosts.len() > MAX_SOURCE_HOSTS)
+    {
+        return Err(invalid(
+            "requested_by.hosts",
+            format!("more than {MAX_SOURCE_HOSTS} hosts"),
         ));
     }
     // The limits and the network hang on the profile, and the purpose decides it.
