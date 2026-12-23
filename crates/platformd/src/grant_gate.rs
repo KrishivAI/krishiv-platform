@@ -234,6 +234,7 @@ mod tests {
                         verb,
                         grantee,
                         expires_at: None,
+                        tag: None,
                     })
                     .collect(),
                 holds_for: None,

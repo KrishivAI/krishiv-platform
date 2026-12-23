@@ -252,9 +252,16 @@ struct PageQuery {
     page_token: Option<PageToken>,
 }
 
-/// The columns [`run_of`] reads, over `runs r`, the version `v` (gone with a deleted job) and the actor `p`.
+/// The columns [`run_of`] reads, over `runs r`, the version `v` (gone with a deleted job) and the actor `p`. The
+/// attempts of pass 0 keep the version the run started with; a run without one was never repaired.
 const RUN_SELECT: &str = "\
-    SELECT r.id, r.job_id, r.job_name, v.number, r.state, r.wait_reason, r.trigger_kind, \
+    SELECT r.id, r.job_id, r.job_name, v.number, \
+           coalesce((SELECT f.number FROM task_attempts a \
+                     JOIN job_versions f ON f.org_id = a.org_id AND f.workspace_id = a.workspace_id \
+                                        AND f.id = a.job_version_id \
+                     WHERE a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id \
+                       AND a.repair_pass = 0 LIMIT 1), v.number) AS first_number, \
+           r.state, r.wait_reason, r.trigger_kind, \
            (extract(epoch FROM r.fire_time) * 1000000)::bigint AS fire_us, r.parameters::text AS parameters, \
            r.actor_principal, r.trigger_ref::text AS trigger_ref, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
            (extract(epoch FROM r.queued_at) * 1000000)::bigint AS queued_us, \
@@ -284,7 +291,13 @@ fn numbered(mut referred: crate::api::TriggerRef) -> crate::api::TriggerRef {
 fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let get = |e: sqlx::Error| sql_error(e);
     let id: Uuid = r.try_get("id").map_err(get)?;
-    let number: Option<i32> = r.try_get("number").map_err(get)?;
+    let version = |column: &str| {
+        r.try_get::<Option<i32>, _>(column)
+            .map_err(get)?
+            .map(u32::try_from)
+            .transpose()
+            .map_err(|_| internal("a stored number is out of range"))
+    };
     let state: String = r.try_get("state").map_err(get)?;
     let wait: Option<String> = r.try_get("wait_reason").map_err(get)?;
     let parameters: String = r.try_get("parameters").map_err(get)?;
@@ -298,10 +311,8 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         id: RunId::from_uuid(id).to_string(),
         job_id: JobId::from_uuid(r.try_get("job_id").map_err(get)?).to_string(),
         job_name: r.try_get("job_name").map_err(get)?,
-        job_version: number
-            .map(u32::try_from)
-            .transpose()
-            .map_err(|_| internal("a stored number is out of range"))?,
+        job_version: version("number")?,
+        first_job_version: version("first_number")?,
         state: run_state_text(&state).to_owned(),
         wait_reason: wait.map(|w| known(&w, |t| WaitReason::parse(t).map(WaitReason::as_str))),
         trigger_kind: known(&r.try_get::<String, _>("trigger_kind").map_err(get)?, |t| {

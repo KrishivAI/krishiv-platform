@@ -75,6 +75,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's sweep of ended consents to MCP clients, per organization",
     },
+    XorgGrant {
+        table: "api_tokens",
+        privilege: "DELETE",
+        why: "housekeeping's sweep of ended API tokens, per organization",
+    },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
         table: "idempotency_keys",

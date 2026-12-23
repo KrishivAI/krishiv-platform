@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Webhooks page's calls. A create carries no idempotency key (see `client.ts`): its answer holds the signing
-// secret, which the server does not keep to answer a repeat with.
+// The Webhooks page's calls. A create carries an idempotency key, but its answer holds the signing secret, so the
+// server does not keep it: a repeat after the first create finished is a `409` for the name.
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import type { CreatedWebhook, NewWebhook, Webhook, WebhookChange } from "./model.ts";
 
