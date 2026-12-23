@@ -123,6 +123,8 @@ pub struct State {
     pub executes: Vec<(String, Option<String>, bool)>,
     /// The `traceparent` of each execute, in the same order.
     pub traces: Vec<Option<String>>,
+    /// The `traceparent` of every call that names who it acts for, in the order they came.
+    pub all_traces: Vec<Option<String>>,
     /// The sessions it holds.
     pub sessions: HashSet<String>,
     /// The engine's own id of each session, made when it is first needed.
@@ -347,6 +349,12 @@ fn identity(metadata: &MetadataMap) -> Option<String> {
     Some(format!("{}|{}", one(ACT_AS_USER)?, one(ACT_AS_GROUPS)?))
 }
 
+/// The `traceparent` a call carries.
+fn sent_trace<T>(request: &Request<T>) -> Option<String> {
+    let sent = request.metadata().get("traceparent")?;
+    sent.to_str().ok().map(str::to_owned)
+}
+
 impl Fake {
     /// What the engine's layer decides before a call: a call acts for someone, a session belongs to who opened it,
     /// and a released session stays closed (`ReleaseSession` of it is no error).
@@ -360,6 +368,7 @@ impl Fake {
         };
         let mut st = self.lock();
         st.identities.push(identity.clone());
+        st.all_traces.push(sent_trace(request));
         if !releases && st.released_sessions.iter().any(|s| s == session) {
             return Err(engine_error(
                 "INVALID_HANDLE.SESSION_CLOSED",
@@ -716,9 +725,7 @@ impl ServerStreamingService<ExecutePlanRequest> for ExecuteSvc {
         let admitted = fake.admit(&request, &request.get_ref().session_id, false);
         if admitted.is_ok() {
             fake.bind(&request, &request.get_ref().session_id);
-            let sent = request.metadata().get("traceparent");
-            let sent = sent.and_then(|v| v.to_str().ok()).map(str::to_owned);
-            fake.lock().traces.push(sent);
+            fake.lock().traces.push(sent_trace(&request));
         }
         let request = request.into_inner();
         let slow = request

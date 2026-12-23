@@ -2692,7 +2692,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The installation's own audit records, newest first, for the organization's admins: failed sign-ins before there was an organization, and the events of the installation's signing key. A read leaves an audit record in the organization's list, one for each page. Self-hosted only. */
+    /** The installation's own audit records, newest first, for the admins of the organization that runs it: failed sign-ins before there was an organization, and the events of the installation's signing key. A read leaves an audit record in the organization's list, one for each page. Self-hosted only. */
     get: operations["search_install_audit"];
     put?: never;
     post?: never;
@@ -2709,7 +2709,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** One of the installation's own audit records, for the organization's admins. A read leaves an audit record in the organization's list. Self-hosted only. */
+    /** One of the installation's own audit records, for the admins of the organization that runs it. A read leaves an audit record in the organization's list. Self-hosted only. */
     get: operations["get_install_audit_record"];
     put?: never;
     post?: never;
@@ -16059,7 +16059,7 @@ export interface operations {
         page_size?: number;
         /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
         page_token?: string;
-        /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
+        /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. */
         principal?: string;
         /** @description The id (`sp_`) of the agent or service that acted for someone else. */
         actor?: string;

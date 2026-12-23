@@ -34,9 +34,17 @@
   }
 
   async function onTabKey(e: KeyboardEvent) {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const other = trail === "installation" ? "organization" : "installation";
+    const keys: Record<string, TrailName | undefined> = {
+      ArrowRight: other,
+      ArrowLeft: other,
+      Home: "organization",
+      End: "installation",
+    };
+    const next = keys[e.key];
+    if (!next) return;
     e.preventDefault();
-    const next = trail === "installation" ? "organization" : "installation";
+    if (next === trail) return;
     await open(next);
     document.getElementById(`trail-${next}`)?.focus();
   }
@@ -86,7 +94,7 @@
         scope={trail === "installation" ? "/install" : "/org"}
         read={trail === "installation" ? installationPage : orgPage}
         search={page.url.search}
-        {people}
+        people={trail === "installation" ? undefined : people}
         me={self}
         onnavigate={(search) => void open(trail, search)}
       />

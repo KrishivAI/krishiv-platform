@@ -64,6 +64,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_api::trace;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
@@ -290,7 +291,7 @@ struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
-    /// Set for a submit only: a later call (a status, a reattach, a cancel) is not the request that started it.
+    /// The trace of the request that makes the call; none for a call no request waits for.
     traceparent: Option<String>,
 }
 
@@ -301,7 +302,7 @@ impl OwnedIds {
             operation: target.operation_id.to_string(),
             user: target.principal.to_string(),
             mode: target.mode,
-            traceparent: None,
+            traceparent: trace::current().map(|t| t.traceparent_text()),
         }
     }
 

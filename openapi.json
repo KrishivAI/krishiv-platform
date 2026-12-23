@@ -20813,7 +20813,7 @@
             }
           },
           {
-            "description": "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves.",
+            "description": "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it.",
             "in": "query",
             "name": "principal",
             "required": false,
@@ -20950,7 +20950,7 @@
             }
           }
         },
-        "summary": "The installation's own audit records, newest first, for the organization's admins: failed sign-ins before there was an organization, and the events of the installation's signing key. A read leaves an audit record in the organization's list, one for each page. Self-hosted only.",
+        "summary": "The installation's own audit records, newest first, for the admins of the organization that runs it: failed sign-ins before there was an organization, and the events of the installation's signing key. A read leaves an audit record in the organization's list, one for each page. Self-hosted only.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -21011,7 +21011,7 @@
             }
           }
         },
-        "summary": "One of the installation's own audit records, for the organization's admins. A read leaves an audit record in the organization's list. Self-hosted only.",
+        "summary": "One of the installation's own audit records, for the admins of the organization that runs it. A read leaves an audit record in the organization's list. Self-hosted only.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"

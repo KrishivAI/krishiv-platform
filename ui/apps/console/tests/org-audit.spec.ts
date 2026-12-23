@@ -68,14 +68,23 @@ test("the installation's records are a tab of their own, kept in the address", a
   expect(installation()).toHaveLength(1);
 
   // A search stays on the tab.
-  await form(page).getByLabel("Person").selectOption({ label: "Priya Shah" });
+  await expect(form(page).getByLabel("Person")).toHaveCount(0);
+  await form(page).getByLabel("Outcome").selectOption("failed");
   await form(page).getByRole("button", { name: "Search", exact: true }).click();
-  await expect(page).toHaveURL(`/org/audit?principal=${PRIYA}&trail=installation`);
+  await expect(page).toHaveURL("/org/audit?outcome=failed&trail=installation");
   await expect.poll(() => installation().length).toBe(2);
+  const asked = new URL(installation()[1]!.request.url());
+  expect(asked.searchParams.get("outcome")).toBe("failed");
   expect(reads()).toHaveLength(1);
 
   // The other tab starts with no search; the arrow keys move between them.
   await page.getByRole("tab", { name: "Installation" }).press("ArrowLeft");
+  await expect(page).toHaveURL("/org/audit");
+  await expect(page.getByRole("tab", { name: "Organization" })).toBeFocused();
+  await page.getByRole("tab", { name: "Organization" }).press("End");
+  await expect(page).toHaveURL("/org/audit?trail=installation");
+  await expect(page.getByRole("tab", { name: "Installation" })).toBeFocused();
+  await page.getByRole("tab", { name: "Installation" }).press("Home");
   await expect(page).toHaveURL("/org/audit");
   await expect(page.getByRole("tab", { name: "Organization" })).toBeFocused();
   await expect(rows(page)).toHaveCount(ORG_AUDIT.length + 1);

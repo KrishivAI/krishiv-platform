@@ -84,59 +84,71 @@ const OBJECT_MAX: usize = 256;
 /// The outcomes a record may have.
 const OUTCOMES: &[&str] = &["allowed", "denied", "failed"];
 
-/// The filters, as the documents write them.
-const FILTERS: &[TextParam] = &[
-    TextParam {
-        name: "principal",
-        description: "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A \
-                      caller who is no admin may name only themselves.",
-        values: &[],
-        format: None,
-    },
-    TextParam {
-        name: "actor",
-        description: "The id (`sp_`) of the agent or service that acted for someone else.",
-        values: &[],
-        format: None,
-    },
-    TextParam {
-        name: "action",
-        description: "An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as \
+/// The filters of an organization's records, as the documents write them.
+const FILTERS: &[TextParam] = &filters(
+    "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no \
+     admin may name only themselves.",
+);
+
+/// The filters of the installation's records, which only admins read.
+const INSTALL_FILTERS: &[TextParam] = &filters(
+    "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it.",
+);
+
+/// The filters, with what `principal` says for the list.
+const fn filters(principal: &'static str) -> [TextParam; 8] {
+    [
+        TextParam {
+            name: "principal",
+            description: principal,
+            values: &[],
+            format: None,
+        },
+        TextParam {
+            name: "actor",
+            description: "The id (`sp_`) of the agent or service that acted for someone else.",
+            values: &[],
+            format: None,
+        },
+        TextParam {
+            name: "action",
+            description: "An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as \
                       `compute.`.",
-        values: &[],
-        format: None,
-    },
-    TextParam {
-        name: "object_kind",
-        description: "The kind of the object acted on, such as `workspace`.",
-        values: &[],
-        format: None,
-    },
-    TextParam {
-        name: "object_id",
-        description: "The id of the object acted on.",
-        values: &[],
-        format: None,
-    },
-    TextParam {
-        name: "outcome",
-        description: "How it ended: `allowed`, `denied` or `failed`.",
-        values: OUTCOMES,
-        format: None,
-    },
-    TextParam {
-        name: "from",
-        description: "Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`.",
-        values: &[],
-        format: Some("date-time"),
-    },
-    TextParam {
-        name: "to",
-        description: "Records before this time; absent, up to now.",
-        values: &[],
-        format: Some("date-time"),
-    },
-];
+            values: &[],
+            format: None,
+        },
+        TextParam {
+            name: "object_kind",
+            description: "The kind of the object acted on, such as `workspace`.",
+            values: &[],
+            format: None,
+        },
+        TextParam {
+            name: "object_id",
+            description: "The id of the object acted on.",
+            values: &[],
+            format: None,
+        },
+        TextParam {
+            name: "outcome",
+            description: "How it ended: `allowed`, `denied` or `failed`.",
+            values: OUTCOMES,
+            format: None,
+        },
+        TextParam {
+            name: "from",
+            description: "Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`.",
+            values: &[],
+            format: Some("date-time"),
+        },
+        TextParam {
+            name: "to",
+            description: "Records before this time; absent, up to now.",
+            values: &[],
+            format: Some("date-time"),
+        },
+    ]
+}
 
 /// The list's order, as the documents write it.
 const ORDER: &[&str] = &["at, newest first", "id"];
@@ -214,11 +226,11 @@ pub static SEARCH_INSTALL_AUDIT: RouteEntry =
     RouteEntry::new(Method::Get, "/api/v1/org/system/audit", ORG_MANAGE, SEARCH)
         .phase(2)
         .lists(ORDER)
-        .text_query(FILTERS)
+        .text_query(INSTALL_FILTERS)
         .doc(Doc {
             operation_id: "search_install_audit",
-            summary: "The installation's own audit records, newest first, for the organization's admins: failed \
-                      sign-ins before there was an organization, and the events of the installation's signing key. A \
+            summary: "The installation's own audit records, newest first, for the admins of the organization \
+                      that runs it: failed sign-ins before there was an organization, and the events of the installation's signing key. A \
                       read leaves an audit record in the organization's list, one for each page. Self-hosted only.",
             request: None,
             answers: &[Answer::json(
@@ -238,8 +250,8 @@ pub static GET_INSTALL_AUDIT_RECORD: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "get_install_audit_record",
-    summary: "One of the installation's own audit records, for the organization's admins. A read leaves an audit record \
-              in the organization's list. Self-hosted only.",
+    summary: "One of the installation's own audit records, for the admins of the organization that \
+              runs it. A read leaves an audit record in the organization's list. Self-hosted only.",
     request: None,
     answers: &[Answer::json(200, "The record.", schema::<AuditEntry>)],
 });
@@ -859,6 +871,17 @@ impl AuditTrail {
                 // Finished before the caller's transaction opens, so that no request waits for one pool while it
                 // holds a connection of the other.
                 let mut install = self.store.cross_organization().await.map_err(store_error)?;
+                let runs_it: Option<String> =
+                    sqlx::query_scalar("SELECT value FROM install_settings WHERE key = 'org_id'")
+                        .fetch_optional(&mut *install)
+                        .await
+                        .map_err(sql_error)?;
+                if runs_it.and_then(|id| Uuid::parse_str(&id).ok()) != Some(caller.org_id) {
+                    return Err(ApiError::new(
+                        ErrorCode::PermissionDenied,
+                        "The installation's audit records are for the admins of the organization that runs it.",
+                    ));
+                }
                 let rows = sql.fetch(&mut install).await;
                 drop(install);
                 (self.organization(caller).await?, rows)
@@ -918,7 +941,8 @@ impl AuditTrail {
         let more = records.len() > size;
         records.truncate(size);
         name_parties(&mut tx, &mut records).await?;
-        if seen.all && !own_only {
+        // Every read of the installation's records is recorded: they are no one's own.
+        if seen.all && (!own_only || matches!(trail, Trail::Installation)) {
             let details = filters.details()?;
             let details: Vec<(&str, &str)> =
                 details.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -968,7 +992,7 @@ impl AuditTrail {
             .pop()
             .ok_or_else(|| ApiError::not_found().with_cause(no_such_record(text)))?
             .entry;
-        if !seen.owns(&found) {
+        if !seen.owns(&found) || matches!(trail, Trail::Installation) {
             if !seen.all {
                 return Err(ApiError::hidden().into());
             }

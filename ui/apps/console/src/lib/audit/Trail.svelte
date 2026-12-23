@@ -41,7 +41,8 @@
     read: ReadPage;
     /** The address's query: the search. */
     search: string;
-    people: { id: string; name: string }[];
+    /** Absent: the records name no person, so the search offers none. */
+    people?: { id: string; name: string }[] | undefined;
     me: { id: string; name: string } | undefined;
     /** Goes to this page with another query string. */
     onnavigate: (search: string) => void;

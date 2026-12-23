@@ -94,7 +94,7 @@ pub fn current() -> Option<TraceContext> {
 }
 
 /// Answers a request with `context` as its [`current`] trace.
-pub(crate) async fn within<F: Future>(context: TraceContext, answer: F) -> F::Output {
+pub async fn within<F: Future>(context: TraceContext, answer: F) -> F::Output {
     CURRENT.scope(context, answer).await
 }
 
@@ -118,7 +118,7 @@ impl TraceContext {
         }
     }
 
-    /// The `traceparent` of an outbound call (today the submit of a statement to an engine): version `00`, our trace
+    /// The `traceparent` of an outbound call (today the calls to an engine): version `00`, our trace
     /// id, the request span as the parent, flags `01`.
     /// Every trace is recorded; the region collector decides what is kept, so the flag is always
     /// set. Only a call between our own programs continues a trace.

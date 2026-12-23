@@ -15,6 +15,7 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_records::audit::{
     AuditTrail, audit_entries, install_audit_entries, mount_audit, mount_install_audit,
 };
+use krishiv_platform_store::install::init_identity;
 use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Change, Object, Outcome, Party, PrincipalKind, RecordTable,
     write_record,
@@ -172,13 +173,18 @@ impl World {
     }
 
     fn app(&self, who: Uuid, admin: bool) -> Result<Router, Box<dyn Error>> {
+        self.app_of(self.org, who, admin)
+    }
+
+    /// The routes for a caller of `org`.
+    fn app_of(&self, org: Uuid, who: Uuid, admin: bool) -> Result<Router, Box<dyn Error>> {
         let mut entries = audit_entries();
         entries.extend(install_audit_entries());
         let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
         let router = ApiRouter::new(table, Listener::Public)
             .access(Arc::new(Allow))
             .authenticate(Extension(Caller {
-                org_id: self.org,
+                org_id: org,
                 principal_id: who,
             }));
         let trail = AuditTrail::new(self.db.store.clone(), Arc::new(Admin(admin)));
@@ -512,6 +518,12 @@ async fn the_installations_trail_is_read_by_page_and_recorded_in_the_organizatio
     }
     let app = w.app(w.ann, false)?;
     let home = "/api/v1/org/system/audit";
+    // Not before the installation has its organization.
+    let (status, _) = get(&app, home).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut tx = w.db.store.cross_organization().await?;
+    init_identity(&mut tx, w.org, None, None).await?;
+    tx.commit().await?;
     let (status, first) = get(&app, &format!("{home}?page_size=1")).await?;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(actions(&first), ["session.sign_in"]);
@@ -538,5 +550,20 @@ async fn the_installations_trail_is_read_by_page_and_recorded_in_the_organizatio
     let org_id = org["items"][0]["id"].as_str().ok_or("no id")?;
     let (status, _) = get(&app, &format!("{home}/{org_id}")).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A search for one's own events is recorded as well.
+    let me = person(w.ann);
+    let (status, mine) = get(&app, &format!("{home}?principal={me}")).await?;
+    assert_eq!((status, actions(&mine)), (StatusCode::OK, vec![]));
+    let (_, org) = get(&app, "/api/v1/org/audit?action=audit.search").await?;
+    assert_eq!(org["items"][0]["object"]["kind"], "installation", "{org}");
+    assert_eq!(org["items"][0]["details"]["principal"], json!(me), "{org}");
+
+    // Another organization's admins read neither the list nor a record.
+    let other = w.app_of(Uuid::new_v4(), w.ann, true)?;
+    for uri in [home.to_owned(), format!("{home}/{id}")] {
+        let (status, body) = get(&other, &uri).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
     Ok(())
 }
