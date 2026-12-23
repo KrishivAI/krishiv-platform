@@ -161,7 +161,7 @@ impl TableLoads {
         let allowed = match self.allowed(&asked, recorder).await {
             Ok(allowed) => Ok(allowed),
             Err(stop) => {
-                if stop.error.0.code() == ErrorCode::PermissionDenied {
+                if stop.error.0.code() == ErrorCode::PermissionDenied && !stop.recorded {
                     self.refused(&asked, stop.privilege, recorder).await?;
                 }
                 Err(stop.error)
@@ -232,7 +232,11 @@ impl TableLoads {
         let seat = self
             .runner
             .admit(&caller, recorder, workspace_id, &asked.load.compute)
-            .await?;
+            .await
+            .map_err(|e| Stop {
+                recorded: true,
+                ..e.into()
+            })?;
         let state = &self.loads.state;
         if asked.load.work.destination().is_some() && !seat.may_write() {
             let message = "This compute runs only statements that read.";
@@ -290,6 +294,8 @@ impl TableLoads {
 struct Stop {
     error: HttpError,
     privilege: Option<&'static str>,
+    /// Whether who refused it has recorded that already.
+    recorded: bool,
 }
 
 impl From<HttpError> for Stop {
@@ -297,6 +303,7 @@ impl From<HttpError> for Stop {
         Self {
             error,
             privilege: None,
+            recorded: false,
         }
     }
 }

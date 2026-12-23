@@ -110,9 +110,10 @@ rows and the table. A load that fails names one of these classes, or the engine'
 | `KRISHIV_LOAD_SOURCE_EXTERNAL` | The volume is external | Copy the file to a managed volume |
 | `KRISHIV_LOAD_NO_SPACE` | The machine has no room for a copy of the file | Free some disk space, then load the file again with a new key |
 | `KRISHIV_LOAD_FAILED` | The compute did not finish. No row was written | Load the file again with a new key |
-| `KRISHIV_LOAD_INTERRUPTED` | The platform stopped during the load | Load the file again with a new key |
-| `KRISHIV_LOAD_OUTCOME_UNKNOWN` | The platform cannot tell whether the rows arrived | Look at the table's **History** before you load the file again |
+| `KRISHIV_LOAD_INTERRUPTED` | The platform stopped during the load | Load the file again with a new key. If the name of the new table is taken, use another name or wait 24 hours |
+| `KRISHIV_LOAD_OUTCOME_UNKNOWN` | The platform cannot tell whether the rows arrived | Look at the table's **History** before you load the file again. A table that the load created stays, perhaps empty |
 
 A load cannot be cancelled. Writing may take up to 60 minutes and a preview up to 10; after that the load ends.
 
-Each load is in the audit log as `table.load`, with the file, its version and the table. Refused loads are there too.
+Each load is in the audit log as `table.load`, with the file, its version and the table. Refused loads are there too; a load
+that the compute refuses is there as `compute.run`.

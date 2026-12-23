@@ -65,7 +65,7 @@ pub(super) struct Made {
 pub(super) enum Dropped {
     /// It is gone.
     Yes,
-    /// Somebody committed to it, or moved it: it stays.
+    /// Somebody committed to it, moved it or renamed it: it stays.
     Changed,
     /// It was not there any more.
     Gone,
@@ -297,8 +297,9 @@ fn iceberg_schema(columns: &[Column]) -> Map<String, Value> {
     ])
 }
 
-/// Removes the table a load made when its metadata file is still `made.metadata`: nobody has committed to it. The
-/// row goes for good, not to the trash, where a table nobody ever saw filled would be noise. Its folder stays.
+/// Removes the table a load made when its metadata file is still `made.metadata` and its name is the load's: nobody
+/// has committed to it or taken it over. The row goes for good, not to the trash, where a table nobody ever saw filled
+/// would be noise. Its folder stays.
 ///
 /// The locks are the commit's own ([`crate::iceberg::commit::swap`]) in its order, so a commit is wholly before this
 /// (the table stays) or wholly after it (the commit finds no table).
@@ -328,15 +329,17 @@ pub(super) async fn drop_unused(
         .bind(schema)
         .fetch_optional(&mut *tx)
         .await?;
-    let locked: Option<Uuid> = sqlx::query_scalar(
-        "SELECT schema_id FROM objects WHERE id = $1 AND state = 'live' AND deleted_at IS NULL FOR UPDATE",
+    let locked: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT schema_id, name FROM objects WHERE id = $1 AND state = 'live' AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
     match locked {
         None => return Ok(Dropped::Gone),
-        Some(now) if now != schema => return Ok(Dropped::Changed),
+        Some((now, name)) if now != schema || name != made.table.names[2] => {
+            return Ok(Dropped::Changed);
+        }
         Some(_) => {}
     }
     let at: Option<Option<String>> =

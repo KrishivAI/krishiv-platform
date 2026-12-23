@@ -182,6 +182,8 @@ enum Writes {
     Other,
     /// Nothing: the workspace is deleted first, and the commit is refused.
     Refused,
+    /// Nothing: somebody renames the table first.
+    Renamed,
 }
 
 /// How the engine ends.
@@ -193,6 +195,8 @@ enum Ends {
     /// Whether it runs no more.
     Unknown(bool),
     Never,
+    /// As `Never`, but the engine was not asked yet.
+    Waits,
     Panics,
 }
 
@@ -214,13 +218,13 @@ impl LoadRunner for Engine {
         compute: &'a str,
     ) -> Answer<'a, Result<Box<dyn LoadSeat>, HttpError>> {
         Box::pin(async move {
-            if compute == "main" {
-                Ok(Box::new(self.clone()) as Box<dyn LoadSeat>)
-            } else {
-                Err(HttpError(ApiError::new(
+            match compute {
+                "main" => Ok(Box::new(self.clone()) as Box<dyn LoadSeat>),
+                "denied" => Err(HttpError(ApiError::permission_denied("No RUN.", json!([])))),
+                _ => Err(HttpError(ApiError::new(
                     ErrorCode::NotFound,
                     "No such compute.",
-                )))
+                ))),
             }
         })
     }
@@ -249,7 +253,7 @@ impl LoadSeat for Engine {
     fn run(self: Box<Self>, load: EngineLoad) -> Answer<'static, EngineEnd> {
         Box::pin(async move {
             let (writes, ends) = self.act;
-            if ends != Ends::NotRun
+            if !matches!(ends, Ends::NotRun | Ends::Waits)
                 && let Ok(mut asked) = self.asked.lock()
             {
                 asked.push(load.clone());
@@ -267,6 +271,13 @@ impl LoadSeat for Engine {
                         },
                         Err(e) => Err(e),
                     }
+                } else if writes == Writes::Renamed {
+                    rename_table(
+                        &self.at.store,
+                        (self.at.caller.org_id, self.at.ws),
+                        &table[2],
+                    )
+                    .await
                 } else {
                     self.at.commit(&table[2], key).await
                 };
@@ -290,7 +301,7 @@ impl LoadSeat for Engine {
                     over,
                     cause: Cause::new("the engine went away"),
                 },
-                Ends::Never => std::future::pending().await,
+                Ends::Never | Ends::Waits => std::future::pending().await,
                 #[expect(clippy::panic, reason = "the test checks a load whose engine panics")]
                 Ends::Panics => panic!("the test's engine panics"),
             }
@@ -314,6 +325,27 @@ async fn delete_workspace(
     .await?;
     if done.rows_affected() != 1 {
         return Err("no workspace to delete".into());
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// What the table's rename writes.
+async fn rename_table(
+    store: &Store,
+    (org, ws): (Uuid, Uuid),
+    name: &str,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let mut tx = store.workspace(org, ws).await?;
+    let done = sqlx::query(
+        "UPDATE objects SET name = 'kept', name_key = 'kept', version = version + 1 \
+         WHERE kind = 'table' AND name = $1",
+    )
+    .bind(name)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() != 1 {
+        return Err("no table to rename".into());
     }
     tx.commit().await?;
     Ok(())
@@ -759,21 +791,39 @@ async fn a_create_makes_the_table_and_names_it() -> TestResult {
     Ok(())
 }
 
-/// A create that wrote nothing leaves no table, whatever the engine said.
+/// A create that wrote nothing leaves no table once the engine can write no more.
 #[tokio::test]
 async fn a_create_that_wrote_nothing_leaves_no_table() -> TestResult {
     for (ends, class) in [
         (Ends::Failed, CAST),
         (Ends::NotRun, None),
         (Ends::Unknown(true), Some("KRISHIV_LOAD_FAILED")),
-        (Ends::Unknown(false), Some("KRISHIV_LOAD_FAILED")),
-        (Ends::Panics, STOPPED),
     ] {
         let b = Bench::new(Setup::of(Writes::Nothing, ends)).await?;
         b.load("create", "t").await?.is("failed", class);
         assert_eq!(b.count("tables").await?, 0, "{ends:?}");
         assert_eq!(b.count("objects WHERE kind = 'table'").await?, 0);
     }
+    Ok(())
+}
+
+/// The engine may still write to the table by its name, so the name is not freed for another table.
+#[tokio::test]
+async fn a_create_the_engine_may_still_run_keeps_its_table() -> TestResult {
+    for ends in [Ends::Unknown(false), Ends::Panics] {
+        let b = Bench::new(Setup::of(Writes::Nothing, ends)).await?;
+        b.load("create", "t").await?.is("failed", UNKNOWN);
+        assert_eq!(b.count("tables").await?, 1, "{ends:?}");
+    }
+    Ok(())
+}
+
+/// Somebody renamed the new table before the load failed: it is theirs now.
+#[tokio::test]
+async fn a_create_that_failed_keeps_a_table_others_renamed() -> TestResult {
+    let b = Bench::new(Setup::of(Writes::Renamed, Ends::Failed)).await?;
+    b.load("create", "t").await?.is("failed", CAST);
+    assert_eq!(b.count("objects WHERE name = 'kept'").await?, 1);
     Ok(())
 }
 
@@ -981,6 +1031,19 @@ async fn a_caller_who_may_not_is_refused_and_recorded() -> TestResult {
     Ok(())
 }
 
+/// The compute's refusal is recorded by who decides it, and not a second time as the load's.
+#[tokio::test]
+async fn a_compute_that_refuses_is_not_recorded_twice() -> TestResult {
+    let b = Bench::new(Setup::of(Writes::Load, Ends::Succeeded)).await?;
+    let mut body = b.body("preview", "t");
+    body["compute"] = json!("denied");
+    let (status, answer) = b.send(&body, Some("k")).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(b.count("operations").await?, 0);
+    assert!(b.audited().await?.is_empty());
+    Ok(())
+}
+
 /// The path, the names and the ids are data: none of these reaches the engine.
 #[tokio::test]
 async fn a_field_that_could_be_read_as_more_than_a_name_is_refused() -> TestResult {
@@ -1033,6 +1096,12 @@ async fn a_start_ends_what_a_stop_left_open() -> TestResult {
 
     let b = Bench::new(set(Writes::Nothing)).await?;
     b.stopped("create", "create_table", true)
+        .await?
+        .is("failed", UNKNOWN);
+    assert_eq!(b.count("tables").await?, 1, "the engine may write to it");
+
+    let b = Bench::new(Setup::of(Writes::Nothing, Ends::Waits)).await?;
+    b.stopped("create", "create_table", false)
         .await?
         .is("failed", STOPPED);
     assert_eq!(b.count("tables").await?, 0, "the empty table is gone");

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The end of loads that a stopped process left open. One process runs a workspace's loads (their files are on its
-//! own disk), so at its start every open load is one that nobody runs.
+//! own disk), so at its start every open load is one that nobody runs. That holds with one platform process per
+//! database, and only a start with loads turned on ends them: with loads turned off they stay open.
 
 use krishiv_platform_api::new_support_id;
 use krishiv_platform_api::operation::{self, Scope};
@@ -16,7 +17,7 @@ use crate::iceberg::store;
 use crate::table_loads::KIND;
 use crate::table_loads::run::{self, Done, STOPPED_CLASS, unknown};
 use crate::table_loads::runner::LoadRunner;
-use crate::table_loads::table::{self, Dropped, Loaded, Look, Made, api_error};
+use crate::table_loads::table::{self, Loaded, Look, Made, api_error};
 
 /// Why the start's recovery stopped.
 #[derive(Debug, thiserror::Error)]
@@ -94,8 +95,9 @@ pub(super) async fn judge(
     };
     let creating = progress.get("step").and_then(Value::as_str) == Some("create_table");
     let after = if creating {
-        if remove_empty(state, of, table, support_id).await? {
-            return Err(stopped());
+        // A table the engine may still write to stays, as in the load's own run.
+        if !submitted {
+            remove_empty(state, of, table, support_id).await?;
         }
         Some(0)
     } else {
@@ -113,18 +115,20 @@ pub(super) async fn judge(
     }
 }
 
-/// Whether the table a `create` made is now gone: removed here when it is as the create left it.
+/// Removes the table a `create` made when it is as the create left it. A create that stopped before its first commit
+/// left only a stage, which may have a file nobody recorded: it is left to expire
+/// ([`store::STAGE_SECONDS`]), and holds the name until then.
 async fn remove_empty(
     state: &IcebergState,
     of: (Uuid, Uuid),
     table: Uuid,
     support_id: &str,
-) -> Result<bool, ApiError> {
+) -> Result<(), ApiError> {
     let Some(metadata) = table::untouched(state, of, table)
         .await
         .map_err(api_error)?
     else {
-        return Ok(false);
+        return Ok(());
     };
     let mut tx = state
         .store
@@ -136,7 +140,7 @@ async fn remove_empty(
         .map_err(|e| api_error(e.into()))?;
     tx.rollback().await.map_err(|e| api_error(e.into()))?;
     let Some((row, [catalog, schema])) = found else {
-        return Ok(false);
+        return Ok(());
     };
     let made = Made {
         table: Loaded {
@@ -145,8 +149,8 @@ async fn remove_empty(
         },
         metadata,
     };
-    let dropped = run::drop_made(state, of, &made, support_id).await;
-    Ok(dropped == Some(Dropped::Yes))
+    run::drop_made(state, of, &made, support_id).await;
+    Ok(())
 }
 
 fn stopped() -> ApiError {

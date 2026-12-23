@@ -366,12 +366,24 @@ async fn a_previews_rows_are_kept_for_its_person_only() -> TestResult {
         .await
         .map_err(|e| format!("{:?}", e.0))?;
     assert_eq!(serde_json::to_value(&page)?["rows"], json!([["7"]]));
-    let other = Owner {
-        principal: Uuid::new_v4(),
-        ..w.owner
-    };
-    let refused = load_page(&w.api, &other, id, None).await.err();
-    assert_eq!(refused.map(|e| e.0.code()), Some(ErrorCode::NotFound));
+    let new = Uuid::new_v4();
+    for other in [
+        Owner {
+            principal: new,
+            ..w.owner
+        },
+        Owner {
+            workspace_id: new,
+            ..w.owner
+        },
+        Owner {
+            org_id: new,
+            ..w.owner
+        },
+    ] {
+        let refused = load_page(&w.api, &other, id, None).await.err();
+        assert_eq!(refused.map(|e| e.0.code()), Some(ErrorCode::NotFound));
+    }
     let long = load_page(&w.api, &w.owner, id, Some("x".repeat(1 << 16))).await;
     assert!(long.is_err());
     Ok(())

@@ -244,9 +244,13 @@ impl Loads {
                 rows,
             });
         }
+        if matches!(end, EngineEnd::Unknown { over: false, .. }) {
+            // The engine may still be at it, and it names the table: a table of the same name made after a drop
+            // here would get the rows.
+            return self.by_key(job, table, Some(0), end).await;
+        }
         let of = (job.caller.org_id, job.workspace_id);
         match drop_made(&self.state, of, made, &job.support_id).await {
-            // A commit still on its way finds no table.
             Some(Dropped::Yes) => Err(engine_error(end)),
             Some(Dropped::Gone) => Err(match end {
                 EngineEnd::Unknown { cause, .. } => unknown(cause),
