@@ -27484,6 +27484,13 @@
             "description": "The name.",
             "type": "string"
           },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
           "query_changed": {
             "description": "Whether the saved query changed or was deleted since: the alert still runs the statement its run-as\nprincipal saved it with.",
             "type": "boolean"
@@ -27530,7 +27537,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },

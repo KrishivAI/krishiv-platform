@@ -48,17 +48,6 @@ const WAITING: Record<string, readonly string[]> = {
   "DI1-b1b": ["POST /w/{}/tickets"],
   // The setup page. Until the server has these, Home stays Home and the page offers the sample data alone.
   "AO1 server": ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"],
-  // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
-  "DB-1": [
-    "GET /w/{}/alerts",
-    "POST /w/{}/alerts",
-    "GET /w/{}/alerts/{}",
-    "PATCH /w/{}/alerts/{}",
-    "DELETE /w/{}/alerts/{}",
-    "GET /w/{}/alerts/{}/evaluations",
-    "POST /w/{}/alerts/{}:evaluate",
-    "POST /w/{}/dashboards/{}:run",
-  ],
   // Connections to outside databases and their foreign catalogs.
   "PG-1 piece 12": [
     "GET /w/{}/connections",
