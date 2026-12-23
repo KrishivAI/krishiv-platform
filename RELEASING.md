@@ -11,8 +11,8 @@ making anything in a registry public) is always the owner's action.
 - The platform has its own numbers, semantic versioning from `0.1.0`; the engine's numbers are separate.
   A tag is `v<version>`. The version lives once, in `[workspace.package]` of `Cargo.toml`, and every crate takes it
   with `version.workspace = true`. Between releases it carries `-dev` (`0.1.0-dev`).
-  `version` and `appVersion` in `charts/krishiv/Chart.yaml` change with it, in the same commit. A test
-  compares both with it; `appVersion` is the default image tag.
+  `version` and `appVersion` in `charts/krishiv/Chart.yaml` and `version` in `charts/krishiv-crds/Chart.yaml` change
+  with it, in the same commit. A test compares them with it; `appVersion` is the default image tag.
 - A 0.x minor does not break `/api/v1` either, from the first release anybody outside installs.
 - No release can be skipped on upgrade (OD5): each minor names the one release it upgrades from.
 

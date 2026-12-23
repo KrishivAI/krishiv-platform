@@ -361,17 +361,23 @@ fn the_charts_images_are_the_releases() -> Result<(), String> {
     }
     // The default tag is the chart's appVersion, and a release's tag is the workspace version (release.yml checks it).
     // The chart's own version changes in the same commit (RELEASING.md).
-    let chart = read("charts/krishiv/Chart.yaml")?;
-    for key in ["version", "appVersion"] {
-        let found = chart
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
-            .ok_or_else(|| format!("Chart.yaml has no {key}"))?;
-        if found != env!("CARGO_PKG_VERSION") {
-            return Err(format!(
-                "Chart.yaml's {key} is {found}, the workspace version is {}: they change in one commit",
-                env!("CARGO_PKG_VERSION")
-            ));
+    // The chart of the custom kinds has a version only.
+    for (file, keys) in [
+        ("charts/krishiv/Chart.yaml", &["version", "appVersion"][..]),
+        ("charts/krishiv-crds/Chart.yaml", &["version"][..]),
+    ] {
+        let chart = read(file)?;
+        for key in keys {
+            let found = chart
+                .lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
+                .ok_or_else(|| format!("{file} has no {key}"))?;
+            if found != env!("CARGO_PKG_VERSION") {
+                return Err(format!(
+                    "{file}: {key} is {found}, the workspace version is {}: they change in one commit",
+                    env!("CARGO_PKG_VERSION")
+                ));
+            }
         }
     }
     // An image written out anywhere else in the chart would be a second source.
