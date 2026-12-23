@@ -3,6 +3,7 @@
 // The menus of the frame: the workspace menu in the page map's order, each entry shown only when the capability report
 // names it (hidden means absent, X8), paths under `/w/{ws}`; the Admin area's menu, shown whole, as only an organization
 // administrator gets that area (`routes/(app)/org/+layout.svelte`), paths under `/org` (its entries are in `admin.ts`).
+import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
@@ -80,10 +81,14 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
 
 /**
  * The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). "table" (Table from a file) has its
- * page but not its entry: the engine cannot read a volume's file yet, so the page would only lead to an error. Add it
- * here, with the link on a volume's file rows, when the server loads a file into a table through a route of its own.
+ * entry when the server loads a file into a table.
  */
-export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "compute", "connection"]);
+export const NEW_PAGES: ReadonlySet<string> = new Set([
+  "query",
+  "compute",
+  "connection",
+  ...(TABLE_LOADS_SERVED ? ["table"] : []),
+]);
 
 /** The entries a capability report allows, in menu order; an id this console does not know is skipped. */
 export function allowed<T>(entries: readonly T[], ids: readonly string[] | undefined, id: (e: T) => string): T[] {
