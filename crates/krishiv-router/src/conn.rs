@@ -251,6 +251,8 @@ where
         Ok(waiting) => waiting,
         Err(refusal) => return Front::End(Outcome::HelloCap(refusal)),
     };
+    // The source's place behind a balancer, known only from its PROXY header.
+    let mut _named = None;
     if trusted {
         let header = fill(client, &mut buf, deadline, |b| match proxy::read(b) {
             Header::Incomplete => None,
@@ -259,8 +261,15 @@ where
         .await;
         match header {
             Ok(Header::Done { len, source: from }) => {
-                source = from.map_or(peer, canonical);
                 buf.drain(..len);
+                // A header without an address is the balancer's own connection.
+                if let Some(from) = from {
+                    source = canonical(from);
+                    _named = match config.hellos.admit_named(source.ip()) {
+                        Ok(place) => Some(place),
+                        Err(refusal) => return Front::End(Outcome::HelloCap(refusal)),
+                    };
+                }
             }
             Ok(Header::Refused(r)) => return Front::End(Outcome::Proxy(r)),
             Ok(Header::Incomplete) => return Front::End(Outcome::ClientGone),
@@ -474,6 +483,41 @@ mod tests {
         assert_eq!(config.hellos.total(), 0);
         first.shutdown().await.unwrap();
         assert_eq!(passed.await.unwrap().label(), "passed");
+    }
+
+    #[tokio::test]
+    async fn behind_a_balancer_the_cap_counts_the_client_its_header_names() {
+        let shared = Arc::new(shared(Vec::new()));
+        let config = Arc::new(ConnConfig {
+            hello_timeout: Duration::from_secs(20),
+            trusted_balancers: vec![peer().ip()],
+            hellos: Hellos::with(8, 1),
+            ..ConnConfig::default()
+        });
+        let open = async |from: &str| {
+            let (mut client, server) = duplex(64 * 1024);
+            let (shared, config) = (Arc::clone(&shared), Arc::clone(&config));
+            let task =
+                tokio::spawn(
+                    async move { handle(server, peer(), local(), &shared, &config).await },
+                );
+            let header = proxy::encode(from.parse().unwrap(), local(), Path::Public);
+            let _sent = client.write_all(&header).await;
+            (client, task)
+        };
+        let (_first, waiting) = open("198.51.100.7:1000").await;
+        while config.hellos.total() != 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Same client, a second connection: closed. Another client of the same balancer: kept.
+        let (_second, capped) = open("198.51.100.7:1001").await;
+        assert_eq!(capped.await.unwrap().label(), "hello_cap_source");
+        let (_third, other) = open("198.51.100.8:1000").await;
+        while config.hellos.total() != 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished() && !other.is_finished());
     }
 
     /// A client that gives one chunk per read, then the end; what is written to it is dropped.

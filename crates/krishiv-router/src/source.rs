@@ -9,7 +9,8 @@
 //! client may see a reset, since its hello is left in the socket). A
 //! connection gives its place back with its hello, so the caps say nothing about passed connections.
 //!
-//! A trusted balancer's peer address is not the client's, so its connections count for the router only.
+//! A trusted balancer's peer address is not the client's, so its connections count for the router only, until its
+//! PROXY header names the client: from then they also count against that source ([`Hellos::admit_named`]).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
@@ -105,6 +106,27 @@ impl Hellos {
         Ok(Waiting {
             counts: Arc::clone(&self.counts),
             source,
+            in_total: true,
+        })
+    }
+
+    /// Takes `source`'s place for a connection that already has the copy's: a balancer's, once its PROXY header
+    /// named the client.
+    ///
+    /// # Errors
+    /// [`HelloRefusal::PerSource`].
+    pub fn admit_named(&self, source: IpAddr) -> Result<Waiting, HelloRefusal> {
+        let source = network(source);
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = counts.per_source.entry(source).or_default();
+        if *held >= self.per_source {
+            return Err(HelloRefusal::PerSource);
+        }
+        *held += 1;
+        Ok(Waiting {
+            counts: Arc::clone(&self.counts),
+            source: Some(source),
+            in_total: false,
         })
     }
 
@@ -123,12 +145,15 @@ impl Hellos {
 pub struct Waiting {
     counts: Arc<Mutex<Counts>>,
     source: Option<IpAddr>,
+    in_total: bool,
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
-        counts.total = counts.total.saturating_sub(1);
+        if self.in_total {
+            counts.total = counts.total.saturating_sub(1);
+        }
         if let Some(source) = &self.source
             && let Some(held) = counts.per_source.get_mut(source)
         {
@@ -179,6 +204,15 @@ mod tests {
             Some(HelloRefusal::PerCopy)
         );
         assert_eq!(hellos.admit(None).err(), Some(HelloRefusal::PerCopy));
+        // A balancer's connection, its client named: the source's cap, and no second place of the copy.
+        assert_eq!(
+            hellos.admit_named(ip("2001:db8::4")).err(),
+            Some(HelloRefusal::PerSource)
+        );
+        let named = hellos.admit_named(ip("192.0.2.9"));
+        assert!(named.is_ok());
+        assert_eq!(hellos.total(), 3);
+        drop(named);
         drop(first);
         assert_eq!(hellos.total(), 2);
         let again = hellos.admit(Some(ip("2001:db8::3")));
