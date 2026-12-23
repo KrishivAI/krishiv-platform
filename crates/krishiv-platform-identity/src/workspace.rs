@@ -268,7 +268,7 @@ pub static PRINCIPALS: RouteEntry = RouteEntry::new(
     operation_id: "find_principals",
     summary: "The Share picker: active members matching `q` (required, a prefix), at most 20; \
               `scope=organization` searches the whole organization for an admin of the workspace \
-              (`403 admin_only` for any other member).",
+              (`403 KRISHIV_ADMIN_ONLY` for any other member).",
     request: None,
     answers: &[Answer::json(
         200,
