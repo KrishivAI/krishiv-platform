@@ -26,7 +26,8 @@
 //!
 //! **The answer.** A `{ws}` that is not a workspace id, a resolver that finds no object, or a
 //! [`Outcome::Hidden`] decision is `404` (hidden means absent, rule 5); [`Outcome::Denied`] and
-//! [`Outcome::Inactive`] are `403`.
+//! [`Outcome::Inactive`] are `403`. With [`DecisionCheck::with_requests`], a denied object that access can be asked
+//! for is named in the `403` with its owner (`details.access_request`); a `404` never carries a detail.
 //!
 //! **An absent object costs what a hidden one does** (section 8's row "response time does not tell the two
 //! apart"; *mine): when the resolver finds no object, the check still decides the route's verb on the workspace's
@@ -48,6 +49,7 @@ use uuid::Uuid;
 use crate::cache::Cache;
 use crate::decide::{RoleCheck, failure, is_org_route};
 use crate::decision::{Kind, Node, Outcome, Verb};
+use crate::grant_routes::GrantRoutes;
 
 /// The future a [`Resolve`] answers with: the object's path, or `None` when there is no such object.
 pub type ResolveFuture<'a> =
@@ -173,6 +175,7 @@ pub struct DecisionCheck {
     cache: Arc<Cache>,
     roles: RoleCheck,
     resolvers: HashMap<&'static str, Arc<dyn Resolve>>,
+    objects: Option<GrantRoutes>,
 }
 
 impl DecisionCheck {
@@ -186,6 +189,7 @@ impl DecisionCheck {
             cache,
             roles,
             resolvers: HashMap::new(),
+            objects: None,
         };
         check.resolvers.insert("workspace", Arc::new(WorkspacePath));
         check
@@ -195,6 +199,14 @@ impl DecisionCheck {
     #[must_use]
     pub fn with(mut self, resource_kind: &'static str, resolver: Arc<dyn Resolve>) -> Self {
         self.resolvers.insert(resource_kind, resolver);
+        self
+    }
+
+    /// Names the refused object and its owner in the `403` of an object that access can be asked for
+    /// (`details.access_request`, [`crate::access_requests`]), read through `objects`.
+    #[must_use]
+    pub fn with_requests(mut self, objects: GrantRoutes) -> Self {
+        self.objects = Some(objects);
         self
     }
 
@@ -232,8 +244,10 @@ enum Answer {
     Absent,
     /// The object is there and hidden from the caller: the same `404`, marked for the refusal's audit record.
     Hidden,
-    /// Visible, and the verb is not held (or the principal is not active).
-    Denied,
+    /// Visible, and the verb is not held: the object, for the refusal's detail.
+    Denied(Option<Node>),
+    /// The principal is not active.
+    Inactive,
     /// The verb is held.
     Allowed,
 }
@@ -270,11 +284,20 @@ impl DecisionCheck {
         Ok(match decisions.first().map(|d| d.outcome) {
             _ if absent => Answer::Absent,
             Some(Outcome::Allowed) => Answer::Allowed,
-            Some(Outcome::Denied | Outcome::Inactive(_)) => Answer::Denied,
+            Some(Outcome::Denied) => Answer::Denied(path.last().cloned()),
+            Some(Outcome::Inactive(_)) => Answer::Inactive,
             Some(Outcome::Hidden) => Answer::Hidden,
             None => Answer::Absent,
         })
     }
+}
+
+fn denied() -> ApiError {
+    ApiError::new(
+        ErrorCode::PermissionDenied,
+        "You do not have the access this needs.",
+    )
+    .with_hint("Ask an admin of the workspace or the organization.")
 }
 
 impl AccessCheck for DecisionCheck {
@@ -304,11 +327,19 @@ impl AccessCheck for DecisionCheck {
                 .await?
             {
                 Answer::Allowed => Ok(()),
-                Answer::Denied => Err(ApiError::new(
-                    ErrorCode::PermissionDenied,
-                    "You do not have the access this needs.",
-                )
-                .with_hint("Ask an admin of the workspace or the organization.")),
+                Answer::Inactive => Err(denied()),
+                Answer::Denied(node) => {
+                    let detail = match (&self.objects, node) {
+                        (Some(objects), Some(node)) => {
+                            objects.request_detail(caller, workspace, &node).await?
+                        }
+                        _ => None,
+                    };
+                    Err(match detail {
+                        Some(detail) => denied().with_facts(detail),
+                        None => denied(),
+                    })
+                }
                 Answer::Hidden => Err(ApiError::hidden()),
                 Answer::Absent => Err(ApiError::not_found()),
             }

@@ -120,6 +120,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-store/src/owned.rs",
         "AssertSqlSafe",
     ),
+    // The access requests' routes build their statements from the file's column list and fixed fragments (a lock
+    // suffix, a cursor's condition); every value the caller gives is a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-access/src/access_request_routes.rs",
+        "AssertSqlSafe",
+    ),
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     ("crates/platformd/src/serve.rs", ".cross_organization()"),
@@ -569,6 +575,14 @@ fn engine_sessions_open_in_their_listed_files_only() -> Result<(), Box<dyn Error
 /// leaving deletes it, both under that workspace's version row, which they raise. An agent's delete leaves every
 /// workspace and deletes the `org_grants` it holds.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
+    // A request is made and decided by its routes; `purge_grants` deletes those of a purged object.
+    (
+        "access_requests",
+        &[
+            "crates/krishiv-platform-access/src/access_request_routes.rs",
+            "crates/krishiv-platform-access/src/purge.rs",
+        ],
+    ),
     // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version;
     // `purge_grants` deletes both with a purged securable's row.
     (

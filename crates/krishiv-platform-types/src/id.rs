@@ -349,6 +349,8 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A person's request for verbs on an object (ACC-S). The prefix is ours.
+    AccessRequestId => "arq", "access request";
 }
 
 #[cfg(test)]

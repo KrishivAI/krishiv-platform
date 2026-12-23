@@ -305,6 +305,9 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("access_request.approve", &["approve_access_request"]),
+    action("access_request.create", &["create_access_request"]),
+    action("access_request.decline", &["decline_access_request"]),
     action("agent.create", &["create_agent"]),
     action("agent.delete", &["delete_agent"]),
     action("agent.resume", &["resume_agent"]),

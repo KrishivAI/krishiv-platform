@@ -21,6 +21,44 @@ class Accepted(TypedDict):
     state: NotRequired["SignInState"]
 
 
+class AccessRequest(TypedDict):
+    """A person's request for verbs on an object."""
+
+    created_at: Required[str]
+    decided_at: NotRequired[str]
+    decided_by: NotRequired["PrincipalRef"]
+    id: Required[str]
+    message: Required[str]
+    name: Required[str]
+    object: Required[str]
+    requester: Required["PrincipalRef"]
+    state: Required["AccessRequestState"]
+    verbs: Required[list[str]]
+    version: Required[int]
+
+
+class AccessRequestApprove(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/access-requests/{request}:approve`."""
+
+    verbs: Required[list[str]]
+
+
+class AccessRequestCreate(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/access-requests`."""
+
+    message: NotRequired[str]
+    object: Required[str]
+    verbs: Required[list[str]]
+
+
+class AccessRequestPage(TypedDict):
+    """`GET /api/v1/w/{ws}/access-requests`: one page."""
+
+    items: Required[list["AccessRequest"]]
+    next_page_token: NotRequired["PageToken"]
+    truncated: NotRequired[bool]
+
+
 class AddedPerson(TypedDict):
     """The answer of an add: the person and the invitation's code."""
 
@@ -2290,7 +2328,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "access request"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3041,6 +3079,8 @@ class WriteContextItem(TypedDict):
     source: Required[str]
     tables: NotRequired[list["TableId"]]
 
+AccessRequestState: TypeAlias = Union[Literal["open", "approved", "declined", "withdrawn"], str]
+
 AgentCredentialId: TypeAlias = str
 
 AgentOwnerKind: TypeAlias = Literal["person", "team"]
@@ -3232,6 +3272,11 @@ __all__ = [
     "OPERATIONS",
     "AcceptInvitation",
     "Accepted",
+    "AccessRequest",
+    "AccessRequestApprove",
+    "AccessRequestCreate",
+    "AccessRequestPage",
+    "AccessRequestState",
     "AddedPerson",
     "AdmitAgent",
     "Agent",
@@ -3652,6 +3697,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
+    "approve_access_request": ("POST", "/api/v1/w/{ws}/access-requests/{request}:approve"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
@@ -3661,6 +3707,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
+    "create_access_request": ("POST", "/api/v1/w/{ws}/access-requests"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
@@ -3692,6 +3739,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "declare_cost_tags": ("PUT", "/api/v1/org/cost-tags"),
+    "decline_access_request": ("POST", "/api/v1/w/{ws}/access-requests/{request}:decline"),
     "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
     "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
     "delete_alert": ("DELETE", "/api/v1/w/{ws}/alerts/{alert}"),
@@ -3789,6 +3837,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
+    "list_access_requests": ("GET", "/api/v1/w/{ws}/access-requests"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),

@@ -23,12 +23,15 @@ use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::{DecisionCheck, Resolve, ResolveFuture, workspace_node};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Kind, Node};
+use krishiv_platform_access::grant_routes::GrantRoutes;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::{Caller, RouteEntry};
 use krishiv_platform_catalog::volumes::files::{VolumeAt, volume_at};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{PlatformId as _, VolumeId};
 use uuid::Uuid;
+
+use crate::catalog_objects::with_catalog_objects;
 
 /// The routes' kind of a volume.
 const VOLUME: &str = "volume";
@@ -47,7 +50,8 @@ impl PublicCheck {
         let cache = Arc::new(Cache::new(Duration::ZERO));
         Self {
             volumes: DecisionCheck::new(store.clone(), cache)
-                .with(VOLUME, Arc::new(VolumeResolver)),
+                .with(VOLUME, Arc::new(VolumeResolver))
+                .with_requests(with_catalog_objects(GrantRoutes::new(store.clone()))),
             roles: RoleCheck::new(store.clone()),
         }
     }

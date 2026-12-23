@@ -497,6 +497,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('workspace_settings', 'org_id', 'workspace',
          'INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, ''other'', ''x'')',
          'value = ''renamed''', false, NULL, false, NULL),
+        ('access_requests', 'org_id', 'workspace',
+         'INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''job'', ''x'', ARRAY[''READ''])',
+         'version = 2', false, NULL, false, NULL),
         ('tags', 'org_id', 'workspace',
          'INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''k'', gen_random_uuid()::text, gen_random_uuid(), gen_random_uuid())',
          'version = 2', false, NULL, false, NULL),
@@ -1073,6 +1076,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), 'job', 'x', ARRAY['READ']
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'pii', 'pii', tap_tests.id('p' || o),

@@ -281,12 +281,16 @@ impl ApiError {
     }
 
     /// `quota_exceeded` or `rate_limited` with PL5's facts, or a `conflict` with what it names (the admins of
-    /// `admins_would_lose_access`); any other code keeps no details.
+    /// `admins_would_lose_access`), or a `permission_denied` with the object an access request can name; any other
+    /// code keeps no details.
     #[must_use]
     pub fn with_facts(mut self, facts: serde_json::Map<String, serde_json::Value>) -> Self {
         if matches!(
             self.0.code,
-            ErrorCode::QuotaExceeded | ErrorCode::RateLimited | ErrorCode::Conflict
+            ErrorCode::QuotaExceeded
+                | ErrorCode::RateLimited
+                | ErrorCode::Conflict
+                | ErrorCode::PermissionDenied
         ) {
             self.0.details = Some(ErrorDetails::Facts(facts));
         }
@@ -620,6 +624,12 @@ mod tests {
             ApiError::new(ErrorCode::QuotaExceeded, "Too many computes.").with_facts(facts.clone());
         assert_eq!(
             quota.into_envelope(support()).error.details,
+            Some(ErrorDetails::Facts(facts.clone()))
+        );
+        let refused = ApiError::new(ErrorCode::PermissionDenied, "You do not have the access.")
+            .with_facts(facts.clone());
+        assert_eq!(
+            refused.into_envelope(support()).error.details,
             Some(ErrorDetails::Facts(facts.clone()))
         );
         let other = ApiError::new(ErrorCode::Internal, "Something failed.").with_facts(facts);

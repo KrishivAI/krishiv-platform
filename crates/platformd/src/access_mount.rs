@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::decision::Kind;
 use krishiv_platform_access::explain::mount_explain;
@@ -37,6 +38,7 @@ pub(crate) fn access_routes(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
     // Tag assignments resolve their objects with the grants' resolvers.

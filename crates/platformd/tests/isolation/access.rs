@@ -25,6 +25,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
+    ("/api/v1/w/{ws}/access-requests", Class::Workspace),
     ("/api/v1/w/{ws}/tags", Class::Workspace),
     ("/api/v1/w/{ws}/tags/{tag}", Class::Tag),
     ("/api/v1/w/{ws}/tags/{tag}/assignments", Class::Tag),

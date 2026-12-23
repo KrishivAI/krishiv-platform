@@ -35,10 +35,10 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
-    HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, ProjectDeploymentId, RunId, SavedQueryId, ServicePrincipalId, SessionId,
-    StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    AccessRequestId, AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId,
+    ErrorCode, HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId,
+    OrgId, PersonId, PlatformId, ProjectDeploymentId, RunId, SavedQueryId, ServicePrincipalId,
+    SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -54,6 +54,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     // Access.
     &[
         ("principal", "principal"),
+        ("request", "access_request"),
         ("tag", "tag"),
         // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
         ("type", "object"),
@@ -408,6 +409,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        "request" => id::<AccessRequestId>(text),
         "run" => id::<RunId>(text),
         "saved_query" => id::<SavedQueryId>(text),
         // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.

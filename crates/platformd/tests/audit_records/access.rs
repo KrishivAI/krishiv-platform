@@ -9,11 +9,11 @@ use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, Team
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, World, text, to, with};
+use super::{Area, As, Run, TestResult, World, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "access",
-    operations: 14,
+    operations: 17,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
@@ -33,8 +33,14 @@ const WITHOUT_FAILED: [&str; 5] = [
     "unassign_tag",
 ];
 
-/// A governed tag: a second tag of the key is refused, and so is a change that removes a value in use.
-pub(crate) async fn tags(run: &mut Run<'_>) -> TestResult {
+/// A governed tag: a second tag of the key is refused, and so is a change that removes a value in use. `nia`, a member
+/// whose token is `hers`, asks for access to it.
+pub(crate) async fn tags<'a>(
+    run: &mut Run<'a>,
+    home: &str,
+    nia: Uuid,
+    hers: &'a str,
+) -> TestResult {
     run.area = AREA.name;
     let pii = json!({"key": "pii", "allowed_values": ["email", "phone"]});
     let tag = run.made("create_tag", with("", pii.clone())).await?;
@@ -54,7 +60,48 @@ pub(crate) async fn tags(run: &mut Run<'_>) -> TestResult {
     )
     .await?;
     run.made("unassign_tag", to(&on)).await?;
+    requests(run, home, &tag, nia, hers).await?;
     run.made("delete_tag", to(&tag)).await?;
+    Ok(())
+}
+
+/// A person who sees the tag asks to read it, twice: one request is approved, the other declined.
+async fn requests<'a>(
+    run: &mut Run<'a>,
+    home: &str,
+    tag: &str,
+    nia: Uuid,
+    hers: &'a str,
+) -> TestResult {
+    let (asha, nia) = (run.who, PersonId::from_uuid(nia).to_string());
+    let the_tag = format!("tag/{tag}");
+    for object in [&format!("workspace/{home}"), &the_tag] {
+        run.made(
+            "add_grants",
+            with(
+                "",
+                json!({"object": object, "grantee": nia, "verbs": ["USE"]}),
+            ),
+        )
+        .await?;
+    }
+    let ask = |verb: &str| with("", json!({"object": the_tag, "verbs": [verb]}));
+    let verbs = json!({"verbs": ["READ"]});
+    run.fails("create_access_request", ask("READ")).await?;
+    run.who = As::Token(hers);
+    let request = run.made("create_access_request", ask("READ")).await?;
+    let request = text(&request, "id")?;
+    run.who = asha;
+    run.made("approve_access_request", with(&request, verbs.clone()))
+        .await?;
+    run.fails("approve_access_request", with(&request, verbs))
+        .await?;
+    run.who = As::Token(hers);
+    let request = run.made("create_access_request", ask("WRITE")).await?;
+    let request = text(&request, "id")?;
+    run.who = asha;
+    run.made("decline_access_request", to(&request)).await?;
+    run.fails("decline_access_request", to(&request)).await?;
     Ok(())
 }
 

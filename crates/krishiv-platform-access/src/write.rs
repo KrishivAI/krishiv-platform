@@ -941,7 +941,7 @@ pub(crate) async fn tag_event(
 }
 
 /// One outbox event, its subject's type, id and sequence in `subject`.
-async fn event(
+pub(crate) async fn event(
     tx: &mut TenantTx,
     workspace: Uuid,
     actor: &str,

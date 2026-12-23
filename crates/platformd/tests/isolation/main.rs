@@ -22,6 +22,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::check::DecisionCheck;
@@ -423,6 +424,12 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
         ),
+        // So `GET .../access-requests` has a row of its own to show.
+        (
+            "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'table', $4::text, '{SELECT}')",
+            vec![table],
+        ),
     ] {
         let mut binds = vec![org, ws, admin];
         binds.extend(ids);
@@ -572,6 +579,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
     let router = mount_tag_assignments(
         router,
@@ -895,7 +903,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 13, "the workspace GETs served");
+    assert_eq!(tested, 14, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

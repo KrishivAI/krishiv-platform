@@ -365,7 +365,9 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
     SELECT {org}, {ws}, gen_random_uuid(), id, 'catalog', 'x', {p} FROM t; \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
-    VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+    VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes'); \
+    INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'job', 'x', ARRAY['READ'])";
 
 /// The secrets' store's organization table: the organization's active key, version 1 (opaque wrapped bytes).
 const SECRETS_ORG_ROWS: &str = "\
@@ -698,6 +700,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("tags", "org_id", "version = 2"),
     ("tag_assignments", "org_id", "value = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
+    ("access_requests", "org_id", "version = 2"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
