@@ -24,6 +24,26 @@ test("a post carries the token and a repeat key", async () => {
   assert.equal(seen[0].url, "http://127.0.0.1:1/api/v1/org/workspaces");
 });
 
+test("slashes at the end of the base address are dropped, others stay", async () => {
+  for (const [baseUrl, want] of [
+    ["http://127.0.0.1:1", "http://127.0.0.1:1/api/v1/me"],
+    ["http://127.0.0.1:1///", "http://127.0.0.1:1/api/v1/me"],
+    ["http://127.0.0.1:1/a//b/", "http://127.0.0.1:1/a//b/api/v1/me"],
+  ]) {
+    let url;
+    const krishiv = createKrishivClient({
+      baseUrl,
+      token: "secret-token",
+      fetch: async (request) => {
+        url = request.url;
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    });
+    await krishiv.GET("/api/v1/me");
+    assert.equal(url, want);
+  }
+});
+
 test("an error status throws with its fields", async () => {
   const error = { error: { code: "rate_limited", message: "slow down", support_id: "s1" } };
   const answer = new Response(JSON.stringify(error), { status: 429, headers: { "Retry-After": "7" } });

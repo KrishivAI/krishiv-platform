@@ -796,6 +796,41 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
     running.stop().await
 }
 
+/// Over serve, the capabilities report says who may create dashboards and alerts: the workspace's admin may, and a
+/// member without a role may not, so the console offers each button only to a caller whose request would pass.
+#[tokio::test]
+async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let member = bearer(&db, acme.org, acme.ravi).await?;
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let path = format!("/api/v1/w/{}/me/capabilities", acme.ws);
+    for (auth, held) in [
+        (&admin, serde_json::json!(["CREATE"])),
+        (&member, serde_json::json!([])),
+    ] {
+        let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body)?;
+        for kind in ["dashboard", "alert"] {
+            assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
+        }
+    }
+    running.stop().await
+}
+
 /// Over serve, grants and tags take a table: a member without a role reads the table while it carries a tag they hold
 /// `READ` on, `access:explain` names that tag, and the table is absent for them again once the tag is off.
 #[tokio::test]
@@ -2530,6 +2565,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2639,6 +2675,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2711,6 +2748,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         user_id: &user,
         groups: STATEMENT_GROUPS,
         mode: krishiv_platform_engine_client::SessionMode::Read,
+        assertion: None,
         observed: None,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
@@ -2862,4 +2900,56 @@ async fn the_query_history_shows_an_admin_every_query_and_a_member_their_own() -
         "a member sees their own only: {body}"
     );
     running.stop().await
+}
+
+/// Every file under `dir`, at any depth.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(files_under(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn an_organization_with_analytics_on_has_its_events_staged_at_shutdown() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let auth = bearer(&db, acme.org, acme.admin).await?;
+    let mut tx = db.store.organization(acme.org).await?;
+    sqlx::query(
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'analytics.events', '\"on\"')",
+    )
+    .bind(acme.org)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let base = std::env::temp_dir().join(format!("krishiv-events-{}", Uuid::new_v4()));
+    let mut with_root = config(&db)?;
+    with_root.storage_root = Some(StorageRoot::parse(&format!(
+        "file://{}",
+        base.join("lake").display()
+    ))?);
+    let running = run(start(&with_root).await?)?;
+
+    let batch = r#"{"events":[{"event":"console.page_view","route":"/w/{ws}/dashboards"}]}"#;
+    let path = "/api/v1/me/product-events";
+    let (status, _, body) = call(running.public, "POST", path, &auth, batch).await?;
+    assert_eq!(status, 202, "{body}");
+    running.stop().await?;
+
+    let mut staged = String::new();
+    for file in files_under(&base) {
+        if file.extension().is_some_and(|e| e == "ndjson") {
+            staged.push_str(&std::fs::read_to_string(file)?);
+        }
+    }
+    assert!(staged.contains("console.page_view"), "{staged}");
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
 }

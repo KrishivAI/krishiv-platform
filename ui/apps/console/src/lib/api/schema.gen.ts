@@ -537,6 +537,24 @@ export interface paths {
     patch: operations["update_organization"];
     trace?: never;
   };
+  "/api/v1/org/quotas": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organization's quotas. */
+    get: operations["get_organization_quotas"];
+    /** Sets the organization's quotas (the open edition; elsewhere they are the plan's). */
+    put: operations["set_organization_quotas"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/grants": {
     parameters: {
       query?: never;
@@ -2293,6 +2311,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/tables/{id}/stats": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, and its `muted_at`. Needs `READ` on the table, as its commits do. */
+    get: operations["get_table_stats"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/tables/{id}/commits": {
     parameters: {
       query?: never;
@@ -3421,6 +3456,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/access-requests": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's own access requests, and the open ones on objects the caller can `MANAGE`. Newest first. Requests on objects the caller cannot see are left out. */
+    get: operations["list_access_requests"];
+    put?: never;
+    /** Asks for verbs on an object the caller sees; only a person asks. Asking again while a request on the object is open changes its verbs and message and keeps its id. */
+    post: operations["create_access_request"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/access-requests/{request}:approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Grants the requester the body's verbs on the object and closes the request; needs `MANAGE` on the object. A request that is no longer open is `409`. */
+    post: operations["approve_access_request"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/access-requests/{request}:decline": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Closes the request and grants nothing; needs `MANAGE` on the object. A request that is no longer open is `409`. */
+    post: operations["decline_access_request"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4076,6 +4163,66 @@ export interface components {
     /** @description GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json. */
     LookupAnswer: {
       items: components["schemas"]["LookupItem"][];
+    };
+    /** @description `GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted. */
+    TableStats: {
+      /** @description The commits that moved the head of `main`, newest first. */
+      items: components["schemas"]["StatsItem"][];
+      /** @description When the table was muted (RFC 3339), `null` for a table that is not. */
+      muted_at?: string | null;
+      /** @description The token of the next page, null on the last. */
+      next_page_token?: string | null;
+    };
+    /** @description One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none. */
+    StatsItem: {
+      /**
+       * Format: int64
+       * @description Rows the commit added.
+       */
+      added_records?: number | null;
+      /** @description When. */
+      committed_at: string;
+      /**
+       * Format: int64
+       * @description Rows the commit deleted.
+       */
+      deleted_records?: number | null;
+      /**
+       * Format: int64
+       * @description The commit's sequence number on the table (`commit_log.seq`): the list's order.
+       */
+      id: number;
+      /** @description `true` when the summary's numbers contradict each other, so they are not to be trusted. */
+      inconsistent: boolean;
+      /**
+       * @description `forward` or `rollback` for a commit that only moved the head to a snapshot the table had; `null` for a new
+       *     snapshot.
+       */
+      moved?: string | null;
+      /** @description The Iceberg operation of the snapshot (`append`, `overwrite`, `delete`, `replace`). */
+      operation?: string | null;
+      /** @description The snapshot the head of `main` points at (its decimal id as a string). */
+      snapshot_id: string;
+      /**
+       * Format: int64
+       * @description Bytes of the data files after the commit.
+       */
+      total_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Equality-delete rows after the commit.
+       */
+      total_equality_deletes?: number | null;
+      /**
+       * Format: int64
+       * @description Position-delete rows after the commit.
+       */
+      total_position_deletes?: number | null;
+      /**
+       * Format: int64
+       * @description Rows in the table after the commit.
+       */
+      total_records?: number | null;
     };
     /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
     CommitItem: {
@@ -4788,6 +4935,27 @@ export interface components {
      * @example org_01jde6x3rgf8xsrbaebxn7q34x
      */
     OrgId: string;
+    /** @description The body that sets the organization's limits. */
+    OrgQuotaValues: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once; `null` removes the limit.
+       */
+      compute_vcpus: number | null;
+    };
+    /** @description The organization's limits; `null` is no limit. */
+    OrgQuotas: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once, over every workspace.
+       */
+      compute_vcpus: number | null;
+      /**
+       * Format: int64
+       * @description Raised by every change, `0` while nothing is set; the `ETag`.
+       */
+      version: number;
+    };
     /** @description The caller's organization. */
     Organization: {
       /**
@@ -6067,6 +6235,12 @@ export interface components {
      */
     Run: {
       actor?: components["schemas"]["JobPrincipal"] | null;
+      /**
+       * Format: int64
+       * @description What the run's computes cost, at today's rates, in the smallest unit of the operator's currency; `None` while a size
+       *     that ran has no rate. Not served yet: the name follows `cost` of the usage answer.
+       */
+      cost?: number | null;
       /** @description When it ended. */
       ended_at?: string | null;
       /** @description The logical fire time of a cron run. */
@@ -7987,6 +8161,65 @@ export interface components {
       /** @description True when the scan stopped before the end: there is more than the pages hold. */
       truncated?: boolean;
     };
+    /** @description A person's request for verbs on an object. */
+    AccessRequest: {
+      /**
+       * Format: date-time
+       * @description When it was first made.
+       */
+      created_at: string;
+      /**
+       * Format: date-time
+       * @description When it was approved or declined.
+       */
+      decided_at?: string;
+      /** @description Who approved or declined it. */
+      decided_by?: components["schemas"]["PrincipalRef"];
+      /** @description The request's id (`arq_…`). */
+      id: string;
+      /** @description What the requester wrote; may be empty. */
+      message: string;
+      /** @description The object's name. */
+      name: string;
+      /** @description The object, `<kind>/<id>`. */
+      object: string;
+      /** @description Who asked. */
+      requester: components["schemas"]["PrincipalRef"];
+      /** @description Where the request stands. */
+      state: components["schemas"]["AccessRequestState"];
+      /** @description The verbs asked for; once approved, the verbs that were granted. */
+      verbs: string[];
+      /**
+       * Format: int64
+       * @description Rises with every change.
+       */
+      version: number;
+    };
+    /** @description `GET /api/v1/w/{ws}/access-requests`: one page. */
+    AccessRequestPage: {
+      /** @description The requests, newest first. */
+      items: components["schemas"]["AccessRequest"][];
+      /** @description The token for the next page; absent on the last, and when `truncated`. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The scan stopped at its bound (1,000 requests) before the page was full: the list ends here. */
+      truncated?: boolean;
+    };
+    /** @description The body of `POST /api/v1/w/{ws}/access-requests`. */
+    AccessRequestCreate: {
+      /** @description A message to whoever decides, at most 500 characters. */
+      message?: string;
+      /** @description The object, `<kind>/<id>`. */
+      object: string;
+      /** @description The verbs asked for, at least one: those the kind takes of `USE`, `READ`, `WRITE` and `RUN`. */
+      verbs: string[];
+    };
+    /** @description The body of `POST /api/v1/w/{ws}/access-requests/{request}:approve`. */
+    AccessRequestApprove: {
+      /** @description The verbs to grant, at least one; they may differ from those asked for. */
+      verbs: string[];
+    };
+    /** @description The state of an access request. */
+    AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
   };
   responses: never;
   parameters: never;
@@ -9211,6 +9444,85 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Organization"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OrgQuotaValues"];
+      };
+    };
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
@@ -14973,6 +15285,45 @@ export interface operations {
       };
     };
   };
+  get_table_stats: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of statistics. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TableStats"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   list_table_commits: {
     parameters: {
       query?: {
@@ -18594,6 +18945,182 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_access_requests: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequestPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_access_request: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AccessRequestCreate"];
+      };
+    };
+    responses: {
+      /** @description The request. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  approve_access_request: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        request: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AccessRequestApprove"];
+      };
+    };
+    responses: {
+      /** @description The request. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  decline_access_request: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        request: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The request. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
