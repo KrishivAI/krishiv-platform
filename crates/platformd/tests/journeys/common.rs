@@ -6,7 +6,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
@@ -30,6 +30,7 @@ use platformd::object_store::ObjectStoreConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -63,8 +64,8 @@ impl Answer {
     }
 }
 
-/// The folder of an install that runs computes. Its members outlive a stopped `serve`, so they are stopped here, also
-/// when a step fails.
+/// The folder of an install that runs computes. Its members outlive a stopped `serve`, so they are stopped when it is
+/// dropped.
 struct ComputeFiles(PathBuf);
 
 impl ComputeFiles {
@@ -74,7 +75,7 @@ impl ComputeFiles {
         Ok(Self(base))
     }
 
-    /// The process ids the members wrote.
+    /// The process ids of the members whose end is not recorded.
     fn members(&self) -> Vec<i32> {
         let Ok(folders) = std::fs::read_dir(self.0.join("computes")) else {
             return Vec::new();
@@ -83,6 +84,9 @@ impl ComputeFiles {
             .filter_map(|folder| {
                 let state = std::fs::read(folder.ok()?.path().join("state.json")).ok()?;
                 let state: Value = serde_json::from_slice(&state).ok()?;
+                if !state["finished_at"].is_null() {
+                    return None;
+                }
                 i32::try_from(state["pid"].as_i64()?).ok()
             })
             .filter(|pid| *pid > 1)
@@ -92,12 +96,61 @@ impl ComputeFiles {
 
 impl Drop for ComputeFiles {
     fn drop(&mut self) {
-        for pid in self.members() {
-            let _ = std::process::Command::new("kill")
-                .arg(pid.to_string())
-                .status();
+        let members = self.members();
+        for pid in &members {
+            signal("-TERM", *pid);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for pid in members {
+            while runs(pid) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if runs(pid) {
+                signal("-KILL", pid);
+            }
         }
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Sends `name` to the process group of the member `pid`, which leads it.
+fn signal(name: &str, pid: i32) {
+    let _ = std::process::Command::new("kill")
+        .args([name, "--", &format!("-{pid}")])
+        .status();
+}
+
+/// Whether the process `pid` runs: a member that ended stays as a zombie of this process until it is reaped.
+fn runs(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        // The state follows the command's name, which is in parentheses and can hold any character.
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X']))
+    })
+}
+
+/// The running `serve` of an install, and the folder of its computes.
+struct Serving {
+    /// `serve` stops when this is sent to or dropped.
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<Result<(), ServeError>>,
+    computes: Option<ComputeFiles>,
+}
+
+impl Drop for Serving {
+    /// Also when a step fails, `serve` ends before its members are stopped: until then it can start another.
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if self.computes.is_some() && !self.task.is_finished() {
+            let ended = tokio::task::block_in_place(|| {
+                Handle::current().block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), &mut self.task).await
+                })
+            });
+            if ended.is_err() {
+                eprintln!("serve did not stop in 30 s: a member it starts now is left running");
+            }
+        }
     }
 }
 
@@ -143,10 +196,7 @@ pub(crate) struct Install {
     /// The workspace's public id.
     pub(crate) ws: String,
     public: SocketAddr,
-    stop: oneshot::Sender<()>,
-    task: JoinHandle<Result<(), ServeError>>,
-    /// Last, so that `serve` is told to stop before its members are.
-    computes: Option<ComputeFiles>,
+    serving: Serving,
 }
 
 impl Install {
@@ -265,9 +315,11 @@ impl Install {
             admin: created.text.expose().to_owned(),
             ws: WorkspaceId::from_uuid(ws).to_string(),
             public,
-            stop,
-            task,
-            computes: files,
+            serving: Serving {
+                stop: Some(stop),
+                task,
+                computes: files,
+            },
         };
         let signed_in = install
             .send(
@@ -355,10 +407,9 @@ impl Install {
     }
 
     /// Stops `serve`.
-    pub(crate) async fn stop(self) -> Step {
-        let _ = self.stop.send(());
-        tokio::time::timeout(Duration::from_secs(30), self.task).await???;
-        drop(self.computes);
+    pub(crate) async fn stop(mut self) -> Step {
+        drop(self.serving.stop.take());
+        tokio::time::timeout(Duration::from_secs(30), &mut self.serving.task).await???;
         Ok(())
     }
 

@@ -18,6 +18,8 @@ stay ignored, because the normal test run has none, and pass with it:
 KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --test journeys --run-ignored all -E 'test(/j23_automation::s0[3-7]/)'
 ```
 
+Keep the default nextest profile for them: `--profile ci` ends a test after 60 seconds, and steps 4 to 6 can take longer.
+
 A failing step is an issue for the owner of the PR in its row.
 
 ## J23 Automation (checkpoint Sat 01-02; Sat 01-09 if JB-1 is late)

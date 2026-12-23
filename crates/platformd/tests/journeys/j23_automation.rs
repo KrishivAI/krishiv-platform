@@ -4,10 +4,12 @@
 //! with retries, a signed webhook, the Terraform provider and one deprecation, each step on a real `platformd serve`
 //! over the shared stack. Checkpoint: Sat 01-02 (01-09 if JB-1 lands late).
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
 use axum::http::{Method, StatusCode};
+use krishiv_platform_jobs::scheduler::MAX_LOST;
 use serde_json::{Value, json};
 
 use super::common::{Install, Step, pending};
@@ -83,7 +85,7 @@ impl<'a> Robot<'a> {
     async fn attempts(&self, run: &str) -> Result<Vec<(u64, String, String)>, Box<dyn Error>> {
         let page = self.get(&format!("/runs/{run}/tasks")).await?;
         let mut attempts = Vec::new();
-        for item in items(&page)?.iter().filter(|item| !never_sent(item)) {
+        for item in sent(&page)? {
             attempts.push((
                 item["repair_pass"].as_u64().ok_or("a repair pass")?,
                 item["task_key"].as_str().ok_or("a task")?.to_owned(),
@@ -108,7 +110,7 @@ impl<'a> Robot<'a> {
                 .install
                 .call(&self.token, Method::POST, &path, Some(&json!({})), None)
                 .await?;
-            let open = answer.body.to_string().contains("KRISHIV_JOB_SESSION_OPEN");
+            let open = answer.body["error"]["class"] == "KRISHIV_JOB_SESSION_OPEN";
             if !open || Instant::now() > deadline {
                 answer.expect(StatusCode::ACCEPTED)?;
                 return Ok(());
@@ -135,10 +137,29 @@ fn items(page: &Value) -> Result<&Vec<Value>, Box<dyn Error>> {
         .ok_or_else(|| format!("no items: {page}").into())
 }
 
-/// An attempt that ended `lost` before it sent a statement. The platform repeats it for free, and the first task of a
-/// run has one or two while the start of its compute still waits for its turn. No other end is left out.
-fn never_sent(attempt: &Value) -> bool {
-    attempt["state"] == "lost" && attempt["query_ids"].as_array().is_none_or(Vec::is_empty)
+/// The attempts of a page that sent a statement. One that ended `lost` before it did is left out: the platform
+/// repeats it for free, at most [`MAX_LOST`] times for a task in one pass, and the first task of a run has some while
+/// the start of its compute still waits for its turn. No other end is left out.
+fn sent(page: &Value) -> Result<Vec<&Value>, Box<dyn Error>> {
+    let mut lost: HashMap<(Option<u64>, Option<&str>), u32> = HashMap::new();
+    let mut sent = Vec::new();
+    for attempt in items(page)? {
+        let queries = attempt["query_ids"].as_array().ok_or("no query ids")?;
+        if attempt["state"] != "lost" || !queries.is_empty() {
+            sent.push(attempt);
+            continue;
+        }
+        let task = (
+            attempt["repair_pass"].as_u64(),
+            attempt["task_key"].as_str(),
+        );
+        let count = lost.entry(task).or_default();
+        *count += 1;
+        if *count > MAX_LOST {
+            return Err(format!("{task:?} was lost more than {MAX_LOST} times: {page}").into());
+        }
+    }
+    Ok(sent)
 }
 
 fn sql_task(key: &str, statement: &str, after: &[&str]) -> Value {
@@ -178,6 +199,7 @@ async fn s03_a_sql_job_with_a_cron_schedule_is_created_through_the_sdk() -> Step
 
     let read = robot.get(&format!("/jobs/{id}")).await?;
     assert_eq!(read["name"], "nightly", "{read}");
+    // The job names no `run_as`: it runs as the identity that made it.
     assert_eq!(read["run_as"]["id"], robot.id.as_str(), "{read}");
     assert_eq!(read["run_as"]["kind"], "service", "{read}");
     assert_eq!(read["paused"], false, "{read}");
@@ -207,13 +229,16 @@ async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> St
     assert_eq!(run["state"], "succeeded", "{run}: {events}");
     assert_eq!(run["trigger_kind"], "manual", "{run}");
     assert_eq!(run["actor"]["id"], robot.id.as_str(), "{run}");
-    assert!(!items(&events)?.is_empty(), "{events}");
+    let ended = items(&events)?
+        .iter()
+        .any(|event| event["kind"] == "run.state" && event["detail"]["state"] == "succeeded");
+    assert!(ended, "{events}");
 
     let history = robot.get(&format!("/runs?job={job}")).await?;
     let listed: Vec<&Value> = items(&history)?.iter().map(|run| &run["id"]).collect();
     assert_eq!(listed, [&json!(id)], "{history}");
     let tasks = robot.get(&format!("/runs/{id}/tasks")).await?;
-    let sent: Vec<&Value> = items(&tasks)?.iter().filter(|t| !never_sent(t)).collect();
+    let sent = sent(&tasks)?;
     let [task] = sent.as_slice() else {
         return Err(format!("not one attempt that sent its statement: {tasks}").into());
     };
@@ -305,13 +330,15 @@ async fn s06_a_job_that_keeps_failing_pauses_itself() -> Step {
             .all(|run| run["trigger_kind"] == "cron"),
         "{failed}"
     );
-    // The reason is in the audit trail.
+    // The audit trail says who paused it and why; the run list does not.
     let pauses = robot.audit("job.pause").await?;
     let [pause] = pauses.as_slice() else {
         return Err(format!("not one pause: {pauses:?}").into());
     };
-    let details = pause["details"].to_string();
-    assert!(details.contains("consecutive_failures"), "{pause}");
+    let details = &pause["details"];
+    assert_eq!(details["actor"], "scheduler", "{pause}");
+    let failures = details["consecutive_failures"].as_str().ok_or("a count")?;
+    assert!(failures.parse::<u32>()? >= 2, "{pause}");
     install.stop().await
 }
 
