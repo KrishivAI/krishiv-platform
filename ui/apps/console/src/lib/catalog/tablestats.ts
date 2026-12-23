@@ -39,7 +39,11 @@ export function rowCount(s: StatsItem): RowCount {
 
 const DATA = new Set(["append", "overwrite", "delete"]);
 
-/** Whether a commit changed the data (a delete does too): a compaction and a rollback do not, publishing a branch (`forward`) does. */
+/**
+ * Whether a commit counts as a data change, by the server's rule for loads: an append, overwrite or delete does, and
+ * so does publishing a branch (`forward`). A compaction does not, nor does a rollback: it changes the rows a reader
+ * sees, but brings back older data.
+ */
 export const bringsData = (s: StatsItem): boolean =>
   s.moved == null ? DATA.has(s.operation ?? "") : s.moved === "forward";
 
