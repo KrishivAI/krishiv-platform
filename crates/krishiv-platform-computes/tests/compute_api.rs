@@ -4338,6 +4338,48 @@ async fn a_job_compute_does_not_count_toward_max_computes() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_job_compute_is_held_to_the_size_of_the_run_as_policy_and_nothing_else() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    // `sql` only and XS only: a job compute is `batch`, so the profile does not hold it.
+    sqlx::query(
+        "UPDATE compute_policies SET sizes_allowed = ARRAY['XS'], profiles_allowed = ARRAY['sql'] \
+         WHERE workspace_id = $1",
+    )
+    .bind(w.ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    assert_eq!(
+        api.make_job_compute(&job(&w, "S"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Policy)
+    );
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty(),
+        "a refused size leaves no compute"
+    );
+    let asked = job(&w, "XS");
+    let id = started(api.make_job_compute(&asked).await)?;
+
+    // A stricter policy afterwards does not take the compute already made from its run.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET sizes_allowed = ARRAY['S'] WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(started(api.make_job_compute(&asked).await)?, id);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_job_compute_the_gate_refuses_is_an_answer_not_a_failure() -> TestResult {
     let w = World::new().await?;
     let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
@@ -4401,6 +4443,20 @@ async fn a_workspace_holds_at_most_500_job_computes() -> TestResult {
             .await
             .map_err(|e| format!("{e:?}"))?,
         Err(JobRefused::Limit)
+    );
+    // A size the policy refuses is said as that, not as the limit: it does not pass by waiting.
+    a_person_under_a_policy(&w, 1).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET sizes_allowed = ARRAY['XS'] WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(
+        api.make_job_compute(&job(&w, "S"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Policy)
     );
     Ok(())
 }
