@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cut AS (\n                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS capped,\n                          ((now() AT TIME ZONE 'UTC')::date - $4::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,\n                          (SELECT x.position FROM system_exports x\n                           WHERE x.org_id = $1 AND x.workspace_id = $2 AND x.table_name = 'lineage_events') AS cursor,\n                          NOT EXISTS (SELECT 1 FROM legal_holds h\n                                      WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free\n               ), bound AS (\n                   SELECT e.day, e.insert_order FROM lineage_events e, cut\n                   WHERE cut.free AND e.org_id = $1 AND e.workspace_id = $2 AND e.day < cut.capped\n                     AND (e.day < cut.uncapped OR e.position <= cut.cursor)\n                   ORDER BY e.day, e.insert_order OFFSET $5::bigint - 1 LIMIT 1\n               ), gone AS (\n                   DELETE FROM lineage_events e USING cut\n                   WHERE cut.free AND e.org_id = $1 AND e.workspace_id = $2 AND e.day < cut.capped\n                     AND (e.day < cut.uncapped OR e.position <= cut.cursor)\n                     AND (NOT EXISTS (SELECT 1 FROM bound)\n                          OR (e.day, e.insert_order) <= (SELECT b.day, b.insert_order FROM bound b))\n                   RETURNING 1\n               )\n               SELECT count(*) AS \"deleted!\" FROM gone",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "eb73b638772f899f0b65fdec2e93ab46e180cd4c0b26b66566f46c24f2de3ba1"
+}
