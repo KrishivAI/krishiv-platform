@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The organization's product analytics: the two settings of the section, each as the text of its field, and their read.
 import type { components } from "#lib/api/schema.gen.ts";
-import { api, ApiError, body } from "#lib/api/client.ts";
+import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/orgsettings.ts";
 import { keys } from "#lib/query.ts";
 
@@ -29,6 +29,12 @@ export function parseAnalytics(field: AnalyticsField, text: string): Parsed {
     : { ok: false, problem: m.analyticsDaysInvalid(DAYS) };
 }
 
+/** Whether a field's text stands for the value served: `030` is 30. */
+export function sameAnalytics(field: AnalyticsField, text: string, served: unknown): boolean {
+  const parsed = parseAnalytics(field, text);
+  return parsed.ok && parsed.value === served;
+}
+
 /** A field's value in the page's words. */
 export function analyticsWord(field: AnalyticsField, text: string): string {
   if (field === "events" && text === "on") return m.analyticsOn();
@@ -36,18 +42,13 @@ export function analyticsWord(field: AnalyticsField, text: string): string {
   return text;
 }
 
-/** Both settings, or `null` where the server has no such settings (`404`): the section is then absent. */
+/** Both settings. */
 export const analyticsQuery = () => ({
   queryKey: keys.analyticsSettings(),
-  queryFn: async (): Promise<AnalyticsSettings | null> => {
+  queryFn: async (): Promise<AnalyticsSettings> => {
     const read = (f: AnalyticsField) =>
       api.GET("/api/v1/org/settings/{key}", { params: { path: { key: ANALYTICS_KEYS[f] } } }).then(body);
-    try {
-      const [events, days] = await Promise.all([read("events"), read("days")]);
-      return { events, days };
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return null;
-      throw error;
-    }
+    const [events, days] = await Promise.all([read("events"), read("days")]);
+    return { events, days };
   },
 });

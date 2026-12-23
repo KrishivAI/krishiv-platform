@@ -25,14 +25,15 @@ export const stale = (values: { value: string | number }): string => msg("orgset
 export const forbiddenTitle = (): string => msg("orgsettings", "forbiddenTitle", "Only organization admins change these settings");
 export const forbiddenBody = (): string => msg("orgsettings", "forbiddenBody", "Ask an organization admin to change them.");
 export const analytics = (): string => msg("orgsettings", "analytics", "Product analytics");
-export const analyticsIntro = (): string => msg("orgsettings", "analyticsIntro", "Which pages people open, which parts of the product they use and how long calls take. Never names, email addresses, SQL text or data.");
+export const analyticsIntro = (): string => msg("orgsettings", "analyticsIntro", "The calls this installation answers, how long they take, and changes to feature flags. Never names, email addresses, SQL text or data.");
+export const analyticsAlso = (): string => msg("orgsettings", "analyticsAlso", "The installation can also record which pages and dashboards are opened, but this version of the console does not report them.");
 export const analyticsRule = (): string => msg("orgsettings", "analyticsRule", "The open-source edition sends nothing anywhere. While this is on, events stay in this installation's storage, where anyone who administers that storage can read them.");
 export const analyticsFormLabel = (): string => msg("orgsettings", "analyticsFormLabel", "Product analytics settings");
 export const analyticsEvents = (): string => msg("orgsettings", "analyticsEvents", "Record events");
 export const analyticsOff = (): string => msg("orgsettings", "analyticsOff", "Off");
-export const analyticsOffHelp = (): string => msg("orgsettings", "analyticsOffHelp", "No event is made or stored. Events recorded before are kept.");
+export const analyticsOffHelp = (): string => msg("orgsettings", "analyticsOffHelp", "No event is recorded, from at most half a minute after you save. Events recorded before are kept.");
 export const analyticsOn = (): string => msg("orgsettings", "analyticsOn", "On");
-export const analyticsOnHelp = (): string => msg("orgsettings", "analyticsOnHelp", "Events of everyone in the organization are recorded, with a code in place of who did it.");
+export const analyticsOnHelp = (): string => msg("orgsettings", "analyticsOnHelp", "From at most half a minute after you save, events of everyone in the organization are recorded, with a code in place of who did it. They are kept only if the installation has a storage folder set.");
 export const analyticsDays = (): string => msg("orgsettings", "analyticsDays", "Keep events for (days)");
 export const analyticsDaysHelp = (values: { least: string | number; most: string | number }): string => msg("orgsettings", "analyticsDaysHelp", "{least} to {most}. The number is saved, but this version does not delete old events yet.", values);
 export const analyticsDaysInvalid = (values: { least: string | number; most: string | number }): string => msg("orgsettings", "analyticsDaysInvalid", "Enter a whole number from {least} to {most}.", values);

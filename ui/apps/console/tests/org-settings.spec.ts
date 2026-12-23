@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The organization's settings: its name saved with If-Match, Discard, a name refused at the field, a 412 that says what
-// someone else set, a save that fails. Product analytics, a form of its own: each setting its own PUT, absent where the
-// server has no such settings.
+// someone else set, a save that fails. Product analytics, a form of its own: each setting its own PUT, a 412
+// that brings the same number, and a read begun before a save that must not undo it.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { NOW, ORGANIZATION, stubApi, type Overrides } from "./stubs";
@@ -121,6 +121,7 @@ test("days another admin set meanwhile are named; what saved beside them stays s
   const key = `PUT ${DAYS}`;
   const overrides: Overrides = { [key]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, overrides);
+  await expect(days(page)).toHaveValue("90"); // read before the other admin's change
   const setting = (key: string, value: unknown, version: number) => ({ json: { key, value, version, set_at: NOW } });
   overrides[`GET ${DAYS}`] = setting("analytics.retention_days", 60, 3);
   overrides[`GET ${EVENTS}`] = setting("analytics.events", "on", 1);
@@ -147,12 +148,49 @@ test("Discard in product analytics leaves the name being typed", async ({ page }
   await expect(field(page)).toHaveValue("Acme Group");
 });
 
-test("a server without these settings has no product analytics section", async ({ page }) => {
-  const absent = { status: 404, json: ERROR("not_found") };
-  await open(page, { [`GET ${EVENTS}`]: absent, [`GET ${DAYS}`]: absent });
-  await expect(field(page)).toHaveValue("Acme Data");
-  await expect(page.getByRole("heading", { name: "Product analytics" })).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+test("the same number set by another admin, typed differently, is no conflict", async ({ page }) => {
+  const overrides: Overrides = { [`PUT ${DAYS}`]: { status: 412, json: ERROR("precondition_failed") } };
+  const stubs = await open(page, overrides);
+  await expect(days(page)).toHaveValue("90"); // read before the other admin's change
+  overrides[`GET ${DAYS}`] = { json: { key: "analytics.retention_days", value: 30, version: 3, set_at: NOW } };
+  await days(page).fill(" 030 ");
+  await saveAnalytics(page).click();
+  await expect(analytics(page).getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  await expect(days(page)).toHaveValue("30");
+  await expect(saveAnalytics(page)).toBeDisabled();
+  expect(puts(stubs)).toHaveLength(1);
+});
+
+test("a read begun before a save does not bring the old value back", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  const stubs = await stubApi(page);
+  await page.goto("/org/settings");
+  await stubs.settled();
+  await choice(page, "On").check();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let answered = () => {};
+  const late = new Promise<void>((done) => (answered = done));
+  let reads = 0;
+  await page.route(`**${EVENTS}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    reads++;
+    await held;
+    // The page may have given this read up by now.
+    await route
+      .fulfill({ json: { key: "analytics.events", value: "off", version: 0, set_at: null } })
+      .catch(() => undefined);
+    answered();
+  });
+  await page.clock.runFor(31_000);
+  await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
+  await saveAnalytics(page).click();
+  await expect(analytics(page).getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  release();
+  await late;
+  await page.clock.runFor(1_000);
+  await expect(choice(page, "On")).toBeChecked();
+  await expect(choice(page, "Off")).not.toBeChecked();
 });
 
 test("product analytics that cannot be read say so, and the name can still be changed", async ({ page }) => {

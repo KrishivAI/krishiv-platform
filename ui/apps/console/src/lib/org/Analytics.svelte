@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Product analytics on the organization's settings page: record events or not, and how long they are kept. Each
      changed setting is its own `PUT` with `If-Match`; a `412` says what the other admin set and keeps what was chosen.
-     Absent where the server has no such settings. "Delete all events" is not shown: it has no route yet. -->
+     "Delete all events" is not shown: it has no route yet. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
@@ -18,6 +18,7 @@
     analyticsWord,
     DAYS,
     parseAnalytics,
+    sameAnalytics,
   } from "#lib/org/analytics.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -59,7 +60,7 @@
       const edit = edits[f];
       if (fresh.isError || !fresh.data || !edit) {
         general = m.failed({ reason: error.message });
-      } else if (edit.text.trim() === base(f)) {
+      } else if (sameAnalytics(f, edit.text, fresh.data[f].value)) {
         delete edits[f]; // they set what was chosen here
         return true;
       } else {
@@ -89,7 +90,9 @@
               body: { value: parsed.value },
             }),
           );
-          client.setQueryData(analyticsQuery().queryKey, (old: AnalyticsSettings | null | undefined) =>
+          // A read begun before this save would bring the old value back.
+          await client.cancelQueries({ queryKey: analyticsQuery().queryKey });
+          client.setQueryData(analyticsQuery().queryKey, (old: AnalyticsSettings | undefined) =>
             old ? { ...old, [f]: set } : old,
           );
           delete edits[f];
@@ -169,6 +172,7 @@
         <div class="k-panel-head"><h2 id="{id}-a">{m.analytics()}</h2></div>
         <div class="k-panel-body stack">
           <p>{m.analyticsIntro()}</p>
+          <p>{m.analyticsAlso()}</p>
           <p>{m.analyticsRule()}</p>
           <div
             class="stack"
