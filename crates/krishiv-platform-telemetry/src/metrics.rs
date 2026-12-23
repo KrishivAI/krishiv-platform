@@ -177,6 +177,15 @@ pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
            Sessions opened with a token from before the suspension; such tokens last 15 minutes at most.",
 };
 
+/// Product-analytics events that were not written.
+pub static PRODUCT_EVENTS_DROPPED: MetricDef = MetricDef {
+    name: "krishiv_platform_product_events_dropped_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Product-analytics events this process dropped: its queue was full, or the event sink did not take their \
+           batch. A request is never slowed for an event.",
+};
+
 /// Snapshot summaries' counts that did not read as a number.
 pub static SNAPSHOT_COUNTS_UNREADABLE: MetricDef = MetricDef {
     name: "krishiv_platform_snapshot_counts_unreadable_total",
@@ -328,6 +337,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &SANDBOX_STOPS,
     &SANDBOX_ORPHANS,
     &AGENT_SESSIONS_ENDED,
+    &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
     &START_SLOTS,
     &STARTS_QUEUED,
@@ -440,6 +450,7 @@ pub struct Metrics {
     authority: Mutex<InstallAuthority>,
     sandboxes: Mutex<sandbox::Sandboxes>,
     agent_sessions_ended: AtomicU64,
+    product_events_dropped: AtomicU64,
     starts: Mutex<Starts>,
     jobs: Mutex<JobSeries>,
     auto: Mutex<AutoCounts>,
@@ -493,6 +504,12 @@ impl Metrics {
     pub fn agent_sessions_ended(&self, sessions: u64) {
         self.agent_sessions_ended
             .fetch_add(sessions, Ordering::Relaxed);
+    }
+
+    /// Counts product-analytics events that were not written.
+    pub fn product_events_dropped(&self, events: u64) {
+        self.product_events_dropped
+            .fetch_add(events, Ordering::Relaxed);
     }
 
     /// Counts one answered request: its route template, method and code, and how long it took.
@@ -620,6 +637,12 @@ impl Metrics {
             let def = &AGENT_SESSIONS_ENDED;
             header(&mut out, def);
             let _ = writeln!(out, "{} {ended}", def.name);
+        }
+        let dropped = self.product_events_dropped.load(Ordering::Relaxed);
+        if dropped > 0 {
+            let def = &PRODUCT_EVENTS_DROPPED;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {dropped}", def.name);
         }
         let unreadable = UNREADABLE_COUNTS.load(Ordering::Relaxed);
         if unreadable > 0 {

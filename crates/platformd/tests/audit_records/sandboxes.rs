@@ -6,15 +6,23 @@
 use krishiv_platform_types::{PlatformId as _, SandboxId};
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, to};
+use super::{Area, Run, TestResult, leaves_its_records, to};
 
 pub(crate) const AREA: Area = Area {
     name: "sandboxes",
-    operations: 1,
+    operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, walk)
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 1] = ["stop_sandbox"];
 
 /// No failing call here, and why.
 const WITHOUT_FAILED: [&str; 1] = [
@@ -23,8 +31,7 @@ const WITHOUT_FAILED: [&str; 1] = [
 ];
 
 /// A sandbox that is gone already, so its stop has nothing to wait for.
-pub(crate) async fn walk(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn walk(run: &mut Run<'_>) -> TestResult {
     let sandbox = Uuid::now_v7();
     let mut admin = run.w.db.connect_admin().await?;
     sqlx::query(
