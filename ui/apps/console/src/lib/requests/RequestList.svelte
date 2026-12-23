@@ -43,12 +43,12 @@
     return level ? levelWord(level) : r.verbs.join(", ");
   };
   /** The states this console has words for; a newer server may send another, shown as it is. */
-  const STATES: Readonly<Record<string, () => string>> = {
-    open: m.stateOpen,
-    approved: m.stateApproved,
-    declined: m.stateDeclined,
-    withdrawn: m.stateWithdrawn,
-  };
+  const STATES: ReadonlyMap<string, () => string> = new Map([
+    ["open", m.stateOpen],
+    ["approved", m.stateApproved],
+    ["declined", m.stateDeclined],
+    ["withdrawn", m.stateWithdrawn],
+  ]);
 
   let said = $state("");
   let heading = $state<HTMLHeadingElement>();
@@ -212,7 +212,7 @@
                   <td class="wraps" data-label={m.colState()}>
                     <span class="row">
                       <span class="k-badge k-badge--nodot" class:k-badge--ok={r.state === "approved"}>
-                        {STATES[r.state]?.() ?? r.state}
+                        {STATES.get(r.state)?.() ?? r.state}
                       </span>
                       {#if r.decided_by}<span class="muted">{m.decidedBy({ who: nameOf(r.decided_by) })}</span>{/if}
                     </span>
@@ -225,7 +225,7 @@
       {:else}{@render none(m.sentNone(), m.sentNoneBody())}{/if}
     </section>
     {#if truncated}
-      <div class="k-callout k-callout--plain" role="status">
+      <div class="k-callout k-callout--plain">
         <Icon name="info" />
         <p>{m.truncated()}</p>
       </div>

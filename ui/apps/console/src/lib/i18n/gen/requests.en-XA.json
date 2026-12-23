@@ -7,10 +7,10 @@
   "tooLong": "[Šhörtéñ thé méššágé tö {max} çháráçtérš. ··············]",
   "send": "[Réqüéšt áççéšš ····]",
   "sending": "[Réqüéštîñg… ···]",
-  "notice": "[Šöméöñé whö máñágéš ît gétš á ñötîçé îñ thé çöñšölé. Yöü gét öñé whéñ thé réqüéšt îš áñšwéréd. ····································]",
+  "notice": "[Thé péöplé whö máñágé ît šéé thé réqüéšt üñdér Åççéšš réqüéštš. Thé áñšwér šhöwš théré töö. ···································]",
   "failed": "[Thé réqüéšt wáš ñöt šéñt ········]",
   "sentTitle": "[Åççéšš réqüéštéd ·····]",
-  "sentBody": "[Yöü áškéd för “{level}” öñ {name}. Yöü gét á ñötîçé îñ thé çöñšölé whéñ thé réqüéšt îš áñšwéréd. ·····································]",
+  "sentBody": "[Yöü áškéd för “{level}” öñ {name}. Thé áñšwér šhöwš üñdér Åççéšš réqüéštš. ····························]",
   "home": "[Gö tö Hömé ··]",
   "listIntro": "[Whö áškéd för áççéšš îñ {ws}: tö whát ýöü máñágé, áñd whát ýöü áškéd för ýöüršélf. ·······························]",
   "toAnswer": "[Tö áñšwér ··]",
@@ -40,6 +40,6 @@
   "stateDeclined": "[Déçlîñéd ··]",
   "stateWithdrawn": "[Wîthdráwñ ··]",
   "decidedBy": "[bý {who} ··]",
-  "truncated": "[Théré máý bé möré réqüéštš: thé šérvér štöppéd löökîñg béföré thé éñd. ··························]",
+  "truncated": "[Öñlý thé ñéwéšt réqüéštš áré šhöwñ. Théré máý bé öldér öñéš. ······················]",
   "more": "[Šhöw möré ··]"
 }

@@ -86,10 +86,19 @@ test("a refusal without the offer stays not found, and names nothing", async ({ 
   await expect(send(page)).toHaveCount(0);
 });
 
+test("a refusal that says nothing of a request is an error, not a page that does not exist", async ({ page }) => {
+  await open(page, DASHBOARD, {
+    [`GET ${W}/dashboards/dash_sales`]: { status: 403, json: ERROR("KRISHIV_PERMISSION_DENIED") },
+  });
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await expect(page.getByText("No such dashboard")).toHaveCount(0);
+  await expect(send(page)).toHaveCount(0);
+});
+
 test("the request carries the level and the message, and the answer takes the focus", async ({ page }) => {
   const { posts } = await open(page, `/w/acme/notebooks/${NB_FILE}`, {
     [`POST ${W}/notebook-tickets`]: offered("notebook/nb_health", "fleet-health"),
-    [`POST ${REQUESTS}`]: { status: 200, json: { id: "arq_9" } },
+    [`POST ${REQUESTS}`]: { status: 200, json: asked("arq_9", "notebook/nb_health", "fleet-health", ["READ", "RUN"]) },
   });
   const level = page.getByRole("combobox", { name: "Ask for" });
   await expect(level.getByRole("option")).toHaveCount(3);
@@ -110,7 +119,7 @@ test("the request carries the level and the message, and the answer takes the fo
 test("the answer names the level that was sent, not one picked while it was on its way", async ({ page }) => {
   const { posts } = await open(page, `/w/acme/notebooks/${NB_FILE}`, {
     [`POST ${W}/notebook-tickets`]: offered("notebook/nb_health", "fleet-health"),
-    [`POST ${REQUESTS}`]: { status: 200, json: { id: "arq_9" } },
+    [`POST ${REQUESTS}`]: { status: 200, json: asked("arq_9", "notebook/nb_health", "fleet-health", ["READ", "RUN"]) },
   });
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
@@ -171,8 +180,8 @@ test("the list has what waits for an answer and what the person sent", async ({ 
 test("an approval gives the chosen level, a decline gives nothing", async ({ page }) => {
   const { stubs, posts } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
-    [`POST ${REQUESTS}/arq_1:approve`]: { json: {} },
-    [`POST ${REQUESTS}/arq_2:decline`]: { json: {} },
+    [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
+    [`POST ${REQUESTS}/arq_2:decline`]: answered("arq_2", "declined"),
   });
   const reads = () => stubs.sent.filter((s) => s.method === "GET" && s.path === REQUESTS).length;
   const level = page.getByRole("combobox", { name: "Access to give Ravi Shah on fleet-health" });
@@ -232,6 +241,10 @@ const asked = (id: string, object: string, name: string, verbs: string[]) => ({
   version: 1,
 });
 
+const answered = (id: string, state: "approved" | "declined") => ({
+  json: { ...asked(id, "notebook/nb_health", "fleet-health", ["READ"]), state, version: 2 },
+});
+
 test("verbs that are no level on offer are never answered with another one unasked", async ({ page }) => {
   const { posts } = await open(page, LIST, {
     [`GET ${REQUESTS}`]: {
@@ -242,8 +255,8 @@ test("verbs that are no level on offer are never answered with another one unask
         ],
       },
     },
-    [`POST ${REQUESTS}/arq_1:approve`]: { json: {} },
-    [`POST ${REQUESTS}/arq_2:approve`]: { json: {} },
+    [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
+    [`POST ${REQUESTS}/arq_2:approve`]: answered("arq_2", "approved"),
   });
   await expect(answers(page).nth(0)).toContainText("READ, SOMETHING_NEW");
   const approve = page.getByRole("button", { name: "Approve the request of Ravi Shah for fleet-health" });
@@ -264,7 +277,7 @@ test("verbs that are no level on offer are never answered with another one unask
 test("a double click asks once, and spaces around the message are not sent", async ({ page }) => {
   const { posts } = await open(page, DASHBOARD, {
     ...refusedDashboard,
-    [`POST ${REQUESTS}`]: { status: 200, json: { id: "arq_9" } },
+    [`POST ${REQUESTS}`]: { status: 200, json: asked("arq_9", "notebook/nb_health", "fleet-health", ["READ", "RUN"]) },
   });
   await message(page).fill("  please \n");
   await send(page).dblclick();
@@ -288,10 +301,21 @@ test("an empty first page does not say there is nothing while there is more", as
 
 test("a list the server cut short says so, and never that there is nothing", async ({ page }) => {
   await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items: [], truncated: true } } });
-  await expect(page.getByText("the server stopped looking before the end")).toBeVisible();
+  await expect(page.getByText("Only the newest requests are shown.")).toBeVisible();
   await expect(page.getByText("None found so far. There may be more.")).toHaveCount(2);
   await expect(page.getByText("You have not asked for access")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+});
+
+test("a list the server cut short still shows what it found", async ({ page }) => {
+  const items = [asked("arq_1", "tag/tag_1", "pii", ["USE"])];
+  await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items, truncated: true } } });
+  await expect(answers(page)).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Access to give Ravi Shah on pii" })).toHaveValue("use");
+  await expect(page.getByRole("button", { name: "Approve the request of Ravi Shah for pii" })).toBeEnabled();
+  await expect(page.getByText("Only the newest requests are shown.")).toBeVisible();
+  await expect(page.getByText("None found so far. There may be more.")).toHaveCount(1);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
 test("a state this console does not know is shown as the server wrote it", async ({ page }) => {

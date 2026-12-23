@@ -7,10 +7,10 @@
   "tooLong": "Shorten the message to {max} characters.",
   "send": "Request access",
   "sending": "Requesting…",
-  "notice": "Someone who manages it gets a notice in the console. You get one when the request is answered.",
+  "notice": "The people who manage it see the request under Access requests. The answer shows there too.",
   "failed": "The request was not sent",
   "sentTitle": "Access requested",
-  "sentBody": "You asked for “{level}” on {name}. You get a notice in the console when the request is answered.",
+  "sentBody": "You asked for “{level}” on {name}. The answer shows under Access requests.",
   "home": "Go to Home",
   "listIntro": "Who asked for access in {ws}: to what you manage, and what you asked for yourself.",
   "toAnswer": "To answer",
@@ -40,6 +40,6 @@
   "stateDeclined": "Declined",
   "stateWithdrawn": "Withdrawn",
   "decidedBy": "by {who}",
-  "truncated": "There may be more requests: the server stopped looking before the end.",
+  "truncated": "Only the newest requests are shown. There may be older ones.",
   "more": "Show more"
 }

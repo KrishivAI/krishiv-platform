@@ -14,10 +14,10 @@ export const count = (values: { n: string | number; max: string | number }): str
 export const tooLong = (values: { max: string | number }): string => msg("requests", "tooLong", "Shorten the message to {max} characters.", values);
 export const send = (): string => msg("requests", "send", "Request access");
 export const sending = (): string => msg("requests", "sending", "Requesting…");
-export const notice = (): string => msg("requests", "notice", "Someone who manages it gets a notice in the console. You get one when the request is answered.");
+export const notice = (): string => msg("requests", "notice", "The people who manage it see the request under Access requests. The answer shows there too.");
 export const failed = (): string => msg("requests", "failed", "The request was not sent");
 export const sentTitle = (): string => msg("requests", "sentTitle", "Access requested");
-export const sentBody = (values: { level: string | number; name: string | number }): string => msg("requests", "sentBody", "You asked for “{level}” on {name}. You get a notice in the console when the request is answered.", values);
+export const sentBody = (values: { level: string | number; name: string | number }): string => msg("requests", "sentBody", "You asked for “{level}” on {name}. The answer shows under Access requests.", values);
 export const home = (): string => msg("requests", "home", "Go to Home");
 export const listIntro = (values: { ws: string | number }): string => msg("requests", "listIntro", "Who asked for access in {ws}: to what you manage, and what you asked for yourself.", values);
 export const toAnswer = (): string => msg("requests", "toAnswer", "To answer");
@@ -47,5 +47,5 @@ export const stateApproved = (): string => msg("requests", "stateApproved", "App
 export const stateDeclined = (): string => msg("requests", "stateDeclined", "Declined");
 export const stateWithdrawn = (): string => msg("requests", "stateWithdrawn", "Withdrawn");
 export const decidedBy = (values: { who: string | number }): string => msg("requests", "decidedBy", "by {who}", values);
-export const truncated = (): string => msg("requests", "truncated", "There may be more requests: the server stopped looking before the end.");
+export const truncated = (): string => msg("requests", "truncated", "Only the newest requests are shown. There may be older ones.");
 export const more = (): string => msg("requests", "more", "Show more");

@@ -41,7 +41,9 @@ describe("a request", () => {
   it("asks for a level the kind has, never to manage", () => {
     expect(requestLevels("notebook/nb_1")).toEqual(["view", "run", "edit"]);
     expect(requestLevels("dashboard/dash_1")).toEqual(["view", "edit"]);
+    expect(requestLevels("tag/tag_1")).toEqual(["use", "view", "edit"]);
     expect(requestLevels("compute/cmp_1")).toEqual([]);
+    expect(requestLevels("schema/sch_1")).toEqual([]);
     expect(requestLevels("secret/sec_1")).toEqual([]);
   });
 
