@@ -248,7 +248,7 @@
     {#if tab === "files"}
       <Lazy load={filesView} loading={Loading}>
         {#snippet children(FilesView)}
-          <FilesView {ws} vol={o.id} name={o.name} versioned={keepsVersions(o.details)} />
+          <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} versioned={keepsVersions(o.details)} />
         {/snippet}
       </Lazy>
     {:else if tab === "definition"}
