@@ -3,7 +3,8 @@
 //! A workspace's members over HTTP (`/w/{ws}/members`): the list's order, pages and filters; adds of a person, a
 //! team and a service principal; a removal that takes the member's grants, role bindings and preferences in that
 //! workspace only, raises its permission version and announces `membership.ended`; the refusal, counted once a
-//! minute, of an admin whose right ended after the gate; the audit records and a replayed add; through the frame
+//! minute, of an admin whose right ended after the gate; the audit records and a replayed add; and the search of
+//! principals (`/w/{ws}/principals`): its two scopes, its refusals and its limit; through the frame
 //! against a migrated database. The decisions are fakes here: the real ones are the access crate's. Needs
 //! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
@@ -25,8 +26,11 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::throttle::{Limit, PICKER_PER_PRINCIPAL, PickerLimits};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
-use krishiv_platform_identity::workspace_member_routes::{self, WORKSPACE_MEMBER_EXISTS};
+use krishiv_platform_identity::workspace_member_routes::{
+    self, ADMIN_ONLY, WORKSPACE_MEMBER_EXISTS,
+};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
@@ -42,7 +46,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE: &str = "https://krishiv.example.com";
 
-/// Lets `admin` through and refuses anyone else.
+/// Lets `admin` through, refuses anyone else, and lets everyone use the workspace.
 #[derive(Debug)]
 struct AdminOnly(Uuid);
 
@@ -50,13 +54,13 @@ impl AccessCheck for AdminOnly {
     fn check<'a>(
         &'a self,
         caller: &'a Caller,
-        _verb: &'static str,
+        verb: &'static str,
         _resource_kind: &'static str,
         _entry: &'static RouteEntry,
         _params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
         Box::pin(async move {
-            if caller.principal_id == self.0 {
+            if caller.principal_id == self.0 || verb == "use" {
                 Ok(())
             } else {
                 Err(ApiError::new(ErrorCode::PermissionDenied, "Not an admin."))
@@ -65,7 +69,7 @@ impl AccessCheck for AdminOnly {
     }
 }
 
-/// The decision under the lock: what the flag says. The access crate's own tests cover the real one.
+/// The decision, under the lock and without: what the flag says. The access crate's own tests cover the real one.
 #[derive(Debug)]
 struct Decides(Arc<AtomicBool>);
 
@@ -77,6 +81,15 @@ impl WorkspaceAdmin for Decides {
         _workspace: Uuid,
     ) -> MayManage<'a> {
         Box::pin(async move { Ok(self.0.load(Ordering::SeqCst)) })
+    }
+
+    fn manages<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: Caller,
+        workspace: Uuid,
+    ) -> MayManage<'a> {
+        self.may_manage(tx, caller, workspace)
     }
 }
 
@@ -119,6 +132,11 @@ struct Answer {
 
 impl World {
     async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with_searches(PICKER_PER_PRINCIPAL).await
+    }
+
+    /// [`Self::new`] with `searches` as the limit of the principal search.
+    async fn with_searches(searches: Limit) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;
         let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
@@ -142,7 +160,8 @@ impl World {
         let steps = Arc::new(Steps::default());
         let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
             .with_member_step(Arc::<Steps>::clone(&steps))
-            .with_workspace_admin(Arc::new(Decides(Arc::clone(&still_admin))));
+            .with_workspace_admin(Arc::new(Decides(Arc::clone(&still_admin))))
+            .with_picker_limits(PickerLimits::new(searches));
         let table = RouteTable::new(workspace_member_routes::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
@@ -173,13 +192,18 @@ impl World {
 
     /// A personal token of Asha's with `scope`; its text.
     async fn token(&self, scope: TokenScope) -> Result<String, Box<dyn Error>> {
+        self.token_of(self.asha, scope).await
+    }
+
+    /// A personal token of the person `who` with `scope`; its text.
+    async fn token_of(&self, who: Uuid, scope: TokenScope) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let made = token::create(
             &mut tx,
             self.org,
             &NewRow {
                 kind: TokenKind::Personal,
-                principal_id: self.asha,
+                principal_id: who,
                 name: "script",
                 scope,
                 expiry: Expiry::Longest,
@@ -372,6 +396,14 @@ impl World {
 
 fn members(ws: Uuid) -> String {
     format!("/api/v1/w/{}/members", WorkspaceId::from_uuid(ws))
+}
+
+/// The search of `ws` with the query `query`.
+fn principals(ws: Uuid, query: &str) -> String {
+    format!(
+        "/api/v1/w/{}/principals?{query}",
+        WorkspaceId::from_uuid(ws)
+    )
 }
 
 fn class(body: &Value) -> Option<&str> {
@@ -714,5 +746,209 @@ async fn an_add_of_an_agent_lets_a_deactivation_suspend_it() -> TestResult {
     .await??;
     tx.commit().await?;
     assert_eq!(adding.await?.status, StatusCode::CREATED);
+    Ok(())
+}
+
+const PUT_IN_TEAM: &str =
+    "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)";
+
+/// A member who is no admin finds the workspace's active principals and nobody else; the organization is refused.
+#[tokio::test]
+async fn a_member_searches_the_workspace_and_only_an_admin_the_organization() -> TestResult {
+    let w = World::new().await?;
+    let admin = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("sales").await?;
+    let ravi = w.principal("person", "ma-ravi").await?;
+    let in_team = w.principal("person", "ma-tess").await?;
+    let outside = w.principal("person", "ma-olga").await?;
+    let pending = w.principal("person", "ma-pia").await?;
+    let gone = w.principal("person", "ma-gus").await?;
+    let data = w.principal("team", "ma-data").await?;
+    let empty = w.principal("team", "ma-empty").await?;
+    let loader = w.principal("service", "ma-loader").await?;
+    let agent = w.principal("agent", "ma-agent").await?;
+    for (team, who) in [(data, in_team), (empty, gone)] {
+        w.exec(None, PUT_IN_TEAM, &[w.org, team, who]).await?;
+    }
+    for id in [
+        PersonId::from_uuid(ravi).to_string(),
+        PersonId::from_uuid(gone).to_string(),
+        PersonId::from_uuid(pending).to_string(),
+        TeamId::from_uuid(data).to_string(),
+        TeamId::from_uuid(empty).to_string(),
+        ServicePrincipalId::from_uuid(loader).to_string(),
+        ServicePrincipalId::from_uuid(agent).to_string(),
+    ] {
+        let made = w.add(&admin, ws, &id).await?;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    }
+    for (state, who) in [
+        (
+            "UPDATE principals SET state = 'pending' WHERE org_id = $1 AND id = $2",
+            pending,
+        ),
+        (
+            "UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND id = $2",
+            gone,
+        ),
+    ] {
+        w.exec(None, state, &[w.org, who]).await?;
+    }
+
+    w.still_admin.store(false, Ordering::SeqCst);
+    let member = w.token_of(ravi, TokenScope::Read).await?;
+    let found = w
+        .call(&member, "GET", &principals(ws, "q=MA-"), None)
+        .await?;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+    assert_eq!(
+        found.body,
+        json!({ "items": [
+            { "id": ServicePrincipalId::from_uuid(agent).to_string(), "kind": "service_principal", "name": "ma-agent" },
+            { "id": TeamId::from_uuid(data).to_string(), "kind": "team", "name": "ma-data" },
+            { "id": ServicePrincipalId::from_uuid(loader).to_string(), "kind": "service_principal", "name": "ma-loader" },
+            { "id": PersonId::from_uuid(ravi).to_string(), "kind": "person", "name": "ma-ravi", "email": "ma-ravi@example.com" },
+            { "id": PersonId::from_uuid(in_team).to_string(), "kind": "person", "name": "ma-tess", "email": "ma-tess@example.com" },
+        ] })
+    );
+    for (query, expected) in [
+        (
+            "q=ma-&scope=workspace&kind=person",
+            vec!["ma-ravi", "ma-tess"],
+        ),
+        ("q=ma-&kind=team", vec!["ma-data"]),
+        (
+            "q=ma-&kind=service_principal",
+            vec!["ma-agent", "ma-loader"],
+        ),
+        ("q=ma-tess%40ex", vec!["ma-tess"]),
+        ("q=ma-olga", vec![]),
+    ] {
+        let got = w.call(&member, "GET", &principals(ws, query), None).await?;
+        assert_eq!(got.status, StatusCode::OK, "{query}: {}", got.body);
+        assert_eq!(names(&got.body), expected, "{query}");
+    }
+
+    let all = principals(ws, "q=ma-&scope=organization&kind=person");
+    let refused = w.call(&member, "GET", &all, None).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(ADMIN_ONLY));
+    assert!(
+        !refused.body.to_string().contains("olga"),
+        "{}",
+        refused.body
+    );
+    let list = w.call(&member, "GET", &members(ws), None).await?;
+    assert_eq!(
+        list.status,
+        StatusCode::FORBIDDEN,
+        "the list stays an admin's"
+    );
+
+    w.still_admin.store(true, Ordering::SeqCst);
+    let found = w.call(&admin, "GET", &all, None).await?;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+    assert_eq!(names(&found.body), ["ma-olga", "ma-ravi", "ma-tess"]);
+    assert_eq!(
+        found.body["items"][0]["id"],
+        json!(PersonId::from_uuid(outside).to_string())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_search_is_refused_and_one_answer_has_at_most_twenty() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Read).await?;
+    let ws = w.workspace("sales").await?;
+    for (query, field) in [
+        ("", "q"),
+        ("q=", "q"),
+        ("q=%20%20", "q"),
+        ("q=a%00b", "q"),
+        ("q=a&kind=agent", "kind"),
+        ("q=a&scope=everyone", "scope"),
+    ] {
+        let refused = w.call(&token, "GET", &principals(ws, query), None).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(
+            refused.body["error"]["details"][0]["field"],
+            json!(field),
+            "{query}: {}",
+            refused.body
+        );
+    }
+    let long = format!("q={}", "a".repeat(321));
+    let refused = w.call(&token, "GET", &principals(ws, &long), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "too long");
+    assert_eq!(refused.body["error"]["details"][0]["field"], json!("q"));
+    // 320 two-byte characters: the limit counts characters, not bytes.
+    let longest = format!("q={}", "%C3%A9".repeat(320));
+    let found = w
+        .call(&token, "GET", &principals(ws, &longest), None)
+        .await?;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+    let refused = w
+        .call(&token, "GET", &principals(ws, "q=a&page_size=3"), None)
+        .await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "it has no pages");
+    let refused = w
+        .call(&token, "GET", "/api/v1/w/sales/principals?q=a", None)
+        .await?;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+
+    for n in 0..21 {
+        w.principal("service", &format!("bot-{n:02}")).await?;
+    }
+    let found = w
+        .call(
+            &token,
+            "GET",
+            &principals(ws, "q=bot-&scope=organization"),
+            None,
+        )
+        .await?;
+    assert_eq!(names(&found.body).len(), 20, "{}", found.body);
+    assert!(found.body.get("next_page_token").is_none());
+
+    let spaced = principals(ws, "q=%20bot-07%20&scope=organization");
+    let found = w.call(&token, "GET", &spaced, None).await?;
+    assert_eq!(names(&found.body), ["bot-07"], "the ends are trimmed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn searches_have_a_limit_of_their_own_per_principal() -> TestResult {
+    let w = World::with_searches(Limit {
+        tries: 1,
+        window: Duration::from_secs(3600),
+    })
+    .await?;
+    let token = w.token(TokenScope::Read).await?;
+    let (sales, hr) = (w.workspace("sales").await?, w.workspace("hr").await?);
+    let bad = w
+        .call(&token, "GET", &principals(sales, "q="), None)
+        .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "not counted");
+    let first = w
+        .call(&token, "GET", &principals(sales, "q=a"), None)
+        .await?;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let second = w.call(&token, "GET", &principals(hr, "q=a"), None).await?;
+    assert_eq!(
+        second.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        second.body
+    );
+    let list = w.call(&token, "GET", &members(sales), None).await?;
+    assert_eq!(list.status, StatusCode::OK, "another route");
+
+    let ravi = w.principal("person", "ravi").await?;
+    let other = w.token_of(ravi, TokenScope::Read).await?;
+    let found = w
+        .call(&other, "GET", &principals(sales, "q=a"), None)
+        .await?;
+    assert_eq!(found.status, StatusCode::OK, "another principal");
     Ok(())
 }

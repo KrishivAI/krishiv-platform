@@ -56,7 +56,7 @@ use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
 use crate::signer::{self, PLATFORM_ISSUER, Signer};
 use crate::statement_token::StatementCompute;
-use crate::throttle::{DeviceLimits, ExchangeLimits, SignInLimits, StatementLimits};
+use crate::throttle::{DeviceLimits, ExchangeLimits, PickerLimits, SignInLimits, StatementLimits};
 
 /// The sentence of every failed password sign-in (section 2 item 5): an unknown address, a person with no
 /// password, a wrong password, and a right one that opens nothing (section 6a rule 1) answer it byte for byte.
@@ -84,6 +84,7 @@ pub struct AuthApi {
     exchange_limits: Arc<ExchangeLimits>,
     exchange_keys: Arc<dyn ExchangeKeys>,
     statement_limits: Arc<StatementLimits>,
+    picker_limits: Arc<PickerLimits>,
     oidc: Arc<dyn OidcClient>,
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
@@ -113,6 +114,7 @@ impl AuthApi {
             exchange_limits: Arc::new(ExchangeLimits::default()),
             exchange_keys: Arc::new(NoExchangeKeys),
             statement_limits: Arc::new(StatementLimits::default()),
+            picker_limits: Arc::new(PickerLimits::default()),
             oidc: Arc::new(NoOidcClient),
             clock: Arc::new(SystemClock),
             passkeys: None,
@@ -292,6 +294,13 @@ impl AuthApi {
             .map(|(run, signer)| (run.as_ref(), signer))
     }
 
+    /// The same state with another limit of the principal search.
+    #[must_use]
+    pub fn with_picker_limits(mut self, limits: PickerLimits) -> Self {
+        self.picker_limits = Arc::new(limits);
+        self
+    }
+
     /// The store the handlers and the authentication layer read.
     pub(crate) fn store(&self) -> &Store {
         &self.store
@@ -356,6 +365,11 @@ impl AuthApi {
         self.statement_tokens
             .as_ref()
             .map(|(compute, signer)| (compute.as_ref(), signer))
+    }
+
+    /// The principal search's limit.
+    pub(crate) fn picker_limits(&self) -> &PickerLimits {
+        &self.picker_limits
     }
 
     /// The OIDC client.
