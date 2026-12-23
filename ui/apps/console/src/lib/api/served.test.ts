@@ -12,6 +12,7 @@ import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
 import { BACKUPS_SERVED } from "#lib/org/served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
@@ -49,6 +50,8 @@ const WAITING: Record<string, readonly string[]> = {
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
+  // The setup page. `onboarding-served.ts` keeps it out of reach until the server has these.
+  "AO1 server": ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"],
   // Connections to outside databases and their foreign catalogs.
   "PG-1 piece 12": [
     "GET /w/{}/connections",
@@ -154,6 +157,11 @@ describe("the routes the console calls", () => {
 
   it("open Replay on a finished run exactly when the server answers it", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("lead to the guided setup only when the server answers all of it", () => {
+    // Not "exactly when": the page also waits for the address its agent prompt names (onboarding-served.ts).
+    if (ONBOARDING_SERVED) expect(WAITING["AO1 server"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
   });
 
   it("lead to Backups only when the server answers all of it", () => {
