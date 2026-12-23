@@ -187,9 +187,6 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-mod diagnoses;
-use diagnoses::{log_diagnoses_failure, memory_of_size};
-
 use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
