@@ -5,3 +5,4 @@
   `attention` list names a system check that is not in order, an organization with a single administrator, people whose
   password must be reset, and invitations that have expired or expire within two days.
 - Changed: the Admin entry of the menu opens the Overview at `/org`; People stays at `/org/people`.
+  Audit and System health stand in the menu's second group now.

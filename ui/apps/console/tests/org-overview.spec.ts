@@ -45,6 +45,20 @@ test("says so when nothing needs attention, and how many more a long list has", 
   await expect(page.getByRole("region", { name: "Workspaces" })).toContainText("and 23 more");
 });
 
+test("lists two identity providers that have the same name", async ({ page }) => {
+  const twins = [
+    { name: "Okta", enabled: true },
+    { name: "Okta", enabled: false },
+  ];
+  await stubApi(page, {
+    [READ]: { json: { ...OVERVIEW, sign_in: { ...OVERVIEW.sign_in, oidc_providers: twins } } },
+  });
+  await page.goto("/org");
+  const providers = page.getByRole("region", { name: "Sign-in" }).getByRole("listitem");
+  await expect(providers).toHaveCount(2);
+  await expect(providers.nth(1)).toContainText("Off");
+});
+
 test("a read that fails offers another try", async ({ page }) => {
   await stubApi(page, { [READ]: { status: 400, json: { error: { code: "bad", message: "No.", request_id: "r" } } } });
   await page.goto("/org");

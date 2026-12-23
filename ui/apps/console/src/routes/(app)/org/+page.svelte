@@ -152,7 +152,8 @@
                   {m.providersNone()}
                 {:else}
                   <ul class="ov-list">
-                    {#each o.sign_in.oidc_providers as p (p.name)}
+                    <!-- Two providers may have the same name, so the place in the list is the key. -->
+                    {#each o.sign_in.oidc_providers as p, i (i)}
                       <li>
                         {p.name}
                         {#if !p.enabled}<span class="k-badge k-badge--nodot">{m.providerOff()}</span>{/if}
