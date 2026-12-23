@@ -5,25 +5,40 @@
 //! `403` to change for a reader, and another workspace's is absent to its admin too.
 
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, Idempotency};
+use krishiv_platform_api::statement_start::{
+    StartFuture, StartStatement, StartStatements, StatementStarts,
+};
 use krishiv_platform_api::{
     ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable, store_error,
 };
+use krishiv_platform_dashboards::alert_api;
+use krishiv_platform_dashboards::alert_routes::mount_alerts;
 use krishiv_platform_dashboards::routes::{Dashboards, entries, mount};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{
+    ApiError, ErrorCode, ParamValue, Parameters, PersonId, PlatformId, StatementId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use sqlx::Connection as _;
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[path = "routes/alerts.rs"]
+mod alerts;
+#[path = "routes/evaluate.rs"]
+mod evaluate;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -36,6 +51,8 @@ struct Fixture {
     other_ws: Uuid,
     me: Caller,
     other: Caller,
+    starts: Arc<Starts>,
+    reads: Arc<evaluate::Reads>,
 }
 
 impl Fixture {
@@ -74,6 +91,8 @@ impl Fixture {
             other_ws,
             me: caller(),
             other: caller(),
+            starts: Arc::default(),
+            reads: Arc::default(),
         })
     }
 
@@ -126,9 +145,18 @@ impl AccessCheck for Allow {
     }
 }
 
-/// Holds these verbs on every saved query and dashboard of every workspace. It takes a connection to answer, as the role
-/// check does: the routes' pool has one, so a route that asks inside its transaction times out.
-struct Holds(Store, &'static [&'static str]);
+/// Which verbs on which kinds a caller holds.
+#[derive(Clone, Copy)]
+enum Verbs {
+    /// These on every kind of object.
+    Every(&'static [&'static str]),
+    /// These (kind, verb) pairs.
+    Pairs(&'static [(&'static str, &'static str)]),
+}
+
+/// Holds these verbs in every workspace. It takes a connection to answer, as the role check does: the routes' pool has
+/// one, so a route that asks inside its transaction times out.
+struct Holds(Store, Verbs);
 
 impl HoldsCheck for Holds {
     fn holds<'a>(
@@ -142,8 +170,11 @@ impl HoldsCheck for Holds {
             .iter()
             .any(|(k, v)| k == "ws" && v.starts_with("ws_"));
         let held = in_workspace
-            && matches!(resource_kind, "saved_query" | "dashboard")
-            && self.1.contains(&verb);
+            && matches!(resource_kind, "saved_query" | "dashboard" | "alert")
+            && match self.1 {
+                Verbs::Every(verbs) => verbs.contains(&verb),
+                Verbs::Pairs(pairs) => pairs.contains(&(resource_kind, verb)),
+            };
         Box::pin(async move {
             let tx = self
                 .0
@@ -162,13 +193,89 @@ fn app(
     caller: Caller,
     verbs: &'static [&'static str],
 ) -> Result<Router, Box<dyn Error>> {
-    let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
+    app_with(f, caller, Verbs::Every(verbs))
+}
+
+fn app_with(f: &Fixture, caller: Caller, verbs: Verbs) -> Result<Router, Box<dyn Error>> {
+    let table = RouteTable::new(entries().into_iter().chain(alert_api::entries()).collect())
+        .map_err(|p| format!("{p:?}"))?;
+    let store = f.one_connection();
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
-        .authenticate(Extension(caller));
-    let store = f.one_connection();
-    let api = Dashboards::new(store.clone(), Arc::new(Holds(store, verbs)));
-    Ok(mount(router, &api)?.finish((), FrameConfig::default())?)
+        .authenticate(Extension(caller))
+        .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
+    let api = Dashboards::new(
+        store.clone(),
+        Arc::new(Holds(store, verbs)),
+        Arc::clone(&f.starts) as Arc<dyn StatementStarts>,
+    );
+    Ok(
+        mount_alerts(mount(router, &api)?, &api, Arc::clone(&f.reads) as _)?
+            .finish((), FrameConfig::default())?,
+    )
+}
+
+/// Starts nothing: keeps what it was asked, and refuses or holds a text that says so.
+struct Starts {
+    asked: Mutex<Vec<Asked>>,
+    /// Where `HOLD` waits: closed until a test adds permits.
+    gate: Semaphore,
+}
+
+impl Default for Starts {
+    fn default() -> Self {
+        Self {
+            asked: Mutex::default(),
+            gate: Semaphore::new(0),
+        }
+    }
+}
+
+/// One call: who, the compute, the statements.
+type Asked = (Uuid, Option<String>, Vec<StartStatement>);
+
+impl Starts {
+    fn asked(&self) -> Vec<Asked> {
+        std::mem::take(&mut *self.asked.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn was_asked(&self) -> bool {
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        !asked.is_empty()
+    }
+}
+
+impl StatementStarts for Starts {
+    fn start<'a>(&'a self, caller: &'a Caller, request: StartStatements<'a>) -> StartFuture<'a> {
+        let answers = request
+            .statements
+            .iter()
+            .map(|s| match s.text.as_str() {
+                "REFUSED" => Err(ApiError::new(ErrorCode::NotReady, "Stopped.")
+                    .with_class("KRISHIV_COMPUTE_STOPPED", None)),
+                _ => Ok(StatementId::from_uuid(Uuid::now_v7())),
+            })
+            .collect();
+        let denied = request.compute == Some("locked");
+        let held = request.statements.iter().any(|s| s.text == "HOLD");
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                caller.principal_id,
+                request.compute.map(str::to_owned),
+                request.statements,
+            ));
+        Box::pin(async move {
+            if held {
+                let _permit = self.gate.acquire().await;
+            }
+            if denied {
+                return Err(ApiError::permission_denied("No RUN.", json!([])));
+            }
+            Ok(answers)
+        })
+    }
 }
 
 struct Reply {
@@ -278,7 +385,11 @@ async fn the_life_of_a_dashboard() -> TestResult {
     let uri = format!("{boards}/{}", made.id());
     assert_eq!(made.location.as_deref(), Some(uri.as_str()));
     let me = PersonId::from_uuid(f.me.principal_id).to_string();
-    assert_eq!(made.body["created_by"]["id"], me.as_str());
+    // Nobody in this store has a name, as for one who is gone: the id stands in for it.
+    for field in ["id", "name"] {
+        assert_eq!(made.body["created_by"][field], me.as_str(), "{field}");
+    }
+    assert_eq!(made.body["privileges"], json!(["READ", "WRITE", "MANAGE"]));
 
     let read = get(&app, &uri).await?;
     assert_eq!((read.status, &read.body), (StatusCode::OK, &made.body));
@@ -419,7 +530,22 @@ async fn a_list_pages_by_name_and_keeps_its_filters() -> TestResult {
     assert_eq!(names(&rest), ["c"]);
     assert!(rest.body["next_page_token"].is_null());
 
-    assert_eq!(names(&get(&admin, &queries).await?).len(), 5);
+    let all = get(&admin, &queries).await?;
+    assert_eq!(names(&all).len(), 5);
+    let reader = get(&app(&f, f.other, &["read"])?, &queries).await?;
+    for (caller, page, others, own) in [
+        ("admin", &all, json!(["READ", "WRITE", "MANAGE"]), "theirs"),
+        ("reader", &reader, json!(["READ"]), "theirs"),
+    ] {
+        for item in page.body["items"].as_array().ok_or("no items")? {
+            let expected = if item["name"] == own {
+                json!(["READ", "WRITE", "MANAGE"])
+            } else {
+                others.clone()
+            };
+            assert_eq!(item["privileges"], expected, "{caller}: {item}");
+        }
+    }
     assert_eq!(
         names(&get(&admin, &format!("{queries}?created_by=me")).await?),
         ["theirs"]
@@ -473,6 +599,69 @@ async fn another_persons_object_is_absent_and_a_reader_changes_nothing() -> Test
     }
     let unchanged = get(&mine, &uri).await?;
     assert_eq!(unchanged.body, made.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_says_what_its_caller_may_do() -> TestResult {
+    let f = Fixture::with_principals().await?;
+    let mine = app(&f, f.me, &[])?;
+    let queries = f.path("saved-queries");
+    let made = make(&mine, &queries, "revenue", query("SELECT 1")).await?;
+    assert_eq!(made.body["created_by"]["name"], "me");
+    let uri = format!("{queries}/{}", made.id());
+
+    for (verbs, expected) in [
+        (&["read"][..], json!(["READ"])),
+        (&["read", "write"], json!(["READ", "WRITE"])),
+        (&["read", "manage"], json!(["READ", "MANAGE"])),
+        (ADMIN, json!(["READ", "WRITE", "MANAGE"])),
+    ] {
+        let theirs = app(&f, f.other, verbs)?;
+        let read = get(&theirs, &uri).await?;
+        assert_eq!(read.body["privileges"], expected, "{verbs:?}");
+        assert_eq!(read.body["created_by"]["name"], "me", "{verbs:?}");
+        let listed = get(&theirs, &queries).await?;
+        assert_eq!(listed.body["items"][0]["privileges"], expected, "{verbs:?}");
+    }
+
+    let writer = app(&f, f.other, &["read", "write"])?;
+    let change = json!({"document": query("SELECT 2")});
+    let saved = send(&writer, "PATCH", &uri, Some(change), Some("\"1\"")).await?;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let back = Some(json!({"number": 1}));
+    let restored = send(
+        &writer,
+        "POST",
+        &format!("{uri}:restore"),
+        back,
+        Some("\"2\""),
+    )
+    .await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    for reply in [&saved, &restored] {
+        assert_eq!(reply.body["privileges"], json!(["READ", "WRITE"]));
+        assert_eq!(reply.body["created_by"]["name"], "me");
+    }
+
+    // A version names its author, and grants nothing of its own.
+    let versions = get(&writer, &format!("{uri}/versions")).await?;
+    let authors: Vec<_> = versions.body["items"]
+        .as_array()
+        .ok_or("no versions")?
+        .iter()
+        .map(|v| (v["author"]["name"].as_str(), v.get("privileges")))
+        .collect();
+    assert_eq!(
+        authors,
+        [
+            (Some("other"), None),
+            (Some("other"), None),
+            (Some("me"), None)
+        ]
+    );
+    let first = get(&writer, &format!("{uri}/versions/1")).await?;
+    assert_eq!(first.body["author"]["name"], "me", "{}", first.body);
     Ok(())
 }
 
@@ -680,6 +869,293 @@ async fn a_save_that_waited_does_not_bring_back_a_hidden_saved_query() -> TestRe
     let refused = save.await?;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
     assert_eq!(refused.class(), "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND");
+    Ok(())
+}
+
+/// A dashboard of panels `(id, source)` side by side, with the variable `region`.
+fn panels(compute: Option<&str>, sources: &[(&str, Value)]) -> Value {
+    let panels: Vec<Value> = sources
+        .iter()
+        .enumerate()
+        .map(|(i, (id, source))| {
+            let viz = if source["type"] == "none" {
+                json!({"type": "text", "markdown": "Hello"})
+            } else {
+                json!({"type": "table"})
+            };
+            json!({"id": id, "title": id, "grid": {"x": i, "y": 0, "w": 1, "h": 1}, "source": source, "viz": viz})
+        })
+        .collect();
+    json!({
+        "version": 1, "title": "Run", "compute": compute,
+        "variables": [{"name": "region", "label": "Region", "kind": {"type": "list", "values": ["eu", "us"]}}],
+        "panels": panels,
+    })
+}
+
+#[tokio::test]
+async fn a_run_starts_one_statement_a_panel() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let (queries, boards) = (f.path("saved-queries"), f.path("dashboards"));
+    let typed = json!({
+        "version": 1, "title": "Q", "sql": "SELECT :region, :least", "compute": "another",
+        "parameters": [{"name": "region", "type": "string"}, {"name": "least", "type": "long", "default": "3"}]
+    });
+    make(&app, &queries, "typed", typed).await?;
+    let needs = json!({
+        "version": 1, "title": "Q", "sql": "SELECT :day", "parameters": [{"name": "day", "type": "date"}]
+    });
+    make(&app, &queries, "needs", needs).await?;
+    let document = panels(
+        Some("reports"),
+        &[
+            ("a", json!({"type": "saved_query", "name": "typed"})),
+            ("note", json!({"type": "none"})),
+            ("b", json!({"type": "saved_query", "name": "needs"})),
+            ("c", json!({"type": "sql", "sql": "REFUSED"})),
+            ("d", json!({"type": "sql", "sql": "SELECT :region"})),
+        ],
+    );
+    let made = make(&app, &boards, "run", document).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let uri = format!("{boards}/{}:run", made.id());
+
+    let body = json!({"variables": {"region": "us"}});
+    let run = send(&app, "POST", &uri, Some(body), None).await?;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
+    assert_eq!(run.body["version"], 1);
+    let classes: Vec<_> = run.body["panels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let started = p["statement_id"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("stmt_"));
+            (p["panel"].as_str(), started, p["error_class"].as_str())
+        })
+        .collect();
+    assert_eq!(
+        classes,
+        [
+            (Some("a"), true, None),
+            (Some("b"), false, Some("KRISHIV_PANEL_PARAMETER_INVALID")),
+            (Some("c"), false, Some("KRISHIV_COMPUTE_STOPPED")),
+            (Some("d"), true, None),
+        ]
+    );
+    // One call for all, as the caller, on the dashboard's compute; the values beside the text.
+    let asked = f.starts.asked();
+    let [(principal, compute, statements)] = asked.as_slice() else {
+        return Err(format!("{} calls", asked.len()).into());
+    };
+    assert_eq!(*principal, f.me.principal_id);
+    assert_eq!(compute.as_deref(), Some("reports"));
+    let texts: Vec<_> = statements.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["SELECT :region, :least", "REFUSED", "SELECT :region"]
+    );
+    let us = ("region".to_owned(), ParamValue::String("us".to_owned()));
+    let least = ("least".to_owned(), ParamValue::BigInt(3));
+    assert_eq!(
+        statements[0].parameters,
+        Parameters::Named(vec![us.clone(), least])
+    );
+    assert_eq!(statements[2].parameters, Parameters::Named(vec![us]));
+
+    // Only the panels asked for; a text panel starts nothing, and then no compute is asked.
+    let only = json!({"panels": ["d"]});
+    let run = send(&app, "POST", &uri, Some(only), None).await?;
+    assert_eq!(run.body["panels"].as_array().map(Vec::len), Some(1));
+    assert_eq!(f.starts.asked().len(), 1);
+    let text = json!({"panels": ["note"]});
+    let run = send(&app, "POST", &uri, Some(text), None).await?;
+    assert_eq!(
+        (run.status, &run.body["panels"]),
+        (StatusCode::OK, &json!([]))
+    );
+    for body in [
+        json!({"panels": ["nobody"]}),
+        json!({"variables": {"region": "moon"}}),
+        json!({"variables": {"nobody": "1"}}),
+        json!({"time_range": "soon"}),
+        json!({"compute": "mine"}),
+    ] {
+        let refused = send(&app, "POST", &uri, Some(body.clone()), None).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert!(f.starts.asked().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_is_for_who_reads_the_dashboard_and_its_queries() -> TestResult {
+    let f = Fixture::new().await?;
+    let (mine, theirs, admin) = (
+        app(&f, f.me, &[])?,
+        app(&f, f.other, &[])?,
+        app(&f, f.me, ADMIN)?,
+    );
+    let boards = f.path("dashboards");
+    make(
+        &theirs,
+        &f.path("saved-queries"),
+        "salaries",
+        query("SELECT 1"),
+    )
+    .await?;
+    let source = json!({"type": "saved_query", "name": "salaries"});
+    let made = make(&admin, &boards, "a", panels(None, &[("p", source)])).await?;
+    let uri = format!("{boards}/{}:run", made.id());
+
+    let hidden = send(&theirs, "POST", &uri, Some(json!({})), None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.class(), "KRISHIV_DASHBOARD_NOT_FOUND");
+    // The right to read the query is asked at the run, not only when the dashboard was saved.
+    let lost = send(&mine, "POST", &uri, Some(json!({})), None).await?;
+    let panel = &lost.body["panels"][0];
+    assert_eq!(
+        panel["error_class"],
+        "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND"
+    );
+    assert!(f.starts.asked().is_empty());
+    let run = send(&admin, "POST", &uri, Some(json!({})), None).await?;
+    assert!(
+        run.body["panels"][0]["statement_id"].is_string(),
+        "{}",
+        run.body
+    );
+    assert_eq!(
+        f.starts.asked()[0].1,
+        None,
+        "the workspace's default compute"
+    );
+
+    let sql = json!({"type": "sql", "sql": "SELECT 1"});
+    let made = make(&mine, &boards, "b", panels(Some("locked"), &[("p", sql)])).await?;
+    let uri = format!("{boards}/{}:run", made.id());
+    let denied = send(&mine, "POST", &uri, Some(json!({})), None).await?;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_run_answers_the_statements_it_started() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let boards = f.path("dashboards");
+    let sql = json!({"type": "sql", "sql": "SELECT 1"});
+    let made = make(&app, &boards, "a", panels(None, &[("p", sql)])).await?;
+    let uri = format!("{boards}/{}:run", made.id());
+    let mut answers = Vec::new();
+    for key in ["one", "one", "two"] {
+        let request = Request::post(&uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(IDEMPOTENCY_KEY, key)
+            .body(Body::from("{}"))?;
+        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+        answers.push(serde_json::from_slice::<Value>(&bytes)?);
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_ne!(answers[0], answers[2]);
+    assert_eq!(f.starts.asked().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_leaves_one_record_on_its_dashboard() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let boards = f.path("dashboards");
+    let mut ids = Vec::new();
+    // A panel that does not start leaves the run an allowed one. The access check records a `403`, not the handler.
+    for (name, compute, variables, status) in [
+        ("a", None, json!({}), StatusCode::OK),
+        ("b", None, json!({"nobody": "1"}), StatusCode::BAD_REQUEST),
+        ("c", Some("locked"), json!({}), StatusCode::FORBIDDEN),
+    ] {
+        let source = json!({"type": "sql", "sql": "REFUSED"});
+        let made = make(&app, &boards, name, panels(compute, &[("p", source)])).await?;
+        let uri = format!("{boards}/{}:run", made.id());
+        let body = json!({"variables": variables});
+        let run = send(&app, "POST", &uri, Some(body), None).await?;
+        assert_eq!(run.status, status, "{name} {}", run.body);
+        ids.push(made.id().to_owned());
+    }
+    let runs: Vec<_> = records(&f)
+        .await?
+        .into_iter()
+        .filter(|r| r[0] == "dashboard.run")
+        .map(|[_, outcome, _, kind, id, name]| [outcome, kind, id, name])
+        .collect();
+    let of =
+        |outcome: &str, id: &str, name: &str| [outcome, "dashboard", id, name].map(str::to_owned);
+    assert_eq!(
+        runs,
+        [of("allowed", &ids[0], "a"), of("failed", &ids[1], "b")]
+    );
+    Ok(())
+}
+
+/// Polls `done` until it holds, for five seconds.
+async fn until(
+    what: &str,
+    mut done: impl AsyncFnMut() -> Result<bool, Box<dyn Error>>,
+) -> TestResult {
+    for _ in 0..500 {
+        if done().await? {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(format!("not within five seconds: {what}").into())
+}
+
+#[tokio::test]
+async fn a_caller_who_leaves_a_run_does_not_take_its_record_away() -> TestResult {
+    for key in [None, Some("left")] {
+        let f = Fixture::new().await?;
+        let app = app(&f, f.me, &[])?;
+        let boards = f.path("dashboards");
+        let source = json!({"type": "sql", "sql": "HOLD"});
+        let made = make(&app, &boards, "a", panels(None, &[("p", source)])).await?;
+        let mut post = Request::post(format!("{boards}/{}:run", made.id()))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(key) = key {
+            post = post.header(IDEMPOTENCY_KEY, key);
+        }
+        let call = tokio::spawn(app.clone().oneshot(post.body(Body::from("{}"))?));
+        until("the start", async || Ok(f.starts.was_asked())).await?;
+        call.abort();
+        assert!(call.await.is_err_and(|e| e.is_cancelled()));
+        // The key goes back first: the run then has nowhere to keep its answer.
+        let mut admin = sqlx::PgConnection::connect_with(&f.db.admin_options()).await?;
+        until("the key's release", async || {
+            let kept: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM idempotency_keys WHERE org_id = $1 AND key = 'left'",
+            )
+            .bind(f.org)
+            .fetch_one(&mut admin)
+            .await?;
+            Ok(kept == 0)
+        })
+        .await?;
+        let runs = async || -> Result<Vec<String>, Box<dyn Error>> {
+            let all = records(&f).await?.into_iter();
+            Ok(all
+                .filter(|r| r[0] == "dashboard.run")
+                .map(|[_, outcome, ..]| outcome)
+                .collect())
+        };
+        assert_eq!(runs().await?, Vec::<String>::new(), "{key:?}");
+        f.starts.gate.add_permits(1);
+        until("the record", async || Ok(!runs().await?.is_empty())).await?;
+        assert_eq!(runs().await?, ["allowed"], "{key:?}");
+    }
     Ok(())
 }
 

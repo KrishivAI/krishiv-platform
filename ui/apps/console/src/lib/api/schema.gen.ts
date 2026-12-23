@@ -7300,6 +7300,8 @@ export interface components {
       last_evaluated_at?: string | null;
       /** @description The name. */
       name: string;
+      /** @description What the caller may do with it. */
+      privileges: components["schemas"]["ObjectPrivilege"][];
       /**
        * @description Whether the saved query changed or was deleted since: the alert still runs the statement its run-as
        *     principal saved it with.
