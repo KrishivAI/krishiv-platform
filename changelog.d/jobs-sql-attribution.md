@@ -1,0 +1,1 @@
+- Usage: the queries of SQL tasks now count under their job (`job_attribution.task_kinds` is `["sql"]`).
