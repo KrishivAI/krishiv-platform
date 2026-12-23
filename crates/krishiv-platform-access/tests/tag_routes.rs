@@ -295,10 +295,38 @@ impl World {
         uri: &str,
         body: Option<Value>,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let (status, _, answer) = self.sent(who, method, uri, None, body).await?;
+        Ok((status, answer))
+    }
+
+    /// Sends a request about one tag, with `If-Match` when given: the status, the answer's `ETag` and its body.
+    async fn tagged(
+        &self,
+        who: Uuid,
+        method: &str,
+        tag: &str,
+        if_match: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<(StatusCode, Option<String>, Value), Box<dyn Error>> {
+        let uri = format!("{}/{tag}", self.base());
+        self.sent(who, method, &uri, if_match, body).await
+    }
+
+    async fn sent(
+        &self,
+        who: Uuid,
+        method: &str,
+        uri: &str,
+        if_match: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<(StatusCode, Option<String>, Value), Box<dyn Error>> {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
             .header("user-agent", "tag-routes-test/1");
+        if let Some(version) = if_match {
+            request = request.header("if-match", version);
+        }
         let body = match body {
             Some(b) => {
                 request = request.header("content-type", "application/json");
@@ -308,13 +336,15 @@ impl World {
         };
         let response = self.app(who)?.oneshot(request.body(body)?).await?;
         let status = response.status();
+        let etag = response.headers().get("etag");
+        let etag = etag.map(|v| v.to_str().map(str::to_owned)).transpose()?;
         let bytes = to_bytes(response.into_body(), 1 << 20).await?;
         let value = if bytes.is_empty() {
             Value::Null
         } else {
             serde_json::from_slice(&bytes)?
         };
-        Ok((status, value))
+        Ok((status, etag, value))
     }
 
     async fn create(&self, who: Uuid, body: Value) -> Result<(StatusCode, Value), Box<dyn Error>> {
@@ -695,6 +725,67 @@ async fn a_value_in_use_stays_and_a_change_of_nothing_writes_nothing() -> TestRe
 }
 
 #[tokio::test]
+async fn of_two_changes_from_one_read_the_second_is_told() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let (status, etag, read) = w.tagged(w.admin, "GET", &tag, None, None).await?;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(etag.as_deref(), Some("\"1\""));
+    assert_eq!(read["version"], 1);
+    // The first save moves the version, and answers the new one.
+    let first = json!({"allowed_values": ["email", "phone"]});
+    let (status, etag, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(first))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(etag.as_deref(), Some("\"2\""));
+    assert_eq!(answer["version"], 2);
+    // The second, from the same read, would drop `phone`.
+    let second = json!({"allowed_values": ["email", "address"]});
+    let (status, _, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(second.clone()))
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+    // A stale change of nothing is stale too.
+    let (status, _, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(json!({})))
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+    let (_, now) = w.one(w.admin, &tag).await?;
+    assert_eq!(now["allowed_values"], json!(["email", "phone"]));
+    assert_eq!(now["version"], 2);
+    // A change of nothing from the current version keeps it.
+    let (status, etag, _) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"2\""), Some(json!({})))
+        .await?;
+    assert_eq!((status, etag.as_deref()), (StatusCode::OK, Some("\"2\"")));
+    // Without `If-Match` the last write wins.
+    let (status, etag, answer) = w.tagged(w.admin, "PATCH", &tag, None, Some(second)).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(etag.as_deref(), Some("\"3\""));
+    // One who does not see the tag learns nothing of its version.
+    let (status, _, answer) = w
+        .tagged(w.stranger, "PATCH", &tag, Some("\"1\""), Some(json!({})))
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let outcomes: Vec<(String, String)> =
+        w.records().await?.into_iter().map(|r| (r.0, r.1)).collect();
+    let update = |outcome: &str| ("tag.update".to_owned(), outcome.to_owned());
+    assert_eq!(
+        outcomes,
+        vec![
+            ("tag.create".to_owned(), "allowed".to_owned()),
+            update("allowed"),
+            update("failed"),
+            update("failed"),
+            update("allowed"),
+            update("denied"),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_tag_with_assignments_of_no_value_takes_no_values() -> TestResult {
     let w = world().await?;
     let tag = w.made("pii", &[]).await?;
@@ -758,6 +849,59 @@ async fn deleting_a_tag_takes_its_assignments_and_grants_and_records_the_counts(
     tx.commit().await?;
     assert_eq!(details["assignments"], "1", "{details}");
     assert_eq!(details["grants"], "1", "{details}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delete_from_an_old_read_deletes_nothing() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let id = uuid_of(&tag)?;
+    let more = json!({"allowed_values": ["email", "phone"]});
+    let (status, _, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(more))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    w.assign(id, "phone").await?;
+    // The caller read version 1, before `phone` was allowed and assigned.
+    let (status, _, answer) = w
+        .tagged(w.admin, "DELETE", &tag, Some("\"1\""), None)
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+    let (status, now) = w.one(w.admin, &tag).await?;
+    assert_eq!(status, StatusCode::OK, "{now}");
+    assert_eq!(now["version"], 2);
+    let assigned = "SELECT count(*) FROM tag_assignments WHERE tag_id = $1";
+    assert_eq!(w.count(assigned, id).await?, 1);
+    // One who does not see the tag learns nothing of its version.
+    let (status, _, answer) = w
+        .tagged(w.stranger, "DELETE", &tag, Some("\"1\""), None)
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let (status, _, answer) = w
+        .tagged(w.admin, "DELETE", &tag, Some("\"2\""), None)
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(w.count(assigned, id).await?, 0);
+    let outcomes: Vec<String> = w
+        .records()
+        .await?
+        .into_iter()
+        .filter(|r| r.0 == "tag.delete")
+        .map(|r| r.1)
+        .collect();
+    assert_eq!(outcomes, ["failed", "denied", "allowed"]);
+    // The refused delete names the tag and counts nothing: it took nothing along.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let details: Value = sqlx::query_scalar(
+        "SELECT details FROM audit_records WHERE action = 'tag.delete' AND outcome = 'failed'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(details["key"], "pii", "{details}");
+    assert_eq!(details.get("assignments"), None, "{details}");
+    assert_eq!(details.get("grants"), None, "{details}");
     Ok(())
 }
 
@@ -1222,6 +1366,25 @@ async fn read_on_a_value_reads_the_tables_with_that_value_and_keeps_the_value() 
     Ok(())
 }
 
+/// A value is stored composed; a grant may name it decomposed.
+#[tokio::test]
+async fn a_grant_on_a_value_finds_it_composed() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("place", &["z\u{fc}rich"]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    let (status, answer) = w
+        .put(w.admin, 0, &tag, json!({"value": "z\u{fc}rich"}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let decomposed = format!("tag/{tag}=zu\u{308}rich");
+    w.grant_on(&decomposed, &sp, &["READ"]).await?;
+    assert!(w.reads(0).await?);
+    let (status, answer) = w.try_grant("DELETE", &decomposed, &sp, &["READ"]).await?;
+    assert!(status.is_success(), "{answer}");
+    assert!(!w.reads(0).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn deleting_a_tag_takes_the_grants_on_its_values() -> TestResult {
     let w = world().await?;
@@ -1346,6 +1509,38 @@ async fn an_assignment_waits_for_a_purge_of_its_table_and_is_then_404() -> TestR
         )
         .await?;
     assert_eq!(rows, 0);
+    Ok(())
+}
+
+/// A purge deletes a table's tags without the tag's lock, so it can deadlock with the tag's `DELETE`: the `DELETE` then
+/// changes nothing and says to send it again.
+#[tokio::test]
+async fn deleting_a_tag_in_a_deadlock_with_a_purge_is_503_and_can_be_sent_again() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let (status, _) = w.put(w.admin, 0, &tag, json!({})).await?;
+    assert_eq!(status, StatusCode::OK);
+    let id = uuid_of(&tag)?;
+    let mut purging = w.db.store.workspace(w.org, w.ws).await?;
+    purge_grants(&mut purging, w.org, w.ws, w.tables[0]).await?;
+    let purge = async {
+        blocked_writer(&w).await?;
+        // The tag's `DELETE` waits for the assignment above and holds the tag: this closes the circle.
+        sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut *purging)
+            .await?;
+        purging.commit().await?;
+        TestResult::Ok(())
+    };
+    let (deleted, purged) = tokio::join!(w.delete(w.admin, &tag), purge);
+    purged?;
+    let (status, answer) = deleted?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    let (status, answer) = w.one(w.admin, &tag).await?;
+    assert_eq!(status, StatusCode::OK, "nothing was changed: {answer}");
+    let (status, answer) = w.delete(w.admin, &tag).await?;
+    assert!(status.is_success(), "{answer}");
     Ok(())
 }
 

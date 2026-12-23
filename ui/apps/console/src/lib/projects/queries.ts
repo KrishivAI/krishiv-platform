@@ -10,6 +10,7 @@ import type { Deployment, Target, TargetItem } from "./model.ts";
 const PAGE_SIZE = 50;
 
 export type At = { ws: string; project: string; target: string; person?: string | undefined };
+export type Drift = components["schemas"]["ProjectDrift"];
 export type DeploymentDetail = components["schemas"]["ProjectDeploymentDetail"];
 type TargetPage = { items: TargetItem[]; next_page_token?: string | null };
 type DeploymentPage = { items: Deployment[]; next_page_token?: string | null };
@@ -41,6 +42,20 @@ export const targetQuery = (at: At) => ({
       }),
     ),
   retry: false,
+});
+
+/** What was changed outside the project since it was deployed. The server compares when it is asked, so an answer is old
+    at once. */
+export const driftQuery = (at: At) => ({
+  queryKey: [...under(at), "drift"] as const,
+  queryFn: async (): Promise<Drift> =>
+    body(
+      await api.GET("/api/v1/w/{ws}/projects/{project}/targets/{target}/drift", {
+        params: { path: { ws: at.ws, project: at.project, target: at.target }, query: whose(at.person) },
+      }),
+    ),
+  retry: false,
+  staleTime: 0,
 });
 
 export const deploymentsQuery = (at: At) => ({

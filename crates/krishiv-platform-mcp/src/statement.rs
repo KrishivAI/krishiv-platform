@@ -93,6 +93,12 @@ pub trait StatementRoute: Send + Sync + 'static {
         &self,
         request: ReadRequest,
     ) -> impl Future<Output = Result<ReadAnswer, ApiError>> + Send;
+
+    /// Files one `propose_change` proposal. A dead token and a refusal come back as [`run`](Self::run)'s do.
+    fn propose(
+        &self,
+        request: crate::proposals::ProposeRequest,
+    ) -> impl Future<Output = Result<ReadAnswer, ApiError>> + Send;
 }
 
 /// `run_query`'s arguments, checked as the engine checks them (`tools.rs`): unknown arguments refused. Its

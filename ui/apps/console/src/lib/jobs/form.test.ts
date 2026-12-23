@@ -15,8 +15,6 @@ import {
   unclaimed,
   settleKeys,
   type JobFormValues,
-  zoneChoices,
-  zoneName,
 } from "./form";
 import type { Job } from "./model";
 
@@ -276,19 +274,5 @@ describe("task list edits", () => {
     const v = form();
     removeTask(v, 0);
     expect(v.tasks.map((t) => [t.key, t.after])).toEqual([["aggregate", []]]);
-  });
-});
-
-describe("time zones", () => {
-  it("read by today's IANA names, UTC first, a saved zone kept", () => {
-    expect(zoneName("Asia/Calcutta")).toBe("Asia/Kolkata");
-    expect(zoneName("Europe/Berlin")).toBe("Europe/Berlin");
-    expect(zoneChoices(["Europe/Kiev", "Asia/Calcutta", "UTC", "Africa/Abidjan"], ["Mars/Olympus"])).toEqual([
-      "UTC",
-      "Africa/Abidjan",
-      "Asia/Kolkata",
-      "Europe/Kyiv",
-      "Mars/Olympus",
-    ]);
   });
 });

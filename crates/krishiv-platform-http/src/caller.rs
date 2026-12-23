@@ -45,6 +45,15 @@ pub enum CallerClient {
     Api,
 }
 
+/// The console session a request was sent in: the authentication layer inserts it beside the [`Caller`], never for
+/// a token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallerSession(pub Uuid);
+
+/// The [`Caller`] is a service identity, not a person: the authentication layer inserts it beside the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallerService;
+
 /// The class of the `403` a bearer token gets when its [`TokenCap`] does not cover a route (never widen them).
 pub const TOKEN_SCOPE: &str = "KRISHIV_TOKEN_SCOPE";
 
