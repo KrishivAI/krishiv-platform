@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH source AS (\n               SELECT * FROM unnest($1::text[], $2::text[], $3::uuid[], $4::uuid[], $5::text[], $6::text[])\n                   WITH ORDINALITY AS s (node, kind, id, branch, txt, name, n)\n           ), target AS (\n               SELECT * FROM unnest($7::text[], $8::text[], $9::uuid[], $10::uuid[], $11::text[], $12::text[])\n                   WITH ORDINALITY AS t (node, kind, id, branch, txt, name, n)\n           ), pair AS (\n               SELECT * FROM unnest($13::bigint[], $14::bigint[]) WITH ORDINALITY AS p (s, t, n)\n           ), event AS (\n               INSERT INTO lineage_events\n                   (org_id, workspace_id, id, at, day, kind, event_source, event_key,\n                    source_node, source_kind, source_id, source_branch_id, source_text, source_name,\n                    target_node, target_kind, target_id, target_branch_id, target_text, target_name,\n                    principal_id, principal_kind, job_id, job_run_id, pipeline_id, is_copy)\n               SELECT $15, $16, gen_random_uuid(), $17::text::timestamptz, $18::text::timestamptz, $19, $19, $20,\n                      source.node, source.kind, source.id, source.branch, source.txt, source.name,\n                      target.node, target.kind, target.id, target.branch, target.txt, target.name,\n                      $21, $22, $23, $24, $25, $26\n               FROM pair JOIN source ON source.n = pair.s JOIN target ON target.n = pair.t\n               ORDER BY pair.n\n               ON CONFLICT DO NOTHING\n               RETURNING *\n           )\n           INSERT INTO lineage_edges AS e\n               (org_id, workspace_id, source_node, target_node, kind,\n                source_kind, source_id, source_branch_id, source_text, source_name,\n                target_kind, target_id, target_branch_id, target_text, target_name,\n                first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id)\n           SELECT org_id, workspace_id, source_node, target_node, kind,\n                  source_kind, source_id, source_branch_id, source_text, source_name,\n                  target_kind, target_id, target_branch_id, target_text, target_name,\n                  at, at, 1, id, principal_id\n           FROM event\n           ORDER BY source_node COLLATE \"C\", target_node COLLATE \"C\"\n           ON CONFLICT (org_id, workspace_id, source_node, target_node, kind) DO UPDATE SET\n               first_seen_at = least(e.first_seen_at, excluded.first_seen_at),\n               last_seen_at = greatest(e.last_seen_at, excluded.last_seen_at),\n               event_count = e.event_count + 1,\n               last_event_id = CASE WHEN excluded.last_seen_at >= e.last_seen_at\n                                    THEN excluded.last_event_id ELSE e.last_event_id END,\n               last_principal_id = CASE WHEN excluded.last_seen_at >= e.last_seen_at\n                                        THEN excluded.last_principal_id ELSE e.last_principal_id END,\n               source_name = CASE WHEN excluded.last_seen_at >= e.last_seen_at\n                                  THEN coalesce(excluded.source_name, e.source_name)\n                                  ELSE coalesce(e.source_name, excluded.source_name) END,\n               target_name = CASE WHEN excluded.last_seen_at >= e.last_seen_at\n                                  THEN coalesce(excluded.target_name, e.target_name)\n                                  ELSE coalesce(e.target_name, excluded.target_name) END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "Int8Array",
+        "Int8Array",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2560d600919bb5e348b2abcce408b75fa77dd6c186b9ed239667f59069636f03"
+}
