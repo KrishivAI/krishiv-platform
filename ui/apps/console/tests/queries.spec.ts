@@ -161,7 +161,7 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
   await page.goto("/w/acme/queries");
   await stubs.settled();
   await page
-    .getByRole("button", { name: /^Open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
+    .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
     .click();
   await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled%202\.sql$/);
   const masked = "-- The text as the query's record keeps it: its values are masked. Check them before you run it.";
@@ -194,7 +194,7 @@ test("run again on a server without files opens the text in a new tab of the edi
   await page.goto("/w/acme/queries");
   await stubs.settled();
   await page
-    .getByRole("button", { name: /^Open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
+    .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
     .click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
@@ -207,7 +207,7 @@ test("a record with no text cannot run again, and says so in words", async ({ pa
   await open(page, "/w/acme/queries", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: null } },
   });
-  await page.getByRole("button", { name: /^Open the query SELECT \* FROM samples\.orders_10gb/ }).click();
+  await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
   await expect(page.getByText("Could not open the query in the SQL editor. Its record holds no text.")).toBeVisible();
 });
 

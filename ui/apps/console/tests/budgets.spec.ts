@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { BUDGET_STATUS, BUDGETS, NOW, stubApi, TEAMS, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const PAGE = "/w/acme/usage/budgets";
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/budgets";
@@ -201,6 +202,7 @@ test("Delete asks first, and the card goes", async ({ page }) => {
   const stubs = await open(page, overrides);
   await page.getByRole("button", { name: "Delete Team data-eng" }).click();
   const ask = page.getByRole("dialog", { name: "Delete the budget Team data-eng?" });
+  await fitsEverywhere(page, ask, { modal: true });
   await ask.getByRole("button", { name: "Cancel" }).click();
   expect(sentTo(stubs, "DELETE", `${API}/${TEAM.id}`)).toHaveLength(0);
   overrides[`GET ${API}`] = { json: { items: BUDGETS.items.filter((b) => b.id !== TEAM.id) } };

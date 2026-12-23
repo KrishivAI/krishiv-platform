@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // U6's bundle-budget gate over the built output: the frame's JavaScript (start, app, root layout and what they
 // import statically), each route's own JavaScript beyond the frame (its page and layouts' static imports),
-// and all stylesheets, in gzip bytes, against budgets.json (U5). Prints a table per chunk so a PR shows the diff.
+// the frame as Home's first load has it, and all stylesheets, in gzip bytes, against budgets.json (U5). Prints a table per chunk so a PR shows the diff.
 // Also fails on a route that budgets.json does not name, so a new page picks its U5 class.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -90,6 +90,9 @@ for (const [route, nodes] of Object.entries(dictionary)) {
   const bytes = sum(own);
   const limit = budgets.classes[cls];
   rows.push(`${route}\t${bytes}\t${limit}\t(${cls}: ${own.join(" ")})`);
+  // Home's content is loaded on demand, so what is left here is the frame around a workspace's page: U5's frame line.
+  if (route === "/(app)/w/[ws]" && frameBytes + bytes > budgets.frameJs)
+    problems.push(`a workspace's frame: ${frameBytes + bytes} B over ${budgets.frameJs} B`);
   // A class missing from `classes` would compare with undefined and pass unchecked.
   if (typeof limit !== "number") problems.push(`route ${route}: class ${cls} has no limit in budgets.json`);
   else if (bytes > limit) problems.push(`route ${route}: ${bytes} B beyond the frame, over ${limit} B (${cls})`);

@@ -235,6 +235,7 @@ test.describe("outside a workspace", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
     await page.getByRole("button", { name: "Go to a page or run a command" }).click();
     const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await fitsEverywhere(page, palette, { modal: true });
     await palette.getByRole("combobox").fill("tokens");
     await expect(palette.getByRole("option")).toHaveText(["Go to My tokens"]);
     expect(stubs.sent.some((s) => s.path.endsWith("/search"))).toBe(false);

@@ -154,6 +154,7 @@ test("a role is changed at once, one's own only after asking", async ({ page }) 
   const own = page.getByRole("combobox", { name: "Role of Asha Rao" });
   await own.selectOption("viewer");
   const dialog = page.getByRole("dialog", { name: "Change your own role?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toBeVisible();
   await expect(own).toHaveValue("admin");
   await page.keyboard.press("Escape");

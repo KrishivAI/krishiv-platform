@@ -6,6 +6,7 @@
 // words.
 import { expect, test, type Page } from "@playwright/test";
 import { nextPoll, NOW, PEOPLE, runningClock, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -259,6 +260,7 @@ test("Suspend asks once, naming the person, and moves nothing they own", async (
   await expect(page.getByRole("button", { name: "Suspend Asha Rao" })).toHaveCount(0);
   await page.getByRole("button", { name: "Suspend Priya Shah" }).click();
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Their jobs keep running and keep their owner.");
   await dialog.getByRole("button", { name: "Suspend" }).click();
   await expect(page.getByText("Priya Shah is suspended.")).toBeVisible();

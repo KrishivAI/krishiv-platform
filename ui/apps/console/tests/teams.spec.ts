@@ -8,6 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, NOW, PEOPLE, runningClock, stubApi, TEAMS, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const DATA_ENG = TEAMS.items[1];
 const ON_CALL = TEAMS.items[2];
@@ -163,6 +164,7 @@ test("Remove asks first, naming the member, then takes them out", async ({ page 
   const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`);
   await page.getByRole("button", { name: "Remove Priya Shah from data-eng" }).click();
   const dialog = page.getByRole("dialog", { name: "Remove Priya Shah from data-eng?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("their own roles stay");
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status")).toHaveText("Removed Priya Shah from data-eng.");
@@ -223,6 +225,7 @@ test("Delete asks first, sends the version read and goes back to the list", asyn
   const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`);
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete the team data-eng?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Its 3 members lose the roles and grants the team gave");
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page).toHaveURL("/org/teams");

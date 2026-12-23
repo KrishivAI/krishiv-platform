@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { ME, nextPoll, NOW, ORG_SETTINGS, PROVIDERS, runningClock, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const SETTINGS_PATH = "/api/v1/org/settings/";
 const PROVIDERS_PATH = "/api/v1/org/oidc-providers";
@@ -227,6 +228,7 @@ test("Turn off and Delete of a provider changed since it was read say so", async
   });
   const changed = "Someone else changed Okta since you opened this, so nothing was done.";
   await page.getByRole("button", { name: "Turn off Okta" }).click();
+  await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
   await expect(page.getByRole("alert")).toContainText(changed);
   await page.getByRole("button", { name: "Delete Okta" }).click();

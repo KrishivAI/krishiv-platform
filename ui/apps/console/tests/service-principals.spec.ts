@@ -130,6 +130,7 @@ test("a rename or a delete of one changed since it was read says so", async ({ p
   await expect(page.getByRole("textbox", { name: "New name" })).toHaveValue("ci-release");
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Delete" }).click();
+  await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone else changed ci-deploy since you opened it.");
 });
@@ -208,6 +209,7 @@ test("Delete asks once, naming it and what goes with it, then returns to the lis
   const stubs = await open(page, PAGE);
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete the service principal ci-deploy?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Its tokens stop working at once, and its roles and grants go with it.");
   expect(sentTo(stubs, "DELETE", `${LIST}/${CI}`)).toHaveLength(0);
   await dialog.getByRole("button", { name: "Delete" }).click();

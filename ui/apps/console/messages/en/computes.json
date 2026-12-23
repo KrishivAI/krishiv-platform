@@ -42,6 +42,8 @@
   "connect": "Connect",
   "startFailed": "{name} did not start. {reason}",
   "stopFailed": "{name} did not stop. {reason}",
+  "stoppedRunTitle": "The query did not run: {name} is stopped",
+  "startAndRun": "Start {name} and run again",
   "stopTitle": "Stop {name}?",
   "stopBody": "Running queries finish first. New queries start it again only if it stopped by itself; after Stop, it starts again only with Start.",
   "stopRunning": {
@@ -68,9 +70,6 @@
   "runningSinceValue": "{time}, {duration}",
   "queries": "Queries",
   "queriesValue": "{running} running, {queued} queued",
-  "stopsWhenIdle": "Stops when idle",
-  "idleAfterLong": "after {duration} without a query",
-  "idleNeverLong": "Never: it runs, and costs, until someone stops it",
   "kind": "Kind",
   "backend": "Runs as",
   "backendLocal": "A local process on this server",

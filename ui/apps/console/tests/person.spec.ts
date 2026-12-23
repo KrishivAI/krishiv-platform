@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { NOW, PEOPLE, RESET_CODE, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const ASHA = PEOPLE.items[0];
 const MEERA = PEOPLE.items[2];
@@ -173,6 +174,7 @@ test("Reset sign-in asks first and shows the reset link once", async ({ page }) 
   const stubs = await open(page);
   await page.getByRole("button", { name: "Reset sign-in" }).click();
   const dialog = page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("every session and token of theirs ends");
   await dialog.getByRole("button", { name: "Reset sign-in" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);

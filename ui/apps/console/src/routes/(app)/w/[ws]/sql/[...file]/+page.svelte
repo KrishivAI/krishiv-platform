@@ -37,9 +37,10 @@
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
   import { touch } from "#lib/ui/pointer.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
-  import { badgeClass, price } from "#lib/computes/model.ts";
+  import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import StoppedRun from "#lib/computes/StoppedRun.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -427,7 +428,7 @@
     version?: number;
   };
   // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
-  let lastRun: Pending | undefined;
+  let lastRun = $state.raw<Pending>();
 
   // A new workspace is a new editor: nothing of the last one's run carries over.
   let runWs = "";
@@ -447,6 +448,19 @@
   const stmt = createQuery(() => statementQuery(ws, runId));
   const s = $derived(runId !== undefined ? stmt.data : undefined);
   const busy = $derived(submitting || (runId !== undefined && !isTerminal(s?.state)));
+  // The run was refused because its compute is stopped, and this person's Start lifts that: the panel offers it.
+  const runError = $derived(
+    callError instanceof ApiError
+      ? callError.body
+      : s?.state === "failed" && s.error
+        ? failureBody(s.error)
+        : undefined,
+  );
+  const stopped = $derived(stoppedRun(runError, lastRun?.compute === compute?.name ? compute : null));
+  // The listed state may be older than the refusal.
+  $effect(() => {
+    if (runError?.class === COMPUTE_STOPPED) void client.invalidateQueries({ queryKey: keys.computeAll(ws) });
+  });
   const command = $derived(s?.state === "succeeded" && s.statement_kind === "command");
 
   // The rows are read while the statement still runs: the engine holds a bounded part of an unread result, so a
@@ -745,6 +759,8 @@
             <p class="sqlx-ok" role="status" aria-live="polite">{m.opening({ name: tabName(file) })}</p>
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
+          {:else if stopped && runError}
+            <StoppedRun {ws} compute={stopped} failure={runError} onStarted={() => void run(lastRun)} />
           {:else if callError}
             <SqlError error={callError} onRetry={run} />
           {:else if !runId && !submitting}

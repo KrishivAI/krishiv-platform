@@ -15,6 +15,7 @@ import {
   WORKLOAD,
   type Overrides,
 } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 /** Skips a test of a part the server does not answer yet; RT2-j opens the part in `SERVED`, and its tests run again. */
 const notYet = (part: ServedPart) => test.skip(!SERVED[part], `RT2-j: the server does not answer ${part} yet`);
@@ -89,6 +90,7 @@ test("stop a running compute: the confirm says queries finish first, then :stop"
   const stubs = await open(page, "/w/acme/computes");
   await page.getByRole("button", { name: "Stop etl-m" }).click();
   const dialog = page.getByRole("dialog", { name: "Stop etl-m?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("1 running query finishes first.");
   await dialog.getByRole("button", { name: "Stop" }).click();
   await expect(dialog).toBeHidden();
@@ -715,6 +717,7 @@ test("delete asks for the name first", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete bi?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
   await dialog.getByLabel("Name of the compute").fill("bi");
   await dialog.getByRole("button", { name: "Delete" }).click();
