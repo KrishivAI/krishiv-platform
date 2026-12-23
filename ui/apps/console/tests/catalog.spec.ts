@@ -814,7 +814,7 @@ test.describe("Catalog explorer and object pages", () => {
   test("a catalog page: owner and comment, its schemas as links below it", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/main", lookupOf("cat_main", "catalog", "main"));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("main");
-    await expect(page.getByText("catalog · owner usr_asha")).toBeVisible();
+    await expect(page.getByText("catalog · owner Asha Rao")).toBeVisible();
     await expect(page.getByText("The workspace's own tables.")).toBeVisible();
     const list = page.getByRole("list", { name: "Schemas" });
     await expect(list.getByRole("link")).toHaveText(["sales", "ops"]);
@@ -822,6 +822,48 @@ test.describe("Catalog explorer and object pages", () => {
     expect(
       stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_main"),
     ).toHaveLength(1);
+  });
+
+  test("catalog, schema and table pages name the owner, from one read of the grants", async ({ page }) => {
+    const grants = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
+    for (const [path, lookup, object, text] of [
+      ["/w/acme/catalog/main", lookupOf("cat_main", "catalog", "main"), "catalog/cat_main", "catalog · owner"],
+      [
+        "/w/acme/catalog/main/sales",
+        lookupOf("sch_sales", "schema", "main.sales"),
+        "schema/sch_sales",
+        "schema · owner",
+      ],
+      [ORDER_PAGE, LOOKUP, "table/tbl_order", "table · owner"],
+    ] as const) {
+      const stubs = await open(page, path, lookup);
+      await expect(page.getByText(`${text} Asha Rao`)).toBeVisible();
+      await expect(page.getByRole("main")).not.toContainText("usr_asha");
+      const asked = stubs.sent.filter((s) => s.method === "GET" && s.path === grants);
+      expect(asked.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual([object]);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+
+  test("an owner whose name cannot be read is shown by id", async ({ page }) => {
+    const grants = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
+    const lookup = lookupOf("cat_main", "catalog", "main");
+    await open(page, "/w/acme/catalog/main", { ...lookup, [grants]: refusal(403, "permission_denied") });
+    await expect(page.getByText("catalog · owner usr_asha")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("an owner of a kind without grants is shown by id at once, and no grants are asked for", async ({ page }) => {
+    const model = { ...OBJECT_ORDER, id: "mdl_churn", kind: "registered_model", name: "churn", columns: undefined };
+    const stubs = await open(page, "/w/acme/catalog/main/sales/churn", {
+      ...lookupOf("mdl_churn", "registered_model", "main.sales.churn"),
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mdl_churn": {
+        json: { ...model, full_name: "main.sales.churn", details: {} },
+      },
+    });
+    await expect(page.getByText("owner usr_asha")).toBeVisible();
+    await stubs.idle();
+    expect(stubs.sent.filter((s) => s.path.endsWith("/grants"))).toHaveLength(0);
   });
 
   test("a schema page lists its objects with their kind; a name with a space is one encoded part", async ({ page }) => {
