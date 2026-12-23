@@ -158,12 +158,17 @@ pub static TAG_DELETE: RouteEntry = RouteEntry::new(
     Audit::Action("tag.delete"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .records_own_denials()
 .doc(Doc {
     operation_id: "delete_tag",
-    summary: "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it.",
+    summary: "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it. `If-Match` takes \
+              the `version` the caller read.",
     request: None,
-    answers: &[Answer::empty(204, "Deleted.")],
+    answers: &[
+        Answer::empty(204, "Deleted."),
+        Answer::empty(412, "The tag changed since the version in `If-Match`."),
+    ],
 });
 
 /// A tag on an object or one of its columns.

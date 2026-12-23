@@ -12,6 +12,7 @@ import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { BACKUPS_SERVED } from "#lib/org/served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
@@ -73,6 +74,13 @@ const WAITING: Record<string, readonly string[]> = {
     "POST /w/{}/secrets",
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
+  ],
+  // The Backups page waits for the backup worker's routes.
+  "BKP-1 routes": [
+    "GET /org/system/backup-schedule",
+    "PUT /org/system/backup-schedule",
+    "GET /org/system/backups",
+    "POST /org/system/backups",
   ],
   // What changed outside a project: `projects/served.ts` keeps the page out of reach.
   "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
@@ -153,6 +161,11 @@ describe("the routes the console calls", () => {
 
   it("open Replay on a finished run exactly when the server answers it", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("lead to Backups only when the server answers all of it", () => {
+    // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
+    if (BACKUPS_SERVED) expect(WAITING["BKP-1 routes"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
   });
 
   it("link to the access requests exactly when the server answers all of them", () => {
