@@ -334,6 +334,10 @@ restore_backup() {
       say_err "restore: the restore of $(restore_field backup) is not finished; run it again, or: krishiv-host restore --undo"
       return 1
     fi
+    if [ "$(restore_field kit)" != "$(cksum <"$kit")" ]; then
+      say_err "restore: $kit is not the kit this restore was begun with"
+      return 1
+    fi
     restore_stores || return 1
     restore_switch "$kit"
     return
@@ -371,7 +375,7 @@ restore_backup() {
     return 1
   fi
   trap - INT TERM HUP
-  if ! printf 'backup=%s\nnew=%s\nold=krishiv_before_%s\n' "$id" "$new" "$(date -u +%Y%m%d%H%M%S)" >"$RESTORE.new" \
+  if ! printf 'backup=%s\nnew=%s\nold=krishiv_before_%s\nkit=%s\n' "$id" "$new" "$(date -u +%Y%m%d%H%M%S)" "$(cksum <"$kit")" >"$RESTORE.new" \
     || ! mv -f "$RESTORE.new" "$RESTORE"; then
     rm -f "$RESTORE.new"
     restore_drop "$new"
@@ -395,6 +399,12 @@ restore_undo() {
     fi
     undone=krishiv_undone_$(date -u +%Y%m%d%H%M%S)
     dcb stop platformd backup-worker >/dev/null 2>&1 || { say_err "$again"; return 1; }
+    # Asked again now that nothing runs: a release in between has let the platform delete files.
+    if [ "$(pdr held </dev/null)" != held ]; then
+      say_err 'restore --undo: the hold was released meanwhile, or could not be read; nothing was changed'
+      start_all || say_err 'the install did not start again: krishiv-host start'
+      return 1
+    fi
     printf 'ALTER DATABASE krishiv RENAME TO "%s";\nALTER DATABASE "%s" RENAME TO krishiv;\n' "$undone" "$old" \
       | restore_sql -1 >/dev/null || { say_err "$again"; return 1; }
     echo "The restored database is kept as $undone."

@@ -185,6 +185,12 @@ fn a_restore_that_stopped_half_way_goes_on_or_is_undone() {
                 "{tag}"
             );
             ok(std::fs::remove_file(r.m.stub.join(file)));
+            // Only `prepare` compares the kit with the backup, and it does not run again.
+            let kit = format!("{}.other", r.kit);
+            ok(std::fs::write(&kit, "another kit"));
+            let o = r.run(&[BACKUP, "--kit", &kit], "krishiv\n");
+            assert_eq!(code(&o), 1, "{tag}");
+            assert!(stderr(&o).contains("begun with"), "{tag}: {}", stderr(&o));
             let o = if undo {
                 r.run(&["--undo"], "")
             } else {
@@ -217,6 +223,12 @@ fn an_undo_is_refused_after_the_release_and_keeps_the_restored_database() {
     // Stopped after the names were put back: the next run does the rest.
     r.m.set("restore_fails", "authority");
     assert_eq!(code(&r.run(&["--undo"], "")), 1);
+    // The hold is read once more after the platform stopped.
+    let docker = r.m.log("docker.log");
+    assert!(
+        docker.rfind(" stop platformd backup-worker") < docker.rfind(" restore restore held"),
+        "{docker}"
+    );
     ok(std::fs::remove_file(r.m.stub.join("restore_fails")));
     let o = r.run(&["--undo"], "");
     assert_eq!(code(&o), 0, "{}", stderr(&o));
