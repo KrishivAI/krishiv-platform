@@ -6,7 +6,9 @@
 //! Then the assignments (`…/objects/{type}/{id}/tags/{tag}`, `…/tags/{tag}/assignments`) on two fake tables:
 //! `WRITE` on the tag and `MANAGE` on the object, the order of their `404`s and `403`s, the values a tag takes, and
 //! the list holding only the objects one sees. Last, `READ` on a tag (design/platform-id2-governed-tags.md section 5): it
-//! reads the tables that carry the tag, or one value of it, and nothing else.
+//! reads the tables that carry the tag, or one value of it, and nothing else. And the tag's policies
+//! (`…/tags/{tag}/policies`, section 7 step 3): who makes and sees them, what one may hold, and what they come to
+//! for a table that carries the tag.
 
 use std::error::Error;
 use std::sync::{Arc, OnceLock};
@@ -23,6 +25,8 @@ use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
     GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, mount_grants, workspace_named,
 };
+use krishiv_platform_access::policy::{Outcome, Refused, RowColumnPolicy, read};
+use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
 use krishiv_platform_access::tag_routes::{
@@ -34,7 +38,7 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable}
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
-    PersonId, PlatformId, ServicePrincipalId, TagId, TeamId, WorkspaceId,
+    PersonId, PlatformId, ServicePrincipalId, TagId, TagPolicyId, TeamId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -253,6 +257,9 @@ impl World {
             &tags::TAG_ASSIGN,
             &tags::TAG_UNASSIGN,
             &tags::TAG_ASSIGNMENTS,
+            &tags::TAG_POLICIES,
+            &tags::TAG_POLICY_CREATE,
+            &tags::TAG_POLICY_DELETE,
             &grants::GRANTS,
             &grants::GRANT_ADD,
             &grants::GRANT_REMOVE,
@@ -279,6 +286,7 @@ impl World {
         let router = mount_explain(mount_grants(router, &grant_routes)?, &grant_routes)?;
         let tag_routes = TagRoutes::new(self.db.store.clone()).with_clock(denial_clock());
         let router = mount_tags(router, &tag_routes)?;
+        let router = mount_tag_policies(router, &TagPolicyRoutes::new(tag_routes.clone()))?;
         let router =
             mount_tag_assignments(router, &TagAssignmentRoutes::new(tag_routes, grant_routes))?;
         Ok(router.finish((), FrameConfig::default())?)
@@ -1469,5 +1477,294 @@ async fn a_values_length_is_counted_composed() -> TestResult {
     let long = "\u{e9}".repeat(256);
     let (status, _) = w.put(w.admin, 0, &tag, json!({"value": long})).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+/// The rows of a query on `audit_records` or `outbox`, as text.
+async fn texts(w: &World, sql: &'static str) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows = sqlx::query_scalar(sql).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
+impl World {
+    async fn add_policy(
+        &self,
+        who: Uuid,
+        tag: &str,
+        body: Value,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let uri = format!("{}/{tag}/policies", self.base());
+        self.send(who, "POST", &uri, Some(body)).await
+    }
+
+    /// Adds a policy as the admin: its id.
+    async fn policy(&self, tag: &str, body: Value) -> Result<Uuid, Box<dyn Error>> {
+        let (status, made) = self.add_policy(self.admin, tag, body).await?;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        let id = made["id"].as_str().unwrap_or_default();
+        Ok(id.parse::<TagPolicyId>()?.as_uuid())
+    }
+
+    async fn drop_policy(
+        &self,
+        who: Uuid,
+        tag: &str,
+        policy: Uuid,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let id = TagPolicyId::from_uuid(policy);
+        let uri = format!("{}/{tag}/policies/{id}", self.base());
+        self.send(who, "DELETE", &uri, None).await
+    }
+
+    async fn policies(&self, who: Uuid, tag: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let uri = format!("{}/{tag}/policies", self.base());
+        self.send(who, "GET", &uri, None).await
+    }
+
+    /// What `who`'s read of a table comes to, with the ids of the policies that apply.
+    async fn outcome(
+        &self,
+        who: Uuid,
+        table: usize,
+    ) -> Result<(Outcome, Vec<Uuid>), Box<dyn Error>> {
+        let node = |kind, id| Node {
+            kind,
+            id,
+            owner: None,
+        };
+        let path = [
+            node(Kind::Workspace, self.ws.to_string()),
+            node(Kind::Table, self.table(table)),
+        ];
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let outcome = read::decide(&mut tx, self.ws, who, &path).await?;
+        let applied = read::applied(&mut tx, self.ws, who, &path).await?;
+        tx.commit().await?;
+        Ok((outcome, applied))
+    }
+
+    async fn tagged(&self, table: usize, tag: &str, body: Value) -> TestResult {
+        let (status, answer) = self.put(self.admin, table, tag, body).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_policy_is_made_listed_and_deleted_by_who_manages_the_tag() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    let team = w.team().await?;
+    let mask = json!({"value": "email", "kind": "mask", "expression": "sha2(pii, 256)", "except_teams": [team]});
+    // Hidden, then seen, then managed.
+    let (status, _) = w.add_policy(w.sp, &tag, mask.clone()).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(w.policies(w.sp, &tag).await?.0, StatusCode::NOT_FOUND);
+    w.grant(&tag, &sp, &["USE"]).await?;
+    assert_eq!(w.policies(w.sp, &tag).await?.0, StatusCode::OK);
+    let (status, answer) = w.add_policy(w.sp, &tag, mask.clone()).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    let (status, made) = w.add_policy(w.admin, &tag, mask).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["tag"], json!(tag), "{made}");
+    assert_eq!(made["key"], "pii");
+    assert_eq!(made["value"], "email");
+    assert_eq!(made["kind"], "mask");
+    assert_eq!(made["expression"], "sha2(pii, 256)");
+    assert_eq!(made["except_teams"][0]["id"], json!(team), "{made}");
+    let id = made["id"]
+        .as_str()
+        .unwrap_or_default()
+        .parse::<TagPolicyId>()?
+        .as_uuid();
+    let (_, list) = w.policies(w.sp, &tag).await?;
+    assert_eq!(list["items"], json!([made]), "{list}");
+    let (status, _) = w.drop_policy(w.sp, &tag, id).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Another tag's path does not reach it.
+    let other = w.made("region", &[]).await?;
+    let (status, _) = w.drop_policy(w.admin, &other, id).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    w.grant(&tag, &sp, &["MANAGE"]).await?;
+    let (status, answer) = w.drop_policy(w.sp, &tag, id).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    let (status, _) = w.drop_policy(w.sp, &tag, id).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(w.policies(w.sp, &tag).await?.1["items"], json!([]));
+
+    let allowed = texts(
+        &w,
+        "SELECT action || ' ' || object_kind || ' ' || coalesce(details->>'expression', '-') \
+         FROM audit_records WHERE action LIKE 'policy.%' AND outcome = 'allowed' ORDER BY at, id",
+    )
+    .await?;
+    assert_eq!(
+        allowed,
+        ["policy.create tag sha2(pii, 256)", "policy.delete tag -"]
+    );
+    let events = texts(
+        &w,
+        "SELECT type || ' ' || (data->>'policy_id') FROM outbox WHERE type LIKE 'policy.%' ORDER BY insert_order",
+    )
+    .await?;
+    let id = TagPolicyId::from_uuid(id);
+    assert_eq!(
+        events,
+        [
+            format!("policy.created {id}"),
+            format!("policy.deleted {id}")
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_that_is_not_good_is_400_and_leaves_nothing() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let nobody = TeamId::from_uuid(Uuid::new_v4()).to_string();
+    for (body, field) in [
+        (
+            json!({"value": "phone", "kind": "mask", "expression": "NULL"}),
+            "value",
+        ),
+        (
+            json!({"kind": "mask", "expression": "(SELECT 1)"}),
+            "expression",
+        ),
+        (
+            json!({"kind": "row_filter", "expression": ""}),
+            "expression",
+        ),
+        (
+            json!({"kind": "mask", "expression": "NULL", "except_teams": [nobody]}),
+            "except_teams",
+        ),
+        (
+            json!({"kind": "mask", "expression": "NULL", "except_teams": ["Team"]}),
+            "except_teams",
+        ),
+    ] {
+        let (status, answer) = w.add_policy(w.admin, &tag, body.clone()).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert!(answer.to_string().contains(field), "{body}: {answer}");
+    }
+    let n = w
+        .count(
+            "SELECT count(*) FROM tag_policies WHERE tag_id = $1",
+            uuid_of(&tag)?,
+        )
+        .await?;
+    assert_eq!(n, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tag_holds_100_policies() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    w.count(
+        "WITH made AS (INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
+                       SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id \
+                       FROM tags, generate_series(1, 99) WHERE id = $1 RETURNING 1) SELECT count(*) FROM made",
+        uuid_of(&tag)?,
+    )
+    .await?;
+    let mask = json!({"kind": "mask", "expression": "NULL"});
+    w.policy(&tag, mask.clone()).await?;
+    let (status, answer) = w.add_policy(w.admin, &tag, mask).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_value_a_policy_names_stays_and_deleting_the_tag_counts_its_policies() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email", "phone"]).await?;
+    let mask = json!({"value": "email", "kind": "mask", "expression": "NULL"});
+    w.policy(&tag, mask).await?;
+    let (status, answer) = w
+        .patch(w.admin, &tag, json!({"allowed_values": ["phone"]}))
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(class(&answer), TAG_VALUE_IN_USE);
+    let (status, answer) = w
+        .patch(w.admin, &tag, json!({"allowed_values": ["email"]}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(w.delete(w.admin, &tag).await?.0, StatusCode::NO_CONTENT);
+    let counted = texts(
+        &w,
+        "SELECT details->>'policies' FROM audit_records WHERE action = 'tag.delete' AND outcome = 'allowed'",
+    )
+    .await?;
+    assert_eq!(counted, ["1"]);
+    let n = w
+        .count(
+            "SELECT count(*) FROM tag_policies WHERE tag_id = $1",
+            uuid_of(&tag)?,
+        )
+        .await?;
+    assert_eq!(n, 0);
+    Ok(())
+}
+
+/// A row filter comes with a tag on the table, a mask with a tag on a column, each for its value; a team the policy
+/// leaves out reads the table as it is, and an admin does not.
+#[tokio::test]
+async fn a_tags_policies_apply_to_what_carries_it_but_not_to_the_teams_left_out() -> TestResult {
+    let w = world().await?;
+    let team = w.team().await?;
+    let region = w.made("region", &["eu", "us"]).await?;
+    let filter = json!({"value": "eu", "kind": "row_filter", "expression": "region = 'eu'", "except_teams": [team]});
+    let filter = w.policy(&region, filter).await?;
+    assert_eq!(w.outcome(w.admin, 0).await?, (Outcome::Allow, vec![]));
+    w.tagged(0, &region, json!({"value": "eu"})).await?;
+    w.tagged(1, &region, json!({"value": "us"})).await?;
+    let (outcome, applied) = w.outcome(w.admin, 0).await?;
+    assert_eq!(applied, [filter]);
+    let Outcome::AllowWith(RowColumnPolicy {
+        row_filter: Some(sql),
+        column_masks,
+    }) = outcome
+    else {
+        return Err(format!("{outcome:?}").into());
+    };
+    assert!(sql.contains("region = 'eu'"), "{sql}");
+    assert!(column_masks.is_empty());
+    assert_eq!(w.outcome(w.sp, 0).await?, (Outcome::Allow, vec![]));
+    assert_eq!(w.outcome(w.admin, 1).await?, (Outcome::Allow, vec![]));
+
+    // Two masks on one column refuse the read, and both are named.
+    let pii = w.made("pii", &[]).await?;
+    let mask = json!({"kind": "mask", "expression": "NULL"});
+    let first = w.policy(&pii, mask.clone()).await?;
+    w.tagged(1, &pii, json!({"column": "mail"})).await?;
+    let (outcome, applied) = w.outcome(w.sp, 1).await?;
+    assert_eq!(applied, [first]);
+    let Outcome::AllowWith(with) = outcome else {
+        return Err(format!("{outcome:?}").into());
+    };
+    assert_eq!(with.row_filter, None);
+    assert_eq!(with.column_masks.keys().collect::<Vec<_>>(), ["mail"]);
+    let mut both = vec![first, w.policy(&pii, mask).await?];
+    both.sort();
+    let refused = Refused::TwoMasks {
+        column: "mail".to_owned(),
+        policies: both.clone(),
+    };
+    assert_eq!(
+        w.outcome(w.sp, 1).await?,
+        (Outcome::Deny(refused), both.clone())
+    );
+    // A policy's end is seen at once.
+    assert_eq!(
+        w.drop_policy(w.admin, &pii, both[0]).await?.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(w.outcome(w.sp, 1).await?.1, [both[1]]);
     Ok(())
 }

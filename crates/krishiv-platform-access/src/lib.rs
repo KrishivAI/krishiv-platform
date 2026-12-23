@@ -28,6 +28,8 @@ pub mod grant_read;
 pub mod grant_routes;
 pub mod grants;
 pub mod org_grant_routes;
+pub mod policy;
+pub mod policy_routes;
 pub mod purge;
 pub mod read;
 pub mod role_routes;

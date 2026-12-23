@@ -29,6 +29,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
@@ -55,8 +56,8 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
-    TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes, own, routes,
-    token, workspace_member_routes,
+    TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
+    own, routes, token, workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_projects::room::Limits;
@@ -582,6 +583,10 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_tag_assignments(
         router,
         &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
+    )?;
+    let router = mount_tag_policies(
+        router,
+        &TagPolicyRoutes::new(TagRoutes::new(db.store.clone())),
     )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
     // No pages: who sees the workspace is asked before any page is.

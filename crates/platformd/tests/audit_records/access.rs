@@ -29,13 +29,15 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 14] = [
+const OPERATIONS: [&str; 16] = [
     "add_grants",
     "add_member",
     "add_org_grants",
     "assign_tag",
     "create_tag",
+    "create_tag_policy",
     "delete_tag",
+    "delete_tag_policy",
     "explain_access",
     "remove_grants",
     "remove_member",
@@ -47,11 +49,16 @@ const OPERATIONS: [&str; 14] = [
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 5] = [
+const WITHOUT_FAILED: [&str; 7] = [
     // `400` for a value the tag does not take, before the write begins; else only an error of ours.
     "assign_tag",
+    // `400` for a value, an expression or a team that is not good, and `409` for one policy too many: the access
+    // crate's `tag_routes` tests.
+    "create_tag_policy",
     // `404` for a tag that is not there or hidden; else only an error of ours.
     "delete_tag",
+    // `404` for a policy that is not there; else only an error of ours.
+    "delete_tag_policy",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
     "explain_access",
     // `404` for one who is not a member; else only an error of ours.
@@ -80,6 +87,10 @@ async fn tags(run: &mut Run<'_>) -> TestResult {
     )
     .await?;
     run.made("unassign_tag", to(&on)).await?;
+    let mask = json!({"kind": "mask", "expression": "NULL"});
+    let policy = run.made("create_tag_policy", with(&tag, mask)).await?;
+    let policy = format!("{tag}/{}", text(&policy, "id")?);
+    run.made("delete_tag_policy", to(&policy)).await?;
     run.made("delete_tag", to(&tag)).await?;
     Ok(())
 }
