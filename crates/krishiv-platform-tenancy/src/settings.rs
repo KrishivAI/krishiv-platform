@@ -24,8 +24,9 @@
 //!
 //! `package_hosts` are the hosts a task that installs packages may reach. [`AllowedHost::list`] checks the list here
 //! and is what its reader uses (no sandbox reads it yet): an exact lower-case host name each, with one port over
-//! TLS, or without a port for HTTP on 80 and HTTPS on 443. It holds no credentials. A workspace network that is an
-//! allowlist or a trial still limits it; in an open one, a listed port adds to the 80 and 443 that every sandbox has.
+//! TLS, or without a port for HTTP on 80 and HTTPS on 443. A host with a port is for that port only. It
+//! holds no credentials. The workspace's network still limits the list: an allowlist can narrow it, and a trial
+//! network leaves none of it.
 //!
 //! **An unset key** reads as its default with `version` 0 and `set_at` the workspace's `created_at`; a `PUT` with
 //! `If-Match: "0"` (or none) makes the row at version 1. Every later `PUT` raises the version, and the write is
