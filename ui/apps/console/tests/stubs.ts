@@ -2488,7 +2488,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(url.searchParams.get("object") ?? "")
+      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+        url.searchParams.get("object") ?? "",
+      )
       ? GRANTS
       : undefined;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
