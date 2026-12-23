@@ -597,6 +597,31 @@ async fn another_users_query_with_a_statements_id_is_not_written_onto_it() -> Te
     Ok(())
 }
 
+/// The statement is deleted an hour after its end. An event read later is not joined to a row whose owner the ingest
+/// cannot check: it makes a row of its own, with the engine's names.
+#[tokio::test]
+async fn an_event_after_its_statement_is_deleted_makes_its_own_row() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let ids @ [compute, _, operation] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    f.member.compute_id = compute.to_string();
+    let mut admin = f.db.connect_admin().await?;
+    let owner = statement(&f, &mut admin, "console", ids).await?;
+    sqlx::query("DELETE FROM console_statements WHERE operation_id = $1")
+        .bind(operation)
+        .execute(&mut admin)
+        .await?;
+    let of = |line: String| from_engine(&line, compute, operation, owner);
+    let lines = [of(submitted(1, t - 1000)), of(finished(2, t, "succeeded"))];
+    post(&f, 1, &lines).await?;
+    let rows = named(&mut admin, "query_history", operation).await?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].session_id, "engine-1");
+    assert_eq!(rows[0].principal_id, Some(owner.to_string()));
+    admin.close().await?;
+    Ok(())
+}
+
 /// A job's statement: the attempt names the engine's session and the query, and the events fill the row the runner
 /// wrote before the submit, which keeps its job.
 #[tokio::test]
@@ -666,6 +691,20 @@ async fn the_engines_events_of_a_jobs_statement_fill_the_runners_row() -> TestRe
             .fetch_one(&mut admin)
             .await?;
     assert_eq!(job.as_deref(), Some("job"));
+
+    // The same query id from another engine session is not the attempt's: it gets a row of its own.
+    let of = |line: String| of(line).replace("engine-1", "engine-2");
+    let lines = [of(submitted(3, t - 1000)), of(finished(4, t, "succeeded"))];
+    post(&f, 3, &lines).await?;
+    let mut sessions: Vec<String> = named(&mut admin, "query_history", query)
+        .await?
+        .into_iter()
+        .map(|row| row.session_id)
+        .collect();
+    sessions.sort();
+    let mut want = [session.to_string(), "engine-2".to_owned()];
+    want.sort();
+    assert_eq!(sessions, want);
     admin.close().await?;
     Ok(())
 }

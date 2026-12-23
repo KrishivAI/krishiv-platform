@@ -510,6 +510,10 @@ struct Submission {
 /// Both are found by the id the platform gave the query and only for the principal it ran as: another user of the
 /// compute can send a query under the same id, and must not write onto that row. An attempt's engine session, which
 /// the engine chose, must match too.
+///
+/// A statement is deleted an hour after its end. An event read later than that finds none and is written under the
+/// engine's session, next to the platform's ended row: this role may not read whose that row is, and an owner that is
+/// not checked must not be written over.
 async fn submitted_by_platform(
     tx: &mut CrossOrgTx,
     member: &Member,
