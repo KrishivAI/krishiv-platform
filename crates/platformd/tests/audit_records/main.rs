@@ -568,7 +568,12 @@ impl Run<'_> {
             | AuditRecords::ReadOfOthers
             | AuditRecords::EachObject
             | AuditRecords::AcceptAndEnd { .. } => {
-                vec![(action.to_owned(), outcome.to_owned())]
+                let mut records = vec![(action.to_owned(), outcome.to_owned())];
+                // An accept applies the change in the same call, and says how that went on a record of its own.
+                if action == "proposal.accept" && outcome == "allowed" {
+                    records.push(("proposal.apply".to_owned(), outcome.to_owned()));
+                }
+                records
             }
         };
         if !good || left != expected {

@@ -37,6 +37,7 @@ use tokio::sync::oneshot;
 use crate::errors::{
     NO_COMPUTE, TOKEN_NOT_LIVE, invalid_argument, new_support_id, secret_in_argument,
 };
+use crate::proposals::McpProposals;
 use crate::reads::McpReads;
 use crate::secret::find_secret;
 use crate::statement::{StatementRequest, StatementText};
@@ -106,7 +107,11 @@ pub static STATEMENTS: RouteEntry = RouteEntry::internal(
 /// The entries of this module, for `platformd`'s table.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&STATEMENTS, &crate::reads::READS]
+    vec![
+        &STATEMENTS,
+        &crate::reads::READS,
+        &crate::proposals::PROPOSALS,
+    ]
 }
 
 /// A future the backends return.
@@ -294,6 +299,7 @@ pub type LostWriteLog = Arc<dyn Fn(&ErrorLine) + Send + Sync>;
 pub struct StatementBackends {
     pub(crate) tokens: Arc<dyn McpTokenRows>,
     pub(crate) reads: Option<Arc<dyn McpReads>>,
+    pub(crate) proposals: Option<Arc<dyn McpProposals>>,
     computes: Arc<dyn StatementComputes>,
     audit: Arc<dyn StatementAudit>,
     lost_writes: LostWriteLog,
@@ -316,6 +322,7 @@ impl StatementBackends {
         Self {
             tokens,
             reads: None,
+            proposals: None,
             computes,
             audit,
             lost_writes: frame_lost_write_log(),
@@ -326,6 +333,14 @@ impl StatementBackends {
     #[must_use]
     pub fn with_reads(mut self, reads: Arc<dyn McpReads>) -> Self {
         self.reads = Some(reads);
+        self
+    }
+
+    /// Files `propose_change` calls with `proposals`. Without it [`PROPOSALS`](crate::proposals::PROPOSALS) answers
+    /// `not_found`.
+    #[must_use]
+    pub fn with_proposals(mut self, proposals: Arc<dyn McpProposals>) -> Self {
+        self.proposals = Some(proposals);
         self
     }
 

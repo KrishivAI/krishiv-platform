@@ -246,6 +246,59 @@ async fn a_legal_hold_keeps_and_a_setting_is_clamped_to_its_plan() -> TestResult
 }
 
 #[tokio::test]
+async fn a_hold_being_placed_is_waited_for() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    organization(&mut admin, "pro").await?;
+    old_partition(&mut admin, "org_audit_records", 500).await?;
+    let mut placing = db.connect_admin().await?;
+    let mut tx = placing.begin().await?;
+    admin_sql(
+        &mut tx,
+        &format!(
+            "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ('{ORG}', gen_random_uuid(), 'r', 't')"
+        ),
+    )
+    .await?;
+    let mut hk = db.connect(Role::Housekeeping).await?;
+    assert_eq!(drop_day(&mut hk, "org_audit_records", 500).await?, "busy");
+    assert!(attached(&mut admin, "org_audit_records_old500").await?);
+    tx.commit().await?;
+    assert_eq!(drop_day(&mut hk, "org_audit_records", 500).await?, "kept");
+    hk.close().await?;
+    placing.close().await?;
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_waits_for_a_drop_that_has_not_committed() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    organization(&mut admin, "pro").await?;
+    old_partition(&mut admin, "org_audit_records", 500).await?;
+    let hold = format!(
+        "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ('{ORG}', gen_random_uuid(), 'r', 't')"
+    );
+    let mut hk = db.connect(Role::Housekeeping).await?;
+    let mut tx = hk.begin().await?;
+    assert_eq!(
+        drop_day(&mut tx, "org_audit_records", 500).await?,
+        "dropped"
+    );
+    admin_sql(&mut admin, "SET lock_timeout = '1s'").await?;
+    assert_eq!(
+        sqlstate(admin_sql(&mut admin, &hold).await).as_deref(),
+        Some("55P03")
+    );
+    tx.commit().await?;
+    admin_sql(&mut admin, &hold).await?;
+    hk.close().await?;
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_partition_another_session_reads_is_busy_and_stays() -> TestResult {
     let db = TestDb::new().await?;
     let mut admin = db.connect_admin().await?;
@@ -338,6 +391,7 @@ async fn a_run_drops_oldest_first_and_a_busy_table_waits_for_the_next_run() -> T
         PartitionRun {
             made: 0,
             tried: vec![(oldest.clone(), DropAnswer::Busy)],
+            key_months: vec![DropAnswer::Absent],
             skipped: vec![next.clone()],
         }
     );

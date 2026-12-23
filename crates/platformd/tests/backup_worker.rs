@@ -26,7 +26,7 @@ use platformd::backup::dump::Source;
 use platformd::backup::targets::{BackupSettings, INSTALL};
 use platformd::backup::worker::{Worker, before_upgrade};
 use platformd::migrate;
-use platformd::object_store::ObjectStoreConfig;
+use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::s3_transport::StoreTransport;
 use platformd::serve::{ServeError, XORG_URL_FILE};
 use sqlx::{ConnectOptions as _, PgConnection};
@@ -146,6 +146,7 @@ impl Install {
             bucket: self.minio.bucket().to_owned(),
             make_bucket: false,
             region: REGION.to_owned(),
+            keys: StoreKeys::Static,
             access_key_id: key.access_key_id.clone(),
             secret_access_key: key.secret_access_key.clone(),
         })

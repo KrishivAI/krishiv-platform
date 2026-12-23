@@ -18,7 +18,7 @@ use krishiv_platform_testkit::TestDb;
 use platformd::backup::files::compare;
 use platformd::backup::targets::{BackupSettings, INSTALL};
 use platformd::managed::StorageRoot;
-use platformd::object_store::ObjectStoreConfig;
+use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -314,6 +314,7 @@ async fn volume_files_and_folders_are_compared_in_the_object_store() -> TestResu
         bucket: minio.bucket().to_owned(),
         make_bucket: false,
         region: REGION.to_owned(),
+        keys: StoreKeys::Static,
         access_key_id: key.access_key_id.clone(),
         secret_access_key: key.secret_access_key.clone(),
     };

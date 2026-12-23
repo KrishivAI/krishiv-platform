@@ -203,6 +203,16 @@ fn ports_are_on_loopback_and_the_object_store_takes_the_consoles_origin_only() {
         lines("platformd")
             .contains(&"KRISHIV_OBJECT_STORE_PUBLIC_URL: http://localhost:8473".to_owned())
     );
+    // URLs are signed with keys minio's own STS cuts, never with the install's one key.
+    for setting in [
+        "KRISHIV_OBJECT_STORE_KEY_MODE: sts",
+        "KRISHIV_OBJECT_STORE_STS_DIALECT: minio",
+    ] {
+        assert!(
+            lines("platformd").contains(&setting.to_owned()),
+            "{setting}"
+        );
+    }
     // Nothing else makes the bucket of the form's own store.
     assert!(lines("platformd").contains(&"KRISHIV_OBJECT_STORE_MAKE_BUCKET: \"true\"".to_owned()));
 }

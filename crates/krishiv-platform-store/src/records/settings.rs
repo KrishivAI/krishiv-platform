@@ -274,6 +274,12 @@ async fn write_change_record(
 /// cross-organization role the deletes run as may not lock `organizations` rows.
 const HOLD_LOCK: &str = "krishiv.legal_hold:";
 
+/// Shared by every placement until it commits, and exclusive for the drop of a month of `vended_keys`
+/// (`vended_keys_partition_drop()`), which so sees each hold or runs before it. One key for the install: a month has
+/// more organizations than there are advisory locks to take one each.
+const PLACEMENTS_LOCK: &str =
+    "SELECT pg_advisory_xact_lock_shared(hashtextextended('krishiv.legal_hold', 0))";
+
 /// Takes the [`HOLD_LOCK`] of an organization with the advisory-lock function named: the key is written once, so the
 /// two sides cannot drift apart.
 macro_rules! hold_lock {
@@ -506,6 +512,9 @@ async fn record_hold(
 /// # Errors
 /// [`StoreError::Refused`] for a blank reason, a workspace transaction or a `who` with no principal;
 /// [`StoreError::Database`] when a statement fails (an `id` used before).
+//
+// Keep the order: `legal_holds` before any records table. A partition drop takes its locks in that order, so a
+// caller that writes an audit record earlier in the same transaction can deadlock with it.
 pub async fn place_hold(
     tx: &mut TenantTx,
     id: Uuid,
@@ -523,6 +532,7 @@ pub async fn place_hold(
     if !lock_holder(tx, &scope).await? {
         return Ok(None);
     }
+    sqlx::query(PLACEMENTS_LOCK).execute(&mut **tx).await?;
     lock_holds(tx, &scope.org).await?;
     savepoint(tx, CHANGE).await?;
     let set_at_us = sqlx::query_scalar!(
@@ -557,6 +567,8 @@ pub async fn place_hold(
 ///
 /// # Errors
 /// As [`place_hold`]'s.
+//
+// The same lock order as `place_hold`'s.
 pub async fn lift_hold(
     tx: &mut TenantTx,
     id: Uuid,

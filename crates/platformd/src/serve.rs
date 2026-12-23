@@ -108,6 +108,7 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
 };
+use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
@@ -132,6 +133,7 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
+use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
@@ -159,10 +161,12 @@ use reports::{log_diagnoses_failure, memory_of_size, size_cores, size_rates};
 
 mod events;
 mod reports;
+mod routes;
+use routes::{identity_entries, identity_routes};
 
 use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
-use crate::backup::{health::BackupPart, routes, targets::BackupSettings};
+use crate::backup::{health::BackupPart, routes as backup_routes, targets::BackupSettings};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
@@ -193,6 +197,7 @@ use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
+use crate::mcp_proposals::StoreProposals;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
 use crate::member_admin::InstallMembers;
@@ -698,18 +703,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
 #[must_use]
 pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
-    entries.extend(krishiv_platform_identity::routes::entries());
-    entries.extend(krishiv_platform_identity::own::entries());
-    entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
-    entries.extend(krishiv_platform_identity::org_setting_routes::entries());
-    entries.extend(krishiv_platform_identity::service_principal_routes::entries());
-    entries.extend(krishiv_platform_identity::agent_routes::entries());
-    entries.extend(krishiv_platform_identity::team_routes::entries());
-    entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
-    entries.extend(krishiv_platform_identity::people_routes::entries());
-    entries.extend(krishiv_platform_identity::passkey_routes::entries());
-    entries.extend(krishiv_platform_identity::compute_token::entries());
-    entries.extend(krishiv_platform_identity::statement_token::entries());
+    entries.extend(identity_entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -717,6 +711,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -729,7 +724,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
-    entries.extend(routes::entries());
+    entries.extend(backup_routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(project_entries());
     entries
@@ -884,6 +879,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
 /// # Errors
 /// As [`start`].
 pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
+    // Boxed: the start's future is large enough to overflow a thread's default stack in a caller's future.
+    Box::pin(start_parts(config, ext)).await
+}
+
+async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -1206,8 +1206,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         .part(Arc::new(BackupPart::new(store.clone())));
     let router = mount_system_health(router, &system_health)?;
     let has_store = config.object_store.is_some();
-    let backups = routes::Backups::new(store.clone(), &config.backup, has_store);
-    let router = routes::mount(router, &backups)?;
+    let backups = backup_routes::Backups::new(store.clone(), &config.backup, has_store);
+    let router = backup_routes::mount(router, &backups)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
     let (router, copies) = match volumes {
@@ -1234,6 +1234,9 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_context(router, &context)?;
+    // The inbox of what agents proposed.
+    let proposals = Proposals::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
+    let router = mount_proposals(router, &proposals)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes,
         queries,
@@ -1371,25 +1374,6 @@ fn rp_id(console_url: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// Mounts the identity module's routes.
-fn identity_routes(
-    router: ApiRouter<mounts::PublicState>,
-) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
-    let router = krishiv_platform_identity::routes::mount(router)?;
-    let router = krishiv_platform_identity::own::mount(router)?;
-    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
-    let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
-    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
-    let router = krishiv_platform_identity::agent_routes::mount(router)?;
-    let router = krishiv_platform_identity::team_routes::mount(router)?;
-    let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
-    let router = krishiv_platform_identity::people_routes::mount(router)?;
-    let router = krishiv_platform_identity::passkey_routes::mount(router)?;
-    let router = krishiv_platform_identity::compute_token::mount(router)?;
-    let router = krishiv_platform_identity::statement_token::mount(router)?;
-    Ok(router)
-}
-
 /// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
 /// notebooks.
 fn workspace_routes(
@@ -1477,13 +1461,20 @@ async fn programs_router(
         install_id,
         [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
     );
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS]).map_err(ServeError::Table)?;
+    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS])
+        .map_err(ServeError::Table)?;
     Ok(
         ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
             .mount(&STATEMENTS, run_statement)?
             .mount(&READS, run_read)?
+            .mount(&PROPOSALS, run_propose)?
             .finish(
-                mcp_statements::backends(store, engine).with_reads(reads),
+                mcp_statements::backends(store, engine)
+                    .with_reads(reads)
+                    .with_proposals(Arc::new(StoreProposals::new(
+                        store.clone(),
+                        Arc::new(SystemClock),
+                    ))),
                 FrameConfig {
                     metrics,
                     ..FrameConfig::default()
@@ -1591,6 +1582,9 @@ impl Started {
                 self.store.clone(),
             ))
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
+            .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
+                &self.store,
+            ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(crate::trash::trash_purge(|held| {
