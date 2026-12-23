@@ -22,6 +22,14 @@ pub(crate) const PAGES: &[Page] = &[
     // `files/[...volume]`, where the test below does not look, so the change that lets a server create volumes opens
     // this entry and the console's (`WORKSPACE_PAGES`) itself.
     ("files", None),
+    (
+        "dashboards",
+        Some(&krishiv_platform_dashboards::routes::dashboards::LIST),
+    ),
+    (
+        "alerts",
+        Some(&krishiv_platform_dashboards::alert_api::LIST_ALERTS),
+    ),
     // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
     // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
     ("jobs", None),
@@ -52,8 +60,17 @@ pub(crate) const PAGES: &[Page] = &[
 ];
 
 /// The kinds created directly in a workspace.
-pub(crate) const CREATES: &[Create] =
-    &[("compute", &krishiv_platform_computes::compute_api::CREATE)];
+pub(crate) const CREATES: &[Create] = &[
+    ("compute", &krishiv_platform_computes::compute_api::CREATE),
+    (
+        "dashboard",
+        &krishiv_platform_dashboards::routes::dashboards::CREATE,
+    ),
+    (
+        "alert",
+        &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
+    ),
+];
 
 #[cfg(test)]
 mod tests {

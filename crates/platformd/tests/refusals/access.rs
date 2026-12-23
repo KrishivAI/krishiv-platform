@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! Grants, roles, governed tags and the members of a workspace.
+
+use krishiv_platform_types::{PlatformId as _, TagId};
+use serde_json::{Value, json};
+
+use crate::{Area, TestResult, World};
+
+pub(crate) const AREA: Area = Area {
+    answers: ANSWERS,
+    empty: &[],
+    query,
+    body,
+};
+
+/// See [`Area::answers`].
+const ANSWERS: &[(&str, [u16; 4])] = &[
+    ("add_grants", [403, 403, 404, 200]),
+    ("add_member", [403, 403, 404, 201]),
+    ("add_org_grants", [403, 403, 403, 200]),
+    ("assign_tag", [404, 404, 404, 200]),
+    ("create_tag", [403, 403, 404, 201]),
+    ("delete_tag", [404, 404, 404, 204]),
+    ("explain_access", [403, 403, 404, 200]),
+    ("find_principals", [200, 200, 404, 200]),
+    ("get_my_capabilities", [200, 200, 404, 200]),
+    ("get_tag", [404, 404, 404, 200]),
+    ("list_grants", [200, 200, 404, 200]),
+    ("list_members", [403, 403, 404, 200]),
+    ("list_org_grants", [403, 403, 403, 200]),
+    ("list_org_role_bindings", [403, 403, 403, 200]),
+    ("list_role_bindings", [403, 403, 404, 200]),
+    ("list_shared", [200, 200, 404, 200]),
+    ("list_tag_assignments", [404, 404, 404, 200]),
+    ("list_tags", [200, 200, 404, 200]),
+    ("remove_grants", [403, 403, 404, 204]),
+    ("remove_member", [403, 403, 404, 204]),
+    ("remove_org_grants", [403, 403, 403, 204]),
+    ("set_org_role_binding", [403, 403, 403, 200]),
+    ("set_role_binding", [403, 403, 404, 200]),
+    ("unassign_tag", [404, 404, 404, 204]),
+    ("update_tag", [404, 404, 404, 200]),
+];
+
+/// Makes what the paths of this area name.
+pub(crate) async fn fill(w: &mut World) -> TestResult {
+    // A governed tag of the admin's: the member and the viewer have no `USE` on it.
+    let tag = w
+        .plant(
+            "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'planted', 'planted', $3, $3) RETURNING id",
+        )
+        .await?;
+    w.name("tag", TagId::from_uuid(tag));
+    // The kind word of a tag assignment's path; `{id}` is the table above.
+    w.name("type", "table");
+    Ok(())
+}
+
+/// See [`Area::query`].
+fn query(w: &World, operation: &str) -> Option<String> {
+    Some(match operation {
+        "find_principals" => "?q=a".to_owned(),
+        "list_grants" => format!("?object=workspace/{}", w.named["ws"]),
+        "list_org_grants" => format!("?object=team/{}", w.named["team"]),
+        "list_shared" => "?direction=with_me".to_owned(),
+        _ => return None,
+    })
+}
+
+/// See [`Area::body`].
+fn body(w: &World, operation: &str) -> Option<Value> {
+    let ws = format!("workspace/{}", w.named["ws"]);
+    let team = format!("team/{}", w.named["team"]);
+    let person = &w.named["person"];
+    Some(match operation {
+        "add_org_grants" | "remove_org_grants" => {
+            json!({"object": team, "grantee": person, "verbs": ["MANAGE"]})
+        }
+        "add_grants" | "remove_grants" => {
+            json!({"object": ws, "grantee": person, "verbs": ["USE"]})
+        }
+        "explain_access" => json!({"principal": person, "verb": "USE", "object": ws}),
+        "set_org_role_binding" => json!({"roles": ["org_admin"]}),
+        "set_role_binding" => json!({"roles": ["viewer"]}),
+        "create_tag" => json!({"key": "walked", "allowed_values": ["a"]}),
+        "assign_tag" => json!({}),
+        "update_tag" => json!({"description": "changed"}),
+        "add_member" => json!({"principal": w.named["other"]}),
+        _ => return None,
+    })
+}

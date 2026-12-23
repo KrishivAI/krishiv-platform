@@ -11,7 +11,7 @@
   import GrantsTab from "#lib/access/GrantsTab.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import * as c from "#lib/i18n/gen/catalog.ts";
-  import { managesQuery } from "#lib/access/model.ts";
+  import { managesQuery } from "#lib/access/manages.ts";
   import Loading from "#lib/states/Loading.svelte";
 
   let { ws, object }: { ws: string; object: string } = $props();
