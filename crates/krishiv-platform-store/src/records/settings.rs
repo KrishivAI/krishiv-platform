@@ -294,8 +294,11 @@ async fn lock_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> 
     Ok(hold_lock!(tx, "pg_advisory_xact_lock", org)?)
 }
 
-/// A retention delete step's side of the [`HOLD_LOCK`]: shared, until the transaction ends.
-pub(crate) async fn share_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> {
+/// A retention delete step's side of the hold lock: shared, until the transaction ends.
+///
+/// # Errors
+/// The store.
+pub async fn share_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> {
     Ok(hold_lock!(tx, "pg_advisory_xact_lock_shared", org)?)
 }
 
@@ -503,6 +506,9 @@ async fn record_hold(
 /// # Errors
 /// [`StoreError::Refused`] for a blank reason, a workspace transaction or a `who` with no principal;
 /// [`StoreError::Database`] when a statement fails (an `id` used before).
+//
+// Keep the order: `legal_holds` before any records table. A partition drop takes its locks in that order, so a
+// caller that writes an audit record earlier in the same transaction can deadlock with it.
 pub async fn place_hold(
     tx: &mut TenantTx,
     id: Uuid,
@@ -554,6 +560,8 @@ pub async fn place_hold(
 ///
 /// # Errors
 /// As [`place_hold`]'s.
+//
+// The same lock order as `place_hold`'s.
 pub async fn lift_hold(
     tx: &mut TenantTx,
     id: Uuid,

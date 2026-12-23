@@ -386,6 +386,16 @@ impl GrantRoutes {
         lock_principal(tx, caller.principal_id)
             .await
             .map_err(|e| failure(&e))?;
+        Self::manage_unlocked_in(tx, caller, workspace, nodes).await
+    }
+
+    /// The decision of [`Self::manage_in`] without its locks: only for a route that writes nothing on it.
+    pub(crate) async fn manage_unlocked_in(
+        tx: &mut TenantTx,
+        caller: Caller,
+        workspace: Uuid,
+        nodes: &[Node],
+    ) -> Result<Outcome, ApiError> {
         let decided = decide_many_in(tx, workspace, caller.principal_id, Verb::Manage, &[nodes])
             .await
             .map_err(|e| failure(&e))?;
