@@ -67,7 +67,7 @@
       <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })}>{sh.byMe()}</a>
     </nav>
   {/if}
-  <div class="fp" class:fp-two={!narrow.current && (chosen || volumes.length > 0)}>
+  <div class="fp" class:fp-two={chosen || volumes.length > 0}>
     {#if listed}
       <nav class="fp-places" aria-label={m.filesPlaces()}>
         {#if places.isPending}
@@ -161,8 +161,11 @@
     gap: var(--space-6);
     align-items: start;
   }
-  .fp-two {
-    grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  /* Here and not in the script: the script hears of a new width only after the page was laid out at it. */
+  @media (min-width: 1024px) {
+    .fp-two {
+      grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+    }
   }
   .fp-places ul {
     display: grid;
