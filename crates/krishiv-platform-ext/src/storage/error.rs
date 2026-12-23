@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! The storage extension point's errors.
 
-use super::{AccessMode, Caller, KeyMode};
+use std::time::Duration;
+
+use super::{AccessMode, Caller, KeyMode, RecordError};
 
 /// A storage failure.
 #[derive(Debug, thiserror::Error)]
@@ -224,6 +226,25 @@ pub enum StorageError {
         /// What the probe got.
         #[source]
         source: Box<StorageError>,
+    },
+    /// Key mode `sts` cuts no key yet: its start probe has not passed ([`StsBackend::after_probe`](super::StsBackend::after_probe)).
+    #[error("the store's STS has not passed its start probe, so no key is cut")]
+    NotProbed,
+    /// Key mode `sts` was asked for more new keys than it cuts for one principal, one organization or the process.
+    /// STS was not asked.
+    #[error("too many new keys were asked for; the next one can be cut in {retry_after:?}")]
+    TooManyCuts {
+        /// How long until a key can be cut.
+        retry_after: Duration,
+    },
+    /// A key was cut and its record could not be written, so it is not handed out.
+    #[error("the key for {prefix:?} is not handed out: its record could not be written")]
+    NotRecorded {
+        /// The prefix the key was asked for.
+        prefix: String,
+        /// The recorder's failure.
+        #[source]
+        source: RecordError,
     },
     /// The store failed.
     #[error("storage I/O on {key:?} failed")]
