@@ -3,6 +3,7 @@
   "intro": "Alerts in {ws} that you can see. Each runs a saved query and says whether a condition holds.",
   "notScheduled": "Alerts are not checked on a schedule yet. Until they are, an alert is checked only when somebody opens it and chooses Evaluate now.",
   "newAlert": "New alert",
+  "noRightCreate": "You cannot create alerts in this workspace.",
   "filtersLabel": "Filter alerts",
   "filterMine": "Mine only",
   "listLabel": "List of alerts",
