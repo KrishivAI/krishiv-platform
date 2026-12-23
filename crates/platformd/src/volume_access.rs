@@ -2,12 +2,14 @@
 // Copyright 2026 Krishiv AI
 //! The public listener's access check ([`PublicCheck`]) and the path of a volume in it ([`VolumeResolver`]).
 //!
-//! **The check.** A route of the kind `volume` or `connection` is decided by the access module's [`DecisionCheck`] on
-//! the object's path ([`ConnectionResolver`] has a connection's): roles, grants, teams and ownership count. So is the
-//! kind `object` of the grants routes ([`BODY_OBJECT`]): `USE` on the workspace here, and the handler decides
-//! `MANAGE` on the object the body names, so an owner may share an object without being an admin of the workspace.
-//! Every other kind keeps [`RoleCheck`]'s answer, the kind `workspace` too: [`DecisionCheck`] would also decide that
-//! one, and there an organization admin outside the workspace holds `USE`, which [`RoleCheck`] refuses (`403`).
+//! **The check.** A route of the kind `volume`, `connection`, `storage_credential` or `external_location` is
+//! decided by the access module's [`DecisionCheck`] on the object's path ([`ConnectionResolver`] has a
+//! connection's, [`CredentialResolver`] and [`LocationResolver`] the other two's): roles, grants, teams and
+//! ownership count. So is the kind `object` of the grants routes ([`BODY_OBJECT`]): `USE` on the workspace here,
+//! and the handler decides `MANAGE` on the object the body names, so an owner may share an object without being an
+//! admin of the workspace. Every other kind keeps [`RoleCheck`]'s answer, the kind `workspace` too:
+//! [`DecisionCheck`] would also decide that one, and there an organization admin outside the workspace holds `USE`,
+//! which [`RoleCheck`] refuses (`403`).
 //!
 //! **A volume's path** is its workspace, catalog, schema and the volume itself, each below the workspace with its
 //! owner, so a grant on any of them reaches the volume's files, for a caller who also holds `USE` on each node above
@@ -35,12 +37,19 @@ use krishiv_platform_types::{PlatformId as _, VolumeId};
 use uuid::Uuid;
 
 use crate::connection_access::ConnectionResolver;
+use crate::storage_access::{CredentialResolver, LocationResolver};
 
 /// The routes' kind of a volume.
 const VOLUME: &str = "volume";
 
 /// The routes' kind of a connection.
 const CONNECTION: &str = "connection";
+
+/// The routes' kind of a storage credential.
+const CREDENTIAL: &str = "storage_credential";
+
+/// The routes' kind of an external location.
+const LOCATION: &str = "external_location";
 
 /// The access check of the public router (see the module documentation).
 #[derive(Debug)]
@@ -57,7 +66,9 @@ impl PublicCheck {
         Self {
             objects: DecisionCheck::new(store.clone(), cache)
                 .with(VOLUME, Arc::new(VolumeResolver))
-                .with(CONNECTION, Arc::new(ConnectionResolver)),
+                .with(CONNECTION, Arc::new(ConnectionResolver))
+                .with(CREDENTIAL, Arc::new(CredentialResolver))
+                .with(LOCATION, Arc::new(LocationResolver)),
             roles: RoleCheck::new(store.clone()),
         }
     }
@@ -72,7 +83,7 @@ impl AccessCheck for PublicCheck {
         entry: &'static RouteEntry,
         params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
-        if [VOLUME, CONNECTION, BODY_OBJECT].contains(&resource_kind) {
+        if [VOLUME, CONNECTION, CREDENTIAL, LOCATION, BODY_OBJECT].contains(&resource_kind) {
             self.objects
                 .check(caller, verb, resource_kind, entry, params)
         } else {

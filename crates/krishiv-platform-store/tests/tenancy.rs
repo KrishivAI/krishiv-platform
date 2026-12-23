@@ -67,9 +67,9 @@ async fn content_columns(
     Ok(cols)
 }
 
-/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id` and `query_id` (`$2`, so no key refuses
-/// it; a key the table lacks is ignored) and the
-/// tenancy column `org_col` set to `$3` when it is not null (test text, not input).
+/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id`, `query_id` and `event_key`
+/// (`$2`, so no key refuses it; a key the table lacks is ignored) and the tenancy column `org_col` set to `$3` when it
+/// is not null (test text, not input).
 fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<String> {
     let list = cols
         .iter()
@@ -78,8 +78,8 @@ fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<
         .join(", ");
     AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" ({list}) SELECT {list} FROM json_populate_record(NULL::\"{table}\", \
-         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, '{org_col}', \
-         coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
+         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, \
+         'event_key', $2::text, '{org_col}', coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
     ))
 }
 
@@ -245,6 +245,16 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
              due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
             "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
+            "INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, \
+             source_node, source_kind, source_text, target_node, target_kind, target_text, principal_id, \
+             principal_kind, is_copy) VALUES ($1, $2, gen_random_uuid(), now(), \
+             date_trunc('day', now(), 'UTC'), 'ingest', 'ingest', 'k', 'path:a', 'path', 'a', 'path:b', 'path', \
+             'b', 'p-1', 'service', false)",
+            "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
+             target_kind, first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id) \
+             VALUES ($1, $2, 'path:a', 'path:b', 'ingest', 'path', 'path', now(), now(), 1, gen_random_uuid(), 'p-1')",
+            "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) \
+             VALUES ($1, $2, '00000000-0000-0000-0000-000000000001', 1, 'path:a', 'path')",
             "INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) \
              VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', '{\"seconds\": 600}', 'p-1')",
             "INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) \
@@ -446,6 +456,11 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
     INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'shop', 'shop', 'postgres', {p}, 'db.example.com:5432/shop', {p}); \
+    WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
+                                                created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
+    INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, created_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), 'landing', 'landing', 's3://x/landing', id, {p}, {p} FROM c; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
     SELECT org_id, workspace_id, id, 'managed', 's3://x/v', {p} FROM objects WHERE kind = 'volume'; \
     INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) \
@@ -672,6 +687,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("context_items", "org_id", "state = 'published'"),
     // After `principals`: its owner is one.
     ("connections", "org_id", "read_default = true"),
+    ("storage_credentials", "org_id", "cloud = 'other'"),
+    // After `storage_credentials`: it names one.
+    ("external_locations", "org_id", "read_only = true"),
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
@@ -744,6 +762,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
+    ("lineage_events", "org_id", "source_name = 'renamed'"),
+    ("lineage_edges", "org_id", "source_name = 'renamed'"),
+    ("lineage_view_edges", "org_id", "incomplete = true"),
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
     ("alert_events", "org_id", "notified_at = now()"),
@@ -1465,6 +1486,20 @@ async fn the_volume_copy_key_is_drawn_once_and_a_broken_one_is_refused() -> Test
         text.contains(VOLUME_COPY_KEY) && !text.contains("c2hvcnQ"),
         "{text}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_analytics_actor_key_is_drawn_once_and_is_its_own() -> TestResult {
+    use krishiv_platform_store::install::{analytics_actor_key, volume_copy_key};
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let key = analytics_actor_key(&mut tx).await?;
+    tx.commit().await?;
+    assert_ne!(key, [0; 32]);
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(analytics_actor_key(&mut tx).await?, key);
+    assert_ne!(volume_copy_key(&mut tx).await?, key);
     Ok(())
 }
 

@@ -172,6 +172,7 @@ test.describe("recover a dropped schema", () => {
     });
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Undrop" }).click();
     const dialog = page.getByRole("dialog", { name: "Undrop under a new name" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Something else is called main.scratch.tmp now.");
     const field = dialog.getByLabel("New name");
@@ -262,6 +263,7 @@ test.describe("recover a dropped schema", () => {
     const before = reads();
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Delete now" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete main.scratch.tmp for good?" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("This deletes 1 item for good. Its stored table data: 512 bytes.");
     await expect(dialog).toContainText("It cannot be brought back");
     expect(stubs.sent.filter((s) => s.path.endsWith(":purge"))).toHaveLength(0);
@@ -574,6 +576,116 @@ test.describe("Catalog explorer and object pages", () => {
     );
     // The console runs nothing itself (whether the caller may share is a question asked with a POST).
     expect(stubs.sent.filter((s) => s.method !== "GET" && !s.path.endsWith("/access:explain"))).toEqual([]);
+  });
+
+  const TABLE_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order";
+  const stat = (id: number, over: object = {}) => ({
+    id,
+    committed_at: at(id - 13),
+    snapshot_id: "9223372036854775001",
+    inconsistent: false,
+    moved: null,
+    operation: "append",
+    total_records: 1_200_000,
+    added_records: 1_500,
+    deleted_records: 1,
+    total_position_deletes: 0,
+    total_equality_deletes: 0,
+    total_bytes: 2_516_582,
+    ...over,
+  });
+  const historyWith = (stats: object) => ({
+    ...LOOKUP,
+    [`GET ${TABLE_API}/commits`]: { json: COMMITS },
+    [`GET ${TABLE_API}/stats`]: stats,
+  });
+
+  test("History: when the data last changed, rows, size, the trend, and what each commit changed", async ({ page }) => {
+    const items = [stat(12, { operation: "replace", added_records: 0, deleted_records: 0 }), stat(11)];
+    await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items } }));
+    const facts = page.getByRole("region", { name: "Freshness and size" });
+    await expect(facts.locator("dt")).toHaveText(["Last data change", "Rows", "Data files"]);
+    // The compaction is newer and brought no data.
+    const commits = page.getByRole("list", { name: "History" }).getByRole("listitem");
+    const loaded = await commits.nth(1).locator("span").first().innerText();
+    await expect(facts.locator("dd").first()).toHaveText(loaded);
+    await expect(facts.locator("dd").nth(1)).toHaveText("1,200,000");
+    await expect(facts.locator("dd").nth(2)).toHaveText("2.4 MiB");
+    await expect(facts.locator(".db-plot svg")).toBeVisible();
+    await expect(facts.getByText("A gap is a commit")).toHaveCount(0);
+    await expect(commits.nth(1)).toContainText("1,500 rows written");
+    await expect(commits.nth(1)).toContainText("1 row removed or rewritten");
+    await expect(commits.first()).not.toContainText("rows");
+  });
+
+  test("History: a row count that is not known says why, and never shows the recorded total", async ({ page }) => {
+    const items = [stat(12, { total_position_deletes: 4, total_bytes: null }), stat(11, { moved: "rollback" })];
+    await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items } }));
+    const facts = page.getByRole("region", { name: "Freshness and size" });
+    await expect(facts.locator("dd").nth(1)).toContainText("Unknown: the table has delete files");
+    await expect(facts.locator("dd").nth(2)).toContainText("Unknown");
+    await expect(facts.getByText("A gap is a commit whose row count is not known.")).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "Rolled back to this snapshot" })).toHaveCount(1);
+  });
+
+  test("History: without the right to the numbers, the commits still list", async ({ page }) => {
+    const error = { error: { code: "KRISHIV_FORBIDDEN", class: "forbidden", message: "READ is needed on the table" } };
+    await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ status: 403, json: error }));
+    await expect(page.getByRole("region", { name: "Freshness and size" })).toContainText("READ is needed on the table");
+    await expect(page.getByRole("list", { name: "History" }).getByRole("listitem")).toHaveCount(2);
+  });
+
+  test("History: a table with no statistics yet says when they start", async ({ page }) => {
+    await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items: [], next_page_token: null } }));
+    await expect(page.getByText("They start with the next commit to the main branch.")).toBeVisible();
+  });
+
+  test("History: numbers older than the commits are read on their own, and a failed page can be retried", async ({
+    page,
+  }) => {
+    const compaction = stat(12, { operation: "replace", added_records: 0, deleted_records: 0 });
+    await open(
+      page,
+      `${ORDER_PAGE}?tab=history`,
+      historyWith({ json: { items: [compaction], next_page_token: "s2" } }),
+    );
+    const facts = page.getByRole("region", { name: "Freshness and size" });
+    await expect(facts.locator("dd").first()).toHaveText("None in the statistics read so far");
+    // The commit without a row in the statistics is listed, with no counts.
+    const second = page.getByRole("list", { name: "History" }).getByRole("listitem").nth(1);
+    await expect(second).not.toContainText("rows");
+    let fail = true;
+    await page.route(`**${TABLE_API}/stats?*page_token=s2*`, (route) =>
+      fail
+        ? route.fulfill({ status: 410, json: { error: { code: "gone", message: "The page is no longer kept." } } })
+        : route.fulfill({ json: { items: [stat(11, { operation: "replace", added_records: 88 })] } }),
+    );
+    await facts.getByRole("button", { name: "Show older statistics" }).click();
+    await expect(facts).toContainText("The page is no longer kept.");
+    await expect(facts.locator("dd").nth(1)).toHaveText("1,200,000");
+    fail = false;
+    await facts.getByRole("button", { name: "Try again" }).click();
+    await expect(second).toContainText("88 rows written");
+    await expect(facts.locator("dd").first()).toHaveText("None in the recorded statistics");
+    await expect(facts.getByRole("button")).toHaveCount(0);
+  });
+
+  test("History: older commits bring their numbers with them", async ({ page }) => {
+    await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items: [stat(12)], next_page_token: "s2" } }));
+    const [newest, oldest] = COMMITS.items;
+    await page.route(`**${TABLE_API}/commits?*`, (route) =>
+      route.fulfill({
+        json: route.request().url().includes("page_token=c2")
+          ? { items: [oldest] }
+          : { items: [newest], next_page_token: "c2" },
+      }),
+    );
+    await page.route(`**${TABLE_API}/stats?*page_token=s2*`, (route) =>
+      route.fulfill({ json: { items: [stat(11, { added_records: 77 })] } }),
+    );
+    await page.reload();
+    await page.getByRole("button", { name: "Show older commits" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: "77 rows written" })).toHaveCount(1);
   });
 
   test("comment: PATCH with If-Match on the version shown", async ({ page }) => {
@@ -1796,11 +1908,6 @@ test.describe("data in", () => {
   });
 
   test.fixme("metric views: the page follows the server's shapes", () => {});
-});
-
-test.describe("Home", () => {
-  test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
-  test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
 });
 
 // The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.

@@ -16,6 +16,7 @@ pub mod names;
 pub mod paths;
 pub mod quota;
 pub mod samples;
+pub mod storage;
 pub mod trash;
 pub mod volumes;
 pub mod workspace_names;
@@ -33,8 +34,8 @@ pub use trash::{
 use krishiv_platform_store::owned::OwnedKind;
 
 /// The catalog's owned kinds (each module registers its owned kinds): catalogs, schemas, the objects in them
-/// (`objects.kind` is the kind word) and connections, each with its `owner_id`; a change of owner raises the row's
-/// `version` like any other change (TA4.15).
+/// (`objects.kind` is the kind word), connections, storage credentials and external locations, each with its
+/// `owner_id`; a change of owner raises the row's `version` like any other change (TA4.15).
 pub const OWNED_KINDS: &[OwnedKind] = &[
     OwnedKind {
         table: "catalogs",
@@ -60,6 +61,20 @@ pub const OWNED_KINDS: &[OwnedKind] = &[
     OwnedKind {
         table: "connections",
         kind: "'connection'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+        live: "true",
+    },
+    OwnedKind {
+        table: "storage_credentials",
+        kind: "'storage_credential'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+        live: "true",
+    },
+    OwnedKind {
+        table: "external_locations",
+        kind: "'external_location'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
         live: "true",

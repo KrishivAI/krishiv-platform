@@ -24,10 +24,10 @@ use uuid::Uuid;
 use crate::api::trash_gate::Step;
 
 /// The rows that one round of a list reads.
-const ROUND: i64 = 500;
+pub(crate) const ROUND: i64 = 500;
 
 /// The rounds of one list call. A list that hides this many rows answers a short page with a token to go on from.
-const ROUNDS: usize = 20;
+pub(crate) const ROUNDS: usize = 20;
 
 /// What a caller may do with one thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,11 +150,11 @@ impl Connections {
     }
 }
 
-fn internal(cause: Cause) -> ApiError {
+pub(crate) fn internal(cause: Cause) -> ApiError {
     ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
 }
 
-fn field(name: &str, problem: &str) -> ApiError {
+pub(crate) fn field(name: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         "The request has a field that cannot be used.",
         vec![FieldProblem {
@@ -164,10 +164,10 @@ fn field(name: &str, problem: &str) -> ApiError {
     )
 }
 
-fn store_failed(error: StoreError) -> ApiError {
+pub(crate) fn store_failed(error: StoreError) -> ApiError {
     internal(krishiv_platform_api::store_cause(&error))
 }
 
-fn db_failed(error: sqlx::Error) -> ApiError {
+pub(crate) fn db_failed(error: sqlx::Error) -> ApiError {
     store_failed(error.into())
 }

@@ -375,6 +375,16 @@ impl GrantRoutes {
         lock_principal(tx, caller.principal_id)
             .await
             .map_err(|e| failure(&e))?;
+        Self::manage_unlocked_in(tx, caller, workspace, nodes).await
+    }
+
+    /// The decision of [`Self::manage_in`] without its locks: only for a route that writes nothing on it.
+    pub(crate) async fn manage_unlocked_in(
+        tx: &mut TenantTx,
+        caller: Caller,
+        workspace: Uuid,
+        nodes: &[Node],
+    ) -> Result<Outcome, ApiError> {
         let decided = decide_many_in(tx, workspace, caller.principal_id, Verb::Manage, &[nodes])
             .await
             .map_err(|e| failure(&e))?;
@@ -926,7 +936,10 @@ pub(crate) async fn grantee_in(tx: &mut TenantTx, id: &str, field: &str) -> Resu
 pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     match verb {
         Verb::RunCode => matches!(kind, Kind::Workspace),
-        Verb::Create(_) => matches!(kind, Kind::Workspace | Kind::Catalog | Kind::Schema),
+        Verb::Create(_) => matches!(
+            kind,
+            Kind::Workspace | Kind::Catalog | Kind::Schema | Kind::StorageCredential
+        ),
         Verb::Read => matches!(kind, Kind::Tag) || kind.takes(verb),
         _ => kind.takes(verb),
     }
@@ -958,8 +971,10 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::Project
         | Kind::Branch
         | Kind::Tag => matches!(kind, Kind::Workspace),
-        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing.
-        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace => false,
+        // A location is made with a right on the credential that reaches it.
+        Kind::ExternalLocation => matches!(kind, Kind::StorageCredential),
+        // A right on a connection, which takes no `CREATE` yet; a workspace is in nothing.
+        Kind::ForeignCatalog | Kind::Workspace => false,
     }
 }
 

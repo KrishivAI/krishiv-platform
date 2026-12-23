@@ -256,9 +256,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ListQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+pub(crate) struct ListQuery {
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 fn connection_of(text: &str) -> Result<Uuid, ApiError> {
@@ -415,7 +415,7 @@ fn object<'a>(id: Option<&'a str>, name: Option<&'a str>) -> Object<'a> {
     }
 }
 
-const fn changed<'a>(object: Object<'a>, changes: &'a [Change<'a>]) -> Changed<'a> {
+pub(crate) const fn changed<'a>(object: Object<'a>, changes: &'a [Change<'a>]) -> Changed<'a> {
     Changed {
         table: RecordTable::Workspace,
         object,
@@ -448,10 +448,10 @@ fn edits(
 }
 
 /// A request's place and what records it.
-struct Asked<'a> {
-    caller: &'a Caller,
-    workspace_id: Uuid,
-    recorder: &'a Recorder,
+pub(crate) struct Asked<'a> {
+    pub(crate) caller: &'a Caller,
+    pub(crate) workspace_id: Uuid,
+    pub(crate) recorder: &'a Recorder,
 }
 
 impl Connections {

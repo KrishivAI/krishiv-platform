@@ -200,6 +200,17 @@ const WEBHOOK: &[AuditField] = &[
 /// secret's value is nowhere in a connection.
 const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_ref")];
 
+/// What may change of a storage credential: its name and the cloud identity it names, as JSON text (never a key).
+const STORAGE_CREDENTIAL: &[AuditField] = &[plain("name"), plain("identity")];
+
+/// What may change of an external location.
+const EXTERNAL_LOCATION: &[AuditField] = &[
+    plain("name"),
+    plain("url"),
+    plain("credential_id"),
+    plain("read_only"),
+];
+
 /// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
 /// the text.
 const CONTEXT_ITEM: &[AuditField] = &[
@@ -408,6 +419,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("dashboard.restore", &["restore_dashboard"]),
     action("dashboard.run", &["run_dashboard"]),
     action("dashboard.update", &["update_dashboard"]),
+    action("external_location.create", &["create_external_location"]),
+    action("external_location.delete", &["delete_external_location"]),
+    changing(
+        "external_location.update",
+        &["update_external_location"],
+        EXTERNAL_LOCATION,
+    ),
     action("file.commit", &["complete_file_upload"]),
     action("file.delete", &["delete_file"]),
     AuditAction {
@@ -536,6 +554,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         ],
     ),
     action("session.sign_out", &["sign_out"]),
+    action("storage_credential.create", &["create_storage_credential"]),
+    action("storage_credential.delete", &["delete_storage_credential"]),
+    changing(
+        "storage_credential.update",
+        &["update_storage_credential"],
+        STORAGE_CREDENTIAL,
+    ),
     action("table.commit", &[]),
     AuditAction {
         records: AuditRecords::DeniedOnly,

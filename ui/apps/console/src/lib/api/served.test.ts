@@ -39,24 +39,12 @@ function sources(): { file: string; text: string }[] {
 const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
-  "ID1-l": ["GET /w/{}/principals"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   // Backfill: the same file keeps its button and its progress off the job page.
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
-  // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
-  "DB-1": [
-    "GET /w/{}/alerts",
-    "POST /w/{}/alerts",
-    "GET /w/{}/alerts/{}",
-    "PATCH /w/{}/alerts/{}",
-    "DELETE /w/{}/alerts/{}",
-    "GET /w/{}/alerts/{}/evaluations",
-    "POST /w/{}/alerts/{}:evaluate",
-    "POST /w/{}/dashboards/{}:run",
-  ],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
   "PG-1 piece 12": [
     "GET /w/{}/connections/{}/capabilities",

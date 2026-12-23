@@ -36,9 +36,10 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
-    ErrorCode, HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, ProjectDeploymentId, RunId, SavedQueryId, ServicePrincipalId,
-    SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
+    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, RunId,
+    SavedQueryId, ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TagId, TeamId,
+    TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -49,49 +50,78 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// The path parameters that name an object a record may name, and the object's kind. A parameter that is a secret
 /// (a code) is not here: the record then names the caller or the place, and `platformd`'s `audit_registry` test lists
 /// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
-/// sign-in.
-pub const OBJECT_PARAMS: &[(&str, &str)] = &[
-    ("agent", "agent"),
-    ("alert", "alert"),
-    ("branch", "branch"),
-    ("budget", "budget"),
-    ("cat", "catalog"),
-    ("compute", "compute"),
-    ("con", "connection"),
-    ("credential", "credential"),
-    ("dashboard", "dashboard"),
-    ("deployment", "project_deployment"),
-    ("flag", "flag"),
-    ("id", "object"),
-    ("item", "context_item"),
-    ("job", "job"),
-    ("kernel", "kernel"),
-    ("key", "workspace_setting"),
-    ("op", "operation"),
-    ("person", "person"),
-    ("policy", "compute_policy"),
-    ("principal", "principal"),
-    ("project", "project"),
-    ("provider", "oidc_provider"),
-    ("saved_query", "saved_query"),
-    ("record", "audit_record"),
-    ("rule", "alert_rule"),
-    ("sch", "schema"),
-    ("scope", "flag_scope"),
-    ("scope_id", "flag_scope"),
-    ("run", "run"),
-    ("service_principal", "service_principal"),
-    ("session", "session"),
-    ("statement", "statement"),
-    ("tag", "tag"),
-    ("target", "project_target_name"),
-    ("team", "team"),
-    ("token", "token"),
-    // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
-    ("type", "object"),
-    ("vol", "volume"),
-    ("webhook", "webhook"),
-    ("ws", "workspace"),
+/// sign-in. A group for each area of the platform, so that a new parameter changes the lines of its area only.
+pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
+    // Access.
+    &[
+        ("principal", "principal"),
+        ("tag", "tag"),
+        // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
+        ("type", "object"),
+    ],
+    // Agents.
+    &[("agent", "agent")],
+    // Catalog.
+    &[
+        ("branch", "branch"),
+        ("cat", "catalog"),
+        ("con", "connection"),
+        ("id", "object"),
+        ("item", "context_item"),
+        ("sch", "schema"),
+        ("scr", "storage_credential"),
+        ("vol", "volume"),
+        ("xlc", "external_location"),
+    ],
+    // Computes.
+    &[
+        ("compute", "compute"),
+        ("policy", "compute_policy"),
+        ("statement", "statement"),
+    ],
+    // Cost.
+    &[("budget", "budget")],
+    // Dashboards.
+    &[
+        ("alert", "alert"),
+        ("dashboard", "dashboard"),
+        ("saved_query", "saved_query"),
+    ],
+    // Identity.
+    &[
+        ("credential", "credential"),
+        ("session", "session"),
+        ("token", "token"),
+    ],
+    // Jobs.
+    &[("job", "job"), ("run", "run")],
+    // Notebooks.
+    &[("kernel", "kernel")],
+    // Organization.
+    &[
+        ("key", "workspace_setting"),
+        ("person", "person"),
+        ("provider", "oidc_provider"),
+        ("service_principal", "service_principal"),
+        ("team", "team"),
+        ("ws", "workspace"),
+    ],
+    // Platform.
+    &[
+        ("flag", "flag"),
+        ("op", "operation"),
+        ("scope", "flag_scope"),
+        ("scope_id", "flag_scope"),
+        ("webhook", "webhook"),
+    ],
+    // Projects.
+    &[
+        ("deployment", "project_deployment"),
+        ("project", "project"),
+        ("target", "project_target_name"),
+    ],
+    // Records.
+    &[("record", "audit_record"), ("rule", "alert_rule")],
 ];
 
 /// Writes the records of refused calls ([the module](self)). Cheap to clone.
@@ -260,7 +290,12 @@ impl Denials {
         (caller, principal): (Caller, &str),
     ) -> Result<Named, ApiError> {
         for (name, text) in params.iter().rev() {
-            let Some((_, kind)) = OBJECT_PARAMS.iter().find(|(param, _)| param == name) else {
+            let Some((_, kind)) = OBJECT_PARAMS
+                .iter()
+                .copied()
+                .flatten()
+                .find(|(param, _)| param == name)
+            else {
                 continue;
             };
             let named = match name.as_str() {
@@ -361,6 +396,8 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "con" => id::<ConnectionId>(text),
+        "scr" => id::<StorageCredentialId>(text),
+        "xlc" => id::<ExternalLocationId>(text),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),
         // A key as the table takes it; a flag's scope is not named.
