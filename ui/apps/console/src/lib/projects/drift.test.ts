@@ -56,6 +56,11 @@ describe("the two values of a field", () => {
     expect(valueTexts(null, same)).toEqual([undefined, `${"x".repeat(160)}…`]);
   });
 
+  it("are whole when asked", () => {
+    const long = "x".repeat(500);
+    expect(valueTexts(`${long}1`, `${long}2`, Infinity)).toEqual([`${long}1`, `${long}2`]);
+  });
+
   it("are not cut inside a character", () => {
     expect(valueTexts(null, "😀".repeat(200))[1]).toBe(`${"😀".repeat(160)}…`);
   });

@@ -49,6 +49,35 @@ test("nothing differs, and checking again asks again", async ({ page }) => {
   await expect.poll(asked).toBe(before + 1);
 });
 
+test("a value marked as hidden is never written, whatever comes with it", async ({ page }) => {
+  const fields = [{ name: "value", hidden: true, deployed: "old-token", now: "new-token".repeat(40) }];
+  const items = [{ address: "secret/a", object_id: "sec_a", change: "edited", fields }];
+  await open(page, `${TARGET}/drift`, { [API]: { json: { ...DRIFT, items } } });
+  await expect(page.getByRole("cell", { name: "Not shown" })).toHaveCount(2);
+  expect(await page.content()).not.toMatch(/old-token|new-token/);
+  await expect(page.getByRole("button", { name: "Show whole values" })).toHaveCount(0);
+});
+
+test("a long value is cut around the difference, and shown whole when asked", async ({ page }) => {
+  const same = "select 1 as x, ".repeat(40);
+  const fields = [{ name: "sql", hidden: false, deployed: `${same}2 as y`, now: `${same}3 as y` }];
+  const items = [{ address: "job/a", object_id: "job_a", change: "edited", fields }];
+  await open(page, `${TARGET}/drift`, { [API]: { json: { ...DRIFT, items } } });
+  const now = page.getByRole("region", { name: "Objects changed" }).locator("code").nth(1);
+  await expect(now).toHaveText(/^….*3 as y$/);
+  await page.getByRole("button", { name: "Show whole values: job/a sql" }).click();
+  await expect(now).toHaveText(`${same}3 as y`);
+});
+
+test("a check that fails says so and keeps what was found", async ({ page }) => {
+  await open(page, `${TARGET}/drift`);
+  await expect(page.getByText("4 objects were changed")).toBeVisible();
+  await page.route("**/targets/prod/drift*", (r) => r.fulfill({ status: 503, json: {} }));
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByText("4 objects were changed")).toBeVisible();
+});
+
 test("nothing is deployed yet", async ({ page }) => {
   await open(page, `${TARGET}/drift`, { [API]: { json: { ...DRIFT, deployment: null, items: [] } } });
   await expect(page.getByText("Nothing is deployed here yet, so there is nothing to compare with.")).toBeVisible();

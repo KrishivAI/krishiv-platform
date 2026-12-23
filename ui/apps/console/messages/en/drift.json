@@ -8,18 +8,19 @@
   "applying": "A deployment is being applied. This page checks again until it ends.",
   "partial": "The last deployment ended partly applied. Each object is compared with what was last applied to it.",
   "noneTitle": "No changes outside the project",
-  "noneBody": "Everything this target deployed is as the deployment left it.",
+  "noneBody": "What the last deployment set is still as it left it.",
   "tableLabel": "Objects changed outside the project",
   "summary": {
     "one": "{count} object was changed outside the project.",
     "other": "{count} objects were changed outside the project."
   },
-  "next": "The next deployment sets these objects to what the project's files say, and makes a deleted one again if the files still have it. To keep a change, put it in the project's files first.",
+  "next": "The next deployment can undo a change. To keep it, put it in the project's files, then make a plan to see what the deployment would do.",
   "colObject": "Object",
   "colField": "Field",
   "colDeployed": "As deployed",
   "colNow": "Now",
   "deleted": "Deleted",
   "notSet": "Not set",
-  "hidden": "Not shown"
+  "hidden": "Not shown",
+  "showWhole": "Show whole values"
 }

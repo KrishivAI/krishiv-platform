@@ -6365,9 +6365,9 @@ export interface components {
     ProjectDriftField: {
       /** @description The field's name. */
       name: string;
-      /** @description Whether the values are left out, as for a secret: both are null then. */
+      /** @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret. */
       hidden: boolean;
-      /** @description The value that was last deployed. Null when it was not set. */
+      /** @description The value that was last deployed. Null when it was not set; a field that is null on one side and absent on the other is not listed. */
       deployed: unknown;
       /** @description The value in the workspace. Null when it is not set. */
       now: unknown;

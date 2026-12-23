@@ -28,19 +28,19 @@ const unset = (v: unknown) => v === null || v === undefined;
 const plain = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
 /** The two values as texts, `undefined` for one that is not set. Texts that would look the same, or empty, are
-    quoted; long ones are cut around the first difference. */
-export function valueTexts(deployed: unknown, now: unknown): [string | undefined, string | undefined] {
+    quoted; long ones are cut to `max` characters around the first difference. */
+export function valueTexts(deployed: unknown, now: unknown, max = MAX): [string | undefined, string | undefined] {
   const set = [deployed, now].filter((v) => !unset(v));
   const texts = set.map((v) => plain(v).trim());
   const quoted = texts.includes("") || (texts.length === 2 && texts[0] === texts[1]);
   const [a, b] = [deployed, now].map((v) => (unset(v) ? undefined : [...(quoted ? JSON.stringify(v) : plain(v))]));
   let from = 0;
-  if (a && b && Math.max(a.length, b.length) > MAX) {
+  if (a && b && Math.max(a.length, b.length) > max) {
     let same = 0;
     while (same < Math.min(a.length, b.length) && a[same] === b[same]) same++;
     from = Math.max(0, same - LEAD);
   }
   const cut = (chars: string[] | undefined) =>
-    chars && (from > 0 ? "…" : "") + chars.slice(from, from + MAX).join("") + (chars.length > from + MAX ? "…" : "");
+    chars && (from > 0 ? "…" : "") + chars.slice(from, from + max).join("") + (chars.length > from + max ? "…" : "");
   return [cut(a), cut(b)];
 }

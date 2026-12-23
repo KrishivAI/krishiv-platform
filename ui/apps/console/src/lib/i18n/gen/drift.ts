@@ -15,10 +15,10 @@ export const notDeployed = (): string => msg("drift", "notDeployed", "Nothing is
 export const applying = (): string => msg("drift", "applying", "A deployment is being applied. This page checks again until it ends.");
 export const partial = (): string => msg("drift", "partial", "The last deployment ended partly applied. Each object is compared with what was last applied to it.");
 export const noneTitle = (): string => msg("drift", "noneTitle", "No changes outside the project");
-export const noneBody = (): string => msg("drift", "noneBody", "Everything this target deployed is as the deployment left it.");
+export const noneBody = (): string => msg("drift", "noneBody", "What the last deployment set is still as it left it.");
 export const tableLabel = (): string => msg("drift", "tableLabel", "Objects changed outside the project");
 export const summary = (values: { count: number }): string => plural("drift", "summary", {"one":"{count} object was changed outside the project.","other":"{count} objects were changed outside the project."} as { other: string }, values);
-export const next = (): string => msg("drift", "next", "The next deployment sets these objects to what the project's files say, and makes a deleted one again if the files still have it. To keep a change, put it in the project's files first.");
+export const next = (): string => msg("drift", "next", "The next deployment can undo a change. To keep it, put it in the project's files, then make a plan to see what the deployment would do.");
 export const colObject = (): string => msg("drift", "colObject", "Object");
 export const colField = (): string => msg("drift", "colField", "Field");
 export const colDeployed = (): string => msg("drift", "colDeployed", "As deployed");
@@ -26,3 +26,4 @@ export const colNow = (): string => msg("drift", "colNow", "Now");
 export const deleted = (): string => msg("drift", "deleted", "Deleted");
 export const notSet = (): string => msg("drift", "notSet", "Not set");
 export const hidden = (): string => msg("drift", "hidden", "Not shown");
+export const showWhole = (): string => msg("drift", "showWhole", "Show whole values");

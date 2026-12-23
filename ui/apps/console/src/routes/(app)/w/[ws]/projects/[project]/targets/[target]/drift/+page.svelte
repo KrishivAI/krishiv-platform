@@ -37,6 +37,8 @@
   const rows = $derived(driftRows(d?.items ?? []));
   const missing = $derived(read.error instanceof ApiError && read.error.status === 404);
   const loc = $derived(locale());
+  /** The rows whose long values are shown whole. */
+  let whole = $state<string[]>([]);
   let now = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => (now = Date.now()), 60_000);
@@ -69,7 +71,7 @@
       <h1>{missing ? pm.notFoundTitle() : m.title()}</h1>
       {#if !missing}<p class="sub">{m.intro({ project, target })}</p>{/if}
     </div>
-    {#if d?.deployment && !read.isError}
+    {#if d?.deployment && !missing}
       <div class="actions">
         <button class="k-btn" disabled={read.isFetching} onclick={() => read.refetch()}>{m.checkAgain()}</button>
       </div>
@@ -82,13 +84,14 @@
         <a class="k-btn" href={resolve("/(app)/w/[ws]/projects", { ws })}>{pm.backToList()}</a>
       {/snippet}
     </Empty>
-  {:else if read.isError}
+  {:else if read.isError && !d}
     <ErrorState read error={read.error} onRetry={() => read.refetch()} />
   {:else if !d}
     <Loading lines={6} />
   {:else if !d.deployment}
     <p class="jb-quiet">{m.notDeployed()}</p>
   {:else}
+    {#if read.isError}<ErrorState error={read.error} onRetry={() => read.refetch()} />{/if}
     {#if applying(d.deployment)}
       <p class="k-callout">{m.applying()}</p>
     {:else if d.deployment.state === "partial"}
@@ -116,7 +119,10 @@
           <tbody>
             {#each rows as r (r.key)}
               {@const f = r.field}
-              {@const [was, is] = valueTexts(f?.deployed, f?.now)}
+              {@const full = valueTexts(f?.deployed, f?.now, Infinity)}
+              {@const short = valueTexts(f?.deployed, f?.now)}
+              {@const cut = !f?.hidden && short.some((text, i) => text !== full[i])}
+              {@const [was, is] = whole.includes(r.key) ? full : short}
               <tr>
                 <td class="lead" data-label={m.colObject()}>
                   {#if r.job}
@@ -125,7 +131,18 @@
                     {r.address}
                   {/if}
                 </td>
-                <td data-label={m.colField()}>{f?.name ?? pm.noValue()}</td>
+                <td data-label={m.colField()}>
+                  {f?.name ?? pm.noValue()}
+                  {#if cut && !whole.includes(r.key)}
+                    <button
+                      class="k-btn k-btn--sm"
+                      aria-label="{m.showWhole()}: {r.address} {f?.name}"
+                      onclick={() => whole.push(r.key)}
+                    >
+                      {m.showWhole()}
+                    </button>
+                  {/if}
+                </td>
                 <td class="value" data-label={m.colDeployed()}>
                   {#if f}{@render value(was, f.hidden)}{:else}{pm.noValue()}{/if}
                 </td>
