@@ -488,6 +488,110 @@ impl DeviceLimits {
     }
 }
 
+/// The default per peer address on the statement token exchange: 50 unverified assertions in 10 minutes (the
+/// act-as design, "The two new routes"; mine).
+pub const ACT_AS_PER_PEER: Limit = PER_PEER;
+
+/// The default per member on the statement token exchange: 1,200 verified assertions a minute, above any statement
+/// rate a compute admits (mine).
+pub const ACT_AS_PER_MEMBER: Limit = Limit {
+    tries: 1_200,
+    window: Duration::from_secs(60),
+};
+
+/// Which limit of the statement token exchange refused a request (the `reason` label of
+/// `krishiv_platform_statement_exchanges_limited_total`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActAsLimit {
+    /// Too many unverified assertions from one peer address.
+    PeerAddress,
+    /// Too many verified assertions of one member.
+    Member,
+}
+
+impl ActAsLimit {
+    /// The label value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PeerAddress => "peer_address",
+            Self::Member => "member",
+        }
+    }
+}
+
+/// The statement token exchange's limits: unverified assertions per peer address, counted *before* the assertion is
+/// verified and taken back when it verifies ([`ActAsLimits::verified`]), so a peer is limited before any work
+/// and only by what it cannot prove; verified assertions per member. In memory, per process, as [`SignInLimits`].
+#[derive(Debug)]
+pub struct ActAsLimits {
+    peers: Mutex<Table<Peer>>,
+    members: Mutex<Table<uuid::Uuid>>,
+}
+
+impl Default for ActAsLimits {
+    fn default() -> Self {
+        Self::new(ACT_AS_PER_PEER, ACT_AS_PER_MEMBER)
+    }
+}
+
+impl ActAsLimits {
+    /// Limits of `per_peer` unverified and `per_member` verified assertions.
+    #[must_use]
+    pub fn new(per_peer: Limit, per_member: Limit) -> Self {
+        Self {
+            peers: Mutex::new(Table::new(per_peer)),
+            members: Mutex::new(Table::new(per_member)),
+        }
+    }
+
+    /// Counts a request from `peer` before its assertion is verified (nothing when the listener gave no address).
+    ///
+    /// # Errors
+    /// [`ActAsLimit::PeerAddress`] when the peer's window is full.
+    pub fn peer(&self, peer: Option<IpAddr>) -> Result<(), ActAsLimit> {
+        self.peer_at(peer, Instant::now())
+    }
+
+    /// The request's assertion verified for `member`: the peer's try is taken back and the member's counted.
+    ///
+    /// # Errors
+    /// [`ActAsLimit::Member`] when the member's window is full.
+    pub fn verified(&self, peer: Option<IpAddr>, member: uuid::Uuid) -> Result<(), ActAsLimit> {
+        self.verified_at(peer, member, Instant::now())
+    }
+
+    pub(crate) fn peer_at(&self, peer: Option<IpAddr>, now: Instant) -> Result<(), ActAsLimit> {
+        let Some(address) = peer else {
+            return Ok(());
+        };
+        self.peers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(Peer::of(address), now)
+            .map_err(|_| ActAsLimit::PeerAddress)
+    }
+
+    pub(crate) fn verified_at(
+        &self,
+        peer: Option<IpAddr>,
+        member: uuid::Uuid,
+        now: Instant,
+    ) -> Result<(), ActAsLimit> {
+        if let Some(address) = peer {
+            self.peers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .refund(&Peer::of(address));
+        }
+        self.members
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(member, now)
+            .map_err(|_| ActAsLimit::Member)
+    }
+}
+
 /// The default per service principal of the token exchange: 300 accepted exchanges in 10 minutes
 /// (`platform-id2-token-exchange.md` section 8; mine).
 pub const EXCHANGE_PER_PRINCIPAL: Limit = Limit {
@@ -1058,6 +1162,50 @@ mod tests {
             Ok(()),
             "B left the window"
         );
+    }
+
+    #[test]
+    fn act_as_counts_unverified_peers_and_verified_members() {
+        let limits = ActAsLimits::new(
+            Limit {
+                tries: 2,
+                window: MINUTE,
+            },
+            Limit {
+                tries: 3,
+                window: MINUTE,
+            },
+        );
+        let member = uuid::Uuid::new_v4();
+        let peer = Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)));
+        let now = Instant::now();
+        // Verified assertions are taken back at the peer: only the member's limit holds them.
+        for _ in 0..3 {
+            assert_eq!(limits.peer_at(peer, now), Ok(()));
+            assert_eq!(limits.verified_at(peer, member, now), Ok(()));
+        }
+        assert_eq!(limits.peer_at(peer, now), Ok(()));
+        assert_eq!(
+            limits.verified_at(peer, member, now),
+            Err(ActAsLimit::Member),
+            "the fourth verified assertion of one member"
+        );
+        // Unverified ones count at the peer.
+        assert_eq!(limits.peer_at(peer, now), Ok(()));
+        assert_eq!(limits.peer_at(peer, now), Ok(()));
+        assert_eq!(
+            limits.peer_at(peer, now),
+            Err(ActAsLimit::PeerAddress),
+            "the third unverified assertion from one peer"
+        );
+        assert_eq!(limits.peer_at(None, now), Ok(()), "no address, no count");
+        assert_eq!(
+            limits.peer_at(peer, now + MINUTE),
+            Ok(()),
+            "the window passed"
+        );
+        assert_eq!(ActAsLimit::PeerAddress.as_str(), "peer_address");
+        assert_eq!(ActAsLimit::Member.as_str(), "member");
     }
 
     #[test]

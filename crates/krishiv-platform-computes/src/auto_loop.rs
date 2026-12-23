@@ -12,8 +12,10 @@
 //! decision and writes nothing (the 15 minute interval). So the step needs no grant of its own.
 //!
 //! **`concurrency`** ([`crate::auto_concurrency`]) moves only while its enforcement is in force: a decision with no
-//! effect would be wrong. No limit is written to a member yet (K2-E3), so every set limit is `pending` and the step
-//! counts the hold (`krishiv_platform_auto_held_total{reason="pending"}`) and reads nothing. Once in force, its signals
+//! effect would be wrong. It is in force on a backend whose members take the platform's group document
+//! ([`crate::resource_groups::writes_groups`]: `local`, `docker`; T8 RT2-c), where the pass writes Auto's value to
+//! every running member. On the others the step counts the hold
+//! (`krishiv_platform_auto_held_total{reason="pending"}`) and reads nothing. Once in force, its signals
 //! are read once per workspace and run, outside the claim lock, from the workspace's `query_history` (the last five
 //! minutes) and the `query_live` rows of current members; the step then locks the claim row, reads the compute again
 //! and decides on the signals of its own queries.
@@ -35,7 +37,6 @@ use crate::auto::{Auto, Bounds, Knob, Reason};
 use crate::auto_concurrency::{self, Ended, Live, Move, Window};
 use crate::auto_idle::{self, Interval, Outcome};
 use crate::claims::ComputeKey;
-use crate::compute_api::{Enforcement, LimitEnforcement};
 use crate::settings::{IdleRange, Limits};
 
 /// How often the loop steps.
@@ -113,7 +114,6 @@ pub struct AutoSteps {
     idle: IdleRange,
     allowance: SignedDuration,
     metrics: Option<Arc<Metrics>>,
-    enforced: bool,
     /// The last compute of the batch before, while a pass is under way.
     after: Arc<Mutex<Option<ComputeKey>>>,
 }
@@ -123,7 +123,6 @@ impl std::fmt::Debug for AutoSteps {
         f.debug_struct("AutoSteps")
             .field("idle", &self.idle)
             .field("allowance", &self.allowance)
-            .field("enforced", &self.enforced)
             .finish_non_exhaustive()
     }
 }
@@ -157,30 +156,13 @@ impl AutoSteps {
             idle,
             allowance,
             metrics,
-            enforced: false,
             after: Arc::new(Mutex::new(None)),
         }
     }
 
-    /// Treats every compute's `concurrency` as in force, whatever its enforcement says: for tests of the rule's path
-    /// through the store, until K2-E3 writes the limit to the members and [`LimitEnforcement`] answers so.
-    #[must_use]
-    pub const fn assume_concurrency_enforced(mut self) -> Self {
-        self.enforced = true;
-        self
-    }
-
     /// Whether a `concurrency` set on a compute of `backend` is in force.
-    fn in_force(&self, backend: &str) -> bool {
-        let set = Limits {
-            concurrency: Some(1),
-            ..Limits::default()
-        };
-        self.enforced
-            || matches!(
-                LimitEnforcement::of(&set, backend).concurrency,
-                Some(Enforcement::Locked | Enforcement::SessionDefault)
-            )
+    fn in_force(backend: &str) -> bool {
+        crate::resource_groups::writes_groups(backend)
     }
 
     /// The next [`BATCH`] computes in mode `auto` after `after`, across organizations, by workspace.
@@ -237,7 +219,7 @@ impl AutoSteps {
             // A backend that does not enforce `concurrency` yet: held with no transaction, so the inert half costs the
             // database nothing per compute and minute (review of #161, P3 2). Every automatic compute is counted here,
             // also one with `concurrency` pinned or no limit set, which the step itself would leave alone.
-            if !self.in_force(&backend) {
+            if !Self::in_force(&backend) {
                 if let Some(m) = &self.metrics {
                     m.auto_held(Hold::Pending.as_str());
                 }
@@ -383,7 +365,7 @@ impl AutoSteps {
         let Some(c) = auto.limits(own).concurrency else {
             return Ok(Gate::Nothing);
         };
-        if !self.in_force(&row.backend) {
+        if !Self::in_force(&row.backend) {
             return Ok(Gate::Pending);
         }
         Ok(Gate::Open {

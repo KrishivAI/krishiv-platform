@@ -37,7 +37,7 @@ use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AccessRequestId, AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId,
     ErrorCode, HiddenObject, JobId, KernelId, NotebookSessionId, NoticeId, OidcProviderId,
-    OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, RunId, SavedQueryId,
+    OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId, RunId, SavedQueryId,
     ServicePrincipalId, SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
@@ -61,7 +61,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("type", "object"),
     ],
     // Agents.
-    &[("agent", "agent")],
+    &[("agent", "agent"), ("proposal", "proposal")],
     // Catalog.
     &[
         ("branch", "branch"),
@@ -409,6 +409,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
+        "proposal" => id::<ProposalId>(text),
         "provider" => id::<OidcProviderId>(text),
         "request" => id::<AccessRequestId>(text),
         "notice" => id::<NoticeId>(text),

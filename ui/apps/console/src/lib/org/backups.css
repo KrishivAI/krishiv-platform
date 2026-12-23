@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The Backups page: commands that wrap instead of widening a phone's page, and cells of several lines. */
+.bk-command {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.bk-command code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bk-refusal p,
+.k-page .bk-list td p {
+  margin: 0;
+}
+.k-page .bk-list td {
+  height: auto;
+  white-space: normal;
+  vertical-align: top;
+  padding-block: 10px;
+}
+.k-page .bk-list td code {
+  overflow-wrap: anywhere;
+}
+.k-page .bk-list td.bk-one-line {
+  white-space: nowrap;
+}
+.bk-on {
+  min-height: 44px;
+}
+.bk-not-held {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
