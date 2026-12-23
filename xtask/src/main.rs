@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+mod doctor;
 mod files;
 mod generated;
 mod idempotency;
@@ -20,6 +21,7 @@ mod policy_cmd;
 mod release;
 mod release_cmd;
 mod release_digests;
+mod release_uat;
 mod release_workflow;
 mod review_carry;
 mod sdks;
@@ -29,7 +31,7 @@ mod test_scope;
 
 const USAGE: &str = "usage: cargo xtask <layering | workspace-lints | file-size | licence-headers | closed-guard | \
                      log-calls | metrics-reference [--check] | sdks [--check] | idempotency [--check] | \
-                     precheck | generated | compat [--check] | \
+                     precheck | doctor | generated | compat [--check] | \
                      release-check [VERSION] | \
                      changelog-fold --version V --date YYYY-MM-DD --out FILE | workflow-lint | deny-ignores | \
                      pr-size --base REF | changes --base REF | changelog --base REF | \
@@ -50,6 +52,7 @@ fn main() -> ExitCode {
         return code;
     }
     let result = match cmd.as_str() {
+        "doctor" => doctor::command(&root, rest),
         "generated" => generated::generated(&root, rest),
         "compat" => release_cmd::compat(&root, rest),
         "release-check" => release_cmd::release_check(&root, rest),

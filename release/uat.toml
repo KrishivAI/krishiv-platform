@@ -1,0 +1,81 @@
+# The results of the release's manual test journeys (UAT). `cargo xtask release-check VERSION` reads this file and fails
+# until every journey of the release has a result, so the dry run of a release stops while one is open.
+# A pre-release version (`X.Y.Z-rc.1`) is not checked: the journeys are walked on it.
+#
+# release: the version the results are for; it must equal VERSION. Empty the results when it moves to the next release.
+# [J1], [J-DEV], ...: one table per journey, none left out: J1 to J10 (the journeys of 0.1), then each `## J...` heading
+# of crates/platformd/tests/journeys/README.md. Unknown keys fail. Each has
+#   result: "" (not walked yet), "pass" (every step passed) or "exception" (released without a pass, on the owner's
+#     decision)
+#   reason and date (YYYY-MM-DD): required for an exception, refused otherwise
+# Results only: no names, addresses or details of an open security problem; this file is public.
+release = "0.2.0"
+
+[J1]
+result = ""
+
+[J2]
+result = ""
+
+[J3]
+result = ""
+
+[J4]
+result = ""
+
+[J5]
+result = ""
+
+[J6]
+result = ""
+
+[J7]
+result = ""
+
+[J8]
+result = ""
+
+[J9]
+result = ""
+
+[J10]
+result = ""
+
+[J23]
+result = ""
+
+[J17]
+result = ""
+
+[J20]
+result = ""
+
+[J-DEV]
+result = ""
+
+[J14]
+result = ""
+
+[J19]
+result = ""
+
+[J22]
+result = ""
+
+[J13]
+result = ""
+
+[J15]
+result = ""
+
+[J16]
+result = ""
+
+[J18]
+result = ""
+
+[J21]
+result = ""
+
+[J-ADMIN]
+result = ""
