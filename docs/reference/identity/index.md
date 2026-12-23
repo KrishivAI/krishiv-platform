@@ -4,23 +4,19 @@ description: "Signing in to the Krishiv Platform: the setup link, passwords and 
 
 # Signing in and principals
 
-> **Draft.** On `main` only the routes and their request and answer shapes are merged (they are in
-> `openapi.json`), and so are the tables behind them. No handler serves them yet, and `platformd` does not
-> serve the API. The behaviour on this page is the design. Values marked *(design)* are not fixed yet. This
-> page becomes final with the sign-in handlers (the setup link, passwords and recovery codes are in review).
-
 ## Principals
 
-A principal is anything that holds grants. There are three kinds in an organization:
+A principal is anything that holds grants. There are four kinds in an organization
+([how a request is decided](../../concepts/access.md#how-a-request-is-decided) for each of them):
 
 | Kind | What it is | Signs in |
 |---|---|---|
 | Person | A human. Keyed by sign-in provider and subject, never by email address. | Yes |
 | Service principal | A program: a scheduler, a pipeline, a BI server. It authenticates with service tokens. | With a token |
 | Team | A group of people and service principals at the organization level. It holds grants for its members. | Never |
+| Agent | A program that works through the platform MCP and has a person or team as its [owner](../../agents/index.md). | Not yet |
 
-In the API, `kind` is `person`, `team` or `service_principal`. A fourth value, `agent`, is an
-[agent](../../agents/index.md): a program that works through the platform MCP and has a person or team as its owner.
+In the API, `kind` is `person`, `service_principal`, `team` or `agent`.
 
 Only an admin adds a person to a workspace. There is no self-join, and a person who is not an admin cannot invite
 anyone. A person's `state` is `pending` (added, has not signed in yet), `active` or `deactivated`. There is no
@@ -31,7 +27,9 @@ admin cannot be deactivated or lose the role (`409 last_admin`).
 |---|---|
 | `/api/v1/org/people`, `/api/v1/org/people/{person}` | List, add (as `pending`, with an invitation shown once), read and rename people. |
 | `POST /api/v1/org/people/{person}:deactivate`, `:reactivate` | Deactivate or reactivate a person. |
-| `POST /api/v1/org/people/{person}:reset-credentials` | Make a person enrol again. Not served yet: it waits for the route that accepts the code. |
+| `GET /api/v1/org/people/{person}/owned` | What a person owns, to choose who takes it over when you deactivate them. |
+| `POST /api/v1/org/people/{person}:reinvite` | A new invitation for a person who has not signed in yet. |
+| `POST /api/v1/org/people/{person}:reset-credentials` | Make a person enrol again: their credentials and sessions end, and the answer shows a new invitation once. |
 | `POST /api/v1/org/people/{person}/sessions:revoke-all` | Sign a person out everywhere. |
 | `/api/v1/org/teams`, `/api/v1/org/teams/{team}/members` | Teams and their members. |
 | `/api/v1/org/service-principals`, `.../{service_principal}/tokens` | Service principals and their tokens. |
@@ -40,9 +38,9 @@ admin cannot be deactivated or lose the role (`409 last_admin`).
 
 ## The first sign-in: the setup link
 
-`krishiv admin init` (the same as `platformd init`) prints a link that can be used once and is valid for 1 hour *(design)*. The person who opens
-it creates the organization, its first workspace `default`, and their own account. They become organization
-admin and admin of `default`. The answer is `POST /api/v1/auth/setup` with `code`, `name`, `email` and
+`krishiv admin init` (the same as `platformd init`) prints a link that can be used once and is valid for 1 hour. The
+person who opens it creates the organization, its first workspace `default`, and their own account. They become
+organization admin and admin of `default`. The answer is `POST /api/v1/auth/setup` with `code`, `name`, `email` and
 `password`.
 
 Each run of `init` voids the links it made before. A second run never makes a second organization. When the
@@ -60,23 +58,30 @@ else may have seen a link that is not used yet, run `krishiv setup --print` agai
 
 ## Passwords and the second step
 
-A password is never enough on its own. After it, the person must give a passkey or a one-time code (TOTP).
-A new person has an enrolment window: they can sign in with the password alone, and that session can only
-enrol a second step. They also get ten recovery codes. Each code works once.
+A password is never enough on its own. After it, the person must give a passkey. A new person has 24 hours to add
+one: they can sign in with the password alone, and that session lasts 15 minutes and can only add a passkey. With the
+first passkey they also get ten recovery codes.
 
-Passwords are 8 characters or longer and at most 1,024 bytes *(design)*. An unknown name and a wrong password
-get the same answer after the same time. Tries are limited for each email address and for each caller's address. Behind
-a reverse proxy all callers share one address until you [tell `platformd` about the proxy](../reverse-proxy.md), and
-then one caller's requests can lock sign-in for everyone while they last and for up to 10 minutes after.
+> **Draft.** No sign-in page takes a recovery code yet, and one-time codes from an authenticator app (TOTP) are not
+> served yet. So add a second passkey on another device. If the only administrator loses their passkey, whoever runs the
+> server makes a [recovery link](#the-first-sign-in-the-setup-link), which adds another administrator with another
+> email address.
+
+Passwords are 8 characters or longer and at most 1,024 bytes. An unknown name and a wrong password get the same answer
+after the same time. Tries are limited for each email address and for each caller's address. Behind a reverse proxy
+all callers share one address until you [tell `platformd` about the proxy](../reverse-proxy.md), and then one caller's
+requests can lock sign-in for everyone while they last and for up to 10 minutes after.
 
 The organization's `sign_in.methods` setting chooses what is allowed: `password_and_second_step`,
 `passkey_only` or `oidc_only`.
 
 | Routes | What they do |
 |---|---|
-| `POST /api/v1/auth/password`, `/auth/passkey:begin`, `/auth/passkey:finish`, `/auth/totp` | Sign in. The answer's `state` is `signed_in`, `second_step` or `enrol`. |
+| `POST /api/v1/auth/password`, `/auth/passkey:begin`, `/auth/passkey:finish` | Sign in. The answer's `state` is `signed_in`, `second_step` or `enrol`. |
 | `GET /api/v1/auth/methods` | The sign-in methods the organization allows. |
-| `/api/v1/me/credentials`, `.../passkey:begin`, `.../totp:begin` | List and enrol credentials. A credential's kind is `password`, `passkey`, `totp` or `recovery`. |
+| `/api/v1/me/credentials`, `.../passkey:begin`, `.../passkey:finish`, `.../{credential}` | List your credentials, add a passkey, rename or remove one. |
+| `POST /api/v1/me/credentials/password:change` | Change your password. |
+| `POST /api/v1/me/credentials/recovery:regenerate` | Ten new recovery codes; the old ones stop working. `409` without a passkey. |
 | `GET /api/v1/auth/keys` | The public keys that the platform's own tokens are signed with, as a JWKS. A token names its key in `kid`; read the set again when it names one you do not have. |
 | `POST /api/v1/auth/sign-out` | Sign out. |
 

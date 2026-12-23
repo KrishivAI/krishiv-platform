@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What only the Repair and Replay dialogs need. Apart from `model.ts` and `queries.ts`, which every job page loads:
-// `Rerun.svelte` is loaded when a finished run is open, and this with it.
-import { api, body } from "#lib/api/client.ts";
+// What only the Repair and Replay dialogs need, and one version's query, which Compare runs reads too. Apart from
+// `model.ts` and `queries.ts`, which every job page loads: `Rerun.svelte` is loaded when a finished run is open, and
+// this with it.
+import { api, ApiError, body } from "#lib/api/client.ts";
 import { jobKeys } from "./keys.ts";
 import type { Attempt, JobVersion, TaskDef } from "./model.ts";
 
-/** One version of a job by its number, or `null` when the job no longer lists it; a version never changes. */
+/**
+ * One version of a job by its number, or `null` when the job no longer lists it, is deleted or cannot be read; a version
+ * never changes.
+ */
 export const jobVersionQuery = (ws: string, job: string, n: number, enabled: boolean) => ({
   queryKey: jobKeys.jobVersion(ws, job, n),
   queryFn: async (): Promise<JobVersion | null> => {
     let token: string | null | undefined;
-    do {
-      const query = { page_size: 1000, ...(token ? { page_token: token } : {}) };
-      const page = body(await api.GET("/api/v1/w/{ws}/jobs/{job}/versions", { params: { path: { ws, job }, query } }));
-      const found = page.items.find((v) => v.number === n);
-      if (found) return found;
-      token = page.next_page_token;
-    } while (token);
+    try {
+      do {
+        const query = { page_size: 1000, ...(token ? { page_token: token } : {}) };
+        const page = body(
+          await api.GET("/api/v1/w/{ws}/jobs/{job}/versions", { params: { path: { ws, job }, query } }),
+        );
+        const found = page.items.find((v) => v.number === n);
+        if (found) return found;
+        token = page.next_page_token;
+      } while (token);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
     return null;
   },
   enabled,
