@@ -17,17 +17,20 @@ decides on it.
 | Kind | A proposal of this kind is |
 |---|---|
 | `api` | One call to a platform API route that accepts proposals. |
-| `diff` | A change to one file of a volume, against the version the agent read. |
+| `diff` *(design)* | A change to one file of a volume, against the version the agent read. |
 
-Proposals of other kinds come later; one filed now is refused with `KRISHIV_PROPOSAL_KIND_NOT_AVAILABLE`.
+Only `api` proposals can be filed today.
 
 The same proposal filed again within 10 minutes returns the one already open.
 
 ## Who approves
 
-A person, never an agent. For an agent principal, any person who holds the rights the change needs may approve.
-The agent's owner is told at once; the other people who could approve are told after an hour if the owner has
-not decided. A person who does not hold those rights does not see the proposal at all.
+A person, never an agent. To approve or reject, a person needs `MANAGE` on the workspace. The changes that can be
+proposed today need no other right. Apart from the agent that filed it, only people who could decide on a proposal see
+it.
+
+The agent's owner will be told at once, and the other people who could approve after an hour if the owner has not
+decided *(design)*.
 
 An approved change runs as the person who approved it, bound by their rights, and records the agent as the one
 that asked.
