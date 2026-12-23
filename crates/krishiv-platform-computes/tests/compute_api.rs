@@ -28,6 +28,7 @@ use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, JobRefused, MOST_JOB_COMPUTES,
     NewJobCompute, Privilege, SetupCompute, Started,
 };
+use krishiv_platform_computes::engine::{EngineCatalog, Version};
 use krishiv_platform_computes::operations::{self, EndAnswer};
 use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
@@ -1689,6 +1690,41 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(field(&answer), "trusts_install_root");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_and_an_edit_refuse_an_engine_the_install_does_not_have() -> TestResult {
+    let w = World::with(ComputeRules {
+        engines: Some(EngineCatalog::installed(Version::parse("0.3.1")?)),
+        ..rules()?
+    })
+    .await?;
+    for (name, setting) in [("a", "stable"), ("b", "0.3"), ("c", "0.3.1")] {
+        let body = serde_json::json!({ "name": name, "size": "S", "engine_setting": setting });
+        let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+        assert_eq!(status, StatusCode::CREATED, "{setting}: {made}");
+    }
+    let one = format!("{}/a", w.base());
+    for setting in ["lts", "preview", "0.4", "0.3.0"] {
+        let create = serde_json::json!({ "name": "d", "size": "S", "engine_setting": setting });
+        let edit = serde_json::json!({ "engine_setting": setting });
+        for (method, uri, body) in [("POST", &w.base(), &create), ("PATCH", &one, &edit)] {
+            let (status, _, answer) = w.json(method, uri, body, None).await?;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{method} {setting}: {answer}"
+            );
+            assert_eq!(class(&answer), "KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED");
+            assert!(
+                answer.to_string().contains("0.3.1"),
+                "names what it has: {answer}"
+            );
+        }
+    }
+    let (_, _, kept) = w.call("GET", &one, Some(w.principal), None).await?;
+    assert_eq!(kept["engine_setting"], "stable");
     Ok(())
 }
 

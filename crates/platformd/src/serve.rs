@@ -951,7 +951,12 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         .computes
         .as_ref()
         .map_or(local::KIND, Computes::backend);
-    let rules = computes_mount::install_rules(backend, config.admission)
+    let engines = config
+        .computes
+        .as_ref()
+        .map(Computes::engines)
+        .transpose()?;
+    let rules = computes_mount::install_rules(backend, engines, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
     // policy's start timeout as the cold-start allowance.

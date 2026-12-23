@@ -12,6 +12,7 @@ pub mod hold;
 pub mod proxy;
 pub mod server;
 pub mod snapfile;
+pub mod source;
 pub mod stream;
 pub mod table;
 pub mod wake;

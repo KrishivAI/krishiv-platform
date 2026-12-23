@@ -6,17 +6,12 @@
 //!
 //! **The keys** are a closed list ([`KEYS`]); any other is `404`. A value is stored as JSON text in
 //! `workspace_settings` (the workspace's own transaction); a `PUT` of another shape is `400` with the field
-//! `value`. Phase 1 has seven:
+//! `value`. A key is on the list only when something reads it, so a setting that is stored is one that holds:
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
-//! | `run_code` | boolean | `false` (`notebooks.md` section 5.2) |
-//! | `kernel_secrets` | boolean | `false` (the same section) |
-//! | `kernel_internet` | boolean | `true` (`sandboxes.md` TM7) |
 //! | `compute.default` | a compute id, or `null` | `null` (console section 2.13) |
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
-//! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
-//! | `statement.read_threshold_bytes` | bytes `>= 0` | 10 GB (`computes.md`, UI8) |
 //!
 //! `compute.default` is checked for an id's form only; that the compute exists is the reader's to check (a
 //! compute removed later leaves the setting as it was).
@@ -53,52 +48,28 @@ use crate::workspaces::{Row, standing};
 /// What a key's value is (module doc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// `true` or `false`.
-    Bool,
     /// A compute id, or `null`.
     ComputeOrNull,
     /// A byte count `>= 0`, or `null`.
     BytesOrNull,
-    /// A byte count `>= 0`.
-    Bytes,
-    /// A count `>= 1`.
-    Count,
 }
 
 /// A key's default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Initial {
-    /// A boolean.
-    Bool(bool),
     /// A number.
     Int(i64),
     /// `null`.
     Null,
 }
 
-/// 10^9 bytes: the spec's GB.
-const GB: i64 = 1_000_000_000;
-
 /// The settings a workspace has: key, shape and default (module doc).
 pub const KEYS: &[(&str, Shape, Initial)] = &[
-    ("run_code", Shape::Bool, Initial::Bool(false)),
-    ("kernel_secrets", Shape::Bool, Initial::Bool(false)),
-    ("kernel_internet", Shape::Bool, Initial::Bool(true)),
     ("compute.default", Shape::ComputeOrNull, Initial::Null),
     (
         PERSONAL_QUOTA_KEY,
         Shape::BytesOrNull,
         Initial::Int(DEFAULT_PERSONAL_QUOTA_BYTES),
-    ),
-    (
-        "results.download_max_rows",
-        Shape::Count,
-        Initial::Int(1_000_000),
-    ),
-    (
-        "statement.read_threshold_bytes",
-        Shape::Bytes,
-        Initial::Int(10 * GB),
     ),
 ];
 
@@ -126,7 +97,6 @@ fn key_of(key: &str) -> Option<(Shape, Initial)> {
 #[must_use]
 pub fn default_of(key: &str) -> Option<Value> {
     key_of(key).map(|(_, default)| match default {
-        Initial::Bool(b) => Value::Bool(b),
         Initial::Int(n) => Value::from(n),
         Initial::Null => Value::Null,
     })
@@ -134,19 +104,15 @@ pub fn default_of(key: &str) -> Option<Value> {
 
 /// Checks `value` against `shape`.
 fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
-    let count_from = |least: i64| value.as_i64().is_some_and(|n| n >= least);
     let (ok, problem) = match shape {
-        Shape::Bool => (value.is_boolean(), "true or false"),
         Shape::ComputeOrNull => (
             value.is_null() || value.as_str().is_some_and(has_id_form),
             "a compute id or null",
         ),
         Shape::BytesOrNull => (
-            value.is_null() || count_from(0),
+            value.is_null() || value.as_i64().is_some_and(|n| n >= 0),
             "a whole number of bytes, 0 or more, or null",
         ),
-        Shape::Bytes => (count_from(0), "a whole number of bytes, 0 or more"),
-        Shape::Count => (count_from(1), "a whole number, 1 or more"),
     };
     if ok {
         return Ok(());
@@ -427,14 +393,12 @@ mod tests {
 
     #[test]
     fn the_list_is_closed_and_every_key_has_a_default_of_its_shape() {
-        assert_eq!(default_of("run_code"), Some(Value::Bool(false)));
-        assert_eq!(default_of("kernel_internet"), Some(Value::Bool(true)));
         assert_eq!(default_of("compute.default"), Some(Value::Null));
         assert_eq!(
-            default_of("statement.read_threshold_bytes"),
-            Some(json!(10_000_000_000_i64))
+            default_of(PERSONAL_QUOTA_KEY),
+            Some(json!(100_000_000_000_i64))
         );
-        assert_eq!(default_of("RUN_CODE"), None);
+        assert_eq!(default_of("COMPUTE.DEFAULT"), None);
         for (key, shape, _) in KEYS {
             let default = default_of(key).unwrap_or_default();
             assert!(check_value(*shape, &default).is_ok(), "{key}");
@@ -443,8 +407,6 @@ mod tests {
 
     #[test]
     fn values_are_checked_against_the_key_shape() {
-        assert!(check_value(Shape::Bool, &json!(true)).is_ok());
-        assert!(check_value(Shape::Bool, &json!("true")).is_err());
         assert!(
             check_value(
                 Shape::ComputeOrNull,
@@ -456,11 +418,9 @@ mod tests {
         assert!(check_value(Shape::ComputeOrNull, &json!(7)).is_err());
         assert!(check_value(Shape::BytesOrNull, &Value::Null).is_ok());
         assert!(check_value(Shape::BytesOrNull, &json!(-1)).is_err());
-        assert!(check_value(Shape::Bytes, &json!(0)).is_ok());
-        assert!(check_value(Shape::Bytes, &Value::Null).is_err());
-        assert!(check_value(Shape::Bytes, &json!(1.5)).is_err());
-        assert!(check_value(Shape::Count, &json!(0)).is_err());
-        assert!(check_value(Shape::Count, &json!(1)).is_ok());
+        assert!(check_value(Shape::BytesOrNull, &json!(0)).is_ok());
+        assert!(check_value(Shape::BytesOrNull, &json!(1.5)).is_err());
+        assert!(check_value(Shape::BytesOrNull, &json!(true)).is_err());
     }
 
     /// Nit 2 of Fable 8254378: the write itself refuses a workspace that is no longer `active`.
@@ -493,7 +453,7 @@ mod tests {
         .await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(caller.org_id, ws).await?;
-        let written = upsert(&mut tx, caller, ws, "run_code", "true", 0)
+        let written = upsert(&mut tx, caller, ws, PERSONAL_QUOTA_KEY, "1000", 0)
             .await
             .map_err(|e| format!("{e:?}"))?;
         assert!(written.is_none());

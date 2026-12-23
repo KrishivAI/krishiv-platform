@@ -12,6 +12,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Architecture](concepts/architecture.md): control plane, computes, storage and PostgreSQL, and what runs where.
 - [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
 - [Access](concepts/access.md): who can hold access, grants and roles, and how each request is decided.
+- [Compute](concepts/compute.md): kinds, sizes, starting and idle stop, limits, Auto and what separates computes.
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.

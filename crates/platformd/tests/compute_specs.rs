@@ -31,7 +31,7 @@ use krishiv_platform_identity::authority::{
 };
 use krishiv_platform_testkit::TestDb;
 use platformd::compute_specs::{
-    CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
+    CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs, RESULT_CACHE_KEY,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -253,6 +253,34 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
     ));
     let causes = specs.refusal_causes(&key).await?;
     assert_eq!(causes.holding().count(), 0, "{causes:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_sql_computes_members_start_with_the_result_cache_on() -> TestResult {
+    let specs = specs(&certificate()?, false);
+    let row = member(Uuid::new_v4(), None, None);
+    for profile in Profile::ALL {
+        let on = if profile == Profile::Sql {
+            "true"
+        } else {
+            "false"
+        };
+        let compute = ComputeRow {
+            profile,
+            ..compute(local::KIND)
+        };
+        let config = specs
+            .member_spec(&key(), &compute, &row)
+            .await?
+            .engine_config;
+        let set: Vec<&str> = config
+            .iter()
+            .filter(|(k, _)| k == RESULT_CACHE_KEY)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(set, [on], "{profile:?}");
+    }
     Ok(())
 }
 
