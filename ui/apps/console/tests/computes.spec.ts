@@ -209,7 +209,7 @@ test("compute detail: header, state and the Connect snippets without a password"
   await expect(page.getByText("1 running, 1 queued")).toBeVisible();
   const snippet = page.getByLabel("PySpark snippet");
   await expect(snippet).toContainText('"sc://c3xq7.w7k2q.local.krishiv.example.com:443/;use_ssl=true;token="');
-  await page.getByRole("button", { name: "Copy" }).click();
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("SparkSession.builder.remote(");
   await page.getByRole("button", { name: "JDBC" }).click();
