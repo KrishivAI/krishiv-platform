@@ -23,6 +23,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_tag", [403, 403, 404, 201]),
     ("delete_tag", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
+    ("find_principals", [200, 200, 404, 200]),
     ("get_my_capabilities", [200, 200, 404, 200]),
     ("get_tag", [404, 404, 404, 200]),
     ("list_grants", [200, 200, 404, 200]),
@@ -60,6 +61,7 @@ pub(crate) async fn fill(w: &mut World) -> TestResult {
 /// See [`Area::query`].
 fn query(w: &World, operation: &str) -> Option<String> {
     Some(match operation {
+        "find_principals" => "?q=a".to_owned(),
         "list_grants" => format!("?object=workspace/{}", w.named["ws"]),
         "list_org_grants" => format!("?object=team/{}", w.named["team"]),
         "list_shared" => "?direction=with_me".to_owned(),
