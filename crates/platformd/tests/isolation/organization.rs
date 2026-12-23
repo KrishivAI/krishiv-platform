@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Class, Side, TestResult, World, classes, error_shape, exec, leaks, public_gets, world,
+    Class, Side, TestResult, World, classes, error_shape, exec, leaks, public_gets, served, world,
 };
 
 /// The public `GET`s of the area, classified.
@@ -251,6 +251,27 @@ async fn own_principals(
     Ok(answers)
 }
 
+/// Whether a served route answers `method` on `path`. A path no route has answers the same `404` as an absent id, so
+/// a mistyped one would pass for a tenant check.
+fn is_served(method: &str, path: &str) -> bool {
+    served().iter().any(|e| {
+        e.method.as_str() == method
+            && e.path.split('/').count() == path.split('/').count()
+            && e.path
+                .split('/')
+                .zip(path.split('/'))
+                .all(|(template, part)| {
+                    let Some((before, rest)) = template.split_once('{') else {
+                        return template == part;
+                    };
+                    let after = rest.split_once('}').map_or("", |(_, after)| after);
+                    part.strip_prefix(before)
+                        .and_then(|part| part.strip_suffix(after))
+                        .is_some_and(|id| !id.is_empty() && !id.contains(':'))
+                })
+    })
+}
+
 /// A person, a team and a service principal of the other organization, by id: `404` as an absent one to every read and
 /// change, also as a part of the caller's own team or service principal, and unchanged after.
 #[tokio::test]
@@ -282,9 +303,11 @@ async fn the_other_organizations_principals_are_absent() -> TestResult {
             ]);
             calls
         };
+        // Both lists come from the one closure, so the calls pair up by position.
         for ((method, uri, body), (_, none_uri, none_body)) in
             calls(theirs).into_iter().zip(calls(&absent))
         {
+            assert!(is_served(method, &uri), "no route: {method} {uri}");
             let (status, answer) = w.send(me, method, &uri, body).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
             let (status, none) = w.send(me, method, &none_uri, none_body).await?;

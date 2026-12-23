@@ -54,7 +54,7 @@ async fn invite_bo(install: &Install) -> Result<String, Box<dyn std::error::Erro
         .await?
         .expect(StatusCode::CREATED)?;
     let link = made["invitation"]["url"].as_str().ok_or("a link")?;
-    assert!(!link.is_empty(), "{made}");
+    assert!(!link.is_empty(), "the invitation link is empty");
     Ok(made["person"]["id"].as_str().ok_or("a person id")?.into())
 }
 
