@@ -14,7 +14,7 @@
   import { ended, endText } from "#lib/access/ends.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { objectHistory, searchOf } from "#lib/audit/model.ts";
+  import { objectHistory, searchOf } from "#lib/audit/search.ts";
   import {
     carried,
     changes,

@@ -35,7 +35,7 @@ describe("conditionText", () => {
 
 describe("the schedule", () => {
   it("says how often and how long", () => {
-    expect(everyText(60)).toBe("Every 1 hour");
+    expect(everyText(60)).toBe("Every 1 hour, not running yet");
     expect(holdText(0)).toBe("The first evaluation that meets the condition");
     expect(holdText(600)).toBe("The condition has held for 10 minutes");
     expect(holdText(90, "en")).toMatch(/held for 1\D+30/);
@@ -49,6 +49,7 @@ describe("the rest", () => {
 
   it("explains an error it knows and shows the class of one it does not", () => {
     expect(whyText("KRISHIV_ALERT_TIMED_OUT")).toBe("It took too long");
+    expect(whyText("KRISHIV_COMPUTE_NOT_FOUND")).toBe("The compute is gone, or the person it runs as cannot use it");
     expect(whyText("TABLE_OR_VIEW_NOT_FOUND")).toBe("TABLE_OR_VIEW_NOT_FOUND");
   });
 
