@@ -19,7 +19,9 @@
 //! With an engine that takes the catalog settings ([`LOCAL_ENGINE_CATALOGS`]), the compute-internal listener and
 //! the managed storage root ([`crate::managed::STORAGE_ROOT`]), a member declares its workspace's live catalogs ([`PlatformSpecs::with_catalogs`], `catalog_wiring`): the
 //! Iceberg root it reaches the listener at and its workspace's folder. Without any of the three it declares none
-//! (logged once), and a statement on it sees no workspace catalog.
+//! (logged once), and a statement on it sees no workspace catalog. With [`LOCAL_ENGINE_STATEMENTS`] too, a new
+//! member reaches those catalogs as each statement's owner (design C-6): it exchanges the statement assertion at the
+//! listener's statement token route rather than reading a member token.
 //!
 //! *Readings mine:* `compute.local_users` is not configured here yet (members run as `platformd`'s user, the
 //! compose form); the install's size list is the open edition's default, as the compute routes'.
@@ -82,6 +84,14 @@ pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS"
 /// asked for is never left out. A member reads its settings when it starts, so a change
 /// reaches the members started from then on; one that is already running keeps what it started with.
 pub const LOCAL_ENGINE_ACCESS_CHECK: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_ACCESS_CHECK";
+/// `true` when the binary is built with `oidc` and takes the signed-assertion and delegated catalog settings
+/// (design C-6), so a new member with catalogs runs its statements as their owner: it checks the statement assertion
+/// against the compute-internal listener's statement keys and exchanges it there for a per-catalog token; its
+/// catalogs read no member token. `false` or unset: new members take the member-token path. A member keeps the path it was
+/// started with. A job's SQL task sends no signed assertion yet, so its catalog calls are refused on a member with
+/// this path: leave it off where jobs read or write workspace catalogs. Only read with [`LOCAL_ENGINE_CATALOGS`]
+/// `true`.
+pub const LOCAL_ENGINE_STATEMENTS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
 /// The ports members take, `first-last`, two each (required with the engine).
@@ -167,6 +177,10 @@ impl LocalComputes {
             None => false,
             Some(text) => boolean(LOCAL_ENGINE_CATALOGS, &text)?,
         };
+        let statements = match set(LOCAL_ENGINE_STATEMENTS) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_STATEMENTS, &text)?,
+        };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
             ServeError::Config(format!(
@@ -199,6 +213,7 @@ impl LocalComputes {
                 member_id,
                 catalogs,
                 access_check,
+                statements,
             },
             local: LocalConfig {
                 root: PathBuf::from(required(LOCAL_ROOT)?),
@@ -277,6 +292,7 @@ impl KubernetesComputes {
                 // The operator takes no compute-internal URL yet, so there is nothing to declare them at, nor to ask.
                 catalogs: false,
                 access_check: false,
+                statements: false,
             },
             kubernetes: KubernetesConfig {
                 namespace,
@@ -334,11 +350,12 @@ impl Computes {
 
     /// Refuses members that are to ask `platformd` before they open a session when there is no listener they can
     /// ask at (`listening` is `false`): they would have to run unchecked, or not at all.
+    /// `None` (no compute loop) has no members to ask.
     ///
     /// # Errors
     /// [`ServeError::Config`] naming both variables.
-    pub fn check_access_check(&self, listening: bool) -> Result<(), ServeError> {
-        if self.engine().access_check && !listening {
+    pub fn check_access_check(computes: Option<&Self>, listening: bool) -> Result<(), ServeError> {
+        if computes.is_some_and(|c| c.engine().access_check) && !listening {
             return Err(ServeError::Config(format!(
                 "{LOCAL_ENGINE_ACCESS_CHECK} is true but {LISTEN_COMPUTE_INTERNAL} is not set: members ask at that \
                  listener before they open a session"
@@ -507,17 +524,27 @@ pub(crate) async fn run(
     let engine = computes.engine().clone();
     let engine_catalogs = engine.catalogs;
     let engine_access_check = engine.access_check;
+    let engine_statements = engine.statements;
     let specs = PlatformSpecs::new(
         engine,
         SizeList::open_default(),
         certificate,
         Arc::new(SignerCredentials(readers.slot.clone())),
-    );
+    )
+    .with_groups(store.clone());
     let specs = match catalog_wiring(engine_catalogs, compute_internal.as_deref(), storage_folder) {
         Some(wiring) => {
             log(
                 "compute_loop",
-                &format!("members declare catalogs at {}", wiring.iceberg_root),
+                &format!(
+                    "members declare catalogs at {}; new members reach them {}",
+                    wiring.iceberg_root,
+                    if engine_statements {
+                        "as each statement's owner"
+                    } else {
+                        "with the member token"
+                    }
+                ),
             );
             specs.with_catalogs(store.clone(), wiring)
         }
@@ -623,7 +650,7 @@ async fn execute<B: ComputeBackend>(
 }
 
 /// The catalogs a member declares: the compute-internal listener's Iceberg root under `compute_internal` (its base
-/// URL, no final `/`) and the managed root's `storage_folder`; `None` without either, or when the engine does not
+/// URL, no final `/`, also the statement path's listener root) and the managed root's `storage_folder`; `None` without either, or when the engine does not
 /// take the catalog settings (`engine_catalogs`, [`LOCAL_ENGINE_CATALOGS`]).
 pub(crate) fn catalog_wiring(
     engine_catalogs: bool,
@@ -633,9 +660,11 @@ pub(crate) fn catalog_wiring(
     if !engine_catalogs {
         return None;
     }
+    let listener_root = compute_internal?.trim_end_matches('/');
     Some(CatalogWiring {
-        iceberg_root: format!("{}{ICEBERG_ROOT}/", compute_internal?.trim_end_matches('/')),
+        iceberg_root: format!("{listener_root}{ICEBERG_ROOT}/"),
         storage_folder: storage_folder?,
+        listener_root: listener_root.to_owned(),
     })
 }
 
@@ -758,6 +787,10 @@ mod tests {
         assert_eq!(
             wiring.as_ref().map(|w| w.iceberg_root.as_str()),
             Some("http://127.0.0.1:7443/internal/compute/v1/iceberg/")
+        );
+        assert_eq!(
+            wiring.as_ref().map(|w| w.listener_root.as_str()),
+            Some("http://127.0.0.1:7443")
         );
         assert_eq!(wiring.map(|w| w.storage_folder), Some(folder.clone()));
         assert_eq!(
@@ -952,6 +985,37 @@ mod tests {
             Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_CATALOGS)
         ));
         on.pop();
+        assert!(
+            matches!(
+                LocalComputes::from_vars(&vars(&on)),
+                Ok(Some(LocalComputes {
+                    engine: MemberEngine {
+                        statements: false,
+                        ..
+                    },
+                    ..
+                }))
+            ),
+            "the statement path is off unless the engine is said to take it"
+        );
+        on.push((LOCAL_ENGINE_STATEMENTS, "true"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Ok(Some(LocalComputes {
+                engine: MemberEngine {
+                    statements: true,
+                    ..
+                },
+                ..
+            }))
+        ));
+        on.pop();
+        on.push((LOCAL_ENGINE_STATEMENTS, "1"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_STATEMENTS)
+        ));
+        on.pop();
         for (text, asks) in [("true", true), ("false", false), ("", false)] {
             on.push((LOCAL_ENGINE_ACCESS_CHECK, text));
             let computes = Computes::from_vars(&vars(&on))
@@ -959,8 +1023,11 @@ mod tests {
                 .ok_or("no engine was read")?;
             assert_eq!(computes.engine().access_check, asks, "{text:?}");
             // Members that are to ask need a listener to ask at: without one the start is refused.
-            assert!(computes.check_access_check(true).is_ok(), "{text:?}");
-            match computes.check_access_check(false) {
+            assert!(
+                Computes::check_access_check(Some(&computes), true).is_ok(),
+                "{text:?}"
+            );
+            match Computes::check_access_check(Some(&computes), false) {
                 Err(ServeError::Config(e)) if asks => assert!(
                     e.contains(LOCAL_ENGINE_ACCESS_CHECK) && e.contains(LISTEN_COMPUTE_INTERNAL),
                     "{e}"

@@ -37,7 +37,7 @@
   "cancelFailed": "[Çöüld ñöt çáñçél thé qüérý: {reason} ·············]",
   "cancelFinished": "[Thé qüérý hád álréádý fîñîšhéd. ···········]",
   "runAgain": "[Rüñ ágáîñ ··]",
-  "runAgainName": "[Öpéñ thé qüérý {query} îñ thé ŠQL édîtör tö rüñ ît ágáîñ ·····················]",
+  "runAgainName": "[Rüñ ágáîñ: öpéñ thé qüérý {query} îñ thé ŠQL édîtör ···················]",
   "runAgainFailed": "[Çöüld ñöt öpéñ thé qüérý îñ thé ŠQL édîtör: {reason} ···················]",
   "runAgainNoText": "[îtš réçörd höldš ñö téxt. ········]",
   "againMasked": "[Thé téxt áš thé qüérý'š réçörd kéépš ît: îtš válüéš áré máškéd. Çhéçk thém béföré ýöü rüñ ît. ····································]",

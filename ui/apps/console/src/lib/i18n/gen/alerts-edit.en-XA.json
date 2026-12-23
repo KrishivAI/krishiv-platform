@@ -60,5 +60,8 @@
   "create": "[Çréáté álért ···]",
   "cancel": "[Çáñçél ·]",
   "staleBody": "[Šömébödý šávéd véršîöñ {version} öf thîš álért whîlé ýöü wéré héré. Yöür çháñgéš áré štîll îñ thé förm; šávé ágáîñ tö répláçé théîrš. ····················································]",
-  "otherProblem": "[Thé šérvér réfüšéd thé álért: {problem} ··············]"
+  "otherProblem": "[Thé šérvér réfüšéd thé álért: {problem} ··············]",
+  "readerTitle": "[Yöü çáññöt çháñgé thîš álért ··········]",
+  "readerBody": "[Yöü çáñ réád ît. Tö çháñgé ît, ášk îtš öwñér ör á wörkšpáçé ádmîñ för thé rîght tö édît. ··································]",
+  "read": "[Öpéñ thé álért ····]"
 }

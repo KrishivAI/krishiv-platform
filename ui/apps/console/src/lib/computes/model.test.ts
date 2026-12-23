@@ -16,6 +16,7 @@ import {
   sizeLine,
   STATES,
   stateView,
+  stoppedRun,
   takesSessions,
   type Compute,
   type ComputeSize,
@@ -87,11 +88,23 @@ describe("rights and the row's action (stop MANAGE)", () => {
     expect(rowAction(row({ state: "stopping", privileges: p }))).toBeNull();
     expect(rowAction(row({ state: "failed", privileges: p }))).toBe("start");
   });
-  it("a refusal other than stopped_by_user hides Start; Start lifts stopped_by_user", () => {
+  it("Start lifts stopped_by_user and crash_loop; any other refusal hides it", () => {
     const p = ["RUN"];
     expect(rowAction(row({ state: "stopped", privileges: p, start_refusal: "stopped_by_user" }))).toBe("start");
     expect(rowAction(row({ state: "stopped", privileges: p, start_refusal: "quota" }))).toBeNull();
-    expect(rowAction(row({ state: "failed", privileges: p, start_refusal: "crash_loop" }))).toBeNull();
+    expect(rowAction(row({ state: "failed", privileges: p, start_refusal: "crash_loop" }))).toBe("start");
+    expect(rowAction(row({ state: "failed", privileges: p, start_refusal: "certificate_unavailable" }))).toBeNull();
+    expect(rowAction(row({ state: "failed", privileges: ["USE"], start_refusal: "crash_loop" }))).toBeNull();
+  });
+  it("a run refused by a stopped compute names it only when Start helps", () => {
+    const failure = { class: "KRISHIV_COMPUTE_STOPPED" };
+    const crashed = row({ state: "failed", privileges: ["USE", "RUN"], start_refusal: "crash_loop" }) as Compute;
+    expect(stoppedRun(failure, crashed)).toBe(crashed);
+    expect(stoppedRun({ class: "UNRESOLVED_COLUMN" }, crashed)).toBeNull();
+    expect(stoppedRun(undefined, crashed)).toBeNull();
+    expect(stoppedRun(failure, null)).toBeNull();
+    expect(stoppedRun(failure, { ...crashed, privileges: ["USE"] })).toBeNull();
+    expect(stoppedRun(failure, { ...crashed, start_refusal: "quota" })).toBeNull();
   });
   it("a registered compute is not ours to stop", () => {
     expect(rowAction(row({ state: "running", privileges: ["MANAGE"], backend: "registered" }))).toBeNull();

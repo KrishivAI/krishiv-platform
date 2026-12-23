@@ -907,6 +907,28 @@ impl FolderBackend {
     /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
     pub async fn put_new_data(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
         check_put_new_data(key)?;
+        self.write_once(key, body).await
+    }
+
+    /// Writes one batch of product-analytics events at the new key `key`, a file directly under
+    /// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), create-only. Folder-only and not on
+    /// [`StorageBackend`], so no client or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
+    pub async fn put_staged_events(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        let name = key.as_str().strip_prefix(crate::EVENT_STAGING_PREFIX);
+        if !name.is_some_and(|n| !n.is_empty() && !n.contains('/') && !n.starts_with('.')) {
+            return Err(StorageError::WrongShape {
+                prefix: key.to_string(),
+                expected: "one file of staged events, system/product_events/_staging/<name>",
+            });
+        }
+        self.write_once(key, body).await
+    }
+
+    /// A create-only write of a key whose shape the caller has checked.
+    async fn write_once(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
         within_write_timeout(key, async {
             let root = self.root.clone();
             let k = key.clone();
@@ -1348,6 +1370,43 @@ mod tests {
                 .next()
                 .is_none()
         );
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    /// The staging write of product-analytics events: one create-only file in the staging folder, nothing else.
+    #[tokio::test]
+    async fn put_staged_events_writes_only_a_staging_file_once() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-staged-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let key = Prefix::key("system/product_events/_staging/a.ndjson")?;
+        store.put_staged_events(&key, b"{}\n".to_vec()).await?;
+        assert_eq!(store.read(&key, 16).await?, b"{}\n");
+        assert!(matches!(
+            store.put_staged_events(&key, b"x".to_vec()).await,
+            Err(StorageError::AlreadyExists { .. })
+        ));
+        for refused in [
+            "system/product_events/a.ndjson",
+            "system/product_events/_staging/d/a.ndjson",
+            "system/product_events/_staging/.tmp",
+            "o/a/system/product_events/_staging/a.ndjson",
+            "o/a/w/b/c/c1/t/t1/data/a.parquet",
+        ] {
+            let k = Prefix::key(refused)?;
+            assert!(
+                matches!(
+                    store.put_staged_events(&k, Vec::new()).await,
+                    Err(StorageError::WrongShape { .. })
+                ),
+                "{refused}"
+            );
+        }
         std::fs::remove_dir_all(&dir).map_err(io("root"))?;
         Ok(())
     }

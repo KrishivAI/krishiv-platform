@@ -8,16 +8,19 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
+  CRM,
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
@@ -34,6 +37,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -68,7 +72,7 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Home", controls: 17 },
+  { path: "/w/acme", ready: "Home", controls: 20 },
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
   { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 26, part: ".bu-list > li:nth-child(2) .bu-alerts" },
@@ -78,7 +82,7 @@ const PAGES: {
     controls: 22,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 25 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
@@ -158,6 +162,16 @@ const PAGES: {
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/files", ready: "Files", controls: 19, part: ".fp-places ul", overrides: FILES_PAGE },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          controls: 27,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
   { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",
@@ -246,6 +260,20 @@ const PAGES: {
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
     },
   },
+  // A table's History tab: the freshness and size of the table, its trend chart, and the commits.
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=history",
+    ready: "main.sales.order",
+    longReady: "main.sales.order",
+    controls: 24,
+    part: ".db-plot svg",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
+      },
+      ...TABLE_HISTORY,
+    },
+  },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
@@ -315,6 +343,14 @@ const PAGES: {
     longReady: /c3c3c3c3c3c3/,
     controls: 20,
   },
+  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
+  {
+    path: "/w/acme/queries/q_7f3a91",
+    ready: "Which devices reported late yesterday?",
+    longReady: "Which devices reported late yesterday?",
+    controls: 18,
+  },
+  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 19, overrides: CRM },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 // The other supported screens, from the narrowest phone to 32:9. Colours and names do not change with the size, so axe

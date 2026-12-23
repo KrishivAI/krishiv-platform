@@ -1334,6 +1334,40 @@ export const SHARED_PAGE: Overrides = {
     },
   },
 };
+/** Two requests that wait for the caller, and two of the caller's own. */
+const accessRequest = (id: string, object: string, name: string, verbs: string[], more: object = {}) => ({
+  id,
+  object,
+  name,
+  verbs,
+  requester: { kind: "person", id: "usr_ravi", name: "Ravi Shah" },
+  message: "",
+  state: "open",
+  created_at: "2026-11-20T09:00:00Z",
+  version: 1,
+  ...more,
+});
+const MINE = { requester: { kind: "person", id: ME.id, name: ME.name } };
+export const ACCESS_REQUESTS_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests": {
+    json: {
+      items: [
+        accessRequest("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
+          message: "I am on call this week and need to run the health checks.",
+        }),
+        accessRequest("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
+        accessRequest("arq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
+        accessRequest("arq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
+          ...MINE,
+          state: "approved",
+          decided_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+          decided_at: "2026-11-21T09:00:00Z",
+          version: 2,
+        }),
+      ],
+    },
+  },
+};
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
@@ -1564,6 +1598,28 @@ export const QUERY_RECORD: QueryRecord = {
   peak_memory_bytes: 412 * 1024 * 1024,
   spill_bytes: 0,
   statement_class: "query",
+};
+
+/** A returning person's Home: the newest is a query the list still knows, the last one is not. */
+export const HOME: components["schemas"]["HomeBody"] = {
+  workspace_id: WORKSPACE.id,
+  recent: [
+    { kind: "query", id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1", state: "running", at: "2026-11-28T17:40:40Z" },
+    { kind: "query", id: "stmt_2", state: "failed", at: "2026-11-28T17:38:51Z" },
+    { kind: "query", id: "stmt_3", state: "succeeded", at: "2026-11-28T17:20:00Z" },
+    { kind: "query", id: "stmt_4", state: "cancelled", at: "2026-11-28T17:10:00Z" },
+  ],
+  failed_runs: [],
+  first_steps: {
+    done: 1,
+    total: 3,
+    steps: [
+      { step: "mcp_connected", at: "2026-11-20T09:00:00Z" },
+      { step: "data_connected", at: null },
+      { step: "first_query", at: null },
+    ],
+  },
+  compute: { name: "default", state: "running", size: "XS", idle_timeout_seconds: 1800 },
 };
 
 export const CAPABILITIES_CREATE_COMPUTE = {
@@ -2152,6 +2208,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return OBJECT_ORDER;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
         return HEALTH;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
+        return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
@@ -2345,6 +2403,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
@@ -2408,3 +2467,34 @@ function teamConflict(method: string, path: string, request: Request): boolean {
   }
   return false;
 }
+
+/** An external Postgres, registered as the catalog `crm`. */
+export const FOREIGN = {
+  id: "cat_crm",
+  name: "crm",
+  kind: "foreign",
+  owner: "usr_asha",
+  comment: null,
+  created_at: NOW,
+  version: 1,
+  connection: "con_crm",
+};
+
+export const CRM = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+    json: { items: [{ id: "cat_crm", kind: "catalog", full_name: "crm" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm": { json: FOREIGN },
+  // As the server lists them: no id, a schema is its name.
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas": {
+    json: { items: [{ name: "public" }, { name: "sales" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas/sales/tables": {
+    json: {
+      items: [
+        { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
+        { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
+      ],
+    },
+  },
+};
