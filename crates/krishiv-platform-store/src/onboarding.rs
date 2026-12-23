@@ -314,6 +314,16 @@ pub async fn turns_done(
     if person_step_done(tx, principal_id, step).await? {
         return Ok(false);
     }
+    lock_person(tx, principal_id).await?;
+    Ok(!person_step_done(tx, principal_id, step).await?)
+}
+
+/// Makes a later change of the person's setup page in the workspace `tx` holds wait until this transaction ends, so
+/// the events of one page commit in the order of their [`next_seq`]. Taking it twice in one transaction is no error.
+///
+/// # Errors
+/// A database refusal.
+pub async fn lock_person(tx: &mut TenantTx, principal_id: &str) -> Result<(), StoreError> {
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended('onboarding:' || \
          coalesce(current_setting('krishiv.workspace_id', true), '') || ':' || $1, 0))",
@@ -321,7 +331,7 @@ pub async fn turns_done(
     .bind(principal_id)
     .execute(&mut **tx)
     .await?;
-    Ok(!person_step_done(tx, principal_id, step).await?)
+    Ok(())
 }
 
 async fn person_step_done(

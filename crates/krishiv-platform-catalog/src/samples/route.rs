@@ -28,8 +28,7 @@
 //!
 //! **Audit:** a click that is taken leaves a `sample.install` record with the operation's id, also when it answers
 //! with the install in flight; the operation's end leaves its own, whoever ends it (the run or the sweep).
-//!
-//! **Not here yet:** the `onboarding.changed` event when it ends.
+//! A successful install's end also writes the installer's `onboarding.changed` event.
 
 use std::sync::Arc;
 

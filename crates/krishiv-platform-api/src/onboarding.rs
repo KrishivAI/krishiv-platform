@@ -218,11 +218,16 @@ async fn body(tx: &mut TenantTx, ws: Uuid, principal: Uuid) -> Result<Onboarding
 /// Appends [`steps::CHANGED`] for `principal`, whose write in the workspace transaction `tx` just turned a
 /// step. Call it after that write and before the commit, so the event's data has the step done.
 ///
+/// The data is this person's own page (`subject_id` is the person). Whatever sends events to a client must send
+/// this kind to its subject only; webhooks refuse it.
+///
 /// # Errors
 /// A database refusal.
 pub async fn announce(tx: &mut TenantTx, ws: Uuid, principal: Uuid) -> Result<(), StoreError> {
-    let body = body(tx, ws, principal).await?;
     let person = PersonId::from_uuid(principal).to_string();
+    // Before the page is read: two changes at once would else commit in another order than their `seq`.
+    steps::lock_person(tx, &person).await?;
+    let body = body(tx, ws, principal).await?;
     let event = NewEvent {
         id: Uuid::new_v4(),
         kind: steps::CHANGED.to_owned(),
