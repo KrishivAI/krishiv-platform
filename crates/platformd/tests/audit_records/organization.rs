@@ -6,15 +6,64 @@
 use krishiv_platform_types::{PersonId, PlatformId as _};
 use serde_json::{Value, json};
 
-use super::{Area, Run, TestResult, stale, text, to, with};
+use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "organization",
-    operations: 35,
+    operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        let home = run.w.home();
+        settings(run, &home).await?;
+        people(run).await?;
+        last(run, &home).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 35] = [
+    "add_person",
+    "add_team_member",
+    "cancel_org_operation",
+    "create_oidc_provider",
+    "create_service_principal",
+    "create_service_token",
+    "create_team",
+    "create_trust_rule",
+    "create_workspace",
+    "deactivate_person",
+    "deactivate_service_principal",
+    "delete_oidc_provider",
+    "delete_service_principal",
+    "delete_service_token",
+    "delete_team",
+    "delete_trust_rule",
+    "delete_workspace",
+    "reactivate_person",
+    "reactivate_service_principal",
+    "reinvite_person",
+    "remove_team_member",
+    "reset_person_credentials",
+    "restore_workspace",
+    "retry_workspace",
+    "revoke_person_sessions",
+    "set_org_setting",
+    "set_organization_quotas",
+    "set_workspace_setting",
+    "test_oidc_provider",
+    "update_oidc_provider",
+    "update_organization",
+    "update_person",
+    "update_service_principal",
+    "update_team",
+    "update_workspace",
+];
 
 /// No allowed call here: they need an operation that can be cancelled and a workspace that could not be made. The
 /// tests of their crates make them.
@@ -39,8 +88,7 @@ const WITHOUT_FAILED: [&str; 7] = [
 ];
 
 /// The organization, its identity providers and its workspaces.
-pub(crate) async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
-    run.area = AREA.name;
+async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
     run.made("update_organization", with("", json!({"name": "Acme Two"})))
         .await?;
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
@@ -114,8 +162,7 @@ pub(crate) async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
 }
 
 /// The people, the teams and the service principals.
-pub(crate) async fn people(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn people(run: &mut Run<'_>) -> TestResult {
     let ben = json!({"name": "Ben", "email": "ben@example.com"});
     let added = run.made("add_person", with("", ben.clone())).await?;
     let person = text(&added["person"], "id")?;
@@ -219,8 +266,7 @@ pub(crate) async fn people(run: &mut Run<'_>) -> TestResult {
 }
 
 /// The end of a workspace and its return. After the calls in it: a deleted workspace takes no other call.
-pub(crate) async fn last(run: &mut Run<'_>, home: &str) -> TestResult {
-    run.area = AREA.name;
+async fn last(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("delete_workspace", stale(home, Value::Null))
         .await?;
     run.made("delete_workspace", to(home)).await?;

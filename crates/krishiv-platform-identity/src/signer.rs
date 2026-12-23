@@ -24,6 +24,8 @@
 //! [`Signer::notebook_ticket`] signs what a browser or a client shows the notebook relay: audience
 //! [`NOTEBOOK_RELAY_AUDIENCE`] alone, so no other listener takes it, and no `kind`, so it is no internal token.
 //!
+//! The statement assertion and the statement token (C-6) are [`statement`]'s.
+//!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
 use std::fs::{self, OpenOptions};
@@ -54,6 +56,7 @@ use crate::authority::{
 };
 
 pub mod rotate;
+pub mod statement;
 
 /// The signer's file in the authority directory.
 pub const SIGNER_FILE: &str = "platform-signer.json";
@@ -301,7 +304,12 @@ fn coordinates(key: &VerifyingKey) -> Result<(String, String), AuthorityError> {
 /// [`AuthorityError::Build`] when `public_key` is no P-256 public key.
 pub fn jwk(kid: &str, public_key: &[u8]) -> Result<Value, AuthorityError> {
     let key = VerifyingKey::from_sec1_bytes(public_key).map_err(build_err)?;
-    let (x, y) = coordinates(&key)?;
+    key_jwk(kid, &key)
+}
+
+/// [`jwk`] of a decoded key.
+pub(crate) fn key_jwk(kid: &str, key: &VerifyingKey) -> Result<Value, AuthorityError> {
+    let (x, y) = coordinates(key)?;
     Ok(json!({
         "kty": "EC",
         "crv": "P-256",
@@ -390,13 +398,14 @@ fn internal_claims(
     workspace: Uuid,
     sub: Uuid,
     now: SystemTime,
+    life: Duration,
 ) -> InternalClaims {
     let iat = unix_secs(now);
     let registered = [
         ("iss", Value::from(PLATFORM_ISSUER)),
         ("sub", Value::from(sub.to_string())),
         ("iat", Value::from(iat)),
-        ("exp", Value::from(iat + COMPUTE_TOKEN_LIFE.as_secs())),
+        ("exp", Value::from(iat + life.as_secs())),
         ("jti", Value::from(Uuid::new_v4().to_string())),
     ];
     InternalClaims {
@@ -409,6 +418,8 @@ fn internal_claims(
         profile: None,
         workload: None,
         person_id: None,
+        statement_id: None,
+        principal_id: None,
         other: registered
             .map(|(name, value)| (name.to_owned(), value))
             .into(),
@@ -589,7 +600,12 @@ impl Signer {
 
     /// A compact JWS of `claims` under this key.
     fn sign(&self, claims: &Value) -> Result<String, AuthorityError> {
-        let header = json!({ "alg": "ES256", "kid": self.current.kid, "typ": "JWT" });
+        self.sign_typed("JWT", claims)
+    }
+
+    /// [`Self::sign`] with the header's `typ` given: `JWT` for every token but the statement assertion's `at+jwt`.
+    fn sign_typed(&self, typ: &str, claims: &Value) -> Result<String, AuthorityError> {
+        let header = json!({ "alg": "ES256", "kid": self.current.kid, "typ": typ });
         let input = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(header.to_string()),
@@ -646,7 +662,14 @@ impl Signer {
     ) -> Result<String, AuthorityError> {
         let claims = InternalClaims {
             member_id: Some(member),
-            ..internal_claims(KIND_COMPUTE, org, workspace, member, now)
+            ..internal_claims(
+                KIND_COMPUTE,
+                org,
+                workspace,
+                member,
+                now,
+                COMPUTE_TOKEN_LIFE,
+            )
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
     }
@@ -667,7 +690,14 @@ impl Signer {
         let claims = InternalClaims {
             sandbox_id: Some(sandbox),
             profile: Some(Profile::Task.as_str().to_owned()),
-            ..internal_claims(KIND_SANDBOX, org, workspace, sandbox, now)
+            ..internal_claims(
+                KIND_SANDBOX,
+                org,
+                workspace,
+                sandbox,
+                now,
+                COMPUTE_TOKEN_LIFE,
+            )
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
     }
