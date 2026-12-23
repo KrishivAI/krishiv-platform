@@ -110,6 +110,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
     entries.extend(krishiv_platform_api::system_health::system_health_entries());
+    entries.extend(krishiv_platform_records::audit::install_audit_entries());
     entries
 }
 

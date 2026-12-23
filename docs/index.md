@@ -25,6 +25,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Limits](agents/limits.md): what an agent may use and what a refusal says.
 - [Approvals](agents/approvals.md): proposals, who approves them and their states.
 - [Grafana](operations/grafana.md): what works today over Flight SQL; not a supported client.
+- [Monitoring](operations/monitoring.md): one id from a request to the platform's log and the engine's query.
 - [API overview](reference/api/index.md): the API's roots, errors, paging, idempotency, operations and versions.
 - [Deprecations and compatibility](reference/api/compatibility.md): what a client can rely on between releases.
 - [Iceberg REST catalog](reference/iceberg-rest/index.md): the Iceberg REST routes and what they answer.

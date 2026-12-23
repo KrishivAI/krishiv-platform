@@ -1358,6 +1358,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/system/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The installation's own audit records, newest first, for the admins of the organization that runs it: failed sign-ins before there was an organization, and the events of the installation's signing key. A read leaves an audit record in the organization's list, one for each page. Self-hosted only. */
+        get: operations["search_install_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/system/audit/{record}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the installation's own audit records, for the admins of the organization that runs it. A read leaves an audit record in the organization's list. Self-hosted only. */
+        get: operations["get_install_audit_record"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/system/health": {
         parameters: {
             query?: never;
@@ -13833,6 +13867,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Setting"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    search_install_audit: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
+                page_token?: string;
+                /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. */
+                principal?: string;
+                /** @description The id (`sp_`) of the agent or service that acted for someone else. */
+                actor?: string;
+                /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
+                action?: string;
+                /** @description The kind of the object acted on, such as `workspace`. */
+                object_kind?: string;
+                /** @description The id of the object acted on. */
+                object_id?: string;
+                /** @description How it ended: `allowed`, `denied` or `failed`. */
+                outcome?: "allowed" | "denied" | "failed";
+                /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
+                from?: string;
+                /** @description Records before this time; absent, up to now. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of records. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["AuditEntry"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_install_audit_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                record: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEntry"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -791,7 +791,7 @@ impl Sql {
 
     pub(crate) async fn fetch(
         &self,
-        tx: &mut TenantTx,
+        tx: &mut sqlx::PgConnection,
     ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
         let mut query = sqlx::query(sqlx::AssertSqlSafe(self.text.clone()));
         for bind in &self.order {
@@ -801,7 +801,7 @@ impl Sql {
                 Bind::Int(i) => query.bind(self.ints[i]),
             };
         }
-        query.fetch_all(&mut **tx).await
+        query.fetch_all(tx).await
     }
 }
 

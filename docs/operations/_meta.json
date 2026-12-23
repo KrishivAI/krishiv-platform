@@ -1,4 +1,5 @@
 {
+  "monitoring": "Monitoring",
   "grafana": "Grafana",
   "retention-and-deletion": "Retention and deletion"
 }

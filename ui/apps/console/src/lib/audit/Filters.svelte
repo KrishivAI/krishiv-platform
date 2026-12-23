@@ -24,8 +24,9 @@
     onsearch,
   }: {
     filters: AuditFilters;
-    /** The people the list offers, without the caller. */
-    people: { id: string; name: string }[];
+    /** The people the list offers, without the caller. Absent: the records name no person, so the field shows only
+        when the address asks for one. */
+    people?: { id: string; name: string }[] | undefined;
     me: { id: string; name: string } | undefined;
     actions: string[];
     onsearch: (next: AuditFilters) => void;
@@ -48,7 +49,7 @@
     dates: m.timeDates,
   };
   const known = $derived(
-    !draft.principal || draft.principal === me?.id || people.some((p) => p.id === draft.principal),
+    !draft.principal || draft.principal === me?.id || people?.some((p) => p.id === draft.principal),
   );
   const more = $derived(Boolean(filters.actor || filters.object_kind || filters.object_id));
   const problem = $derived(tried ? problemOf(draft, Date.now()) : "");
@@ -69,17 +70,19 @@
 
 <form class="au-form" role="search" aria-label={m.filtersLabel()} onsubmit={submit}>
   <div class="au-fields">
-    <div class="k-field">
-      <label for="{id}-person">{m.person()}</label>
-      <div class="k-select-wrap">
-        <select id="{id}-person" class="k-select" bind:value={draft.principal}>
-          <option value="">{m.personAll()}</option>
-          {#if me}<option value={me.id}>{m.personMe({ name: me.name })}</option>{/if}
-          {#each people as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-          {#if !known}<option value={draft.principal}>{draft.principal}</option>{/if}
-        </select><Icon name="cd" small />
+    {#if people || filters.principal}
+      <div class="k-field">
+        <label for="{id}-person">{m.person()}</label>
+        <div class="k-select-wrap">
+          <select id="{id}-person" class="k-select" bind:value={draft.principal}>
+            <option value="">{m.personAll()}</option>
+            {#if me}<option value={me.id}>{m.personMe({ name: me.name })}</option>{/if}
+            {#each people ?? [] as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+            {#if !known}<option value={draft.principal}>{draft.principal}</option>{/if}
+          </select><Icon name="cd" small />
+        </div>
       </div>
-    </div>
+    {/if}
     <div class="k-field">
       <label for="{id}-action">{m.action()}</label>
       <input

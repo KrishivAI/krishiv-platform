@@ -117,6 +117,10 @@ for one workspace. A value set for a workspace comes first, then the organizatio
 **Audit** shows who changed what in the organization. What happened inside a workspace is in that workspace's own
 **Audit** page. Reading another person's records is itself recorded.
 
+On a self-hosted installation, administrators of the organization that runs it also see an **Installation** tab. It
+lists the records that belong to no organization: failed sign-ins from before the organization was set up, and the
+events of the installation's signing key. Administrators of other organizations cannot read them.
+
 ## Next
 
 - [The console](index.md)

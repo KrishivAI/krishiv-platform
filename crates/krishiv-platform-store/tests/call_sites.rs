@@ -114,6 +114,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The installation's audit records (F-29): of no organization, and readable by the cross-organization role alone.
+    // One `SELECT` of `install_audit_records`, after one of the install's organization id: only that organization's
+    // admins get an answer. Only a self-hosted `serve` mounts the route.
+    (
+        "crates/krishiv-platform-records/src/audit.rs",
+        ".cross_organization()",
+    ),
     // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
     // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
     (

@@ -159,6 +159,8 @@ fn ids<'a>(
         // An attempt has no signed assertion: on a member that asks for one, its catalog calls are refused.
         assertion: None,
         observed,
+        // A job runs without a request that waits for it.
+        traceparent: None,
     }
 }
 

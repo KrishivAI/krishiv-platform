@@ -144,7 +144,9 @@ use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
-use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
+use krishiv_platform_records::audit::{
+    AuditTrail, audit_entries, install_audit_entries, mount_audit, mount_install_audit,
+};
 use krishiv_platform_records::diagnoses::Diagnoses;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
@@ -719,10 +721,11 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
-    // Self-hosted only: the open edition's binary is the one that mounts it.
+    // Self-hosted only: the open edition's binary is the one that mounts them.
     entries.extend(system_health_entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(project_entries());
+    entries.extend(install_audit_entries());
     entries
 }
 
@@ -1402,6 +1405,7 @@ fn workspace_routes(
     // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
     let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
     let router = mount_audit(router, &trail)?;
+    let router = mount_install_audit(router, &trail)?;
     // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
     // answers the admin question.
     let usage = Usage::new(

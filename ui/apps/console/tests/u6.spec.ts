@@ -122,7 +122,7 @@ const PAGES: {
   { path: "/org/quotas", ready: "Quotas", controls: 18 },
   { path: "/org/flags", ready: "Feature flags", controls: 27 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 27 },
-  { path: "/org/audit", ready: "Audit", controls: 30 },
+  { path: "/org/audit", ready: "Audit", controls: 31 },
   { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 19 : 18 },
   ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 27 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
