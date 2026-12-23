@@ -18,7 +18,10 @@ pub mod route;
 pub mod trace;
 pub mod workspace_token;
 
-pub use caller::{Caller, CallerClient, CallerToken, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
+pub use caller::{
+    Caller, CallerClient, CallerService, CallerSession, CallerToken, CapScope, Restricted,
+    TOKEN_SCOPE, TokenCap,
+};
 pub use extract::{ApiForm, ApiJson, ApiQuery, ETag, IfMatch};
 /// The program's metrics, which [`FrameConfig::metrics`] counts every answer into.
 pub use krishiv_platform_telemetry::metrics::Metrics;

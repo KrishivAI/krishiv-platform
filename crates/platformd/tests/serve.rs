@@ -2565,6 +2565,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2675,6 +2676,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2747,6 +2749,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         user_id: &user,
         groups: STATEMENT_GROUPS,
         mode: krishiv_platform_engine_client::SessionMode::Read,
+        assertion: None,
         observed: None,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
@@ -2898,4 +2901,56 @@ async fn the_query_history_shows_an_admin_every_query_and_a_member_their_own() -
         "a member sees their own only: {body}"
     );
     running.stop().await
+}
+
+/// Every file under `dir`, at any depth.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(files_under(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn an_organization_with_analytics_on_has_its_events_staged_at_shutdown() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let auth = bearer(&db, acme.org, acme.admin).await?;
+    let mut tx = db.store.organization(acme.org).await?;
+    sqlx::query(
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'analytics.events', '\"on\"')",
+    )
+    .bind(acme.org)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let base = std::env::temp_dir().join(format!("krishiv-events-{}", Uuid::new_v4()));
+    let mut with_root = config(&db)?;
+    with_root.storage_root = Some(StorageRoot::parse(&format!(
+        "file://{}",
+        base.join("lake").display()
+    ))?);
+    let running = run(start(&with_root).await?)?;
+
+    let batch = r#"{"events":[{"event":"console.page_view","route":"/w/{ws}/dashboards"}]}"#;
+    let path = "/api/v1/me/product-events";
+    let (status, _, body) = call(running.public, "POST", path, &auth, batch).await?;
+    assert_eq!(status, 202, "{body}");
+    running.stop().await?;
+
+    let mut staged = String::new();
+    for file in files_under(&base) {
+        if file.extension().is_some_and(|e| e == "ndjson") {
+            staged.push_str(&std::fs::read_to_string(file)?);
+        }
+    }
+    assert!(staged.contains("console.page_view"), "{staged}");
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
 }

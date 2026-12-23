@@ -716,6 +716,74 @@ async fn run_submits_to_the_serving_member_and_follows_to_the_end() -> TestResul
     Ok(())
 }
 
+/// A member on the `statement` path is sent the statement it acts for on every call, its submit and each follow; a
+/// member on the default path is sent none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_path_member_is_told_the_statement_on_every_call() -> TestResult {
+    let w = World::new("stmtapiactas").await?;
+    let member_id = serving(&w).await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE compute_members SET act_as_path = 'statement' WHERE id = $1")
+        .bind(member_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT 1", "compute": "ETL", "wait_timeout": SETTLE_WAIT}),
+            Some("k1"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row = id_of(&body)?.parse::<StatementId>()?.as_uuid();
+    let (submitted, followed) = {
+        let script = w.engine.script();
+        (script.submitted.clone(), script.followed.clone())
+    };
+    assert_eq!(submitted.len(), 1);
+    let act_as = submitted[0]
+        .target
+        .act_as
+        .ok_or("the submit acts for the statement")?;
+    assert_eq!(act_as.statement_id, row);
+    assert!(!followed.is_empty(), "followed");
+    assert!(
+        followed.iter().all(|t| t.act_as == Some(act_as)),
+        "every follow sends the same statement and time"
+    );
+
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE compute_members SET act_as_path = 'member_token' WHERE id = $1")
+        .bind(member_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT 2", "compute": "ETL", "wait_timeout": SETTLE_WAIT}),
+            Some("k2"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let last = w
+        .engine
+        .script()
+        .submitted
+        .last()
+        .cloned()
+        .ok_or("submitted")?;
+    assert_eq!((last.text.as_str(), last.target.act_as), ("SELECT 2", None));
+    Ok(())
+}
+
 /// The session may write only for a caller whose statements may, on a member that takes such sessions; every other
 /// statement reads, and a caller who may not write is never asked about. A member that gives no answer is asked again
 /// before anything is recorded or sent.

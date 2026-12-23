@@ -12,7 +12,7 @@
 //! holds the result and is **never stored**; the row keeps the class, the SQLSTATE and the position
 //! ([`crate::statements::ErrorDetail`]).
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use arrow_array::RecordBatch;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
@@ -58,6 +58,51 @@ pub struct Target {
     pub mode: SessionMode,
     /// The engine's handle from the submit's answer, when it gave one.
     pub engine_handle: Option<String>,
+    /// What the statement's act-as assertion is made from, when its member's catalogs act for the statement
+    /// (`compute_members.act_as_path = 'statement'`, C-6); `None` on a `member_token` member. The engine signs one
+    /// for every call ([`StatementSigner`]): the member keeps the latest call's credential, and a call without one
+    /// clears it.
+    pub act_as: Option<ActAs>,
+}
+
+/// The statement a [`Target`]'s calls act for (C-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActAs {
+    /// The statement's row id: the assertion's `scope` and `jti`.
+    pub statement_id: Uuid,
+    /// The row's `created_at`: the assertion's `iat`, so every call of the statement sends the same one. A row is
+    /// submitted within the resubmit window of it, so the assertion's 24 h outlast the statement's time limit.
+    pub submitted: SystemTime,
+}
+
+impl ActAs {
+    /// The statement `statement_id` created at `created_at`, when its member's catalog calls take a statement's
+    /// assertion (`act_as_statement`); `None` on a `member_token` member.
+    #[must_use]
+    pub fn on(
+        act_as_statement: bool,
+        statement_id: Uuid,
+        created_at: jiff::Timestamp,
+    ) -> Option<Self> {
+        act_as_statement.then(|| Self {
+            statement_id,
+            submitted: SystemTime::from(created_at),
+        })
+    }
+}
+
+/// Signs a statement's act-as assertion (`design/platform-c6-act-as-statement.md`).
+pub trait StatementSigner: Send + Sync {
+    /// The assertion member `member_id` takes for `principal` in `groups` acting for `act_as`; `None` when none can
+    /// be signed now (no key yet, or the listener is not bound). The call then carries no token and the member's
+    /// catalogs refuse it: a statement never reads as the member.
+    fn assertion(
+        &self,
+        member_id: Uuid,
+        principal: Uuid,
+        groups: &[&str],
+        act_as: ActAs,
+    ) -> Option<String>;
 }
 
 /// One statement to submit. Its `Debug` leaves the text out (the text is never logged: it can hold literals).
