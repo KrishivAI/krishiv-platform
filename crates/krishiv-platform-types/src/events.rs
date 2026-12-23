@@ -176,6 +176,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/projects",
     "/w/{ws}/projects/{project}/targets/{target}",
     "/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}",
+    "/w/{ws}/projects/{project}/targets/{target}/drift",
     "/w/{ws}/queries",
     "/w/{ws}/queries/{id}",
     "/w/{ws}/settings",
