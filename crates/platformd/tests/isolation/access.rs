@@ -14,14 +14,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/me/capabilities", Class::Workspace),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
-    (
-        "/api/v1/w/{ws}/members",
-        Class::NotServed("workspace members, ID1-5"),
-    ),
-    (
-        "/api/v1/w/{ws}/principals",
-        Class::NotServed("workspace principals, ID1-5"),
-    ),
+    ("/api/v1/w/{ws}/members", Class::Workspace),
+    ("/api/v1/w/{ws}/principals", Class::Workspace),
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),

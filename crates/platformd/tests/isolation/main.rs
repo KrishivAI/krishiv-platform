@@ -8,7 +8,7 @@
 //! the other organization, while the caller's own answer shows its own (a list that answers nothing passes no
 //! test). The routes are taken from [`platformd::entries`], not hand-listed: an entry this suite does not classify
 //! fails [`every_get_route_is_classified`], and a route classified as not served yet fails it once this suite's
-//! [`served`] lists the module that mounts it. A module with a mount list of its own (people and teams, ID1-5) is
+//! [`served`] lists the module that mounts it. A module with a mount list of its own (people and teams) is
 //! seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it has one. The
 //! pre-sign-in routes name no organization, so they are classified and not tested by side, except
 //! `GET /api/v1/auth/methods`, called once with both organizations in the database.
@@ -33,6 +33,7 @@ use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
 use krishiv_platform_access::tag_routes::{TagRoutes, mount_tags};
+use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::operation::{ResourceRef, Scope};
@@ -55,7 +56,7 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_routes, device, mcp_sign_in, oidc_provider_routes, own, routes,
-    token,
+    token, workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_projects::room::Limits;
@@ -173,6 +174,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(agent_routes::entries());
+    entries.extend(workspace_member_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
@@ -549,7 +551,8 @@ impl Commits for NoFiles {
 }
 
 fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
-    let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0");
+    let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+        .with_workspace_admin(Arc::new(LockedManage));
     let table = RouteTable::new(served()).map_err(|p| format!("the table is valid: {p:?}"))?;
     let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()));
     let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
@@ -563,9 +566,11 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_health(router, &Health::new(db.store.clone()))?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
-        .mount_audit_actions()?;
+        .mount_audit_actions()?
+        .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_routes::mount(router)?;
+    let router = workspace_member_routes::mount(router)?;
     let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
@@ -778,6 +783,12 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
             "?direction=by_me".to_owned(),
             "?direction=with_me".to_owned(),
         ],
+        // Both sides have an admin of the same name, so the other one would match too.
+        "/api/v1/w/{ws}/principals" => vec![
+            "?q=admin".to_owned(),
+            "?q=admin&scope=organization".to_owned(),
+            "?q=sp&kind=service_principal".to_owned(),
+        ],
         _ => vec![String::new()],
     }
 }
@@ -895,7 +906,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 13, "the workspace GETs served");
+    assert_eq!(tested, 15, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -977,6 +988,12 @@ async fn the_other_organizations_workspace_takes_no_write() -> TestResult {
                 ),
                 Some(json!({"roles": ["admin"]})),
             ),
+            (
+                "POST",
+                format!("/api/v1/w/{theirs}/members"),
+                Some(json!({"principal": PersonId::from_uuid(me.admin).to_string()})),
+            ),
+            ("DELETE", format!("/api/v1/w/{theirs}/members/{sp}"), None),
         ];
         for (method, uri, body) in calls {
             let (status, answer) = w.send(me, method, &uri, body).await?;
@@ -1010,6 +1027,17 @@ async fn the_other_organizations_workspace_takes_no_write() -> TestResult {
         let mut want = vec![(other.admin,), (other.team,), (agent(&w, other).await?,)];
         want.sort();
         assert_eq!(bindings, want);
+        let mut tx = w.db.store.workspace(other.org, other.ws).await?;
+        let members: Vec<(Uuid,)> = sqlx::query_as(
+            "SELECT principal_id FROM workspace_members WHERE workspace_id = $1 ORDER BY principal_id",
+        )
+        .bind(other.ws)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut want = vec![(other.admin,), (other.sp,)];
+        want.sort();
+        assert_eq!(members, want);
     }
     Ok(())
 }
