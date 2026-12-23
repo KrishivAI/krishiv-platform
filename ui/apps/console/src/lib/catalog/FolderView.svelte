@@ -12,6 +12,7 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import { addressName, catalogQuery, droppedSearch, schemaQuery } from "./objects.ts";
@@ -57,6 +58,9 @@
     const t = Date.parse(iso);
     return Number.isFinite(t) ? when.format(t) : iso;
   };
+
+  // Loaded when first shown.
+  const grantsView = () => import("./GrantsView.svelte");
 </script>
 
 {#if own.isPending || foreign}
@@ -98,11 +102,11 @@
   {/if}
 
   <h2>{m.tabGrants()}</h2>
-  {#await import("./GrantsView.svelte")}
-    <Loading />
-  {:then { default: GrantsView }}
-    <GrantsView {ws} object="{kind}/{id}" />
-  {/await}
+  <Lazy load={grantsView} loading={Loading}>
+    {#snippet children(GrantsView)}
+      <GrantsView {ws} object="{kind}/{id}" />
+    {/snippet}
+  </Lazy>
 {/if}
 
 <style>
