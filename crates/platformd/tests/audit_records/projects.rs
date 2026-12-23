@@ -7,11 +7,14 @@ use super::Area;
 
 pub(crate) const AREA: Area = Area {
     name: "projects",
-    operations: 2,
+    operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 2] = ["get_project_deployment_bundle", "plan_project_deployment"];
 
 /// No allowed call here, and why.
 const WITHOUT_ALLOWED: [&str; 2] = [
