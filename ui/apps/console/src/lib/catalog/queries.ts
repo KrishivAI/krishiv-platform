@@ -6,6 +6,7 @@
 import { api, body } from "#lib/api/client.ts";
 import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 import type { components } from "#lib/api/schema.gen.ts";
+import { HAS_GRANTS } from "./objects.ts";
 
 export type CatalogSummary = components["schemas"]["CatalogItem"];
 export type SchemaSummary = components["schemas"]["SchemaItem"];
@@ -58,3 +59,20 @@ export const objectQuery = (ws: string, id: string) => ({
   queryKey: keys.object(ws, id),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/objects/{id}", { params: { path: { ws, id } } })),
 });
+
+/** The grants of an object, for its owner's name; off until the object is known, and for a kind without grants. */
+export const ownerQuery = (ws: string, of: { kind: string; id: string } | undefined) => {
+  const object = of && HAS_GRANTS.includes(of.kind) ? `${of.kind}/${of.id}` : undefined;
+  return {
+    queryKey: keys.grants(ws, object ?? ""),
+    queryFn: async () =>
+      body(await api.GET("/api/v1/w/{ws}/grants", { params: { path: { ws }, query: { object: object ?? "" } } })),
+    enabled: object !== undefined,
+  };
+};
+
+/** An owner as the page shows it: the name, or the id when the name cannot be read or is not asked for. */
+export const ownerText = (
+  read: { isLoading: boolean; data?: components["schemas"]["ObjectGrants"] },
+  id: string,
+): string => (read.isLoading ? "…" : read.data?.owner?.name || id);
