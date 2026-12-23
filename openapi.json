@@ -10197,6 +10197,228 @@
         ],
         "type": "object"
       },
+      "Proposal": {
+        "description": "A proposal as a list shows it.",
+        "properties": {
+          "created_at": {
+            "description": "When it was filed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalRef",
+                "description": "Who decided."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_class": {
+            "description": "Of a failed one, the error's class.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "When it stops waiting.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ProposalId",
+            "description": "`prp_...`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProposalKind",
+            "description": "What it changes."
+          },
+          "object_id": {
+            "description": "That object's id.",
+            "type": "string"
+          },
+          "object_type": {
+            "description": "The object it changes.",
+            "type": "string"
+          },
+          "proposer": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who filed it."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProposalState",
+            "description": "Where it stands."
+          },
+          "summary": {
+            "description": "Its one line, in the proposer's words: it may say something else than `target`.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The operation's id of an `api` proposal, the file's id of a `diff`: what is done, derived by the platform. A page\nshows it before the summary.",
+            "type": "string"
+          },
+          "verb": {
+            "description": "The verb the approver must hold on it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "proposer",
+          "target",
+          "summary",
+          "object_type",
+          "object_id",
+          "verb",
+          "state",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "ProposalDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Proposal",
+            "description": "The proposal."
+          },
+          {
+            "properties": {
+              "payload": {
+                "$ref": "#/components/schemas/ProposalPayload",
+                "description": "What it would do, in full."
+              }
+            },
+            "required": [
+              "payload"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "`GET /w/{ws}/proposals/{proposal}`: with everything the person decides on."
+      },
+      "ProposalId": {
+        "description": "A proposal id.",
+        "examples": [
+          "prp_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^prp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "ProposalKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "api",
+              "diff"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a proposal changes. Another kind is refused with `KRISHIV_PROPOSAL_KIND_NOT_AVAILABLE`.",
+        "x-krishiv-open": true
+      },
+      "ProposalPayload": {
+        "description": "What a proposal would do. Never summarized: a page that cannot show it offers no \"accept\".",
+        "oneOf": [
+          {
+            "description": "The operation's arguments, as they will be sent.",
+            "properties": {
+              "arguments": {
+                "description": "Path parameters and body."
+              },
+              "held": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "here"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "arguments",
+              "held"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It has free text, so it is an object in the organization's storage.",
+            "properties": {
+              "bytes": {
+                "description": "Its size.",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "held": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "storage"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "object": {
+                "description": "Where.",
+                "type": "string"
+              },
+              "sha256": {
+                "description": "The SHA-256 of what will be applied, in hexadecimal.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "object",
+              "sha256",
+              "bytes",
+              "held"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ProposalState": {
+        "anyOf": [
+          {
+            "enum": [
+              "open",
+              "approved",
+              "applying",
+              "applied",
+              "failed",
+              "rejected",
+              "withdrawn",
+              "expired"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a proposal stands.",
+        "x-krishiv-open": true
+      },
       "ProviderCheck": {
         "description": "One check of a provider's test.",
         "properties": {
@@ -35983,6 +36205,447 @@
           }
         },
         "summary": "The caller's own suffix, which the names of their objects end in on a target with a row for each person. The first call makes it; it never changes.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/proposals": {
+      "get": {
+        "operationId": "list_proposals",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Proposal"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The proposals.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the workspace's proposals, newest first: the ones the caller filed, and the ones whose verb they hold on the object. A page can hold fewer proposals than asked for, or none, and still name a next page.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/proposals/{proposal}": {
+      "get": {
+        "operationId": "get_proposal",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "proposal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalDetail"
+                }
+              }
+            },
+            "description": "The proposal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Reads a proposal with its payload in full: what a person decides on.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/proposals/{proposal}:accept": {
+      "post": {
+        "operationId": "accept_proposal",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "proposal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            },
+            "description": "The proposal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Accepts an open proposal and applies its change as the caller, who must be a person. The answer is `applied`, or `failed` with the error's class.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/proposals/{proposal}:reject": {
+      "post": {
+        "operationId": "reject_proposal",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "proposal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            },
+            "description": "The proposal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Rejects an open proposal. The caller must be a person.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/proposals/{proposal}:withdraw": {
+      "post": {
+        "operationId": "withdraw_proposal",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "proposal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            },
+            "description": "The proposal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Takes back a proposal that is still open. Only its proposer can.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
