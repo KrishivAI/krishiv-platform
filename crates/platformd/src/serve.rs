@@ -205,12 +205,13 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
-use crate::settings_file::Settings;
+use crate::settings_file::{JobSettings, Settings};
 use crate::statement_access::DecisionStatements;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
 use crate::task_logs::VolumeLogs;
+use crate::task_logs::retention::LogRetention;
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -451,6 +452,8 @@ pub struct ServeConfig {
     pub samples_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
+    /// `[jobs]` of the same file.
+    pub jobs: JobSettings,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
     /// private hosts); empty: globally routable addresses only.
     pub egress: Egress,
@@ -475,6 +478,7 @@ impl fmt::Debug for ServeConfig {
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
             .field("admission", &self.admission)
+            .field("jobs", &self.jobs)
             .finish_non_exhaustive()
     }
 }
@@ -511,6 +515,7 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let settings = Settings::from_vars(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
@@ -542,7 +547,8 @@ impl ServeConfig {
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
-            admission: Settings::from_vars(&var)?.admission,
+            admission: settings.admission,
+            jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
         })
@@ -1097,6 +1103,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let statements = Arc::new(public_state.statements());
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     let task_logs = VolumeLogs::new(&store, volumes.as_ref());
+    let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     let job_loops = match (&config.computes, &authority) {
         (Some(_), Some(authority)) => Some(JobLoops {
@@ -1324,6 +1331,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
         store,

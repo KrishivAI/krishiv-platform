@@ -5,12 +5,15 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
+use jiff::Timestamp;
 use krishiv_platform_catalog::iceberg::store::{self, SchemaRow, Writer};
 use krishiv_platform_catalog::volumes::create::create_workspace_volumes;
 use krishiv_platform_jobs::scheduler::AttemptKey;
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
 
+use super::retention::LogRetention;
 use super::*;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -178,4 +181,141 @@ fn names_sort_as_offsets_and_only_the_writers_names_are_read() {
     ] {
         assert_eq!(start_of(name), start, "{name}");
     }
+}
+
+/// A run of `writer`'s workspace that ended `days` ago.
+async fn ended_run(db: &TestDb, writer: Writer, days: i32) -> Result<LogKey, Box<dyn Error>> {
+    let key = key(writer, 1);
+    let mut conn = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                           run_as_principal, ended_at) \
+         VALUES ($1, $2, $3, gen_random_uuid(), 'j', gen_random_uuid(), 'succeeded', 'manual', $4, \
+                 now() - $5 * interval '1 day')",
+    )
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(key.attempt.run_id)
+    .bind(writer.principal)
+    .bind(days)
+    .execute(&mut conn)
+    .await?;
+    Ok(key)
+}
+
+/// Runs the work's steps until it is done; answers how many there were.
+async fn removal(db: &TestDb, work: &LogRetention) -> Result<usize, Box<dyn Error>> {
+    work.begin();
+    for steps in 1..50 {
+        let mut tx = db.store.cross_organization().await?;
+        let step = work.run(&mut tx, Timestamp::now()).await?;
+        tx.commit().await?;
+        if step == Step::Done {
+            return Ok(steps);
+        }
+    }
+    Err("the work never ends".into())
+}
+
+/// Whether the run is marked as one whose logs are gone.
+async fn marked(db: &TestDb, key: &LogKey) -> Result<bool, Box<dyn Error>> {
+    let mut conn = db.connect_admin().await?;
+    Ok(
+        sqlx::query_scalar("SELECT logs_removed_at IS NOT NULL FROM runs WHERE id = $1")
+            .bind(key.attempt.run_id)
+            .fetch_one(&mut conn)
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn an_old_runs_logs_go_and_a_younger_runs_and_a_held_organizations_stay() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let files = Files::Folder(FolderBackend::new(root.path()));
+    let logs = VolumeLogs {
+        store: db.store.clone(),
+        files: files.clone(),
+        folders: Mutex::default(),
+        told: AtomicBool::new(false),
+    };
+    let (one, other, held) = (
+        workspace(&db).await?,
+        workspace(&db).await?,
+        workspace(&db).await?,
+    );
+    for writer in [one, other, held] {
+        hidden_volumes(&db, writer).await?;
+    }
+    let old = [
+        ended_run(&db, one, 40).await?,
+        ended_run(&db, one, 31).await?,
+        ended_run(&db, other, 35).await?,
+    ];
+    let kept = [
+        ended_run(&db, one, 29).await?,
+        ended_run(&db, other, 1).await?,
+        ended_run(&db, held, 90).await?,
+    ];
+    for key in old.iter().chain(&kept) {
+        logs.write(key, 0, b"a\n".to_vec()).await?;
+    }
+    let mut conn = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', $2)",
+    )
+    .bind(held.org_id)
+    .bind(held.principal.to_string())
+    .execute(&mut conn)
+    .await?;
+
+    // One run a step: the next step goes on where the last one stopped.
+    let work = LogRetention::over(&db.store, files, 30).with_bounds(Duration::ZERO, 2);
+    assert_eq!(removal(&db, &work).await?, 4);
+    for key in &old {
+        assert!(logs.chunks(key).await?.is_empty());
+        assert!(marked(&db, key).await?);
+    }
+    for key in &kept {
+        assert_eq!(logs.chunks(key).await?.len(), 1);
+        assert!(!marked(&db, key).await?);
+    }
+
+    // With the hold lifted they are due.
+    sqlx::query("UPDATE legal_holds SET lifted_at = now()")
+        .execute(&mut conn)
+        .await?;
+    removal(&db, &work).await?;
+    let [.., freed] = &kept;
+    assert!(logs.chunks(freed).await?.is_empty());
+    assert!(marked(&db, freed).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn logs_that_cannot_be_deleted_hold_up_no_other_run_and_are_tried_again() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let files = Files::Folder(FolderBackend::new(root.path()));
+    let writer = workspace(&db).await?;
+    let folder = hidden_volumes(&db, writer).await?;
+    let (stuck, next) = (
+        ended_run(&db, writer, 50).await?,
+        ended_run(&db, writer, 40).await?,
+    );
+    // A file where the run's folder should be cannot be listed as a folder.
+    let jobs = root.path().join(format!("{folder}jobs"));
+    std::fs::create_dir_all(&jobs)?;
+    let in_the_way = jobs.join(stuck.attempt.run_id.to_string());
+    std::fs::write(&in_the_way, b"x")?;
+
+    let work = LogRetention::over(&db.store, files, 30);
+    removal(&db, &work).await?;
+    assert!(!marked(&db, &stuck).await?);
+    assert!(marked(&db, &next).await?);
+
+    std::fs::remove_file(&in_the_way)?;
+    removal(&db, &work).await?;
+    assert!(marked(&db, &stuck).await?);
+    Ok(())
 }

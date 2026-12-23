@@ -5,11 +5,13 @@
 //! An attempt's log is a folder of chunks in the workspace's hidden volume `__system_logs`:
 //! `<volume>/jobs/<run>/<task>/<repair pass>-<attempt>/<offset of the first byte, 20 digits>`. A chunk is only ever
 //! created, so two copies of `platformd` cannot overwrite each other's lines. A workspace whose hidden volumes are
-//! not made yet has no logs: its reads are empty and its writes fail, which never fails a task.
+//! not made yet has no logs: its reads are empty and its writes fail, which never fails a task. [`retention`] deletes
+//! the logs of old runs.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -23,6 +25,8 @@ use crate::s3_transport::StoreTransport;
 use crate::serve::log;
 use crate::volume_files::VolumeStore;
 
+pub(crate) mod retention;
+
 /// The hidden volume the logs lie in.
 const SYSTEM_LOGS: &str = "__system_logs";
 /// The most bytes one chunk is read with; the writer's chunks are smaller.
@@ -31,12 +35,41 @@ const READ_BYTES: u64 = 1 << 20;
 const DIGITS: usize = 20;
 /// The volumes remembered before the memory starts anew.
 const REMEMBERED: usize = 10_000;
+/// The longest the removal of one run's logs from a bucket takes; what is left goes the next time.
+const REMOVE_WITHIN: Duration = Duration::from_secs(15);
 
 /// Where the chunks lie.
 #[derive(Debug, Clone)]
 enum Files {
     Bucket(Box<S3Store<StoreTransport>>),
     Folder(FolderBackend),
+}
+
+impl Files {
+    fn of(volumes: &VolumeStore) -> Self {
+        match volumes {
+            VolumeStore::Bucket { store, .. } => Self::Bucket(store.clone()),
+            VolumeStore::Folder { backend, .. } => Self::Folder(backend.clone()),
+        }
+    }
+
+    /// Deletes `folder`, one run's logs. Only a bucket has a time limit: a folder's removal runs on a blocking thread
+    /// and would go on after it, when the run's row is no longer locked.
+    async fn remove_run(&self, folder: &str) -> Result<(), StorageError> {
+        let folder = Prefix::folder(folder)?;
+        match self {
+            Self::Bucket(store) => {
+                match tokio::time::timeout(REMOVE_WITHIN, store.remove_run_logs(&folder)).await {
+                    Ok(removed) => removed,
+                    Err(_) => Err(StorageError::Io {
+                        key: folder.to_string(),
+                        source: std::io::ErrorKind::TimedOut.into(),
+                    }),
+                }
+            }
+            Self::Folder(backend) => backend.remove_run_logs(&folder).await,
+        }
+    }
 }
 
 /// The logs in the install's volume store.
@@ -53,10 +86,7 @@ pub(crate) struct VolumeLogs {
 impl VolumeLogs {
     /// The logs in `volumes`; `None` for an install with no store for its volumes.
     pub(crate) fn new(store: &Store, volumes: Option<&VolumeStore>) -> Option<Arc<dyn LogStore>> {
-        let files = match volumes? {
-            VolumeStore::Bucket { store, .. } => Files::Bucket(store.clone()),
-            VolumeStore::Folder { backend, .. } => Files::Folder(backend.clone()),
-        };
+        let files = Files::of(volumes?);
         Some(Arc::new(Self {
             store: store.clone(),
             files,

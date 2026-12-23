@@ -34,6 +34,7 @@ use platformd::compute_specs::MemberEngine;
 use platformd::managed::StorageRoot;
 use platformd::object_store::ObjectStoreConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
+use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
@@ -309,6 +310,7 @@ impl Install {
             storage_root,
             samples_dir: None,
             admission: Admission::default(),
+            jobs: JobSettings::default(),
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
         })

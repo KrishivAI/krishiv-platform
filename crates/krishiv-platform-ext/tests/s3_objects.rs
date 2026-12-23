@@ -359,6 +359,36 @@ async fn a_log_chunk_is_create_only_and_stays_in_its_volume() {
     assert_eq!(sent[0].header("x-amz-security-token"), None);
 }
 
+/// The removal of a run's logs lists that run's folder and deletes what is in it; any other place sends nothing.
+#[tokio::test]
+async fn a_runs_logs_are_removed_and_nothing_beside_them() {
+    let chunk = "root/o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000";
+    let script = script(vec![listed(chunk), answer(204, &[], "")]);
+    let logs = store(&script);
+    for refused in [
+        Prefix::folder("o/a/w/b/v/v1/jobs/").unwrap(),
+        Prefix::folder("o/a/w/b/v/v1/files/r1/").unwrap(),
+        Prefix::folder("o/a/w/b/v/v1/jobs/r1/load/").unwrap(),
+        Prefix::key("o/a/w/b/v/v1/jobs/r1").unwrap(),
+        file(),
+    ] {
+        let got = logs.remove_run_logs(&refused).await;
+        assert!(
+            matches!(got, Err(StorageError::WrongShape { .. })),
+            "{refused}: {got:?}"
+        );
+    }
+    assert!(script.sent().is_empty());
+    logs.remove_run_logs(&Prefix::folder("o/a/w/b/v/v1/jobs/r1/").unwrap())
+        .await
+        .unwrap();
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].method, Method::Get);
+    assert_eq!(sent[1].method, Method::Delete);
+    assert!(sent[1].path.ends_with(chunk), "{}", sent[1].path);
+}
+
 /// The transport is told the bound, and its cut-off is the object's size, not a store failure.
 #[tokio::test]
 async fn a_read_limits_the_answer_the_transport_takes_in() {

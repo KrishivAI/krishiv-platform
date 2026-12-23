@@ -422,6 +422,21 @@ impl<T: S3Transport> S3Store<T> {
         .await
     }
 
+    /// Deletes every object of one run's logs, the folder `o/<org>/w/<ws>/v/<volume>/jobs/<run>/`, signed with the
+    /// store's own key. A folder with nothing in it is no error, so a removal that was cut off can be repeated. Not on
+    /// [`StorageBackend`](super::StorageBackend), so no client or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for anything but one run's folder, with nothing sent; the store's errors of the
+    /// listing and the deletes.
+    pub async fn remove_run_logs(&self, folder: &Prefix) -> Result<(), StorageError> {
+        super::check_run_logs(folder)?;
+        for entry in self.list(folder).await? {
+            self.delete(&Prefix::key(&entry.key)?).await?;
+        }
+        Ok(())
+    }
+
     /// The `PutObject` of `body` at `key` that fails when the key is there.
     fn create_only(&self, key: &Prefix, body: Vec<u8>) -> Result<HttpRequest, StorageError> {
         let full = self.in_bucket(key)?;
