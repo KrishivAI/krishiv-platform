@@ -391,6 +391,7 @@ async fn a_run_drops_oldest_first_and_a_busy_table_waits_for_the_next_run() -> T
         PartitionRun {
             made: 0,
             tried: vec![(oldest.clone(), DropAnswer::Busy)],
+            key_months: vec![DropAnswer::Absent],
             skipped: vec![next.clone()],
         }
     );

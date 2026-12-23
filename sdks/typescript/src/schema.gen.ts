@@ -3684,7 +3684,7 @@ export interface paths {
         get: operations["get_tag"];
         put?: never;
         post?: never;
-        /** Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it. */
+        /** Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it. `If-Match` takes the `version` the caller read. */
         delete: operations["delete_tag"];
         options?: never;
         head?: never;
@@ -22743,6 +22743,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -22758,6 +22760,15 @@ export interface operations {
         responses: {
             /** @description Deleted. */
             204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The tag changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
