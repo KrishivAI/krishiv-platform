@@ -368,7 +368,11 @@ async fn the_current_version_runs_as_its_own_principal_with_its_new_tasks_and_th
     assert_eq!(missing.0, StatusCode::BAD_REQUEST, "{}", missing.1);
 
     let body = repaired(&db, w, json!({"tasks": ["c"]})).await?;
-    assert_eq!(body["job_version"], 2);
+    // The version `original` runs is still told once the run is at another.
+    assert_eq!(
+        (&body["job_version"], &body["first_job_version"]),
+        (&json!(2), &json!(1))
+    );
     assert_eq!(body["parameters"], json!({"day": "monday", "region": "eu"}));
     assert_eq!(texts(&db, w, RUNS_AS).await?, ["2 own"]);
     step(&db, &[("b", End::Succeeded)]).await?;
@@ -380,6 +384,7 @@ async fn the_current_version_runs_as_its_own_principal_with_its_new_tasks_and_th
         (&body["job_version"], &body["repair_pass"]),
         (&json!(1), &json!(2))
     );
+    assert_eq!(body["first_job_version"], 1);
     assert_eq!(texts(&db, w, RUNS_AS).await?, ["1 own"]);
     step(&db, &[("c", End::Succeeded), ("old", failed())]).await?;
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);

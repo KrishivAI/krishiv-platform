@@ -41,6 +41,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
+use krishiv_platform_api::statement_start::StatementStarts;
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, QueryParam, RouteEntry, VersionField, store_error, time_text,
@@ -57,9 +58,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, RestoreVersion, request};
+use crate::api::{
+    ObjectAuthor, ObjectDiff, ObjectPrivilege, ObjectSummary, ObjectVersion, RestoreVersion,
+    request,
+};
 use crate::diff::diff;
 use crate::document::Dashboard;
+use crate::run::RUN_DASHBOARD;
 use crate::saved_query::SavedQuery;
 use crate::store::{
     self, Author, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow,
@@ -112,6 +117,7 @@ pub struct Parts<D> {
     created_by: ObjectAuthor,
     created_at: String,
     updated_at: String,
+    privileges: Vec<ObjectPrivilege>,
 }
 
 macro_rules! resource {
@@ -165,6 +171,8 @@ macro_rules! resource {
             pub updated_at: String,
             /// The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
             pub version: u64,
+            /// What the caller may do with it.
+            pub privileges: Vec<ObjectPrivilege>,
         }
 
         #[doc = concat!("A kept version of a ", $label, " with its document.")]
@@ -207,6 +215,7 @@ macro_rules! resource {
                     created_at: parts.created_at,
                     updated_at: parts.updated_at,
                     version: parts.stored.version,
+                    privileges: parts.privileges,
                 }
             }
         }
@@ -460,14 +469,16 @@ impl Entries {
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = saved_queries::SAVED_QUERIES.all().to_vec();
     entries.extend(dashboards::DASHBOARDS.all());
+    entries.push(&RUN_DASHBOARD);
     entries
 }
 
-/// The routes over a store, with the access module's answer to what a caller holds.
+/// The routes over a store, with the access module's answer to what a caller holds and the start of statements.
 #[derive(Clone)]
 pub struct Dashboards {
     store: Store,
     holds: Arc<dyn HoldsCheck>,
+    pub(crate) starts: Arc<dyn StatementStarts>,
 }
 
 impl std::fmt::Debug for Dashboards {
@@ -479,19 +490,30 @@ impl std::fmt::Debug for Dashboards {
 /// The list's query.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ListQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+pub(crate) struct ListQuery {
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
     created_by: Option<String>,
-    name: Option<String>,
+    pub(crate) name: Option<String>,
+}
+
+impl ListQuery {
+    /// Whether the caller asks for their own objects only.
+    pub(crate) fn mine(&self) -> Result<bool, ApiError> {
+        match self.created_by.as_deref() {
+            None => Ok(false),
+            Some("me") => Ok(true),
+            Some(_) => Err(bad_field("created_by", "is `me`")),
+        }
+    }
 }
 
 /// The versions list's query.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PageQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+pub(crate) struct PageQuery {
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// The diff's query.
@@ -502,11 +524,11 @@ struct DiffQuery {
     to: Option<u64>,
 }
 
-fn internal(cause: impl Into<Cause>) -> ApiError {
+pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
     ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
 }
 
-fn bad_field(field: &str, problem: &str) -> ApiError {
+pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         format!("`{field}` {problem}."),
         vec![FieldProblem {
@@ -536,7 +558,7 @@ fn no_version() -> ApiError {
 }
 
 /// A store call's refusal as the API answers it.
-fn refused(error: StoreError) -> ApiError {
+pub(crate) fn refused(error: StoreError) -> ApiError {
     match error {
         StoreError::Invalid(problem) => {
             let text = problem.to_string();
@@ -573,7 +595,7 @@ fn refused(error: StoreError) -> ApiError {
     }
 }
 
-fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
     text.parse::<WorkspaceId>()
         .map(|ws| ws.as_uuid())
         .map_err(|_| {
@@ -581,14 +603,14 @@ fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
         })
 }
 
-fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
+pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
         .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
 }
 
 /// A JSON object body as `T` (serde reads a struct from an array by position too, so that is refused first).
-fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+pub(crate) fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     if body.trim_ascii_start().first() != Some(&b'{') {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
@@ -607,37 +629,56 @@ fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     })
 }
 
-/// A principal's API form; one with no row reads as a person.
-fn author(id: Uuid, kind: Option<&str>) -> ObjectAuthor {
+/// A principal's API form; one with no row reads as a person whose name is the id.
+pub(crate) fn author(id: Uuid, kind: Option<&str>, name: Option<&str>) -> ObjectAuthor {
     let text = match kind {
         Some("service") => ServicePrincipalId::from_uuid(id).to_string(),
         _ => PersonId::from_uuid(id).to_string(),
     };
     ObjectAuthor {
         kind: kind.unwrap_or("person").to_owned(),
+        name: name.unwrap_or(&text).to_owned(),
         id: text,
     }
 }
 
-fn object_of<D: Resource>(stored: Stored<D>, head: &Head) -> Result<D::Object, ApiError> {
+/// The creator of an object.
+pub(crate) fn creator(head: &Head) -> ObjectAuthor {
+    author(
+        head.created_by,
+        head.created_by_kind.as_deref(),
+        head.created_by_name.as_deref(),
+    )
+}
+
+fn object_of<D: Resource>(
+    stored: Stored<D>,
+    head: &Head,
+    privileges: Vec<ObjectPrivilege>,
+) -> Result<D::Object, ApiError> {
     Ok(D::Object::from(Parts {
         id: D::Id::from_uuid(stored.id).to_string(),
         stored,
-        created_by: author(head.created_by, head.created_by_kind.as_deref()),
+        created_by: creator(head),
         created_at: time_text(head.created_micros)?,
         updated_at: time_text(head.updated_micros)?,
+        privileges,
     }))
 }
 
-fn summary_of<D: Resource>(row: &ListRow) -> Result<ObjectSummary, ApiError> {
+fn summary_of<D: Resource>(
+    row: &ListRow,
+    privileges: Vec<ObjectPrivilege>,
+) -> Result<ObjectSummary, ApiError> {
     Ok(ObjectSummary {
         id: D::Id::from_uuid(row.id).to_string(),
         name: row.name.clone(),
         title: row.title.clone(),
-        created_by: author(row.head.created_by, row.head.created_by_kind.as_deref()),
+        created_by: creator(&row.head),
         created_at: time_text(row.head.created_micros)?,
         updated_at: time_text(row.head.updated_micros)?,
         version: row.version,
+        privileges,
     })
 }
 
@@ -645,21 +686,37 @@ fn version_of(row: &VersionRow) -> Result<ObjectVersion, ApiError> {
     Ok(ObjectVersion {
         id: row.n.to_string(),
         number: row.n,
-        author: author(row.author, row.author_kind.as_deref()),
+        author: author(
+            row.author,
+            row.author_kind.as_deref(),
+            row.author_name.as_deref(),
+        ),
         saved_at: time_text(row.at_micros)?,
         note: row.note.clone(),
     })
 }
 
+/// What the caller may do with one object of a list: all of it with its own.
+pub(crate) fn on_row(
+    caller: &Caller,
+    head: &Head,
+    on_others: &[ObjectPrivilege],
+) -> Vec<ObjectPrivilege> {
+    if head.created_by == caller.principal_id {
+        return ObjectPrivilege::ALL.to_vec();
+    }
+    on_others.to_vec()
+}
+
 /// Cuts `rows` to a page of `size`; whether there are more.
-fn cut<T>(rows: &mut Vec<T>, size: u32) -> bool {
+pub(crate) fn cut<T>(rows: &mut Vec<T>, size: u32) -> bool {
     let room = usize::try_from(size).unwrap_or(usize::MAX);
     let more = rows.len() > room;
     rows.truncate(room);
     more
 }
 
-fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
+pub(crate) fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
     match next {
         Some(token) => Page::with_next(items, token),
         None => Page::last(items),
@@ -667,24 +724,28 @@ fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
 }
 
 /// An object the caller may read, as decided before the handler's transaction.
-struct Readable {
-    id: Uuid,
-    name: String,
+pub(crate) struct Readable {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
     /// The caller made it.
-    own: bool,
+    pub(crate) own: bool,
 }
 
-/// A call that changes an object: who makes it, in which workspace, and what records it.
-struct Act<'a> {
-    caller: &'a Caller,
-    ws: Uuid,
-    recorder: &'a Recorder,
-    entry: &'static RouteEntry,
+/// A call that changes or runs an object: who makes it, in which workspace, and what records it.
+pub(crate) struct Act<'a> {
+    pub(crate) caller: &'a Caller,
+    pub(crate) ws: Uuid,
+    pub(crate) recorder: &'a Recorder,
+    pub(crate) entry: &'static RouteEntry,
 }
 
 impl Act<'_> {
     /// Records the change of `object` in its transaction.
-    async fn allowed(&self, tx: &mut TenantTx, object: &Changed<'_>) -> Result<(), ApiError> {
+    pub(crate) async fn allowed(
+        &self,
+        tx: &mut TenantTx,
+        object: &Changed<'_>,
+    ) -> Result<(), ApiError> {
         self.recorder
             .record(tx, self.entry, object)
             .await
@@ -692,7 +753,7 @@ impl Act<'_> {
     }
 
     /// Ends `attempt` with what the change on `object` made: commits it, or takes it back and records the failure.
-    async fn end<T>(
+    pub(crate) async fn end<T>(
         &self,
         attempt: Attempt,
         object: &Changed<'_>,
@@ -705,13 +766,22 @@ impl Act<'_> {
     }
 }
 
+/// [`recorded_as`] for a kind of document.
+pub(crate) fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> {
+    recorded_as(D::KIND.word(), id, name)
+}
+
 /// The object a record names. A create that failed made none, so it has no id, and its name is the caller's own text:
 /// the record has it only when it is a valid name.
-fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> {
+pub(crate) fn recorded_as<'a>(
+    kind: &'static str,
+    id: Option<&'a str>,
+    name: &'a str,
+) -> Changed<'a> {
     Changed {
         table: RecordTable::Workspace,
         object: Object {
-            kind: D::KIND.word(),
+            kind,
             id,
             name: crate::document::check_name(name).is_ok().then_some(name),
         },
@@ -722,30 +792,70 @@ fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> 
 }
 
 /// An object the caller may read, with its document.
-struct Found<D> {
-    stored: Stored<D>,
+pub(crate) struct Found<D> {
+    pub(crate) stored: Stored<D>,
     head: Head,
 }
 
 impl Dashboards {
-    /// Over `store`; `holds` answers whether a caller holds a verb on a kind in a workspace.
+    /// Over `store`; `holds` answers whether a caller holds a verb on a kind in a workspace, and `starts` starts the
+    /// statements of a run.
     #[must_use]
-    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>) -> Self {
-        Self { store, holds }
+    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>, starts: Arc<dyn StatementStarts>) -> Self {
+        Self {
+            store,
+            holds,
+            starts,
+        }
     }
 
-    async fn holds(
+    pub(crate) async fn holds(
         &self,
         caller: &Caller,
         verb: &'static str,
         kind: store::Kind,
         ws: Uuid,
     ) -> Result<bool, ApiError> {
-        let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
-        self.holds.holds(caller, verb, kind.word(), &params).await
+        self.holds_on(caller, verb, kind.word(), ws).await
     }
 
-    async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
+    /// [`Self::holds`] for a kind by its word.
+    pub(crate) async fn holds_on(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        kind: &'static str,
+        ws: Uuid,
+    ) -> Result<bool, ApiError> {
+        let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
+        self.holds.holds(caller, verb, kind, &params).await
+    }
+
+    /// What a caller that reads an object of the kind may do with it; `own` when the caller made it. Asks
+    /// [`HoldsCheck`]: not for a caller that holds a transaction.
+    pub(crate) async fn privileges(
+        &self,
+        caller: &Caller,
+        kind: &'static str,
+        ws: Uuid,
+        own: bool,
+    ) -> Result<Vec<ObjectPrivilege>, ApiError> {
+        if own {
+            return Ok(ObjectPrivilege::ALL.to_vec());
+        }
+        let mut held = vec![ObjectPrivilege::Read];
+        for (verb, privilege) in [
+            ("write", ObjectPrivilege::Write),
+            ("manage", ObjectPrivilege::Manage),
+        ] {
+            if self.holds_on(caller, verb, kind, ws).await? {
+                held.push(privilege);
+            }
+        }
+        Ok(held)
+    }
+
+    pub(crate) async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
         self.store
             .workspace(caller.org_id, ws)
             .await
@@ -753,7 +863,7 @@ impl Dashboards {
     }
 
     /// A transaction to make a change in. A failure takes back the change and keeps its record.
-    async fn attempt(&self, act: &Act<'_>) -> Result<Attempt, ApiError> {
+    pub(crate) async fn attempt(&self, act: &Act<'_>) -> Result<Attempt, ApiError> {
         Attempt::begin(self.begin(act.caller, act.ws).await?)
             .await
             .map_err(|e| e.0)
@@ -761,7 +871,7 @@ impl Dashboards {
 
     /// The object `{id}`, if the caller may read it. It opens and ends a transaction, and then asks [`HoldsCheck`]: not
     /// for a caller that holds one.
-    async fn readable<D: Resource>(
+    pub(crate) async fn readable<D: Resource>(
         &self,
         caller: &Caller,
         ws: Uuid,
@@ -805,7 +915,7 @@ impl Dashboards {
     }
 
     /// The document of an object found readable; absent when it was deleted since.
-    async fn found<D: Resource>(
+    pub(crate) async fn found<D: Resource>(
         tx: &mut TenantTx,
         at: (Uuid, Uuid),
         object: &Readable,
@@ -819,14 +929,15 @@ impl Dashboards {
     }
 
     /// The caller as the author of a document, and whether they may read every saved query of the workspace; asked
-    /// before the transaction.
-    async fn author(&self, caller: &Caller, ws: Uuid) -> Result<Author, ApiError> {
+    /// before the transaction. It says nothing of dashboards: only an alert's document names one.
+    pub(crate) async fn author(&self, caller: &Caller, ws: Uuid) -> Result<Author, ApiError> {
         let reads_all_queries = self
             .holds(caller, "read", store::Kind::SavedQuery, ws)
             .await?;
         Ok(Author {
             id: caller.principal_id,
             reads_all_queries,
+            reads_all_dashboards: false,
         })
     }
 
@@ -851,11 +962,7 @@ impl Dashboards {
         raw: Option<&str>,
     ) -> Result<Page<ObjectSummary>, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
-        let mine = match query.created_by.as_deref() {
-            None => false,
-            Some("me") => true,
-            Some(_) => return Err(bad_field("created_by", "is `me`")),
-        };
+        let mine = query.mine()?;
         let filters = filters_of(raw);
         let now = jiff::Timestamp::now();
         let after = match &query.page_token {
@@ -869,6 +976,8 @@ impl Dashboards {
         if query.name.as_deref().is_some_and(|n| n.contains('\0')) {
             return Err(bad_field("name", "cannot hold the character U+0000"));
         }
+        // Without `all` the page holds the caller's own only.
+        let on_others = self.privileges(caller, D::KIND.word(), ws, !all).await?;
         let filter = ListFilter {
             created_by: (!all).then_some(caller.principal_id),
             name: query.name.as_deref(),
@@ -884,7 +993,10 @@ impl Dashboards {
             .last()
             .filter(|_| more)
             .map(|last| encode(vec![json!(last.name)], &filters, now));
-        let items = rows.iter().map(summary_of::<D>).collect::<Result<_, _>>()?;
+        let items = rows
+            .iter()
+            .map(|row| summary_of::<D>(row, on_row(caller, &row.head, &on_others)))
+            .collect::<Result<_, _>>()?;
         Ok(page(items, next))
     }
 
@@ -913,7 +1025,8 @@ impl Dashboards {
                 WorkspaceId::from_uuid(ws),
                 D::COLLECTION,
             );
-            let answer = Self::answer(tx, at, stored, StatusCode::CREATED)
+            let all = ObjectPrivilege::ALL.to_vec();
+            let answer = Self::answer(tx, at, stored, StatusCode::CREATED, all)
                 .await?
                 .location(location);
             idempotency::store_answer(tx, reservation, &answer).await?;
@@ -930,13 +1043,14 @@ impl Dashboards {
         at: (Uuid, Uuid),
         stored: Stored<D>,
         status: StatusCode,
+        privileges: Vec<ObjectPrivilege>,
     ) -> Result<StoredAnswer, ApiError> {
         let (_, head) = store::head(tx, D::KIND, at, stored.id)
             .await
             .map_err(refused)?
             .ok_or_else(|| internal("the object just written is not found"))?;
         let tag = ETag(stored.version).text();
-        let object = serde_json::to_value(object_of(stored, &head)?)
+        let object = serde_json::to_value(object_of(stored, &head, privileges)?)
             .map_err(|_| internal("an object does not serialize"))?;
         Ok(StoredAnswer::new(status, object).etag(tag))
     }
@@ -948,11 +1062,18 @@ impl Dashboards {
         id: &str,
     ) -> Result<Response, ApiError> {
         let object = self.readable::<D>(caller, ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         let mut tx = self.begin(caller, ws).await?;
         let found = Self::found::<D>(&mut tx, (caller.org_id, ws), &object, id).await?;
         tx.rollback().await.map_err(store_error)?;
         let tag = ETag(found.stored.version);
-        Ok((tag, ApiJson(object_of(found.stored, &found.head)?)).into_response())
+        Ok((
+            tag,
+            ApiJson(object_of(found.stored, &found.head, privileges)?),
+        )
+            .into_response())
     }
 
     async fn update<D: Resource>(
@@ -965,6 +1086,9 @@ impl Dashboards {
         let (caller, ws) = (act.caller, act.ws);
         let (document, note): (D, Option<String>) = object_body::<D::Update>(body)?.into();
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         let author = self.author_of(caller, ws, &document).await?;
         let at = (caller.org_id, ws);
         let object_id = D::Id::from_uuid(object.id).to_string();
@@ -986,7 +1110,7 @@ impl Dashboards {
             .map_err(refused)?
             .ok_or_else(|| not_found::<D>(id))?;
             act.allowed(tx, &on).await?;
-            Self::answer(tx, at, stored, StatusCode::OK).await
+            Self::answer(tx, at, stored, StatusCode::OK, privileges).await
         }
         .await;
         Ok(act.end(attempt, &on, made).await?.into_response())
@@ -1120,6 +1244,9 @@ impl Dashboards {
         let body: RestoreVersion = object_body(body)?;
         let at = (caller.org_id, ws);
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         // Asked always: the old document is read in the transaction.
         let author = self.author(caller, ws).await?;
         let object_id = D::Id::from_uuid(object.id).to_string();
@@ -1148,7 +1275,7 @@ impl Dashboards {
             .map_err(refused)?
             .ok_or_else(|| not_found::<D>(id))?;
             act.allowed(tx, &on).await?;
-            let answer = Self::answer(tx, at, stored, StatusCode::OK).await?;
+            let answer = Self::answer(tx, at, stored, StatusCode::OK, privileges).await?;
             idempotency::store_answer(tx, reservation, &answer).await?;
             Ok(answer)
         }
@@ -1166,7 +1293,22 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let router = mount_kind::<SavedQuery, S>(router, api, &saved_queries::SAVED_QUERIES)?;
-    mount_kind::<Dashboard, S>(router, api, &dashboards::DASHBOARDS)
+    let router = mount_kind::<Dashboard, S>(router, api, &dashboards::DASHBOARDS)?;
+    let api = api.clone();
+    router.mount(
+        &RUN_DASHBOARD,
+        move |caller: Option<Extension<Caller>>,
+              recorder: Recorder,
+              Path((ws, id)): Path<(String, String)>,
+              IdempotentRequest(reservation): IdempotentRequest,
+              body: Bytes| async move {
+            let caller = signed_in(caller).map_err(HttpError)?;
+            let ws = workspace_of(&ws).map_err(HttpError)?;
+            api.run(caller, recorder, ws, id, &body, reservation)
+                .await
+                .map_err(HttpError)
+        },
+    )
 }
 
 fn mount_kind<D, S>(

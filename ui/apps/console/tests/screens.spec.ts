@@ -12,9 +12,11 @@ import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./da
 import {
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
+  COMPARE_PAGE,
   DROPPED_PAGE,
   EXTERNAL,
   FILES_PAGE,
+  SHARED_PAGE,
   lookedUp,
   MONITORING_OVERRIDES,
   NO_VOLUMES,
@@ -187,6 +189,13 @@ const PAGES: Screen[] = [
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
   },
+  {
+    name: "files-shared",
+    path: "/w/acme/files/shared-with-me",
+    ready: "Shared with me",
+    at: NOW,
+    overrides: SHARED_PAGE,
+  },
   { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {
     name: "catalog-deleted",
@@ -215,6 +224,14 @@ const PAGES: Screen[] = [
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  {
+    name: "job-compare",
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    at: NOW,
+    part: ".jc-pick",
+    overrides: COMPARE_PAGE,
+  },
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   {

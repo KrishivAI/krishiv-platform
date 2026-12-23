@@ -6,6 +6,7 @@
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import {
   COMPUTES,
   GRANTS,
@@ -171,6 +172,7 @@ test.describe("recover a dropped schema", () => {
     });
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Undrop" }).click();
     const dialog = page.getByRole("dialog", { name: "Undrop under a new name" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Something else is called main.scratch.tmp now.");
     const field = dialog.getByLabel("New name");
@@ -261,6 +263,7 @@ test.describe("recover a dropped schema", () => {
     const before = reads();
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Delete now" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete main.scratch.tmp for good?" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("This deletes 1 item for good. Its stored table data: 512 bytes.");
     await expect(dialog).toContainText("It cannot be brought back");
     expect(stubs.sent.filter((s) => s.path.endsWith(":purge"))).toHaveLength(0);
@@ -571,8 +574,8 @@ test.describe("Catalog explorer and object pages", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854775001",
     );
-    // The console runs nothing itself.
-    expect(stubs.sent.filter((s) => s.method !== "GET")).toEqual([]);
+    // The console runs nothing itself (whether the caller may share is a question asked with a POST).
+    expect(stubs.sent.filter((s) => s.method !== "GET" && !s.path.endsWith("/access:explain"))).toEqual([]);
   });
 
   test("comment: PATCH with If-Match on the version shown", async ({ page }) => {
@@ -1797,11 +1800,6 @@ test.describe("data in", () => {
   test.fixme("metric views: the page follows the server's shapes", () => {});
 });
 
-test.describe("Home", () => {
-  test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
-  test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
-});
-
 // The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.
 test.describe("governed access", () => {
   test.fixme("tag a column PII from the table page's Columns tab", () => {});
@@ -2212,5 +2210,27 @@ test.describe("A metric view's page", () => {
     await expect(panel).toContainText("You need READ on this metric view to see its definition.");
     await expect(panel.getByRole("table")).toHaveCount(0);
     await axe(page);
+  });
+});
+
+test.describe("a part whose code does not load", () => {
+  test("a table's tab says so in its place, without reloading the page, and offers a reload", async ({ page }) => {
+    const chunks = await refuseNewChunks(page);
+    await open(page, "/w/acme/catalog/main/sales/order", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order": { json: OBJECT_ORDER },
+    });
+    await expect(page.getByRole("tab", { name: "Grants" })).toBeVisible();
+    chunks.failing = true;
+    await page.getByRole("tab", { name: "Grants" }).click();
+    await expect(page.getByRole("tabpanel").getByRole("heading", NOT_LOADED)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
+    expect(chunks.refused).toBeGreaterThan(0);
+    chunks.failing = false;
+    await page.getByRole("tabpanel").getByRole("button", { name: "Reload" }).click();
+    await expect(page.getByRole("tab", { name: "Grants" })).toBeVisible();
+    await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
   });
 });

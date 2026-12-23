@@ -4,16 +4,31 @@
      console replaced it) is said in its place, with a reload: only that gets the newer console's chunks, and a browser
      may keep a failed import. -->
 <script lang="ts" generics="C">
-  import type { Snippet } from "svelte";
+  import type { Component, Snippet } from "svelte";
   import * as m from "#lib/i18n/gen/states.ts";
   import { loadPart } from "#lib/nav.ts";
   import ErrorState from "./ErrorState.svelte";
 
-  let { load, children }: { load: () => Promise<{ default: C }>; children: Snippet<[C]> } = $props();
+  let {
+    load,
+    loading: Meanwhile,
+    children,
+  }: {
+    load: () => Promise<{ default: C }>;
+    /** Shown meanwhile (`Loading.svelte`), for a part that fills a page or a tab. The caller brings it: the frame and
+     *  Home load this file and show none. */
+    loading?: Component;
+    children: Snippet<[C]>;
+  } = $props();
 </script>
 
-{#await loadPart(load) then { default: Part }}
+{#await loadPart(load)}
+  <Meanwhile />
+{:then { default: Part }}
   {@render children(Part)}
 {:catch error}
-  <ErrorState {error} title={m.partNotLoaded()} retryLabel={m.reload()} onRetry={() => location.reload()} />
+  <!-- Its place can be out of view of the button that asked for it. The margin keeps it clear of the top bar. -->
+  <div class="k-not-loaded" {@attach (node) => node.scrollIntoView({ block: "nearest" })}>
+    <ErrorState {error} title={m.partNotLoaded()} retryLabel={m.reload()} onRetry={() => location.reload()} />
+  </div>
 {/await}
