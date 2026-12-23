@@ -263,6 +263,16 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         grants: &[
             (APP, "INSERT (<content>)"),
             (XORG, "SELECT"),
+            // The backup worker's entries (BKP-S).
+            (XORG, "INSERT (action)"),
+            (XORG, "INSERT (at)"),
+            (XORG, "INSERT (details)"),
+            (XORG, "INSERT (id)"),
+            (XORG, "INSERT (object_id)"),
+            (XORG, "INSERT (object_kind)"),
+            (XORG, "INSERT (outcome)"),
+            (XORG, "INSERT (reason_class)"),
+            (XORG, "INSERT (source)"),
             (POSITION, "SELECT (at)"),
             (POSITION, "SELECT (insert_order)"),
             (POSITION, "SELECT (position)"),
@@ -294,12 +304,21 @@ pub type ListedPolicy = (
 );
 
 /// The policies of each install-wide table, exactly (`tenancy.md` section 5); a table not named here has none.
-/// `install_audit_records` has five: the application role's and the migration owner's insert-only (the second for
-/// `install_denial_sweep()`'s summaries), the cross-organization role's select-only, and the relay's pair.
+/// `install_audit_records` has six: the application role's and the migration owner's insert-only (the second for
+/// `install_denial_sweep()`'s summaries), the cross-organization role's select-only and its insert of the backup
+/// worker's three actions, and the relay's pair.
 pub const INSTALL_POLICIES: &[(&str, &[ListedPolicy])] = &[(
     "install_audit_records",
     &[
         ("app_insert", "a", APP, "", "true"),
+        (
+            "backup_worker_insert",
+            "a",
+            XORG,
+            "",
+            "((source = 'platform'::text) AND (action = ANY (ARRAY['backup.expire'::text, 'backup.finish'::text, \
+             'backup.restore'::text])))",
+        ),
         ("cross_org_read", "r", XORG, "true", ""),
         ("owner_insert", "a", OWNER, "", "true"),
         ("position_read", "r", POSITION, "true", ""),
