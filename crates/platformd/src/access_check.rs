@@ -446,16 +446,18 @@ async fn own_compute(tx: &mut TenantTx, member: &TokenCaller) -> Result<Uuid, Ap
     .ok_or_else(not_this_compute)
 }
 
-/// The active principal named `name` in the organization.
+/// The active principal named `name` in the organization; a team is none, since nobody signs in as one.
 async fn active_principal(tx: &mut TenantTx, name: &str) -> Result<Option<Uuid>, ApiError> {
     let Some(id) = principal_uuid(name) else {
         return Ok(None);
     };
-    sqlx::query_scalar("SELECT id FROM principals WHERE id = $1 AND state = 'active'")
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|e| failure(&StoreError::Database(e)))
+    sqlx::query_scalar(
+        "SELECT id FROM principals WHERE id = $1 AND state = 'active' AND kind <> 'team'",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| failure(&StoreError::Database(e)))
 }
 
 /// Why the token `jti` may not act for `principal` through `actor`; `None` when it may.

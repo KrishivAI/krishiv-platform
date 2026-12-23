@@ -94,7 +94,7 @@
         }),
       ),
     onSuccess: (_: unknown, s: Sent) => {
-      startKey.settle();
+      startKey.done();
       void client.invalidateQueries({ queryKey: jobKeys.backfills(s.ws, s.job) });
       void client.invalidateQueries({ queryKey: jobKeys.jobRuns(s.ws, s.job) });
       void client.invalidateQueries({ queryKey: jobKeys.jobs(s.ws) });
@@ -102,7 +102,6 @@
       open = false;
       onstarted(s.runs);
     },
-    onError: (error: Error) => startKey.settle(error),
   }));
 
   function show() {

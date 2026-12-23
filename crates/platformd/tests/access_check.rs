@@ -288,6 +288,48 @@ async fn room_in_the_minute() {
 }
 
 #[tokio::test]
+async fn a_question_without_a_good_member_token_is_401() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    for authorization in [None, Some("Bearer bad"), Some("Basic good")] {
+        let mut request = HttpRequest::post(PATH).header(header::CONTENT_TYPE, "application/json");
+        if let Some(value) = authorization {
+            request = request.header(header::AUTHORIZATION, value);
+        }
+        let body = Body::from(w.token(w.asha, "oidc").to_string());
+        let response = app.clone().oneshot(request.body(body)?).await?;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{authorization:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_team_with_run_opens_no_session() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    let team = Uuid::new_v4();
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 't', 't')",
+    )
+    .bind(w.org)
+    .bind(team)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    w.grant_run(team).await?;
+    assert_eq!(
+        ask(&app, &w.token(team, "oidc")).await?,
+        refused("unknown_subject")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_platform_token_with_run_is_allowed_and_any_other_proof_is_not() -> TestResult {
     let w = world().await?;
     let app = w.app("compute", None)?;
