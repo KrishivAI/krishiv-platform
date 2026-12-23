@@ -17,6 +17,10 @@ use crate::respond::ProtocolErrors;
 /// section 1 rule 2). A list of one; an addition is an ADR change.
 pub const STATE_CHANGING_GETS: &[&str] = &["/api/v1/auth/oidc/{provider}/callback"];
 
+/// The literals that name a file, so they have its extension: what a client saves is what it asked for. The trust
+/// roots' PEM bundle (`computes.md` section 10) is the only one.
+pub const FILE_LITERALS: &[&str] = &["trust-roots.pem"];
+
 /// The default number of SQL statements an operation may run (`api.md` section 8).
 pub const DEFAULT_SQL_STATEMENTS: u32 = 10;
 
@@ -844,7 +848,8 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
                 }
             }
             None => {
-                if !is_word(body) {
+                let file = verb.is_none() && i == last_index && FILE_LITERALS.contains(&body);
+                if !file && !is_word(body) {
                     rules.push(format!(
                         "`{segment}`: a literal is lower case letters, digits and hyphens"
                     ));
@@ -1134,6 +1139,25 @@ mod tests {
         assert_eq!(problems(&E).len(), 1);
         assert!(problems(&C).is_empty());
         assert_eq!(problems(&T).len(), 1);
+    }
+
+    #[test]
+    fn a_file_literal_is_the_whole_last_segment_of_a_known_name() {
+        const fn get(path: &'static str) -> RouteEntry {
+            RouteEntry::new(Method::Get, path, READ, Audit::ReadNotRecorded)
+        }
+        static ROOTS: RouteEntry = get("/api/v1/w/{ws}/trust-roots.pem");
+        static OTHER: RouteEntry = get("/api/v1/w/{ws}/other-roots.pem");
+        static INSIDE: RouteEntry = get("/api/v1/w/{ws}/trust-roots.pem/jobs");
+        assert!(problems(&ROOTS).is_empty());
+        assert_eq!(
+            problems(&OTHER),
+            ["`other-roots.pem`: a literal is lower case letters, digits and hyphens"]
+        );
+        assert_eq!(
+            problems(&INSIDE),
+            ["`trust-roots.pem`: a literal is lower case letters, digits and hyphens"]
+        );
     }
 
     #[test]

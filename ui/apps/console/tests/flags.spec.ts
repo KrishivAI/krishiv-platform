@@ -5,8 +5,10 @@
 // only be removed; no access for a member who is not an admin; and a workspace page works without its flags.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { FLAGS } from "./stubs-flags";
+import { fitsEverywhere } from "./widths";
 
 const LIST = "/api/v1/org/flags";
 const ORG = "org_01jde6x3rgf8xsrbaebxn7q33a";
@@ -110,6 +112,7 @@ test("Archive asks first and says the default that applies; Restore does not ask
   const stubs = await open(page, "/org/flags/new_editor");
   await page.getByRole("button", { name: "Archive" }).click();
   const dialog = page.getByRole("dialog", { name: "Archive new_editor?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("the default Krishiv ships: Off");
   await dialog.getByRole("button", { name: "Archive" }).click();
   await expect(page.getByRole("status")).toHaveText("new_editor is archived.");
@@ -140,6 +143,7 @@ test("the values name their place and end; one is changed with its end kept, and
   expect(bodies(stubs, "PUT", rule)).toEqual([{ value: false, expires_at: "2027-01-15T08:00:00Z" }]);
   expect(await versionOf(stubs, "PUT", rule)).toBe('"7"');
   await page.getByRole("button", { name: "Remove the value for Whole organization" }).click();
+  await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status")).toHaveText("The value for Whole organization is removed.");
   expect(sentTo(stubs, "DELETE", `${LIST}/new_editor/rules/org/${ORG}`)).toHaveLength(1);
@@ -290,4 +294,22 @@ test("a workspace page reads its flags once, and works when they cannot be read"
   const stubs = await open(page, "/w/acme/computes", { [`GET ${path}`]: { status: 500, json: ERROR("internal") } });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
   expect(sentTo(stubs, "GET", path)).toHaveLength(1);
+});
+
+test("a question whose code does not load says so, changes nothing, and offers a reload", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  const stubs = await open(page, "/org/flags/new_editor");
+  chunks.failing = true;
+  // The message is at the end of the page, below a window this low.
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("new_editor");
+  expect(chunks.refused).toBeGreaterThan(0);
+  expect(sentTo(stubs, "PATCH", `${LIST}/new_editor`)).toHaveLength(0);
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+  await page.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("dialog", { name: "Archive new_editor?" })).toBeVisible();
 });

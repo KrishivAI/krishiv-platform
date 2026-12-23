@@ -188,6 +188,10 @@ fn placement(started: Started, rule: i16, what: &str) -> Placement {
         Err(why) => why,
     };
     let (reason, holder) = match why {
+        JobRefused::Policy => {
+            let holder = format!("the run-as identity's compute policy does not allow {what}");
+            return Placement::OverPolicy { holder };
+        }
         JobRefused::Limit => (
             PlacementWait::Quota,
             format!("the workspace has {MOST_JOB_COMPUTES} job computes"),
@@ -564,5 +568,12 @@ mod tests {
             "w",
         );
         assert_eq!(workload, wait("w: KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED"));
+        let what = "a job compute of size L";
+        assert_eq!(
+            placement(Err(JobRefused::Policy), 1, what),
+            Placement::OverPolicy {
+                holder: format!("the run-as identity's compute policy does not allow {what}")
+            }
+        );
     }
 }

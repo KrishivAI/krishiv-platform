@@ -109,8 +109,10 @@ export const runFireTime = (values: { time: string | number }): string => msg("j
 export const runStarted = (values: { time: string | number }): string => msg("jobs", "runStarted", "Started {time}", values);
 export const runEnded = (values: { time: string | number }): string => msg("jobs", "runEnded", "Ended {time}", values);
 export const runTookLine = (values: { took: string | number }): string => msg("jobs", "runTookLine", "Took {took}", values);
+export const runCostLine = (values: { cost: string | number }): string => msg("jobs", "runCostLine", "Cost {cost}, at today's rates, in the smallest unit of your operator's currency", values);
 export const runWaiting = (values: { reason: string | number }): string => msg("jobs", "runWaiting", "Waiting: {reason}", values);
 export const cancelRun = (): string => msg("jobs", "cancelRun", "Cancel run");
+export const compareRun = (): string => msg("jobs", "compareRun", "Compare with another run");
 export const cancelFailed = (): string => msg("jobs", "cancelFailed", "Could not cancel the run");
 export const cancelAsked = (): string => msg("jobs", "cancelAsked", "Cancel asked; the run stops after its running tasks are stopped.");
 export const repairRun = (): string => msg("jobs", "repairRun", "Repair");

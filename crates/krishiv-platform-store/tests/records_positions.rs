@@ -107,7 +107,11 @@ async fn others(admin: &mut PgConnection, s: &Setup) -> Result<(), sqlx::Error> 
          INSERT INTO org_audit_records (org_id, at, id, source, action, outcome) \
          VALUES ('{0}', now(), gen_random_uuid(), 'platform', 'x.made', 'allowed'); \
          INSERT INTO install_audit_records (at, id, source, action, outcome) \
-         VALUES (now(), gen_random_uuid(), 'platform', 'x.made', 'allowed')",
+         VALUES (now(), gen_random_uuid(), 'platform', 'x.made', 'allowed'); \
+         INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, source_node, \
+             source_kind, source_text, target_node, target_kind, target_text, principal_id, principal_kind, is_copy) \
+         VALUES ('{0}', '{1}', gen_random_uuid(), now(), date_trunc('day', now(), 'UTC'), 'ingest', 'ingest', 'k', \
+             'path:a', 'path', 'a', 'path:b', 'path', 'b', 'p-1', 'service', false)",
         s.org, s.ws
     )))
     .execute(admin)
