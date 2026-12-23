@@ -91,6 +91,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
                 version: pinned_engine_version()?,
                 member_id: false,
                 catalogs: false,
+                statements: false,
             },
             local: LocalConfig {
                 root: members.clone(),
