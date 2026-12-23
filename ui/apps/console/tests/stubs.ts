@@ -28,6 +28,8 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's quotas: 64 vCPUs running at once. */
+export const QUOTAS = { compute_vcpus: 64, version: 2 };
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -61,13 +63,16 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
-/** Each organization setting the sign-in page edits: the defaults of identity section 6a, one of them set. */
+/** Each organization setting the console edits: the sign-in page's (the defaults of identity section 6a, one of them
+ * set) and the product analytics of the settings page. */
 export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
+      { key: "analytics.events", value: "off", version: 0 },
+      { key: "analytics.retention_days", value: 90, version: 2 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -166,6 +171,47 @@ export const SYSTEM_HEALTH = {
     { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
   ],
 };
+
+/** The backup schedule: daily, kept in the install's own object store, which is on the same machine. */
+export const BACKUP_SCHEDULE = {
+  enabled: true,
+  cron: "0 2 * * *",
+  timezone: "UTC",
+  keep: 7,
+  target: "install",
+  targets: [
+    { name: "install", same_machine: true },
+    { name: "offsite", same_machine: false },
+  ],
+  next_at: "2026-11-29T02:00:00Z",
+  version: 3,
+};
+
+const backup = (id: string, day: string, more: object) => ({
+  id: `bkp_01jde6x3rgf8xsrbaebxn7${id}`,
+  state: "complete",
+  trigger: "schedule",
+  target: "install",
+  platform_version: "0.3.0",
+  requested_at: `${day}T02:00:00Z`,
+  started_at: `${day}T02:00:04Z`,
+  finished_at: `${day}T02:01:16Z`,
+  size_bytes: 48_234_496,
+  ...more,
+});
+export const BACKUP_ASKED = {
+  id: "bkp_01jde6x3rgf8xsrbaebxn7q9zz",
+  state: "queued",
+  trigger: "manual",
+  target: "install",
+  requested_at: "2026-11-28T17:41:00Z",
+};
+/** The backups, newest first: one that failed, one made by the schedule, and one before an upgrade that was tried. */
+export const BACKUPS = [
+  backup("q9c3", "2026-11-28", { state: "failed", reason: "target_unreachable", size_bytes: null }),
+  backup("q9c2", "2026-11-27", {}),
+  backup("q9c1", "2026-11-26", { trigger: "upgrade", target: "offsite", verified_at: "2026-11-26T09:30:00Z" }),
+];
 
 /** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
 export const MONITORING_OVERRIDES = {
@@ -1334,6 +1380,40 @@ export const SHARED_PAGE: Overrides = {
     },
   },
 };
+/** Two requests that wait for the caller, and two of the caller's own. */
+const accessRequest = (id: string, object: string, name: string, verbs: string[], more: object = {}) => ({
+  id,
+  object,
+  name,
+  verbs,
+  requester: { kind: "person", id: "usr_ravi", name: "Ravi Shah" },
+  message: "",
+  state: "open",
+  created_at: "2026-11-20T09:00:00Z",
+  version: 1,
+  ...more,
+});
+const MINE = { requester: { kind: "person", id: ME.id, name: ME.name } };
+export const ACCESS_REQUESTS_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests": {
+    json: {
+      items: [
+        accessRequest("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
+          message: "I am on call this week and need to run the health checks.",
+        }),
+        accessRequest("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
+        accessRequest("arq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
+        accessRequest("arq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
+          ...MINE,
+          state: "approved",
+          decided_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+          decided_at: "2026-11-21T09:00:00Z",
+          version: 2,
+        }),
+      ],
+    },
+  },
+};
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
@@ -1618,7 +1698,6 @@ export const NOTEBOOK_SESSION = {
   id: "nbs_1",
   file_id: NB_FILE,
   compute: "default",
-  connect_session_id: "cs-7f3a",
   kernels: [],
   created_at: NOW,
 };
@@ -1971,7 +2050,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
-    (route) => route.fulfill({ json: { cells: [] } }),
+    (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
   /** How many calls each override has answered. */
@@ -1995,6 +2074,17 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       return;
     }
     // A password change: a current password starting with `wrong` is `400 wrong_password`, any other a 204.
+    if (method === "PUT" && url.pathname === "/api/v1/org/system/backup-schedule") {
+      const set = route.request().postDataJSON() as object;
+      await route.fulfill({ json: { ...BACKUP_SCHEDULE, ...set, version: BACKUP_SCHEDULE.version + 1 } });
+      answer(url);
+      return;
+    }
+    if (method === "POST" && url.pathname === "/api/v1/org/system/backups") {
+      await route.fulfill({ status: 202, json: BACKUP_ASKED });
+      answer(url);
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/v1/me/credentials/password:change") {
       const { current } = route.request().postDataJSON() as { current: string };
       await (current.startsWith("wrong")
@@ -2125,6 +2215,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/quotas":
+        return QUOTAS;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
@@ -2154,6 +2246,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return MY_SESSIONS;
       case "/api/v1/org/system/health":
         return SYSTEM_HEALTH;
+      case "/api/v1/org/system/backup-schedule":
+        return BACKUP_SCHEDULE;
+      case "/api/v1/org/system/backups":
+        return { items: BACKUPS };
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -2363,12 +2459,15 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org/quotas" && method === "PUT")
+    return { ...request.postDataJSON(), version: QUOTAS.version + 1 };
   if (path === "/api/v1/org" && method === "PATCH")
     return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")

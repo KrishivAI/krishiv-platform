@@ -30,7 +30,7 @@ use common::{
 
 const COMPUTE: Uuid = Uuid::from_u128(0xC0);
 
-/// Answers by the job's `compute`: `shared:full` waits, `shared:refused` is not allowed, `shared:broken` fails, anything else is [`COMPUTE`] by rule 1.
+/// Answers by the job's `compute`: `shared:full` waits, `shared:refused` is not allowed, `shared:over-policy` is past the compute policy, `shared:broken` fails, anything else is [`COMPUTE`] by rule 1.
 struct Places;
 
 impl ComputePlacement for Places {
@@ -43,6 +43,9 @@ impl ComputePlacement for Places {
                 }),
                 "shared:refused" => Ok(Placement::NotAllowed {
                     holder: "no RUN".to_owned(),
+                }),
+                "shared:over-policy" => Ok(Placement::OverPolicy {
+                    holder: "size L".to_owned(),
                 }),
                 "shared:broken" => Err(ApiError::new(ErrorCode::Internal, "no answer")),
                 _ => Ok(Placement::On {
@@ -589,6 +592,27 @@ async fn every_holders_live_work_is_claimed_before_a_backfill() -> TestResult {
     let pass = clean(copy(&db, 1, 100).pass(noon()?, 2).await)?;
     let claimed: Vec<Uuid> = pass.claimed.iter().map(|c| c.attempt.run_id).collect();
     assert_eq!(claimed, [first, other]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_past_the_compute_policy_ends_failed_with_its_class() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, None, "a").await?;
+    let of = job(&db, w, "shared:over-policy").await?;
+    run(&db, w, of, 0, None, &["load"]).await?;
+
+    let pass = clean(copy(&db, 1, 100).pass(noon()?, 10).await)?;
+    assert!(pass.claimed.is_empty(), "{pass:?}");
+    let timeline = "SELECT concat_ws(' ', seq, kind, detail->>'state', detail->>'reason', detail->>'error_class') \
+                    FROM job_run_events ORDER BY seq";
+    assert_eq!(
+        texts(&db, w, timeline).await?,
+        [
+            "1 task_attempt.state failed KRISHIV_COMPUTE_POLICY_VIOLATION",
+            "2 run.state failed compute_policy",
+        ]
+    );
     Ok(())
 }
 

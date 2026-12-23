@@ -3,7 +3,7 @@
 //! Krishiv Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
 //! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
 //! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, the [`log`] field list and content
-//! wrapper, and what an event takes away ([`Revocation`]).
+//! wrapper, what an event takes away ([`Revocation`]), and the closed registry of product-analytics [`events`].
 //!
 //! No store, no HTTP, no async runtime, no I/O: every other platform crate and the closed repository share it.
 //! No floating-point arithmetic either: `clippy::float_arithmetic` is denied for the whole crate.
@@ -14,6 +14,7 @@ mod audit;
 pub mod clock;
 pub mod doctor;
 mod error;
+pub mod events;
 pub mod flags;
 mod id;
 pub mod log;

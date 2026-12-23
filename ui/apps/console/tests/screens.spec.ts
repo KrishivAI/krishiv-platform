@@ -4,12 +4,16 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
+import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
@@ -28,6 +32,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -144,10 +149,12 @@ const PAGES: Screen[] = [
   { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
   { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
   { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "org-quotas", path: "/org/quotas", ready: "Quotas", at: NOW },
   { name: "flags", path: "/org/flags", ready: "Feature flags", at: NOW },
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
+  ...(BACKUPS_SERVED ? [{ name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW }] : []),
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
   {
@@ -164,6 +171,14 @@ const PAGES: Screen[] = [
     ready: "main.sales.order",
     at: NOW,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-table-history",
+    path: "/w/acme/catalog/main/sales/order?tab=history",
+    ready: "main.sales.order",
+    at: NOW,
+    part: ".db-plot svg",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
     name: "catalog-metric-view",
@@ -196,6 +211,17 @@ const PAGES: Screen[] = [
     at: NOW,
     overrides: SHARED_PAGE,
   },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          name: "access-requests",
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          at: NOW,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
   { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {
     name: "catalog-deleted",
@@ -265,6 +291,16 @@ const PAGES: Screen[] = [
     ready: "Deployment c3c3c3c3c3c3",
     at: NOW,
   },
+  ...(DRIFT_SERVED
+    ? [
+        {
+          name: "project-drift",
+          path: "/w/acme/projects/sales/targets/prod/drift",
+          ready: "Changes outside the project",
+          at: NOW,
+        },
+      ]
+    : []),
 ];
 
 for (const { name, path, ready, at, part, reads = [], overrides } of PAGES) {
