@@ -55,11 +55,13 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
+use krishiv_platform_api::workspace_token::compute_name;
 use krishiv_platform_collector::event::{Body, QueryEvent, UsageRecord};
 use krishiv_platform_collector::reader::Position;
 use krishiv_platform_collector::run::IngestBatch;
 use krishiv_platform_store::outbox::{self, NewEvent, query_subject_id};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 use uuid::Uuid;
@@ -77,10 +79,21 @@ pub struct Member {
     pub org_id: Uuid,
     /// The compute's workspace.
     pub workspace_id: Uuid,
-    /// The compute.
+    /// The compute, as its rows hold it: the bare UUID. The engine's events name it by [`Member::engine_name`].
     pub compute_id: String,
     /// The member.
     pub member_id: String,
+}
+
+impl Member {
+    /// The name the compute has at its engine; `None` when `compute_id` is no UUID.
+    fn engine_name(&self) -> Option<String> {
+        let compute = self.compute_id.parse().ok()?;
+        Some(compute_name(
+            WorkspaceId::from_uuid(self.workspace_id),
+            ComputeId::from_uuid(compute),
+        ))
+    }
 }
 
 /// What a batch's transaction did.
@@ -145,7 +158,11 @@ pub async fn ingest(
     let stored = stored_position(&mut tx, member).await?;
     let (position, read_before) =
         stored.map_or((None, None), |s| (Some(s.position), s.read_through));
-    let prepared = match prepare(batch, position, &member.compute_id, window) {
+    let engine_name = member.engine_name();
+    let names: Vec<&str> = std::iter::once(member.compute_id.as_str())
+        .chain(engine_name.as_deref())
+        .collect();
+    let prepared = match prepare(batch, position, &names, window) {
         Ok(p) => p,
         Err(refusal) => {
             tx.rollback().await?;

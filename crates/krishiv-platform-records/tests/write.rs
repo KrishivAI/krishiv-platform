@@ -14,6 +14,7 @@ use krishiv_platform_records::write::{IngestError, Member, Written, ingest};
 use krishiv_platform_store::outbox::{APPENDED, query_subject_id};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use sqlx::postgres::PgListener;
 use sqlx::{Connection, PgConnection, Row};
 use uuid::Uuid;
@@ -512,6 +513,69 @@ async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
         );
         admin.close().await?;
     }
+    Ok(())
+}
+
+/// An engine names its compute `<workspace id>/<compute id>`. Its events fill the row the platform already ended,
+/// and every row keeps the bare compute id.
+#[tokio::test]
+async fn events_under_the_engines_name_fill_the_platforms_ended_row() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let compute = Uuid::new_v4();
+    f.member.compute_id = compute.to_string();
+    let name = |workspace: Uuid| {
+        format!(
+            "{}/{}",
+            WorkspaceId::from_uuid(workspace),
+            ComputeId::from_uuid(compute)
+        )
+    };
+    let named = |line: String, name: &str| {
+        line.replace(r#""compute_id":"c1""#, &format!(r#""compute_id":"{name}""#))
+    };
+    let own = name(f.member.workspace_id);
+    post(&f, 1, &[named(started(2, t - 2000), &own)]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    platform_end_of_live(&f, &mut admin).await?;
+    let rows = history(&mut admin).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].try_get::<Option<String>, _>("statement_text")?,
+        None
+    );
+
+    // The same compute id under another workspace is not this member's.
+    let other = named(submitted(1, t - 3000), &name(Uuid::new_v4()));
+    assert!(matches!(
+        post(&f, 2, &[other]).await,
+        Err(IngestError::Refused(Refusal::OtherMember { .. }))
+    ));
+
+    post(
+        &f,
+        2,
+        &[
+            named(submitted(1, t - 3000), &own),
+            named(finished(3, t, "succeeded"), &own),
+        ],
+    )
+    .await?;
+    let rows = history(&mut admin).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]
+            .try_get::<Option<String>, _>("statement_text")?
+            .as_deref(),
+        Some("SELECT 1")
+    );
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT compute_id::text FROM query_live UNION ALL SELECT compute_id::text FROM query_history",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(stored, [compute.to_string(), compute.to_string()]);
+    admin.close().await?;
     Ok(())
 }
 

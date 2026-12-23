@@ -31,8 +31,9 @@ use krishiv_platform_identity::authority::{
     Authority, ISSUER_LIFE, LOCK_WAIT, ProgramCertificate, ROLE_STATEMENTS,
 };
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
-    CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
+    COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -209,6 +210,19 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
     assert!(
         keys.contains(&"krishiv.auth.clientCertificates"),
         "{keys:?}"
+    );
+    assert_eq!(keys.iter().filter(|k| **k == COMPUTE_ID_KEY).count(), 1);
+    // The compute's name, which its query events carry: records ingest takes no other.
+    let name = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(key.workspace_id),
+        ComputeId::from_uuid(key.compute_id)
+    );
+    assert!(
+        spec.engine_config
+            .contains(&(COMPUTE_ID_KEY.to_owned(), name)),
+        "{:?}",
+        spec.engine_config
     );
     assert!(
         !keys.contains(&MEMBER_ID_KEY),

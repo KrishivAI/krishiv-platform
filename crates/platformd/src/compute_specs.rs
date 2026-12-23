@@ -22,6 +22,7 @@
 //!   member's host), with the program certificate.
 
 use krishiv_platform_agent::limits::{BudgetPeriod, Limits as AgentLimits, capped, with_agents};
+use krishiv_platform_api::workspace_token::compute_name;
 use krishiv_platform_compute_kubernetes::backend::{self as kubernetes, ADMIN_PORT};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -49,7 +50,7 @@ use krishiv_platform_identity::authority::{
     Authority, Issued, ProgramCertificate, ROLE_STATEMENTS,
 };
 use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
+use krishiv_platform_types::{ComputeId, PlatformId as _, ServicePrincipalId, WorkspaceId};
 use serde_json::Value;
 use sqlx::Row as _;
 
@@ -60,6 +61,11 @@ pub const RENEW_LEFT: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// The engine setting that names the member (engine need CM-E1).
 pub const MEMBER_ID_KEY: &str = "krishiv.server.memberId";
+
+/// The engine setting that names the member's compute (engine 0.3.0, so every engine a member can run takes it): what
+/// every query event calls the compute. Without it an engine writes its host's name, and records ingest refuses events
+/// that name another compute.
+pub const COMPUTE_ID_KEY: &str = "krishiv.compute.id";
 
 /// The engine every member runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,14 +311,25 @@ impl PlatformSpecs {
         })
     }
 
-    /// The engine configuration of member `member`: the client-certificate settings of the program trust and, when
-    /// the engine takes it, the member id. Sorted by key.
-    fn engine_config(&self, member: MemberId) -> Result<Vec<(String, String)>, BackendError> {
+    /// The engine configuration of member `member` of the compute `key`: the client-certificate settings of the
+    /// program trust, the compute's name and, when the engine takes it, the member id. Sorted by key.
+    fn engine_config(
+        &self,
+        key: &ComputeKey,
+        member: MemberId,
+    ) -> Result<Vec<(String, String)>, BackendError> {
         let anchor = self
             .authority()
             .member_trust(ROLE_STATEMENTS)
             .map_err(unavailable)?;
         let mut config = anchor.settings;
+        config.push((
+            COMPUTE_ID_KEY.to_owned(),
+            compute_name(
+                WorkspaceId::from_uuid(key.workspace_id),
+                ComputeId::from_uuid(key.compute_id),
+            ),
+        ));
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
@@ -544,7 +561,7 @@ impl Specs for PlatformSpecs {
             .get(&member.size)
             .map_err(|e| invalid(format!("size {:?}: {e}", member.size)))?;
         let id = MemberId(member.id);
-        let mut engine_config = self.engine_config(id)?;
+        let mut engine_config = self.engine_config(key, id)?;
         engine_config.extend(self.catalog_config(key, member).await?);
         engine_config.sort();
         Ok(MemberSpec {

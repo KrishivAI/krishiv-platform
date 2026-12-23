@@ -2649,7 +2649,8 @@ type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 /// The whole J6-A2 path against a real `krishiv server`: `serve` with the `local` compute loop, setup makes
 /// `default`, the loop starts its member with the install authority's trust, the probe sees it ready (below the
 /// floor: the engine has no CM-E1 yet, so its verified name is its identity), and `platformd`'s program certificate
-/// runs `SELECT 1` on it as the owner. Ignored by default (CI has no engine binary; build it with
+/// runs a statement on it as the owner; the engine's events then bring the statement's text, its literals masked,
+/// into the query history. Ignored by default (CI has no engine binary; build it with
 /// `cargo build --release -p krishiv-cli --features server` in krishiv-engine); run it with
 /// `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E
 /// 'test(a_setup_default_compute_starts_a_real_member)'`.
@@ -2752,14 +2753,40 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         assertion: None,
         observed: None,
     };
-    let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
+    let mut stream = client
+        .execute_sql(ids, "SELECT 1, 'pm6-literal'", false)
+        .await?;
     let mut responses = 0;
     while let Some(response) = stream.message().await? {
         responses += 1;
         let _ = response;
     }
     assert!(responses > 0, "SELECT 1 answered nothing");
-    eprintln!("member {member} at {address} ran SELECT 1 ({responses} responses)");
+    eprintln!("member {member} at {address} ran the statement ({responses} responses)");
+
+    // The engine names its compute in every event; ingest takes them and the history has the masked text.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let (text, own_compute) = loop {
+        let row: Option<(Option<String>, bool)> = sqlx::query_as(
+            "SELECT h.statement_text, h.compute_id::text = m.compute_id::text FROM query_history h \
+             JOIN compute_members m ON m.id = $2 WHERE h.session_id::text = $1",
+        )
+        .bind(&session)
+        .bind(member)
+        .fetch_optional(&mut admin)
+        .await?;
+        match row {
+            Some((Some(text), own_compute)) => break (text, own_compute),
+            _ if std::time::Instant::now() > deadline => {
+                return Err(format!("no statement text in the history in 60 s: {row:?}").into());
+            }
+            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    };
+    eprintln!("the history has {text:?}");
+    assert!(own_compute, "the row names another compute");
+    assert!(text.starts_with("SELECT"), "{text}");
+    assert!(!text.contains("pm6-literal"), "{text}");
 
     running.stop().await?;
     // The member outlives `platformd` (the local backend's rule): end it here.
