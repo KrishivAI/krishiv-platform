@@ -2124,6 +2124,97 @@ test.describe("Table from a file", () => {
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 
+  /** Holds the lookup of a volume until the test lets it go, then answers with these items. */
+  async function holdLookup(page: Page, name: string, items: unknown[]) {
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    const seen = { asked: false };
+    const of = (u: URL) => u.pathname === `${W}/lookup` && u.searchParams.get("name") === name;
+    await page.route(of, async (route) => {
+      seen.asked = true;
+      await held;
+      await route.fulfill({ json: { items } });
+    });
+    return async () => {
+      const late = page.waitForResponse((r) => of(new URL(r.url())));
+      expect(seen.asked).toBe(true);
+      release();
+      await late;
+    };
+  }
+
+  test("a second file named while the first one's volume is looked up is the only one read", async ({ page }) => {
+    const { runs } = await openPage(page, {
+      [`GET ${W}/volumes/vol_second/files/other.csv/versions`]: version("v9"),
+    });
+    const volume = (id: string, name: string) => [{ id, kind: "volume", full_name: name }];
+    const first = await holdLookup(page, "main.raw.landing", volume("vol_landing", "main.raw.landing"));
+    const second = await holdLookup(page, "main.raw.second", volume("vol_second", "main.raw.second"));
+    await page.goto("/w/acme/catalog/__new-table");
+    for (const [name, file] of [
+      ["main.raw.landing", "incoming/orders.csv"],
+      ["main.raw.second", "other.csv"],
+    ] as const) {
+      const lookup = page.waitForRequest((r) => r.url().includes("/lookup?") && r.url().includes(name));
+      await page.getByLabel("Volume", { exact: true }).fill(name);
+      await page.getByLabel("Or a file already in the volume").fill(file);
+      await page.getByRole("button", { name: "Use this file" }).click();
+      await lookup;
+    }
+    await first();
+    await page.waitForTimeout(300);
+    await second();
+    await expect(typeOf(page, "order_id")).toBeVisible();
+    expect(runs.map((r) => (r.postDataJSON() as { source: unknown }).source)).toEqual([
+      { volume: "vol_second", path: "other.csv", version: "v9" },
+    ]);
+  });
+
+  test("a late answer about the file before does not take away the error about this one", async ({ page }) => {
+    await openPage(page);
+    const letGo = await holdLookup(page, "main.raw.slow", []);
+    const lookup = page.waitForRequest((r) => r.url().includes("main.raw.slow") && r.url().includes("/lookup?"));
+    await page.goto("/w/acme/catalog/__new-table?volume=main.raw.slow&path=a.csv");
+    await lookup;
+    await page.getByRole("button", { name: "Choose another file" }).click();
+    await page.getByLabel("Volume", { exact: true }).fill("main.raw.orders");
+    await page.getByLabel("Or a file already in the volume").fill("x.csv");
+    await page.getByRole("button", { name: "Use this file" }).click();
+    const alert = page.getByRole("alert");
+    await expect(alert).toHaveText("main.raw.orders is not a volume you can use.");
+    await letGo();
+    await page.waitForTimeout(300);
+    await expect(alert).toHaveText("main.raw.orders is not a volume you can use.");
+  });
+
+  test("another file gets a table of its own: the name and 'add the rows' of the file before are not kept", async ({
+    page,
+  }) => {
+    await openPage(page, {
+      [`GET ${W}/volumes/vol_landing/files/other.csv/versions`]: version("v9"),
+      [`GET ${W}/table-loads/op_write/preview`]: API[`GET ${W}/table-loads/op_read/preview`],
+    });
+    await toTarget(page, EMPTY);
+    const table = page.getByRole("textbox", { name: "Table" });
+    await table.fill("mine");
+    await page.getByLabel("Add the rows to an existing table (columns matched by name)").check();
+    // Back to the columns and on again keeps what was typed.
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Next: where it goes" }).click();
+    await expect(table).toHaveValue("mine");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Choose another file" }).click();
+    await page.getByLabel("Or a file already in the volume").fill("other.csv");
+    await page.getByRole("button", { name: "Use this file" }).click();
+    await page
+      .getByRole("group", { name: /placed_on/ })
+      .getByLabel(EMPTY)
+      .check();
+    await page.getByRole("button", { name: "Next: where it goes" }).click();
+    await expect(table).toHaveValue("other");
+    await expect(page.getByLabel("Create a new table")).toBeChecked();
+  });
+
   test("1,000 rows are enough for the columns although the result goes on", async ({ page }) => {
     await openPage(page);
     const rows = Array.from({ length: 1000 }, (_, i) => [String(i)]);

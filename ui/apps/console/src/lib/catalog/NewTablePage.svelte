@@ -75,15 +75,13 @@
 
   /** The file an address names is checked as step 1 checks a typed one, before anything reads it. */
   let checked: Promise<boolean> = Promise.resolve(true);
-  /** Grows when the person goes back for another file: what still runs for the file before it changes nothing more. */
+  /** Grows when the person goes back for another file or names or sends one: what still runs for the file before it
+      changes nothing more, not even the error shown. */
   let turn = 0;
   async function checkOpened(): Promise<boolean> {
     if (usablePath(path)) {
-      const id = await volumeId(volume).catch(refused);
-      if (turn > 0) {
-        fileError = undefined;
-        return false;
-      }
+      const id = await volumeId(volume, 0).catch((e: unknown) => refused(e, 0));
+      if (turn > 0) return false;
       volId = id;
       if (id !== undefined) return true;
     }
@@ -91,8 +89,8 @@
     step = 1;
     return false;
   }
-  const refused = (e: unknown) => {
-    fileError = e instanceof ApiError ? e.message : m.uploadFailed();
+  const refused = (e: unknown, mine: number) => {
+    if (mine === turn) fileError = e instanceof ApiError ? e.message : m.uploadFailed();
     return undefined;
   };
   function usablePath(file: string): boolean {
@@ -101,14 +99,14 @@
     return false;
   }
 
-  async function volumeId(name: string): Promise<string | undefined> {
+  async function volumeId(name: string, mine: number): Promise<string | undefined> {
     try {
       const found = (await client.fetchQuery(lookupQuery(ws, name, "volume"))).items[0];
       if (found?.kind === "volume") return found.id;
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 404) throw e;
     }
-    fileError = m.notVolume({ name });
+    if (mine === turn) fileError = m.notVolume({ name });
     return undefined;
   }
 
@@ -142,12 +140,14 @@
     fileError = undefined;
     const name = volumeInput.trim();
     const file = pathInput.trim().replace(/^\/+/, "");
-    if (name === "" || file === "" || !usablePath(file)) return;
+    if (name === "" || file === "") return;
+    const mine = ++turn;
+    if (!usablePath(file)) return;
     try {
-      const vol = await volumeId(name);
-      if (vol !== undefined) await choose(name, file, vol);
+      const vol = await volumeId(name, mine);
+      if (vol !== undefined && mine === turn) await choose(name, file, vol);
     } catch (e) {
-      refused(e);
+      refused(e, mine);
     }
   }
 
@@ -159,9 +159,10 @@
     failedFile = undefined;
     const name = volumeInput.trim();
     if (name === "") return;
+    const mine = ++turn;
     try {
-      const vol = await volumeId(name);
-      if (vol === undefined) return;
+      const vol = await volumeId(name, mine);
+      if (vol === undefined || mine !== turn) return;
       sending = { name: file.name, percent: 0 };
       // The upload code is the Files tab's chunk, loaded only when a file is sent (the page's size budget).
       ({ UploadFailed, uploadFile } = await import("#lib/catalog/files.ts"));
@@ -171,11 +172,12 @@
       sending = undefined;
       await choose(name, file.name, vol);
     } catch (e) {
+      if (mine !== turn) return;
       sending = undefined;
       failedFile = file;
       const stop = UploadFailed && e instanceof UploadFailed ? e : undefined;
       if (stop?.step === "insecure") fileError = m.uploadInsecure();
-      else refused(stop ? stop.error : e);
+      else refused(stop ? stop.error : e, mine);
     }
   }
 
@@ -205,6 +207,9 @@
     writeId = undefined;
     writeError = undefined;
     unanswered = false;
+    // The next file gets a table of its own: its rows must not go into the one named for this file.
+    targetTable = "";
+    mode = "create";
   }
 
   // The compute, as the Sample tab picks it (the frame's choice).
@@ -465,7 +470,11 @@
           <label for="nt-path">{m.orPath()}</label>
           <div class="n-row">
             <input id="nt-path" class="k-input" bind:value={pathInput} placeholder="incoming/orders.csv" />
-            <button class="k-btn" type="submit" disabled={volumeInput.trim() === "" || pathInput.trim() === ""}>
+            <button
+              class="k-btn"
+              type="submit"
+              disabled={volumeInput.trim() === "" || pathInput.trim() === "" || sending !== undefined}
+            >
               {m.useFile()}
             </button>
           </div>
