@@ -6468,6 +6468,7 @@
         "description": "How a file is read. A variant has braces so that an unknown option is refused.",
         "oneOf": [
           {
+            "additionalProperties": false,
             "description": "Text with a separator.",
             "properties": {
               "encoding": {
@@ -6500,6 +6501,7 @@
             "type": "object"
           },
           {
+            "additionalProperties": false,
             "description": "JSON: one object a line, or one document.",
             "properties": {
               "multi_line": {
@@ -6520,6 +6522,7 @@
             "type": "object"
           },
           {
+            "additionalProperties": false,
             "description": "Parquet.",
             "properties": {
               "type": {
