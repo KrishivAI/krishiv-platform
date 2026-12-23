@@ -82,6 +82,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("complete_file_upload", [404, 404, 404, 404]),
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
+    ("create_alert", [403, 403, 404, 201]),
     ("create_alert_rule", [403, 403, 404, 201]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
@@ -127,6 +128,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("declare_cost_tags", [403, 403, 403, 412]),
     ("delete_agent", [403, 403, 403, 412]),
     ("delete_agent_credential", [404, 404, 404, 204]),
+    ("delete_alert", [404, 404, 404, 412]),
     ("delete_alert_rule", [403, 403, 404, 404]),
     ("delete_budget", [403, 403, 404, 412]),
     ("delete_compute", [403, 403, 404, 412]),
@@ -157,8 +159,11 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("drop_catalog", [404, 403, 404, 412]),
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
+    // The alert's saved query names a compute that its user stopped.
+    ("evaluate_alert", [404, 404, 404, 409]),
     ("explain_access", [403, 403, 404, 200]),
     ("get_agent", [404, 404, 404, 200]),
+    ("get_alert", [404, 404, 404, 200]),
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_branch", [200, 200, 404, 200]),
@@ -210,7 +215,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("install_samples", [403, 403, 404, 202]),
     ("list_agent_credentials", [404, 404, 404, 200]),
     ("list_agents", [200, 200, 200, 200]),
+    ("list_alert_evaluations", [404, 404, 404, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),
+    ("list_alerts", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
@@ -297,6 +304,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("retry_workspace", [403, 403, 403, 409]),
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
+    ("run_dashboard", [404, 404, 404, 404]),
     ("run_job", [404, 404, 404, 202]),
     ("run_statement", [404, 200, 404, 200]),
     ("search_audit", [200, 200, 404, 200]),
@@ -321,6 +329,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("undrop_schema", [404, 404, 404, 200]),
     ("unmute_table_stats", [404, 404, 404, 200]),
     ("update_agent", [404, 404, 404, 412]),
+    ("update_alert", [404, 404, 404, 412]),
     ("update_alert_rule", [403, 403, 404, 404]),
     ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
@@ -342,6 +351,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
 
 /// The lists that answer these callers (by their place in [`ANSWERS`]) with nothing, and the admin with something.
 const EMPTY: &[(&str, &[usize])] = &[
+    ("list_alerts", &[0, 1]),
     ("list_budgets", &[0, 1]),
     ("list_catalogs", &[0]),
     ("list_dropped", &[0, 1]),
@@ -774,6 +784,7 @@ impl World {
         self.name("dashboard", DashboardId::from_uuid(Uuid::new_v4()));
         self.name("saved_query", SavedQueryId::from_uuid(Uuid::new_v4()));
         self.name("number", 1);
+        self.alert(boss).await?;
         // A job and a run of it, so that a refusal is not a missing job.
         self.make(
             boss,
@@ -902,6 +913,32 @@ impl World {
         self.name("credential", CredentialId::from_uuid(Uuid::new_v4()));
         self.name("get_org_setting.key", "session.idle_minutes");
         self.name("set_org_setting.key", "session.idle_minutes");
+        Ok(())
+    }
+
+    /// The admin's alert, on a saved query whose compute its user stopped: that compute does not start for a statement,
+    /// so evaluating the alert is refused at once instead of waiting for a member that never comes.
+    async fn alert(&mut self, boss: &str) -> TestResult {
+        self.make(
+            boss,
+            "/w/{ws}/computes",
+            json!({"name": "off", "size": "XS"}),
+        )
+        .await?;
+        for act in ["start", "stop"] {
+            self.make(boss, &format!("/w/{{ws}}/computes/off:{act}"), Value::Null)
+                .await?;
+        }
+        let document =
+            json!({"version": 1, "title": "Orders", "sql": "SELECT 1", "compute": "off"});
+        self.make(
+            boss,
+            "/w/{ws}/saved-queries",
+            json!({"name": "orders", "document": document}),
+        )
+        .await?;
+        let made = self.make(boss, "/w/{ws}/alerts", alert("few")).await?;
+        self.name("alert", made["id"].as_str().ok_or("an alert with no id")?);
         Ok(())
     }
 
@@ -1046,6 +1083,9 @@ impl World {
                 "document": {"version": 1, "title": "Walk", "sql": "SELECT 1"},
             }),
             "restore_dashboard" | "restore_saved_query" => json!({"number": 1}),
+            "run_dashboard" => json!({}),
+            "create_alert" => alert("walked"),
+            "update_alert" => json!({"enabled": false}),
             "create_alert_rule" => {
                 json!({"name": "walked", "kind": "query_long", "params": {"seconds": 60}})
             }
@@ -1078,6 +1118,15 @@ impl World {
             _ => Value::Null,
         }
     }
+}
+
+/// The body that makes an alert on the admin's saved query `orders`.
+fn alert(name: &str) -> Value {
+    let document = json!({
+        "version": 1, "title": "Too few orders", "saved_query": "orders",
+        "condition": {"type": "any_rows"}, "every_minutes": 60,
+    });
+    json!({"name": name, "document": document, "saved_query_version": 1})
 }
 
 #[tokio::test]
