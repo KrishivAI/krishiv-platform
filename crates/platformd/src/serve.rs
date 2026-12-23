@@ -78,20 +78,19 @@ use std::time::Duration;
 use crate::ext::Extensions;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
+use events::product_events;
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::access::AccessCheck;
-use krishiv_platform_api::analytics_switch::{ANALYTICS_SWITCH_TTL, AnalyticsSwitch};
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
-use krishiv_platform_api::emit::Events;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
-use krishiv_platform_api::product_events::{EVENT_QUEUE_CAPACITY, EventQueue};
+use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
 };
@@ -122,8 +121,7 @@ use krishiv_platform_computes::statement_api::{EngineReattach, StatementApi, Sta
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
-use krishiv_platform_ext::storage::folder::FolderBackend;
-use krishiv_platform_ext::{EventSink, StagingEventSink};
+use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
@@ -143,14 +141,13 @@ use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
-use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::diagnoses::Diagnoses;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_records::serve::IngestService;
-use krishiv_platform_store::install::analytics_actor_key;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
@@ -159,6 +156,10 @@ use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
+use reports::{log_diagnoses_failure, memory_of_size};
+
+mod events;
+mod reports;
 
 use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
@@ -1772,17 +1773,8 @@ impl Started {
                 }
             }
         });
-        // Stops at the second stage, when the public listener has drained, and writes what is still held.
-        let mut events = tokio::spawn({
-            let stop = at(staged.clone(), 2);
-            let events = self.events;
-            async move {
-                match events {
-                    Some((queue, sink)) => queue.run(sink, stop).await,
-                    None => stop.await,
-                }
-            }
-        });
+        // Stops at the second stage, when the public listener has drained.
+        let mut events = tokio::spawn(events::write(self.events, at(staged.clone(), 2)));
         // The job loops stop with the compute loop: a run's compute is asked of that one.
         let mut job_loops = tokio::spawn({
             let stop = at(staged.clone(), 1);
@@ -1890,37 +1882,6 @@ impl Started {
     }
 }
 
-/// The router's recorder, the queue it fills and the sink `run` writes it to.
-type ProductEvents = (Arc<Events>, Arc<EventQueue>, Arc<dyn EventSink>);
-
-/// The edition's sink, else the staging folder of the storage root; `None` without either. The install's actor key
-/// is read, or drawn on the first start.
-async fn product_events(
-    config: &ServeConfig,
-    ext: &Extensions,
-    store: &Store,
-    metrics: &Arc<Metrics>,
-) -> Result<Option<ProductEvents>, ServeError> {
-    let Some(sink) = ext.events.clone().or_else(|| {
-        config.storage_root.as_ref().map(|root| {
-            Arc::new(StagingEventSink::new(FolderBackend::new(root.folder()))) as Arc<dyn EventSink>
-        })
-    }) else {
-        return Ok(None);
-    };
-    let key = step("the product events' actor key", async {
-        let mut tx = store.cross_organization().await?;
-        let key = analytics_actor_key(&mut tx).await?;
-        tx.commit().await?;
-        Ok(key)
-    })
-    .await?;
-    let queue = Arc::new(EventQueue::new(EVENT_QUEUE_CAPACITY, Arc::clone(metrics)));
-    let switch = AnalyticsSwitch::new(store.clone(), ANALYTICS_SWITCH_TTL);
-    let events = Arc::new(Events::new(switch, Arc::clone(&queue), key));
-    Ok(Some((events, queue, sink)))
-}
-
 /// Whether [`CONTAINER_PUBLISHED_ON_LOOPBACK`] is on: `1`; unset or empty is off.
 ///
 /// # Errors
@@ -2006,42 +1967,6 @@ pub(crate) fn log(event: &str, detail: &str) {
     let line = serde_json::json!({ "event": event, "detail": detail });
     // A log that cannot be written stops nothing.
     let _ = writeln!(io::stderr().lock(), "{line}");
-}
-
-/// A member's memory by its size name: the size's memory times its machines; `None` for a name the list no longer
-/// has or a product past `i64`.
-fn memory_of_size(sizes: SizeList) -> MemoryOfSize {
-    Arc::new(move |name: &str| {
-        let size = sizes.get(name).ok()?;
-        let bytes = size.memory_bytes.checked_mul(u64::from(size.machines))?;
-        i64::try_from(bytes).ok()
-    })
-}
-
-/// The diagnoses task's failures: a rule that panicked (by name), a query or a workspace whose transaction the
-/// database refused (its error through [`log_error`], which keeps the database's words out).
-fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
-    match failure {
-        DiagnosesFailure::RuleFailed { rule } => log("diagnosis_rule_failed", rule),
-        DiagnosesFailure::Query {
-            org_id,
-            workspace_id,
-            error,
-        } => log_error(
-            "diagnosis_query_failed",
-            Some(&format!("org {org_id} workspace {workspace_id}")),
-            *error,
-        ),
-        DiagnosesFailure::Workspace {
-            org_id,
-            workspace_id,
-            error,
-        } => log_error(
-            "diagnosis_workspace_failed",
-            Some(&format!("org {org_id} workspace {workspace_id}")),
-            *error,
-        ),
-    }
 }
 
 #[cfg(test)]

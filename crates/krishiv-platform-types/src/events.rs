@@ -110,26 +110,85 @@ pub fn check(
     Ok(event)
 }
 
-/// The longest console route template that is taken, in bytes.
-pub const MAX_ROUTE_BYTES: usize = 200;
+/// The route templates of the console's pages: the folder of each `+page.svelte`, without route groups, with `{name}`
+/// for `[name]`. A test holds the list equal to the console's folders.
+const CONSOLE_ROUTES: &[&str] = &[
+    "/",
+    "/authorize",
+    "/device",
+    "/enrol",
+    "/invite/{code}",
+    "/login",
+    "/me",
+    "/me/tokens",
+    "/org",
+    "/org/agents",
+    "/org/agents/{agent}",
+    "/org/audit",
+    "/org/flags",
+    "/org/flags/{flag}",
+    "/org/people",
+    "/org/people/{person}",
+    "/org/service-principals",
+    "/org/service-principals/{service_principal}",
+    "/org/settings",
+    "/org/sign-in",
+    "/org/system",
+    "/org/teams",
+    "/org/teams/{team}",
+    "/org/workspaces",
+    "/org/workspaces/{ws}",
+    "/setup/{code}",
+    "/w/{ws}",
+    "/w/{ws}/access",
+    "/w/{ws}/alerts",
+    "/w/{ws}/alerts/new",
+    "/w/{ws}/alerts/{alert}",
+    "/w/{ws}/alerts/{alert}/edit",
+    "/w/{ws}/audit",
+    "/w/{ws}/catalog",
+    "/w/{ws}/catalog/__connect",
+    "/w/{ws}/catalog/__connections/{connection}",
+    "/w/{ws}/catalog/__database/{...path}",
+    "/w/{ws}/catalog/{...path}",
+    "/w/{ws}/computes",
+    "/w/{ws}/computes/new",
+    "/w/{ws}/computes/{compute}",
+    "/w/{ws}/computes/{compute}/edit",
+    "/w/{ws}/dashboards",
+    "/w/{ws}/dashboards/{dashboard}",
+    "/w/{ws}/dashboards/{dashboard}/edit",
+    "/w/{ws}/files/shared-by-me",
+    "/w/{ws}/files/shared-with-me",
+    "/w/{ws}/files/{...volume}",
+    "/w/{ws}/jobs",
+    "/w/{ws}/jobs/new",
+    "/w/{ws}/jobs/schedule",
+    "/w/{ws}/jobs/{job}",
+    "/w/{ws}/jobs/{job}/compare",
+    "/w/{ws}/jobs/{job}/edit",
+    "/w/{ws}/jobs/{job}/runs/{run}",
+    "/w/{ws}/monitoring",
+    "/w/{ws}/notebooks/{file}",
+    "/w/{ws}/projects",
+    "/w/{ws}/projects/{project}/targets/{target}",
+    "/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}",
+    "/w/{ws}/queries",
+    "/w/{ws}/queries/{id}",
+    "/w/{ws}/settings",
+    "/w/{ws}/settings/compute-policies",
+    "/w/{ws}/settings/secrets",
+    "/w/{ws}/settings/webhooks",
+    "/w/{ws}/sql/{...file}",
+    "/w/{ws}/usage",
+    "/w/{ws}/usage/budgets",
+];
 
-/// Whether `route` has the form of a console route template: `/` and segments that are each lower-case letters and
-/// `-`, or a `{name}` placeholder, [`MAX_ROUTE_BYTES`] at most. A concrete id, a query or a search term does not
-/// have that form.
+/// Whether `route` is the template of a console page. A form check is not enough: a catalog path or a file name can
+/// have the form of a template, so anything not on the list is refused.
 #[must_use]
 pub fn is_console_route(route: &str) -> bool {
-    let word = |text: &str, joint: u8| {
-        !text.is_empty() && text.bytes().all(|b| b.is_ascii_lowercase() || b == joint)
-    };
-    let segment = |text: &str| {
-        text.strip_prefix('{')
-            .and_then(|rest| rest.strip_suffix('}'))
-            .map_or_else(|| word(text, b'-'), |name| word(name, b'_'))
-    };
-    route.len() <= MAX_ROUTE_BYTES
-        && route
-            .strip_prefix('/')
-            .is_some_and(|path| path.is_empty() || path.split('/').all(segment))
+    CONSOLE_ROUTES.binary_search(&route).is_ok()
 }
 
 /// Where an event came from.
@@ -265,30 +324,56 @@ mod tests {
     }
 
     #[test]
-    fn a_console_route_is_a_template() {
+    fn a_console_route_is_on_the_list() {
         for good in [
-            "/",
-            "/sql",
-            "/dashboards/{id}",
-            "/settings/product-analytics",
+            "/w/{ws}/catalog/{...path}",
+            "/w/{ws}/catalog/__database/{...path}",
+            "/org/service-principals/{service_principal}",
         ] {
             assert!(is_console_route(good), "{good}");
         }
         for bad in [
             "",
-            "sql",
-            "/sql?q=salary",
-            "/sql#a",
-            "/w/ws_3f9k2m/sql",
-            "/people/ann@example.com",
-            "/Tables/Payroll",
-            "/a//b",
-            "/a/",
-            "/a/{}",
+            "/w/ws_3f9k2m/usage",
+            "/w/{ws}/catalog/main/sales/payroll",
+            "/ann-smith-resigned",
+            "/w/{ws}/usage?q=salary",
+            "/w/{ws}/usage/",
         ] {
             assert!(!is_console_route(bad), "{bad}");
         }
-        assert!(!is_console_route(&"/a".repeat(200)));
+    }
+
+    #[test]
+    fn the_list_is_the_console_pages() -> std::io::Result<()> {
+        fn pages(dir: &std::path::Path, route: &str, out: &mut Vec<String>) -> std::io::Result<()> {
+            for entry in std::fs::read_dir(dir)? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if entry.path().is_dir() {
+                    let below = if name.starts_with('(') {
+                        route.to_owned()
+                    } else {
+                        format!("{route}/{}", name.replace('[', "{").replace(']', "}"))
+                    };
+                    pages(&entry.path(), &below, out)?;
+                } else if name == "+page.svelte" {
+                    out.push(if route.is_empty() {
+                        "/".to_owned()
+                    } else {
+                        route.to_owned()
+                    });
+                }
+            }
+            Ok(())
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ui/apps/console/src/routes");
+        let mut found = Vec::new();
+        pages(&root, "", &mut found)?;
+        found.sort_unstable();
+        assert_eq!(found, CONSOLE_ROUTES);
+        Ok(())
     }
 
     #[test]

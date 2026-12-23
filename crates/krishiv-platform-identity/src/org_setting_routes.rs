@@ -15,6 +15,9 @@
 //! | `analytics.events` | `off` or `on` | `off` | [`krishiv_platform_api::analytics_switch`] (product analytics) |
 //! | `analytics.retention_days` | days, 7 to 395 | 90 | the event retention job (0.2.1); no reader yet |
 //!
+//! **Turning `analytics.events` off** stops new events within [`krishiv_platform_api::analytics_switch::ANALYTICS_SWITCH_TTL`];
+//! events already queued are still written. Staged event files are kept until the retention job exists.
+//!
 //! **A session's longest life** is [`crate::session::MAX_DAYS`] (7 days) whatever `session.idle_minutes` is, so a
 //! value over 10,080 minutes acts as 7 days.
 //!
