@@ -7,16 +7,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use krishiv_platform_computes::backend::{BackendRef, MemberId};
 use krishiv_platform_engine_client::AdminClient;
 use krishiv_platform_identity::agent_sweep::{EndSessions, EngineMember};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
-use serde_json::Value;
 use uuid::Uuid;
 
-use crate::compute_specs::{admin_address, program_tls};
 use crate::install_authority::InstallAuthority;
+use crate::member_admin::member_client;
 use crate::serve::log;
 
 /// The longest one member is asked. A statement's cancel does not wait for its tasks, so a healthy member needs far less.
@@ -50,21 +48,13 @@ impl MemberSessions {
         agents: &HashSet<String>,
         resume: &Mutex<String>,
     ) -> Result<(), String> {
-        let certificate = self
-            .authority
-            .statements_certificate()
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("no program certificate")?;
-        let backend_ref = member
-            .backend_ref
-            .as_ref()
-            .and_then(Value::as_object)
-            .map(|fields| BackendRef::from_object(fields.clone()));
-        let address = admin_address(member.address.as_deref(), backend_ref.as_ref())
-            .map_err(|e| e.to_string())?;
-        let tls = program_tls(&certificate, MemberId(member.id)).map_err(|e| e.to_string())?;
-        let client = AdminClient::connect_lazy(&address, Some(&tls)).map_err(|e| e.to_string())?;
+        let client = member_client(
+            &self.authority,
+            member.id,
+            member.address.as_deref(),
+            member.backend_ref.as_ref(),
+        )
+        .await?;
         end_sessions(&client, agents, &self.metrics, resume).await
     }
 

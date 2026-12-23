@@ -9,14 +9,43 @@
 )]
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
-    AccessMode, Caller, Copied, CopyChecksum, CopyGuard, CopyRequest, HttpResponse, KeyGrant,
-    KeyMode, KeyRequest, PartSpec, Prefix, S3Store, S3Transport, StaticBackend, StorageBackend,
-    StorageError, StsBackend, TargetCondition, VendedKey,
+    AccessMode, Caller, Copied, CopyChecksum, CopyGuard, CopyRequest, HttpResponse, KeyCut,
+    KeyGrant, KeyMode, KeyRecorder, KeyRequest, PartSpec, Prefix, RecordError, S3Store,
+    S3Transport, StaticBackend, StorageBackend, StorageError, StsBackend, TargetCondition,
+    VendedKey,
 };
+
+/// Keeps each record; after [`Kept::refuse`] it fails instead.
+#[derive(Debug, Default)]
+struct Kept {
+    cuts: Mutex<Vec<KeyCut>>,
+    refuses: AtomicBool,
+}
+
+impl Kept {
+    fn refuse(&self, refuses: bool) {
+        self.refuses.store(refuses, Ordering::Relaxed);
+    }
+
+    fn cuts(&self) -> Vec<KeyCut> {
+        self.cuts.lock().unwrap().clone()
+    }
+}
+
+impl KeyRecorder for Kept {
+    async fn record(&self, cut: KeyCut) -> Result<(), RecordError> {
+        if self.refuses.load(Ordering::Relaxed) {
+            return Err("no database".into());
+        }
+        self.cuts.lock().unwrap().push(cut);
+        Ok(())
+    }
+}
 
 /// Answers with the scripted responses in order and records every request.
 #[derive(Debug, Default)]
@@ -725,11 +754,12 @@ fn percent_decode(s: &str) -> String {
 async fn sts_assumes_the_role_with_lock_1_and_caches_the_key() {
     let answer = sts_answer("2026-12-01T10:15:00Z");
     let script = Script::new(vec![(200, answer.as_str()), (200, answer.as_str())]);
-    let backend = StsBackend::new(
+    let backend = StsBackend::with_recorder(
         store(&script),
         "http://minio:9000",
         Some("arn:aws:iam::1:role/data".to_owned()),
         jiff::SignedDuration::from_secs(60),
+        Kept::default(),
     )
     .unwrap();
     assert_eq!(backend.key_mode(), KeyMode::Sts);
@@ -805,11 +835,12 @@ async fn sts_cuts_a_new_key_when_five_minutes_or_less_remain() {
         platform_key(),
     )
     .unwrap();
-    let early = StsBackend::new(
+    let early = StsBackend::with_recorder(
         store.with_clock(t0),
         "http://sts:1",
         None,
         jiff::SignedDuration::ZERO,
+        Kept::default(),
     )
     .unwrap();
     let req = request(AccessMode::Read, Caller::Client);
@@ -828,11 +859,12 @@ async fn sts_cuts_a_new_key_when_five_minutes_or_less_remain() {
         platform_key(),
     )
     .unwrap();
-    let late = StsBackend::new(
+    let late = StsBackend::with_recorder(
         store.with_clock(t11),
         "http://sts:1",
         None,
         jiff::SignedDuration::ZERO,
+        Kept::default(),
     )
     .unwrap();
     late.cut_key(&req).await.unwrap();
@@ -855,11 +887,12 @@ async fn sts_refusals_and_bad_answers_are_errors() {
         ),
     ] {
         let script = Script::new(vec![(status, body)]);
-        let backend = StsBackend::new(
+        let backend = StsBackend::with_recorder(
             store(&script),
             "http://sts:1",
             None,
             jiff::SignedDuration::ZERO,
+            Kept::default(),
         )
         .unwrap();
         let err = backend.cut_key(&req).await.unwrap_err();
@@ -884,11 +917,12 @@ async fn sts_refusals_and_bad_answers_are_errors() {
         );
     }
     let script = Script::new(vec![]);
-    let backend = StsBackend::new(
+    let backend = StsBackend::with_recorder(
         store(&script),
         "http://sts:1",
         None,
         jiff::SignedDuration::ZERO,
+        Kept::default(),
     )
     .unwrap();
     assert!(matches!(
@@ -908,7 +942,13 @@ async fn sts_refusals_and_bad_answers_are_errors() {
         Err(StorageError::ModeNotAvailable { .. })
     ));
     assert!(matches!(
-        StsBackend::new(store(&script), "sts", None, jiff::SignedDuration::ZERO),
+        StsBackend::with_recorder(
+            store(&script),
+            "sts",
+            None,
+            jiff::SignedDuration::ZERO,
+            Kept::default()
+        ),
         Err(StorageError::Config { .. })
     ));
 }
@@ -922,11 +962,12 @@ async fn sts_delegates_list_delete_and_copy_to_the_store() {
         ),
         (204, ""),
     ]);
-    let backend = StsBackend::new(
+    let backend = StsBackend::with_recorder(
         store(&script),
         "http://sts:1",
         None,
         jiff::SignedDuration::ZERO,
+        Kept::default(),
     )
     .unwrap();
     assert!(
@@ -952,10 +993,22 @@ async fn sts_on_minio_sends_no_create_only_condition() {
     use krishiv_platform_ext::storage::policy::PolicyDialect;
     let answer = sts_answer("2026-12-01T10:15:00Z");
     let script = Script::new(vec![(200, answer.as_str()), (200, answer.as_str())]);
-    let aws = StsBackend::new(store(&script), "http://sts:1", None, KEY_TTL);
-    let minio = StsBackend::new(store(&script), "http://sts:1", None, KEY_TTL)
-        .unwrap()
-        .with_dialect(PolicyDialect::Minio);
+    let aws = StsBackend::with_recorder(
+        store(&script),
+        "http://sts:1",
+        None,
+        KEY_TTL,
+        Kept::default(),
+    );
+    let minio = StsBackend::with_recorder(
+        store(&script),
+        "http://sts:1",
+        None,
+        KEY_TTL,
+        Kept::default(),
+    )
+    .unwrap()
+    .with_dialect(PolicyDialect::Minio);
     let write = request(AccessMode::Write, Caller::Client);
     aws.unwrap().cut_key(&write).await.unwrap();
     minio.cut_key(&write).await.unwrap();
@@ -975,14 +1028,127 @@ async fn sts_on_minio_sends_no_create_only_condition() {
     assert!(policies[1].contains("s3:PutObject"));
 }
 
+#[tokio::test]
+async fn sts_records_a_key_before_it_hands_it_out() {
+    let answer = sts_answer("2026-12-01T10:15:00Z");
+    let script = Script::new(vec![(200, answer.as_str()), (200, answer.as_str())]);
+    let kept = Arc::new(Kept::default());
+    let backend = StsBackend::with_recorder(
+        store(&script),
+        "http://sts:1",
+        None,
+        KEY_TTL,
+        Arc::clone(&kept),
+    )
+    .unwrap();
+    let mut req = request(AccessMode::Read, Caller::Client);
+    backend.cut_key(&req).await.unwrap();
+    let first = req.clone();
+    req.support_id = "another".to_owned();
+    backend.cut_key(&req).await.unwrap();
+
+    let cuts = kept.cuts();
+    let [cut, again] = cuts.as_slice() else {
+        panic!("{cuts:?}")
+    };
+    assert_eq!(cut.request, first);
+    assert_eq!(cut.at, t0());
+    assert_eq!(cut.expires_at, "2026-12-01T10:15:00Z".parse().unwrap());
+    assert_eq!(cut.handed_again_at, None);
+    // The cached key's record is the same row, with the second request's support id.
+    assert_eq!((again.key_id, again.at), (cut.key_id, cut.at));
+    assert_eq!(again.handed_again_at, Some(t0()));
+    assert_eq!(again.request, req);
+
+    // Another key is another record, and no record says anything of a key but its id.
+    backend
+        .cut_key(&request(AccessMode::Write, Caller::Client))
+        .await
+        .unwrap();
+    let cuts = kept.cuts();
+    assert_ne!(cuts[2].key_id, cut.key_id);
+    let text = format!("{cuts:?}");
+    for part in ["ASIATEMP", "s&cret", "tok"] {
+        assert!(!text.contains(part), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn sts_hands_out_no_key_whose_record_fails() {
+    let answer = sts_answer("2026-12-01T10:15:00Z");
+    let script = Script::new(vec![(200, answer.as_str()), (200, answer.as_str())]);
+    let kept = Arc::new(Kept::default());
+    let backend = StsBackend::with_recorder(
+        store(&script),
+        "http://sts:1",
+        None,
+        KEY_TTL,
+        Arc::clone(&kept),
+    )
+    .unwrap();
+    let req = request(AccessMode::Read, Caller::Client);
+
+    kept.refuse(true);
+    let refused = backend.cut_key(&req).await.unwrap_err();
+    assert!(
+        matches!(&refused, StorageError::NotRecorded { prefix, .. } if *prefix == req.prefix.to_string()),
+        "{refused:?}"
+    );
+    // The key was not kept either: the next request cuts another.
+    kept.refuse(false);
+    backend.cut_key(&req).await.unwrap();
+    assert_eq!(script.sent().len(), 2);
+    assert_eq!(kept.cuts().len(), 1);
+
+    // Nor is a cached key handed out unrecorded; it stays in the cache for the next request.
+    kept.refuse(true);
+    assert!(matches!(
+        backend.cut_key(&req).await,
+        Err(StorageError::NotRecorded { .. })
+    ));
+    kept.refuse(false);
+    backend.cut_key(&req).await.unwrap();
+    assert_eq!(script.sent().len(), 2);
+    assert_eq!(kept.cuts().len(), 2);
+}
+
+#[tokio::test]
+async fn sts_records_the_keys_it_signs_urls_with_and_not_the_start_probes() {
+    let answer = sts_answer("2026-12-01T10:15:00Z");
+    let script = Script::new(vec![(200, answer.as_str()), (200, answer.as_str())]);
+    let kept = Arc::new(Kept::default());
+    let backend = StsBackend::with_recorder(
+        store(&script),
+        "http://sts:1",
+        None,
+        KEY_TTL,
+        Arc::clone(&kept),
+    )
+    .unwrap();
+    backend.probe().await.unwrap();
+    assert!(kept.cuts().is_empty());
+
+    let key = Prefix::key("o/o1/w/w1/v/v1/a.csv").unwrap();
+    let mut req = request(AccessMode::Read, Caller::Client);
+    req.prefix = key.clone();
+    backend.read_url(&req, &key, "a.csv", 60).await.unwrap();
+    assert_eq!(kept.cuts().len(), 1);
+    kept.refuse(true);
+    assert!(matches!(
+        backend.read_url(&req, &key, "a.csv", 60).await,
+        Err(StorageError::NotRecorded { .. })
+    ));
+}
+
 const KEY_TTL: jiff::SignedDuration = jiff::SignedDuration::from_secs(900);
 
-fn sts_backend(script: &Script) -> StsBackend<&Script> {
-    StsBackend::new(
+fn sts_backend(script: &Script) -> StsBackend<&Script, Kept> {
+    StsBackend::with_recorder(
         store(script),
         "http://minio:9000",
         None,
         jiff::SignedDuration::ZERO,
+        Kept::default(),
     )
     .unwrap()
 }
@@ -1191,7 +1357,66 @@ async fn the_start_probe_cuts_a_create_only_write_key_and_names_what_to_set() {
     assert!(!policy.contains("s3:if-none-match"), "{policy}");
 }
 
-/// : for each phase-1 mode on the `aws` dialect, the longest table or volume path with nothing to escape whose
+#[tokio::test]
+async fn a_backend_that_waits_for_its_probe_cuts_nothing_before_it_passed() {
+    let ok = sts_answer("2026-12-01T10:15:00Z");
+    let script = Script::new(vec![(503, ""), (200, ok.as_str()), (200, ok.as_str())]);
+    let backend = sts_backend(&script).after_probe();
+    let req = request(AccessMode::Read, Caller::Client);
+    let refused = backend.cut_key(&req).await;
+    assert!(
+        matches!(refused, Err(StorageError::NotProbed)),
+        "{refused:?}"
+    );
+    assert!(script.sent().is_empty(), "STS was asked");
+    assert!(backend.probe().await.is_err());
+    let refused = backend.cut_key(&req).await;
+    assert!(
+        matches!(refused, Err(StorageError::NotProbed)),
+        "{refused:?}"
+    );
+    backend.probe().await.unwrap();
+    backend.cut_key(&req).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_principal_past_its_new_keys_waits_while_its_cached_ones_and_others_go_on() {
+    let ok = sts_answer("2026-12-01T10:15:00Z");
+    let script = Script::new(vec![(200, ok.as_str()); 1_000]);
+    let kept = Arc::new(Kept::default());
+    let backend = StsBackend::with_recorder(
+        store(&script),
+        "http://sts:1",
+        None,
+        KEY_TTL,
+        Arc::clone(&kept),
+    )
+    .unwrap();
+    let nth = |n: usize| {
+        let mut req = request(AccessMode::Read, Caller::Client);
+        req.prefix = Prefix::folder(&format!("limits/{n}/")).unwrap();
+        req
+    };
+    let mut cut = 0;
+    let wait = loop {
+        match backend.cut_key(&nth(cut)).await {
+            Ok(_) => cut += 1,
+            Err(StorageError::TooManyCuts { retry_after }) => break retry_after,
+            other => panic!("{other:?}"),
+        }
+    };
+    // The burst, and what came back while this ran.
+    assert!(cut >= 120, "{cut}");
+    assert!(!wait.is_zero() && wait <= std::time::Duration::from_millis(100));
+    assert_eq!(script.sent().len(), cut, "STS was asked for a refused key");
+    assert_eq!(kept.cuts().len(), cut);
+    backend.cut_key(&nth(0)).await.unwrap();
+    let mut other = nth(0);
+    other.principal_id = "usr_zzzzzzzzzzzzzzzzzzzzzzzzzz".to_owned();
+    backend.cut_key(&other).await.unwrap();
+}
+
+/// For each phase-1 mode on the `aws` dialect, the longest table or volume path with nothing to escape whose
 /// policy text fits STS's 2,048 characters. It is an upper bound until an AWS run with the session tags confirms
 /// STS's packed size (limit (ii)).
 #[test]
@@ -1820,8 +2045,15 @@ async fn copy_probe_refused_part_copy_names_copy_checksum_none_and_cleans_up() {
     assert_eq!(sent[6].path, probe_key("src"));
 }
 
-fn sts_backend_on(store: S3Store<&Script>) -> StsBackend<&Script> {
-    StsBackend::new(store, "http://minio:9000", None, jiff::SignedDuration::ZERO).unwrap()
+fn sts_backend_on(store: S3Store<&Script>) -> StsBackend<&Script, Kept> {
+    StsBackend::with_recorder(
+        store,
+        "http://minio:9000",
+        None,
+        jiff::SignedDuration::ZERO,
+        Kept::default(),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -2016,4 +2248,31 @@ async fn signed_urls_name_the_public_address_and_one_object() {
         backend.part_url(&upload, &staging, "id", &spec, 60).await,
         Err(StorageError::NoPublicAddress { .. })
     ));
+    assert!(matches!(
+        backend.start_upload(&upload, &staging).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
+
+    // And no key is cut for one.
+    let backend = StsBackend::with_recorder(
+        store(&script).without_public_endpoint(),
+        "http://minio:9000",
+        None,
+        jiff::SignedDuration::from_secs(60),
+        Kept::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        backend.read_url(&read, &key, "a", 900).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
+    assert!(matches!(
+        backend.part_url(&upload, &staging, "id", &spec, 60).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
+    assert!(matches!(
+        backend.start_upload(&upload, &staging).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
+    assert!(script.sent().is_empty());
 }
