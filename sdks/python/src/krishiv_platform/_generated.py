@@ -263,6 +263,20 @@ class AutoDecisionList(TypedDict):
     next_page_token: NotRequired[Union[str, None]]
 
 
+class BeaconBatch(TypedDict):
+    """The console's events."""
+
+    events: Required[list["BeaconEvent"]]
+
+
+class BeaconEvent(TypedDict):
+    """One event of the console."""
+
+    event: Required[str]
+    props: NotRequired[dict[str, str]]
+    route: Required[str]
+
+
 class BranchCreate(TypedDict):
     """`POST /branches` body."""
 
@@ -3273,6 +3287,8 @@ __all__ = [
     "AutoBounds",
     "AutoDecision",
     "AutoDecisionList",
+    "BeaconBatch",
+    "BeaconEvent",
     "BranchCreate",
     "BranchItem",
     "BranchScopeWord",
@@ -3913,6 +3929,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
+    "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),

@@ -1074,6 +1074,52 @@
         ],
         "type": "object"
       },
+      "BeaconBatch": {
+        "additionalProperties": false,
+        "description": "The console's events.",
+        "properties": {
+          "events": {
+            "description": "At most 100.",
+            "items": {
+              "$ref": "#/components/schemas/BeaconEvent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "type": "object"
+      },
+      "BeaconEvent": {
+        "additionalProperties": false,
+        "description": "One event of the console.",
+        "properties": {
+          "event": {
+            "description": "A declared event the browser may send.",
+            "type": "string"
+          },
+          "props": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The event's declared properties.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "route": {
+            "description": "The console's route template, such as `/w/{ws}/dashboards/{dashboard}`: never the address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "route"
+        ],
+        "type": "object"
+      },
       "BranchCreate": {
         "additionalProperties": false,
         "description": "`POST /branches` body.",
@@ -15709,6 +15755,82 @@
           }
         },
         "summary": "Denies the request: the waiting CLI's poll ends.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/product-events": {
+      "post": {
+        "operationId": "send_product_events",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeaconBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Taken.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Takes the console's product analytics events, and drops them while the organization has it off.",
         "x-krishiv-needs": {
           "resource_kind": "principal",
           "verb": "use"
