@@ -1,0 +1,22 @@
+{
+  "title": "Freshness and size",
+  "lastData": "Last data change",
+  "lastDataNone": "None in the recorded statistics",
+  "lastDataOlder": "None in the statistics read so far",
+  "rows": "Rows",
+  "size": "Data files",
+  "sizeUnknown": "Unknown: the last commit did not record it",
+  "rowsMissing": "Unknown: the last commit did not record it",
+  "rowsDeletes": "Unknown: the table has delete files, and rows they remove are still in the recorded total",
+  "rowsInconsistent": "Unknown: the last commit's numbers do not add up",
+  "chart": "Rows after each commit",
+  "chartGaps": "A gap is a commit whose row count is not known.",
+  "older": "Show older statistics",
+  "none": "No statistics yet",
+  "noneBody": "They start with the next commit to the main branch.",
+  "added": { "one": "{count} row written", "other": "{count} rows written" },
+  "deleted": { "one": "{count} row removed or rewritten", "other": "{count} rows removed or rewritten" },
+  "forward": "Moved forward to this snapshot",
+  "rollback": "Rolled back to this snapshot",
+  "inconsistent": "Row counts do not add up"
+}
