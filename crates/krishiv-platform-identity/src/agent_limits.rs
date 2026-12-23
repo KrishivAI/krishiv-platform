@@ -563,7 +563,7 @@ async fn hold_default(
 
 /// Refuses a stale `If-Match`.
 fn current(if_match: &IfMatch, version: i64) -> Result<(), HttpError> {
-    if_match.check(tag(version)?.0).map_err(HttpError)
+    if_match.check(tag(version)?.0)
 }
 
 fn tag(version: i64) -> Result<ETag, HttpError> {
