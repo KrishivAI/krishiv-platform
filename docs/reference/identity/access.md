@@ -111,7 +111,7 @@ exist. A grant on a child does not make its parent visible.
 
 ```json
 {
-  "verbs": { "compute": ["CREATE"] },
+  "verbs": { "compute": ["CREATE"], "dashboard": ["CREATE"], "alert": [] },
   "pages": ["home", "catalog", "sql", "computes", "queries", "usage"],
   "closed": [
     { "page": "access", "reason": "role" },
