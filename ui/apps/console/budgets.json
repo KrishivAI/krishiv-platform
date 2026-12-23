@@ -38,6 +38,8 @@
     "/(app)/org/system/backups": "home-or-list",
     "/(app)/me": "home-or-list",
     "/(app)/me/tokens": "home-or-list",
+    "/(app)/w/[ws]/approvals": "home-or-list",
+    "/(app)/w/[ws]/approvals/[proposal]": "home-or-list",
     "/(app)/w/[ws]/access": "home-or-list",
     "/(app)/w/[ws]/audit": "home-or-list",
     "/(app)/w/[ws]/settings": "home-or-list",

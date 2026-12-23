@@ -3,5 +3,6 @@
   "catalog": "Catalog and files",
   "governance": "Governed tags",
   "dashboards-and-alerts": "Dashboards and alerts",
-  "jobs": "Jobs"
+  "jobs": "Jobs",
+  "approvals-and-flags": "Approvals and feature flags"
 }

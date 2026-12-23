@@ -10,6 +10,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
@@ -38,7 +39,9 @@ import {
   type Overrides,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  onboarding,
 } from "./stubs";
+import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
@@ -75,6 +78,23 @@ const PAGES: {
     controls: 2,
   },
   { path: "/w/acme", ready: "Home", controls: 20 },
+  // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
+  ...(ONBOARDING_SERVED
+    ? [
+        {
+          path: "/w/acme/onboarding",
+          ready: "Set up with your agent",
+          controls: 25,
+          // With the right to create a connection, so the connection form's entry is audited too.
+          overrides: {
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+              json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+            },
+          },
+        },
+      ]
+    : []),
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
   { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 26, part: ".bu-list > li:nth-child(2) .bu-alerts" },
@@ -94,6 +114,13 @@ const PAGES: {
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 25 },
   { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 22 },
+  { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
+  {
+    path: `/w/acme/approvals/${WAITING_UPDATE}`,
+    ready: "update_context_item",
+    longReady: "update_context_item",
+    controls: 19,
+  },
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 30 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
