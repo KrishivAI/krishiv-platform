@@ -10,7 +10,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
+import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -99,27 +101,29 @@ const PAGES: {
   { path: "/w/acme/monitoring", ready: "Monitoring", controls: 18, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
-  { path: "/org/people", ready: "People", controls: 30 },
-  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
-  { path: "/org/teams", ready: "Teams", controls: 22 },
-  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 26 },
-  { path: "/org/service-principals", ready: "Service principals", controls: 21 },
+  { path: "/org/people", ready: "People", controls: 31 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 25 },
+  { path: "/org/teams", ready: "Teams", controls: 23 },
+  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 27 },
+  { path: "/org/service-principals", ready: "Service principals", controls: 22 },
   {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 22,
+    controls: 23,
   },
-  { path: "/org/agents", ready: "Agents", controls: 24 },
-  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 24 },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
-  { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
-  { path: "/org/settings", ready: "Settings", controls: 16 },
-  { path: "/org/flags", ready: "Feature flags", controls: 25 },
-  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
-  { path: "/org/audit", ready: "Audit", controls: 28 },
-  { path: "/org/system", ready: "System health", controls: 16 },
+  { path: "/org/agents", ready: "Agents", controls: 25 },
+  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 25 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 29 },
+  { path: "/org/workspaces", ready: "Workspaces", controls: 19 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 19 },
+  { path: "/org/settings", ready: "Settings", controls: 19 },
+  { path: "/org/quotas", ready: "Quotas", controls: 17 },
+  { path: "/org/flags", ready: "Feature flags", controls: 26 },
+  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 26 },
+  { path: "/org/audit", ready: "Audit", controls: 29 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 18 : 17 },
+  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 26 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
     path: "/org",
@@ -335,7 +339,7 @@ const PAGES: {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
     longReady: /sales/,
-    controls: 21,
+    controls: DRIFT_SERVED ? 22 : 21,
   },
   {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
@@ -343,6 +347,15 @@ const PAGES: {
     longReady: /c3c3c3c3c3c3/,
     controls: 20,
   },
+  ...(DRIFT_SERVED
+    ? [
+        {
+          path: "/w/acme/projects/sales/targets/prod/drift",
+          ready: "Changes outside the project",
+          controls: 21,
+        },
+      ]
+    : []),
   { path: "/w/acme/queries", ready: "Queries", controls: 27 },
   {
     path: "/w/acme/queries/q_7f3a91",

@@ -537,6 +537,24 @@ export interface paths {
     patch: operations["update_organization"];
     trace?: never;
   };
+  "/api/v1/org/quotas": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organization's quotas. */
+    get: operations["get_organization_quotas"];
+    /** Sets the organization's quotas (the open edition; elsewhere they are the plan's). */
+    put: operations["set_organization_quotas"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/grants": {
     parameters: {
       query?: never;
@@ -1701,61 +1719,8 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** The caller's session for one notebook: the compute its SQL and Python cells run on and the Connect session they share. Idempotent per person and file: a second call answers the same session. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** The caller's session for one notebook: the workspace, the file, the person and the compute its kernels use. Idempotent per person and file: a second call answers the same session. */
     post: operations["create_notebook_session"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/notebook-sessions/{s}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. Not yet served: the notebooks backend's shape as the console proposes it. */
-    get: operations["get_notebook_session"];
-    put?: never;
-    post?: never;
-    /** Ends the session and stops its kernels. Not yet served: the notebooks backend's shape as the console proposes it. */
-    delete: operations["delete_notebook_session"];
-    options?: never;
-    head?: never;
-    /** Moves the session to another compute: a new Connect session, so temporary views and settings are gone. Not yet served: the notebooks backend's shape as the console proposes it. */
-    patch: operations["switch_notebook_compute"];
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/notebook-sessions/{s}:rotate-connect-session": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** After the engine ended the Connect session for being idle: a compare-and-set from `old`, so callers at the same time end with one new id. Not yet served: the notebooks backend's shape as the console proposes it. */
-    post: operations["rotate_connect_session"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Stops one kernel of the session now; its outputs and the file stay. Not yet served: the notebooks backend's shape as the console proposes it. */
-    post: operations["stop_kernel"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1771,7 +1736,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. */
     post: operations["create_notebook_ticket"];
     delete?: never;
     options?: never;
@@ -1786,11 +1751,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Who is editing the notebook and since when; no content. 404 without read access to the file. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** Who is editing the notebook and since when; no content. 404 without read access to the file. */
     get: operations["get_notebook_presence"];
     put?: never;
     post?: never;
-    /** Gives up the caller's own editing row. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** Gives up the caller's own editing row. */
     delete: operations["release_notebook_presence"];
     options?: never;
     head?: never;
@@ -2183,6 +2148,23 @@ export interface paths {
     };
     /** One target with its current deployment; for an admin also who has a row of it. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
     get: operations["get_project_target"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    get: operations["get_project_drift"];
     put?: never;
     post?: never;
     delete?: never;
@@ -3421,6 +3403,246 @@ export interface paths {
     patch: operations["update_compute_policy"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/notebook-sessions/{session}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404. */
+    get: operations["get_notebook_session"];
+    put?: never;
+    post?: never;
+    /** Ends the session and stops its kernels. */
+    delete: operations["delete_notebook_session"];
+    options?: never;
+    head?: never;
+    /** Moves the session to another compute: temporary views and settings are gone. */
+    patch: operations["switch_notebook_compute"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Stops one kernel of the session now; its outputs and the file stay. Another person's kernel needs `MANAGE` on the workspace. */
+    post: operations["stop_kernel"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's own working copies of Git repositories. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["list_git_copies"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One working copy as the last operation left it; starts nothing. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_git_copy"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}/operations/{o}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One operation of the copy. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_git_operation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reads the copy's changes again. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["refresh_git_status"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:pull": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Fetches and merges the remote branch; conflicts leave the copy merging. 409 `KRISHIV_GIT_MERGING` while a merge is open. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["pull_git_copy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:commit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Commits the chosen paths, notebooks without outputs. While merging, `paths` is empty and every settled path goes in; 409 `KRISHIV_GIT_CONFLICTS` while a conflict is unsettled. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["commit_git_copy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:push": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Pushes the branch. The operation fails with `KRISHIV_GIT_PUSH_REJECTED` when the remote has new commits. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["push_git_copy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:checkout": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Switches the branch, or creates it from the current commit. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["checkout_git_branch"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:discard": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Puts the paths back to the last commit; added files are deleted. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["discard_git_changes"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:abort-merge": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Gives the merge up and puts the files back as they were before the pull. 409 `KRISHIV_GIT_NOT_MERGING` without one. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["abort_git_merge"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:resolve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Settles one conflicted file with a whole side, or with the file as it is now. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["resolve_git_conflict"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}/conflicts/{path}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One conflict: the size and hash of its sides, without their content. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_git_conflict"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/shared": {
     parameters: {
       query?: never;
@@ -3432,6 +3654,42 @@ export interface paths {
     get: operations["list_shared"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/system/backup-schedule": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Self-hosted installs only: when backups of the install are taken, how many are kept, and the targets the host's settings name. */
+    get: operations["get_backup_schedule"];
+    /** Self-hosted installs only: replaces the schedule. `If-Match` is required. `409` `backup_not_set_up` when it is turned on before the host made the backup keys; `422` `invalid_schedule` or `backup_target_unknown` for a value that cannot be used. */
+    put: operations["update_backup_schedule"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/system/backups": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Self-hosted installs only: the backups of the install, newest first. Restoring one is a command on the host. */
+    get: operations["list_backups"];
+    put?: never;
+    /** Self-hosted installs only: asks for a backup now, to the schedule's target. The worker on the host takes it; read the list for its progress. `409` `backup_running` with the open one's id in `details.backup_id`, or `backup_not_set_up`. */
+    post: operations["create_backup"];
     delete?: never;
     options?: never;
     head?: never;
@@ -4317,23 +4575,18 @@ export interface components {
     SwitchNotebookCompute: {
       compute: string;
     };
-    RotateConnectSession: {
-      /** @description The Connect session id the engine ended. */
-      old: string;
-    };
-    ConnectSessionId: {
-      connect_session_id: string;
-    };
+    /** @description A person's session for one notebook. */
     NotebookSession: {
-      id: string;
-      file_id: string;
-      /** @description The compute's name. */
-      compute: string;
-      /** @description SQL cells send it with each statement; Python cells share it. */
-      connect_session_id: string;
-      kernels: components["schemas"]["Kernel"][];
-      /** Format: date-time */
+      /** @description The compute's name. Absent when the compute no longer exists. */
+      compute?: string | null;
+      /** @description When it was made. */
       created_at: string;
+      /** @description The notebook's catalog file id. */
+      file_id: string;
+      /** @description Its id. */
+      id: string;
+      /** @description Its kernels, one for each language: the live one, else the last one stopped. */
+      kernels: components["schemas"]["Kernel"][];
     };
     Kernel: {
       id: string;
@@ -4368,16 +4621,21 @@ export interface components {
       /** Format: date-time */
       since: string;
     };
+    /** @description Asks for a ticket. */
     NotebookTicketRequest: {
+      /** @description The notebook's catalog file id: a rename or move keeps it. */
       file_id?: string;
-      /** @description Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). */
-      git_copy_id?: string;
-      /** @enum {string} */
-      right: "read" | "edit" | "run";
       /** @description With `run`: the kernel the socket is for (the caller's own). */
-      kernel_id?: string;
+      kernel_id?: string | null;
+      /**
+       * @description What the ticket is to allow.
+       * @enum {string}
+       */
+      right: "read" | "edit" | "run";
       /** @description With `edit`: take editing over from the person holding it. */
-      take_over?: boolean;
+      take_over?: boolean | null;
+      /** @description Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). Not yet served. */
+      git_copy_id?: string | null;
     };
     NotebookTicket: {
       /** @description Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel socket; never with the cookie. */
@@ -4917,6 +5175,27 @@ export interface components {
      * @example org_01jde6x3rgf8xsrbaebxn7q34x
      */
     OrgId: string;
+    /** @description The body that sets the organization's limits. */
+    OrgQuotaValues: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once; `null` removes the limit.
+       */
+      compute_vcpus: number | null;
+    };
+    /** @description The organization's limits; `null` is no limit. */
+    OrgQuotas: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once, over every workspace.
+       */
+      compute_vcpus: number | null;
+      /**
+       * Format: int64
+       * @description Raised by every change, `0` while nothing is set; the `ETag`.
+       */
+      version: number;
+    };
     /** @description The caller's organization. */
     Organization: {
       /**
@@ -5727,8 +6006,6 @@ export interface components {
         [key: string]: unknown;
       };
       wait_timeout?: number;
-      /** @description A notebook session's Connect session id (`NotebookSession.connect_session_id`): the statement runs in that engine session, beside the notebook's Python cells. Not yet served: the console's proposal. */
-      session_id?: string;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -6196,6 +6473,12 @@ export interface components {
      */
     Run: {
       actor?: components["schemas"]["JobPrincipal"] | null;
+      /**
+       * Format: int64
+       * @description What the run's computes cost, at today's rates, in the smallest unit of the operator's currency; `None` while a size
+       *     that ran has no rate. Not served yet: the name follows `cost` of the usage answer.
+       */
+      cost?: number | null;
       /** @description When it ended. */
       ended_at?: string | null;
       /** @description The logical fire time of a cron run. */
@@ -6450,6 +6733,39 @@ export interface components {
       person: components["schemas"]["ProjectPrincipal"];
       /** @description The id of their current deployment, which may still be applying or have ended partly applied or cancelled. */
       current_deployment: string | null;
+    };
+    /** @description What differs in the workspace from what was last deployed to a target. */
+    ProjectDrift: {
+      deployment: components["schemas"]["ProjectDeployment"] | null;
+      /**
+       * Format: date-time
+       * @description When the workspace was read.
+       */
+      checked_at: string;
+      /** @description The objects that differ, by address. */
+      items: components["schemas"]["ProjectDriftItem"][];
+    };
+    /** @description An object that was changed outside the project since it was last deployed. */
+    ProjectDriftItem: {
+      /** @description The object's address in the project, `kind/name`. */
+      address: string;
+      /** @description The object's id. Null when it is gone. */
+      object_id: string | null;
+      /** @description `edited`: fields differ. `deleted`: the object is gone. */
+      change: string;
+      /** @description The fields that differ, by name. Empty when the object is gone. */
+      fields: components["schemas"]["ProjectDriftField"][];
+    };
+    /** @description A field that differs. */
+    ProjectDriftField: {
+      /** @description The field's name. */
+      name: string;
+      /** @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret. */
+      hidden: boolean;
+      /** @description The value that was last deployed. Null when it was not set; a field that is null on one side and absent on the other is not listed. */
+      deployed: unknown;
+      /** @description The value in the workspace. Null when it is not set. */
+      now: unknown;
     };
     /** @description A deployment of a target. */
     ProjectDeployment: {
@@ -8089,6 +8405,82 @@ export interface components {
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
     };
+    GitCopyList: {
+      copies: components["schemas"]["GitCopy"][];
+    };
+    GitCopy: {
+      id: string;
+      repo_url: string;
+      branch: string;
+      /** @description The copy's folder: its files lie under `git/{folder}/` of the caller's own volume. */
+      folder: string;
+      /** @description The secret the remote is read and written with; absent for a public repository. */
+      secret?: {
+        id: string;
+        name: string;
+      };
+      /** @description The last commit; absent before the first. */
+      head?: string;
+      /** @description Commits the remote branch does not have; absent when the branch has no remote branch. */
+      ahead?: number;
+      /** @description Commits of the remote branch the copy does not have, as of the last fetch. */
+      behind?: number;
+      merging: boolean;
+      /** @description At most 1,000; `changes_total` counts all. */
+      changes: components["schemas"]["GitChange"][];
+      changes_total: number;
+      conflicts: components["schemas"]["GitConflict"][];
+      /**
+       * Format: date-time
+       * @description When the changes were last read; absent before the first time.
+       */
+      status_at?: string;
+      /** @description The operation queued or running now. */
+      operation?: components["schemas"]["GitOperation"];
+    };
+    GitChange: {
+      path: string;
+      /** @enum {string} */
+      change: "added" | "changed" | "deleted";
+    };
+    GitConflict: {
+      path: string;
+      /** @enum {string} */
+      state: "unsettled" | "mine" | "theirs" | "edited";
+      mine: components["schemas"]["GitSide"];
+      theirs: components["schemas"]["GitSide"];
+    };
+    GitSide: {
+      /** @description True when this side deleted the file; the other fields are absent then. */
+      absent?: boolean;
+      size?: number;
+      hash?: string;
+      /** @description Where the data plane serves the side's bytes, with a ticket asked with `git_copy_id`. */
+      relay_path?: string;
+    };
+    GitOperation: {
+      id: string;
+      /** @enum {string} */
+      kind: "clone" | "status" | "pull" | "commit" | "push" | "checkout" | "discard" | "abort_merge";
+      /** @enum {string} */
+      state: "queued" | "running" | "done" | "failed";
+      /** Format: date-time */
+      started_at: string;
+      /** Format: date-time */
+      ended_at?: string;
+      error?: components["schemas"]["GitOperationError"];
+    };
+    GitOperationError: {
+      code: string;
+      /** @description Text of the Git client or the remote; shown as text only. */
+      message: string;
+      paths?: string[];
+      /** @description Files kept under another name when an operation was lost. */
+      recovered?: {
+        path: string;
+        recovered_path: string;
+      }[];
+    };
     /** @description One verb on one object, granted directly to a principal. */
     Shared: {
       /**
@@ -8116,6 +8508,93 @@ export interface components {
       /** @description True when the scan stopped before the end: there is more than the pages hold. */
       truncated?: boolean;
     };
+    /** @description One backup of the install. */
+    Backup: {
+      /** @description When it was complete or failed. */
+      finished_at?: string | null;
+      /** @description Its id. */
+      id: components["schemas"]["BackupId"];
+      /** @description The release that took it. */
+      platform_version?: string | null;
+      reason?: components["schemas"]["BackupReason"] | null;
+      /** @description When it was asked for (RFC 3339, UTC). */
+      requested_at: string;
+      /**
+       * Format: int64
+       * @description Its size in the target, encrypted.
+       */
+      size_bytes?: number | null;
+      /** @description When the worker started it. */
+      started_at?: string | null;
+      /** @description Where it is on its way. */
+      state: components["schemas"]["BackupState"];
+      /** @description The name of the target it went to. */
+      target: string;
+      /** @description What asked for it. */
+      trigger: components["schemas"]["BackupTrigger"];
+      /** @description When a restore was last tried with it on the host. */
+      verified_at?: string | null;
+    };
+    /**
+     * @description A backup id.
+     * @example bkp_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    BackupId: string;
+    /** @description Why a backup failed. */
+    BackupReason:
+      ("target_unreachable" | "target_refused" | "dump_failed" | "disk_full" | "interrupted" | "timeout") | string;
+    /** @description When backups are taken, how many are kept and where they go. */
+    BackupSchedule: {
+      /** @description The five-field cron expression. */
+      cron: string;
+      /** @description Whether scheduled backups are taken. */
+      enabled: boolean;
+      /**
+       * Format: int32
+       * @description How many good backups are kept, 1 to 90. The one before an upgrade is not counted.
+       */
+      keep: number;
+      /** @description When the next one is due (RFC 3339, UTC); `null` while `enabled` is false. */
+      next_at?: string | null;
+      /** @description The name of the target backups go to. */
+      target: string;
+      /** @description Every target the host's settings name. */
+      targets: components["schemas"]["BackupTarget"][];
+      /** @description The IANA time zone `cron` is read in. */
+      timezone: string;
+      /**
+       * Format: int64
+       * @description The version, which is also the `ETag`.
+       */
+      version: number;
+    };
+    /** @description The new schedule, whole. */
+    BackupScheduleUpdate: {
+      /** @description A five-field cron expression that fires at most once an hour. */
+      cron: string;
+      /** @description Whether scheduled backups are taken. */
+      enabled: boolean;
+      /**
+       * Format: int32
+       * @description How many good backups to keep.
+       */
+      keep: number;
+      /** @description The name of one of `targets`. */
+      target: string;
+      /** @description An IANA time zone, such as `Asia/Kolkata`. */
+      timezone: string;
+    };
+    /** @description Where a backup is on its way. */
+    BackupState: ("queued" | "running" | "complete" | "failed") | string;
+    /** @description Where backups can go, by the name the host's settings give it. */
+    BackupTarget: {
+      /** @description Its name: `install` is the install's own object store. */
+      name: string;
+      /** @description Whether losing the install's machine loses these backups as well, as the host's settings say. */
+      same_machine: boolean;
+    };
+    /** @description What asked for a backup. */
+    BackupTrigger: ("schedule" | "manual" | "upgrade") | string;
     /** @description A person's request for verbs on an object. */
     AccessRequest: {
       /**
@@ -9399,6 +9878,85 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Organization"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OrgQuotaValues"];
+      };
+    };
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
@@ -13416,9 +13974,14 @@ export interface operations {
   create_notebook_session: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
       path: {
-        /** @description The workspace's id or its name. */
+        /** @description The workspace's id, not its name. */
         ws: string;
       };
       cookie?: never;
@@ -13432,197 +13995,23 @@ export interface operations {
       /** @description The session. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["NotebookSession"];
         };
       };
-      /** @description The error object. */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  get_notebook_session: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description The notebook session's id. */
-        s: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The session. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["NotebookSession"];
-        };
-      };
-      /** @description The error object. */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  delete_notebook_session: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description The notebook session's id. */
-        s: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Ended. */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description The error object. */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  switch_notebook_compute: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description The notebook session's id. */
-        s: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SwitchNotebookCompute"];
-      };
-    };
-    responses: {
-      /** @description The session on its new compute. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["NotebookSession"];
-        };
-      };
-      /** @description The error object. */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  rotate_connect_session: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description The notebook session's id. */
-        s: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RotateConnectSession"];
-      };
-    };
-    responses: {
-      /** @description The current Connect session. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ConnectSessionId"];
-        };
-      };
-      /** @description The error object. */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  stop_kernel: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description The notebook session's id. */
-        s: string;
-        /** @description The kernel's id. */
-        k: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The kernel as it stops. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Kernel"];
-        };
-      };
-      /** @description The error object. */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -13630,9 +14019,14 @@ export interface operations {
   create_notebook_ticket: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
       path: {
-        /** @description The workspace's id or its name. */
+        /** @description The workspace's id, not its name. */
         ws: string;
       };
       cookie?: never;
@@ -13646,6 +14040,8 @@ export interface operations {
       /** @description The ticket. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -13655,19 +14051,23 @@ export interface operations {
       /** @description Handing over: ask again after `retry_after_ms`. */
       202: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["NotebookHandover"];
         };
       };
-      /** @description The error object. */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -13677,9 +14077,9 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        /** @description The workspace's id or its name. */
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The notebook's file id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         file: string;
       };
       cookie?: never;
@@ -13689,19 +14089,23 @@ export interface operations {
       /** @description The presence. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["NotebookPresence"];
         };
       };
-      /** @description The error object. */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -13709,11 +14113,14 @@ export interface operations {
   release_notebook_presence: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
       path: {
-        /** @description The workspace's id or its name. */
+        /** @description The workspace's id, not its name. */
         ws: string;
-        /** @description The notebook's file id. */
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         file: string;
       };
       cookie?: never;
@@ -13723,17 +14130,21 @@ export interface operations {
       /** @description Given up. */
       204: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content?: never;
       };
-      /** @description The error object. */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -14904,6 +15315,49 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ProjectTarget"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_project_drift: {
+    parameters: {
+      query?: {
+        /** @description On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person. */
+        person?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The project's name. */
+        project: string;
+        /** @description The target's name. */
+        target: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The differences, by address. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectDrift"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
@@ -18780,6 +19234,611 @@ export interface operations {
       };
     };
   };
+  get_notebook_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        session: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The session. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookSession"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_notebook_session: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        session: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Ended. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  switch_notebook_compute: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        session: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SwitchNotebookCompute"];
+      };
+    };
+    responses: {
+      /** @description The session on its new compute. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookSession"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  stop_kernel: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        session: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        kernel: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The kernel as it stops. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Kernel"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_git_copies: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The copies. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitCopyList"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The copy. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitCopy"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_git_operation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+        /** @description The operation's id. */
+        o: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  refresh_git_status: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  pull_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  commit_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          message: string;
+          paths: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  push_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  checkout_git_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          branch: string;
+          create?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  discard_git_changes: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          paths: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  abort_git_merge: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  resolve_git_conflict: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          path: string;
+          /** @enum {string} */
+          take: "mine" | "theirs" | "edited";
+        };
+      };
+    };
+    responses: {
+      /** @description The conflict as it is now. Not yet in notebooks section 15, which names no status for this answer: 200 is the console's proposal. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitConflict"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_git_conflict: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+        /** @description The file's path in the repository, as one segment. */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The conflict. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitConflict"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   list_shared: {
     parameters: {
       query: {
@@ -18821,6 +19880,202 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_backup_schedule: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The schedule. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackupSchedule"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_backup_schedule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BackupScheduleUpdate"];
+      };
+    };
+    responses: {
+      /** @description The schedule. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackupSchedule"];
+        };
+      };
+      /** @description The host has not made the backup keys (`backup_not_set_up`). */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description `invalid_schedule` or `backup_target_unknown`. */
+      422: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_backups: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order requested_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The backups. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Backup"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_backup: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The backup, queued. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Backup"];
+        };
+      };
+      /** @description `backup_running` or `backup_not_set_up`. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description `backup_target_unknown`: the host's settings no longer name the schedule's target. */
+      422: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
