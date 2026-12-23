@@ -4,6 +4,7 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
@@ -206,13 +207,17 @@ const PAGES: Screen[] = [
     at: NOW,
     overrides: SHARED_PAGE,
   },
-  {
-    name: "access-requests",
-    path: "/w/acme/files/access-requests",
-    ready: "Access requests",
-    at: NOW,
-    overrides: ACCESS_REQUESTS_PAGE,
-  },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          name: "access-requests",
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          at: NOW,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
   { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {
     name: "catalog-deleted",

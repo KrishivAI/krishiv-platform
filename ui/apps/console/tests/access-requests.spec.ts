@@ -4,11 +4,14 @@
 // sent; the list of requests, where an answer may give another level than the one asked for.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { ERROR } from "./auth-helpers";
 import { ACCESS_REQUESTS_PAGE, FILES_PAGE, ME, NB_FILE, NOW, stubApi, type Overrides } from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const LIST = "/w/acme/files/access-requests";
+/** The list is the console's not-found page until the server answers its routes (ACC-S). */
+const listTest = ACCESS_REQUESTS_SERVED ? test : test.skip;
 const REQUESTS = `${W}/access-requests`;
 
 const OWNER = { kind: "person", id: "usr_meera", name: "Meera Kapoor" };
@@ -166,7 +169,7 @@ test("a request that fails says so and keeps the message for another try", async
 
 const answers = (page: Page) => page.getByRole("region", { name: "To answer" }).locator("tbody tr");
 
-test("the list has what waits for an answer and what the person sent", async ({ page }) => {
+listTest("the list has what waits for an answer and what the person sent", async ({ page }) => {
   await open(page, LIST, ACCESS_REQUESTS_PAGE);
   await expect(answers(page)).toHaveCount(2);
   await expect(answers(page).first()).toContainText("I am on call this week");
@@ -177,7 +180,7 @@ test("the list has what waits for an answer and what the person sent", async ({ 
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
-test("an approval gives the chosen level, a decline gives nothing", async ({ page }) => {
+listTest("an approval gives the chosen level, a decline gives nothing", async ({ page }) => {
   const { stubs, posts } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
     [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
@@ -200,7 +203,7 @@ test("an approval gives the chosen level, a decline gives nothing", async ({ pag
   ]);
 });
 
-test("an answer the server refuses says whose request it was, and reads the list again", async ({ page }) => {
+listTest("an answer the server refuses says whose request it was, and reads the list again", async ({ page }) => {
   const { stubs } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
     [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
@@ -213,13 +216,13 @@ test("an answer the server refuses says whose request it was, and reads the list
   await expect.poll(reads).toBeGreaterThan(before);
 });
 
-test("without requests both parts say so", async ({ page }) => {
+listTest("without requests both parts say so", async ({ page }) => {
   await open(page, LIST);
   await expect(page.getByText("No request waits for your answer")).toBeVisible();
   await expect(page.getByText("You have not asked for access")).toBeVisible();
 });
 
-test("the answer's controls are in view at every width", async ({ page }) => {
+listTest("the answer's controls are in view at every width", async ({ page }) => {
   await open(page, LIST, ACCESS_REQUESTS_PAGE);
   const list = page.getByRole("region", { name: "To answer" });
   await expect(list).toBeVisible();
@@ -245,7 +248,7 @@ const answered = (id: string, state: "approved" | "declined") => ({
   json: { ...asked(id, "notebook/nb_health", "fleet-health", ["READ"]), state, version: 2 },
 });
 
-test("verbs that are no level on offer are never answered with another one unasked", async ({ page }) => {
+listTest("verbs that are no level on offer are never answered with another one unasked", async ({ page }) => {
   const { posts } = await open(page, LIST, {
     [`GET ${REQUESTS}`]: {
       json: {
@@ -287,7 +290,7 @@ test("a double click asks once, and spaces around the message are not sent", asy
   ]);
 });
 
-test("an empty first page does not say there is nothing while there is more", async ({ page }) => {
+listTest("an empty first page does not say there is nothing while there is more", async ({ page }) => {
   await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items: [], next_page_token: "p2" } } });
   await expect(page.getByText("None found so far. There may be more.")).toHaveCount(2);
   await expect(page.getByText("No request waits for your answer")).toHaveCount(0);
@@ -299,7 +302,7 @@ test("an empty first page does not say there is nothing while there is more", as
   await expect(page.getByText("You have not asked for access")).toBeVisible();
 });
 
-test("a list the server cut short says so, and never that there is nothing", async ({ page }) => {
+listTest("a list the server cut short says so, and never that there is nothing", async ({ page }) => {
   await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items: [], truncated: true } } });
   await expect(page.getByText("Only the newest requests are shown.")).toBeVisible();
   await expect(page.getByText("None found so far. There may be more.")).toHaveCount(2);
@@ -307,7 +310,7 @@ test("a list the server cut short says so, and never that there is nothing", asy
   await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
-test("a list the server cut short still shows what it found", async ({ page }) => {
+listTest("a list the server cut short still shows what it found", async ({ page }) => {
   const items = [asked("arq_1", "tag/tag_1", "pii", ["USE"])];
   await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items, truncated: true } } });
   await expect(answers(page)).toHaveCount(1);
@@ -318,16 +321,21 @@ test("a list the server cut short still shows what it found", async ({ page }) =
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
-test("a state this console does not know is shown as the server wrote it", async ({ page }) => {
+listTest("a state this console does not know is shown as the server wrote it", async ({ page }) => {
   const mine = { requester: { kind: "person", id: ME.id, name: ME.name }, state: "expired" };
   const items = [{ ...asked("arq_1", "table/tbl_1", "readings", ["READ"]), ...mine }];
   await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items } } });
   await expect(page.getByRole("region", { name: "Sent" }).locator("tbody tr")).toContainText("expired");
 });
 
-test("while the server has no requests the shared lists do not link to them", async ({ page }) => {
-  await open(page, "/w/acme/files/shared-with-me");
+test("while the server has no requests nothing links to the list, and its address is not found", async ({ page }) => {
+  test.skip(ACCESS_REQUESTS_SERVED, "the request routes are served");
+  const { stubs } = await open(page, "/w/acme/files/shared-with-me");
   const places = page.getByRole("navigation").filter({ has: page.getByRole("link", { name: "Shared by me" }) });
   await expect(places).toBeVisible();
   await expect(places.getByRole("link", { name: "Access requests" })).toHaveCount(0);
+
+  await page.goto(LIST);
+  await expect(page.getByRole("heading", { name: "Not found", level: 1 })).toBeVisible();
+  expect(stubs.sent.filter((s) => s.path.includes("/access-requests"))).toEqual([]);
 });

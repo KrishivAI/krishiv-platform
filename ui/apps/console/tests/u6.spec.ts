@@ -8,6 +8,7 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
@@ -161,7 +162,16 @@ const PAGES: {
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/files", ready: "Files", controls: 19, part: ".fp-places ul", overrides: FILES_PAGE },
-  { path: "/w/acme/files/access-requests", ready: "Access requests", controls: 27, overrides: ACCESS_REQUESTS_PAGE },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          controls: 27,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
   { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",
