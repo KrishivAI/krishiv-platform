@@ -25,9 +25,9 @@ const ORDER = node("tbl_order", "table", "main.sales.order");
 const DAILY = node("tbl_daily", "table", "main.sales.daily_revenue");
 const TOP = node("tbl_top", "table", "main.sales.top_customers");
 const RETURNS = node("tbl_returns", "table", "main.sales.daily_returns", { incomplete: true });
-const REVENUE = node("viw_revenue", "view", "main.sales.v_revenue");
+const REVENUE = node("view_revenue", "view", "main.sales.v_revenue");
 const COPY = node("tbl_copy", "table", "main.sales.order_backup", { copy: true });
-const OLD = node("viw_old", "view", "main.sales.v_old", { dropped: true });
+const OLD = node("view_old", "view", "main.sales.v_old", { dropped: true });
 const FURTHER = node("tbl_board", "table", "main.finance.board_report");
 
 const SEEN = "2026-12-14T06:10:00Z";
@@ -71,9 +71,9 @@ export const GRAPH: Graph = {
     },
     { from: "tbl_order", to: "tbl_returns", through_hidden: false, kind: "query", last_seen_at: SEEN },
     { from: "tbl_order", to: "tbl_copy", through_hidden: false, kind: "query", last_seen_at: SEEN },
-    { from: "tbl_order", to: "viw_old", through_hidden: false, kind: "view", last_seen_at: SEEN },
-    { from: "tbl_daily", to: "viw_revenue", through_hidden: false, kind: "view", last_seen_at: SEEN },
-    { from: "viw_revenue", to: "tbl_top", through_hidden: false, kind: "query", last_seen_at: SEEN },
+    { from: "tbl_order", to: "view_old", through_hidden: false, kind: "view", last_seen_at: SEEN },
+    { from: "tbl_daily", to: "view_revenue", through_hidden: false, kind: "view", last_seen_at: SEEN },
+    { from: "view_revenue", to: "tbl_top", through_hidden: false, kind: "query", last_seen_at: SEEN },
   ],
   truncated: false,
   coverage: COVERAGE,
