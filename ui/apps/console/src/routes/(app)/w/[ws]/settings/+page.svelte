@@ -21,6 +21,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/settings.ts";
   import * as st from "#lib/i18n/gen/states.ts";
+  import MaintenancePanel from "#lib/maintenance/MaintenancePanel.svelte";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -330,6 +331,7 @@
           </button>
         </div>
       </form>
+      <MaintenancePanel {ws} />
     {/if}
   {/if}
 </div>

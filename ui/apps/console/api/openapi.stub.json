@@ -12823,6 +12823,214 @@
         "summary": "The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last commit and metadata. Needs `READ` on the table, as its statistics do."
       }
     },
+    "/api/v1/w/{ws}/tables/{id}/maintenance": {
+      "get": {
+        "operationId": "get_table_maintenance",
+        "summary": "The table's maintenance settings as they apply, each with where it is set: on the table, on the workspace or by default. Needs `READ` on the table.",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The table's settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "set_table_maintenance",
+        "summary": "Replaces the table's own maintenance settings; a key left out is inherited from the workspace. `If-Match` on their version. Needs `MANAGE` on the table or ownership.",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The table's settings after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/maintenance": {
+      "get": {
+        "operationId": "get_workspace_maintenance",
+        "summary": "The maintenance settings the workspace's tables inherit, each with where it is set.",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The workspace's settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "set_workspace_maintenance",
+        "summary": "Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on their version. For an admin of the workspace.",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The workspace's settings after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/tables/{id}/commits": {
       "get": {
         "operationId": "list_table_commits",
@@ -29245,6 +29453,156 @@
         },
         "required": ["check", "level"],
         "type": "object"
+      },
+      "Maintenance": {
+        "description": "`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply.",
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version of this level's own settings, for `If-Match`; 0 when it never set any."
+          },
+          "can_change": {
+            "type": "boolean",
+            "description": "Whether the caller may change them."
+          },
+          "applies": {
+            "type": "boolean",
+            "description": "Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a workspace."
+          },
+          "snapshot_expiry": {
+            "$ref": "#/components/schemas/MaintenanceExpiry"
+          },
+          "orphans": {
+            "$ref": "#/components/schemas/MaintenanceOrphans"
+          }
+        },
+        "required": ["version", "can_change", "applies", "snapshot_expiry", "orphans"]
+      },
+      "MaintenanceExpiry": {
+        "description": "How long a table's old snapshots stay.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "$ref": "#/components/schemas/MaintenanceFlag"
+          },
+          "keep_days": {
+            "$ref": "#/components/schemas/MaintenanceNumber"
+          },
+          "keep_last": {
+            "$ref": "#/components/schemas/MaintenanceNumber"
+          }
+        },
+        "required": ["enabled", "keep_days", "keep_last"]
+      },
+      "MaintenanceOrphans": {
+        "description": "What happens to files no snapshot refers to.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "$ref": "#/components/schemas/MaintenanceFlag"
+          },
+          "older_than_days": {
+            "$ref": "#/components/schemas/MaintenanceNumber"
+          }
+        },
+        "required": ["enabled", "older_than_days"]
+      },
+      "MaintenanceFlag": {
+        "description": "A maintenance setting that is on or off.",
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "boolean",
+            "description": "The value that applies."
+          },
+          "source": {
+            "$ref": "#/components/schemas/MaintenanceSource"
+          },
+          "inherited": {
+            "type": "boolean",
+            "description": "The value that applies when this level sets none."
+          }
+        },
+        "required": ["value", "source", "inherited"]
+      },
+      "MaintenanceNumber": {
+        "description": "A maintenance setting that is a number.",
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value that applies."
+          },
+          "source": {
+            "$ref": "#/components/schemas/MaintenanceSource"
+          },
+          "inherited": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value that applies when this level sets none."
+          },
+          "floor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lowest value it takes."
+          },
+          "ceiling": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The highest value it takes."
+          }
+        },
+        "required": ["value", "source", "inherited", "floor", "ceiling"]
+      },
+      "MaintenanceSource": {
+        "description": "Where a maintenance setting that applies is set.",
+        "type": "string",
+        "enum": ["default", "workspace", "table"]
+      },
+      "MaintenanceUpdate": {
+        "description": "`PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or `null`, is inherited. Takes `If-Match`.",
+        "type": "object",
+        "properties": {
+          "snapshot_expiry": {
+            "$ref": "#/components/schemas/MaintenanceExpiryUpdate"
+          },
+          "orphans": {
+            "$ref": "#/components/schemas/MaintenanceOrphansUpdate"
+          }
+        }
+      },
+      "MaintenanceExpiryUpdate": {
+        "description": "`snapshot_expiry` of a `MaintenanceUpdate`.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": ["boolean", "null"]
+          },
+          "keep_days": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          },
+          "keep_last": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          }
+        }
+      },
+      "MaintenanceOrphansUpdate": {
+        "description": "`orphans` of a `MaintenanceUpdate`.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": ["boolean", "null"]
+          },
+          "older_than_days": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          }
+        }
       },
       "TableHealth": {
         "description": "`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read.",

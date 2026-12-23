@@ -1333,6 +1333,14 @@ class HealthBody(TypedDict):
     state: Required["HealthState"]
 
 
+class HealthCheck(TypedDict):
+    """One check of a [`TableHealth`]."""
+
+    cause: NotRequired[Union["HealthUnknown", None]]
+    check: Required["HealthCheckKind"]
+    level: Required["HealthLevel"]
+
+
 class HomeBody(TypedDict):
     """The answer of `GET /api/v1/w/{ws}/home`."""
 
@@ -2651,6 +2659,8 @@ class StatsItem(TypedDict):
     operation: NotRequired[Union[str, None]]
     snapshot_id: Required[str]
     total_bytes: NotRequired[Union[int, None]]
+    total_data_files: NotRequired[Union[int, None]]
+    total_delete_files: NotRequired[Union[int, None]]
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
@@ -2681,6 +2691,22 @@ class SystemHealthBody(TypedDict):
     parts: Required[list["PartReport"]]
     state: Required["HealthState"]
     version: Required["VersionFacts"]
+
+
+class TableHealth(TypedDict):
+    """`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata
+    file and its manifest list. No data file is read."""
+
+    checks: Required[list["HealthCheck"]]
+    committed_at: NotRequired[Union[str, None]]
+    data_files: NotRequired[Union[int, None]]
+    delete_files: NotRequired[Union[int, None]]
+    grade: NotRequired[Union["HealthGrade", None]]
+    manifests: NotRequired[Union[int, None]]
+    score: NotRequired[Union[int, None]]
+    snapshot_id: NotRequired[Union[str, None]]
+    snapshots: NotRequired[Union[int, None]]
+    total_bytes: NotRequired[Union[int, None]]
 
 
 class TableStats(TypedDict):
@@ -3131,7 +3157,15 @@ GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inher
 
 HandoverState: TypeAlias = Union[Literal["handing_over"], str]
 
+HealthCheckKind: TypeAlias = Union[Literal["small_files", "many_files", "delete_files", "snapshots", "manifests", "orphan_files"], str]
+
+HealthGrade: TypeAlias = Union[Literal["A", "B", "C", "D", "F"], str]
+
+HealthLevel: TypeAlias = Union[Literal["ok", "warning", "critical", "unknown"], str]
+
 HealthState: TypeAlias = Union[Literal["ok", "attention", "failing", "unavailable"], str]
+
+HealthUnknown: TypeAlias = Union[Literal["not_recorded", "inconsistent", "unreadable", "not_measured"], str]
 
 IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
@@ -3423,7 +3457,12 @@ __all__ = [
     "HandleRequest",
     "HandoverState",
     "HealthBody",
+    "HealthCheck",
+    "HealthCheckKind",
+    "HealthGrade",
+    "HealthLevel",
     "HealthState",
+    "HealthUnknown",
     "HomeBody",
     "HomeCompute",
     "IdleBasis",
@@ -3611,6 +3650,7 @@ __all__ = [
     "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
+    "TableHealth",
     "TableId",
     "TableStats",
     "Tag",
@@ -3811,6 +3851,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
+    "get_table_health": ("GET", "/api/v1/w/{ws}/tables/{id}/health"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),

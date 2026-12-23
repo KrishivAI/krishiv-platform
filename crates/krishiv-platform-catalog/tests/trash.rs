@@ -218,6 +218,31 @@ fn micros(t: Timestamp) -> i64 {
     t.as_microsecond()
 }
 
+/// Maintenance settings of `object`, or of the workspace itself.
+async fn maintenance(
+    conn: &mut PgConnection,
+    w: &Ws,
+    object: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), $3, CASE WHEN $3::uuid IS NULL THEN NULL ELSE 'table' END, 30)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(object)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// What the workspace has maintenance settings for: `None` is the workspace itself.
+async fn maintained(conn: &mut PgConnection) -> Result<Vec<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT object_id FROM maintenance_policies ORDER BY object_id NULLS FIRST")
+        .fetch_all(conn)
+        .await
+}
+
 /// Runs the purge to its `Done`, each step in its own cross-organization transaction.
 async fn purge(db: &TestDb, trash: &Trash, now: Timestamp) -> Result<(), StoreError> {
     let work = trash.purge_work();
@@ -534,6 +559,8 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
         let function = object(&mut tx, w, w.schema, "function", "f").await?;
         let table = object(&mut tx, w, w.schema, "table", "t").await?;
         let fresh = object(&mut tx, w, w.schema, "view", "fresh").await?;
+        maintenance(&mut tx, w, None).await?;
+        maintenance(&mut tx, w, Some(table)).await?;
         for id in [view, function, table] {
             trash.drop_object(&mut tx, id, a.owner, now, DAY).await?;
         }
@@ -570,6 +597,7 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
     assert_eq!(kind_rows, 1);
     assert!(state(&mut tx, "objects", table).await?.is_some());
     assert!(state(&mut tx, "objects", fresh).await?.is_some());
+    assert_eq!(maintained(&mut tx).await?, [None, Some(table)]);
     // The held table can no longer be undropped.
     assert!(matches!(
         trash.undrop_object(&mut tx, table, None, due).await,
@@ -611,6 +639,8 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
     assert_eq!(state(&mut tx, "objects", table).await?, None);
     assert_eq!(state(&mut tx, "schemas", a.schema).await?, None);
     assert_eq!(state(&mut tx, "catalogs", a.catalog).await?, None);
+    // The table's maintenance settings went with it; the workspace's stay.
+    assert_eq!(maintained(&mut tx).await?, [None]);
     tx.commit().await?;
     let seen = hook.0.lock().map_err(|_| "poisoned")?.clone();
     assert!(seen.contains(&(Level::Object, table)));
@@ -1493,6 +1523,50 @@ async fn a_half_done_requested_purge_is_never_undropped_and_a_later_run_ends_it(
     purge(&db, &rest, now).await?;
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     assert_eq!(state(&mut tx, "objects", table).await?, None);
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn maintenance_settings_name_a_table_of_their_own_workspace() -> TestResult {
+    let db = TestDb::new().await?;
+    let a = workspace(&db).await?;
+    // A second workspace of A's organization, so that only the workspace tells the two apart.
+    let b = Ws {
+        ws: Uuid::new_v4(),
+        ..a
+    };
+    let mut tx = db.store.organization(a.org).await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(b.ws.to_string())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'w2', 'w2', $3, 'local')",
+    )
+    .bind(b.org)
+    .bind(b.ws)
+    .bind(b.ws.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    let table = object(&mut tx, &a, a.schema, "table", "t").await?;
+    let view = object(&mut tx, &a, a.schema, "view", "v").await?;
+    tx.commit().await?;
+
+    for (w, id) in [(&b, table), (&a, view)] {
+        let mut tx = db.store.workspace(w.org, w.ws).await?;
+        let refused = maintenance(&mut tx, w, Some(id)).await;
+        let code = refused
+            .err()
+            .and_then(|e| Some(e.as_database_error()?.code()?.into_owned()));
+        assert_eq!(code.as_deref(), Some("23503"), "foreign_key_violation");
+        tx.rollback().await?;
+    }
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    maintenance(&mut tx, &a, Some(table)).await?;
     tx.commit().await?;
     Ok(())
 }

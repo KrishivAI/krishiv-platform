@@ -86,7 +86,7 @@ const PAGES: {
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 24 : 23 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 30 },
@@ -268,7 +268,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=health",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 18,
+    controls: 23,
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
   },

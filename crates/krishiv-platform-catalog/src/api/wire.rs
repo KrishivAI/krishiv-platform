@@ -336,6 +336,113 @@ pub struct StatsItem {
     pub inconsistent: bool,
 }
 
+/// Where a maintenance setting that applies is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MaintenanceSource {
+    /// Nowhere: the default.
+    Default,
+    /// On the workspace.
+    Workspace,
+    /// On the table.
+    Table,
+}
+
+/// A maintenance setting that is on or off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceFlag {
+    /// The value that applies.
+    pub value: bool,
+    /// Where it is set.
+    pub source: MaintenanceSource,
+    /// The value that applies when this level sets none.
+    pub inherited: bool,
+}
+
+/// A maintenance setting that is a number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceNumber {
+    /// The value that applies.
+    pub value: i64,
+    /// Where it is set.
+    pub source: MaintenanceSource,
+    /// The value that applies when this level sets none.
+    pub inherited: i64,
+    /// The lowest value it takes.
+    pub floor: i64,
+    /// The highest value it takes.
+    pub ceiling: i64,
+}
+
+/// How long a table's old snapshots stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceExpiry {
+    /// Whether old snapshots are removed.
+    pub enabled: MaintenanceFlag,
+    /// Days a snapshot stays.
+    pub keep_days: MaintenanceNumber,
+    /// The newest snapshots that stay whatever their age.
+    pub keep_last: MaintenanceNumber,
+}
+
+/// What happens to files no snapshot refers to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceOrphans {
+    /// Whether such files are deleted.
+    pub enabled: MaintenanceFlag,
+    /// Days since such a file was written before it may go.
+    pub older_than_days: MaintenanceNumber,
+}
+
+/// `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Maintenance {
+    /// The version of this level's own settings, for `If-Match`; 0 when it never set any.
+    pub version: i64,
+    /// Whether the caller may change them.
+    pub can_change: bool,
+    /// Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a
+    /// workspace.
+    pub applies: bool,
+    /// Old snapshots.
+    pub snapshot_expiry: MaintenanceExpiry,
+    /// Files no snapshot refers to.
+    pub orphans: MaintenanceOrphans,
+}
+
+/// `snapshot_expiry` of a [`MaintenanceUpdate`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MaintenanceExpiryUpdate {
+    /// Whether old snapshots are removed.
+    pub enabled: Option<bool>,
+    /// Days a snapshot stays.
+    pub keep_days: Option<i64>,
+    /// The newest snapshots that stay whatever their age.
+    pub keep_last: Option<i64>,
+}
+
+/// `orphans` of a [`MaintenanceUpdate`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MaintenanceOrphansUpdate {
+    /// Whether files no snapshot refers to are deleted.
+    pub enabled: Option<bool>,
+    /// Days since such a file was written before it may go.
+    pub older_than_days: Option<i64>,
+}
+
+/// `PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or
+/// `null`, is inherited. Takes `If-Match`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MaintenanceUpdate {
+    /// Old snapshots.
+    pub snapshot_expiry: MaintenanceExpiryUpdate,
+    /// Files no snapshot refers to.
+    pub orphans: MaintenanceOrphansUpdate,
+}
+
 /// `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata
 /// file and its manifest list. No data file is read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

@@ -35,7 +35,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_object", [404, 404, 404, 200]),
     ("get_schema", [404, 404, 404, 200]),
     ("get_table_health", [404, 404, 404, 200]),
+    ("get_table_maintenance", [404, 404, 404, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_workspace_maintenance", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
@@ -58,6 +60,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("read_file", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
     ("restore_file", [404, 404, 404, 404]),
+    ("set_table_maintenance", [404, 404, 404, 412]),
+    ("set_workspace_maintenance", [403, 403, 404, 412]),
     ("start_file_upload", [404, 404, 404, 404]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
@@ -150,6 +154,9 @@ fn body(_: &World, operation: &str) -> Option<Value> {
         "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
         "create_catalog" | "create_schema" => json!({"name": "walked"}),
         "rename_object" => json!({"name": "walked"}),
+        "set_table_maintenance" | "set_workspace_maintenance" => {
+            json!({"snapshot_expiry": {"keep_days": 30}})
+        }
         "create_branch" => json!({"name": "walk", "scope": "workspace"}),
         "create_context_item" | "update_context_item" => json!({
             "name": "Churn", "source": "the data team", "published": true,

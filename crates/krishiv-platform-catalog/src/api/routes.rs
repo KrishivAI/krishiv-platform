@@ -24,8 +24,8 @@ use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, Ve
 
 use super::wire::{
     BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList,
-    LookupAnswer, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate,
-    SchemaItem, TableHealth, TableStats, UndropAnswer, UndropRequest,
+    LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer,
+    RenameRequest, SchemaCreate, SchemaItem, TableHealth, TableStats, UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -133,6 +133,10 @@ const SYSTEM_OR_DENIED: Answer = Answer::empty(
 const STALE: Answer = Answer::empty(
     412,
     "The securable changed since the version in `If-Match`.",
+);
+const BAD_MAINTENANCE: Answer = Answer::empty(
+    400,
+    "A number is under its floor or over its ceiling, or a key is not one of the settings.",
 );
 const BAD_COMMENT: Answer = Answer::empty(
     400,
@@ -408,6 +412,93 @@ pub static TABLE_HEALTH: RouteEntry = RouteEntry::new(
         Answer::json(200, "The table's health.", schema::<TableHealth>),
         NO_READ,
         NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/tables/{id}/maintenance`.
+pub static TABLE_MAINTENANCE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "get_table_maintenance",
+    summary: "The table's maintenance settings as they apply, each with where it is set: on the table, on the \
+              workspace or by default. Needs `READ` on the table.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's settings.", schema::<Maintenance>),
+        NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `PUT /api/v1/w/{ws}/tables/{id}/maintenance`.
+pub static TABLE_MAINTENANCE_PUT: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    WS_USE,
+    Audit::Action("table.maintenance.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "set_table_maintenance",
+    summary: "Replaces the table's own maintenance settings; a key left out is inherited from the workspace. \
+              `If-Match` on their version. Needs `MANAGE` on the table or ownership.",
+    request: Some(schema::<MaintenanceUpdate>),
+    answers: &[
+        Answer::json(200, "The table's settings after the change.", schema::<Maintenance>),
+        BAD_MAINTENANCE,
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        Answer::empty(409, "Krishiv does not clean this table."),
+        STALE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/maintenance`.
+pub static WORKSPACE_MAINTENANCE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/maintenance",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "get_workspace_maintenance",
+    summary: "The maintenance settings the workspace's tables inherit, each with where it is set.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The workspace's settings.", schema::<Maintenance>),
+        Answer::empty(404, "No such workspace, or the caller cannot see it."),
+    ],
+});
+
+/// `PUT /api/v1/w/{ws}/maintenance`.
+pub static WORKSPACE_MAINTENANCE_PUT: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/maintenance",
+    WS_USE,
+    Audit::Action("workspace.maintenance.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "set_workspace_maintenance",
+    summary: "Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on \
+              their version. For an admin of the workspace.",
+    request: Some(schema::<MaintenanceUpdate>),
+    answers: &[
+        Answer::json(200, "The workspace's settings after the change.", schema::<Maintenance>),
+        BAD_MAINTENANCE,
+        Answer::empty(403, "The caller is not an admin of the workspace."),
+        Answer::empty(404, "No such workspace, or the caller cannot see it."),
+        STALE,
     ],
 });
 

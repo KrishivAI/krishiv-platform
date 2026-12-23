@@ -2536,6 +2536,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The maintenance settings the workspace's tables inherit, each with where it is set. */
+        get: operations["get_workspace_maintenance"];
+        /** Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on their version. For an admin of the workspace. */
+        put: operations["set_workspace_maintenance"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/me/capabilities": {
         parameters: {
             query?: never;
@@ -3426,6 +3444,41 @@ export interface paths {
         /** The table's commit log, newest first. Needs `READ` on the table. */
         get: operations["list_table_commits"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/tables/{id}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last commit and metadata. Needs `READ` on the table, as its statistics do. */
+        get: operations["get_table_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/tables/{id}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The table's maintenance settings as they apply, each with where it is set: on the table, on the workspace or by default. Needs `READ` on the table. */
+        get: operations["get_table_maintenance"];
+        /** Replaces the table's own maintenance settings; a key left out is inherited from the workspace. `If-Match` on their version. Needs `MANAGE` on the table or ownership. */
+        put: operations["set_table_maintenance"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6067,8 +6120,24 @@ export interface components {
             /** @description The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is. */
             state: components["schemas"]["HealthState"];
         };
+        /** @description One check of a [`TableHealth`]. */
+        HealthCheck: {
+            cause?: components["schemas"]["HealthUnknown"] | null;
+            /** @description What is checked. */
+            check: components["schemas"]["HealthCheckKind"];
+            /** @description How it is. */
+            level: components["schemas"]["HealthLevel"];
+        };
+        /** @description What a [`HealthCheck`] looks at. */
+        HealthCheckKind: ("small_files" | "many_files" | "delete_files" | "snapshots" | "manifests" | "orphan_files") | string;
+        /** @description The grade of a [`TableHealth`]. */
+        HealthGrade: ("A" | "B" | "C" | "D" | "F") | string;
+        /** @description The level of a [`HealthCheck`]. */
+        HealthLevel: ("ok" | "warning" | "critical" | "unknown") | string;
         /** @description A part's or the page's state, from the best to the worst; `unavailable` is not on that scale. */
         HealthState: ("ok" | "attention" | "failing" | "unavailable") | string;
+        /** @description Why a [`HealthCheck`] is `unknown`. */
+        HealthUnknown: ("not_recorded" | "inconsistent" | "unreadable" | "not_measured") | string;
         /** @description The answer of `GET /api/v1/w/{ws}/home`. */
         HomeBody: {
             compute?: components["schemas"]["HomeCompute"] | null;
@@ -6319,6 +6388,134 @@ export interface components {
             id: string;
             /** @description Its kind. */
             kind: components["schemas"]["SecurableKind"];
+        };
+        /** @description `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply. */
+        Maintenance: {
+            /**
+             * @description Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a
+             *     workspace.
+             */
+            applies: boolean;
+            /** @description Whether the caller may change them. */
+            can_change: boolean;
+            /** @description Files no snapshot refers to. */
+            orphans: components["schemas"]["MaintenanceOrphans"];
+            /** @description Old snapshots. */
+            snapshot_expiry: components["schemas"]["MaintenanceExpiry"];
+            /**
+             * Format: int64
+             * @description The version of this level's own settings, for `If-Match`; 0 when it never set any.
+             */
+            version: number;
+        };
+        /** @description How long a table's old snapshots stay. */
+        MaintenanceExpiry: {
+            /** @description Whether old snapshots are removed. */
+            enabled: components["schemas"]["MaintenanceFlag"];
+            /** @description Days a snapshot stays. */
+            keep_days: components["schemas"]["MaintenanceNumber"];
+            /** @description The newest snapshots that stay whatever their age. */
+            keep_last: components["schemas"]["MaintenanceNumber"];
+        };
+        /** @description `snapshot_expiry` of a [`MaintenanceUpdate`]. */
+        MaintenanceExpiryUpdate: {
+            /**
+             * @description Whether old snapshots are removed.
+             * @default null
+             */
+            enabled: boolean | null;
+            /**
+             * Format: int64
+             * @description Days a snapshot stays.
+             * @default null
+             */
+            keep_days: number | null;
+            /**
+             * Format: int64
+             * @description The newest snapshots that stay whatever their age.
+             * @default null
+             */
+            keep_last: number | null;
+        };
+        /** @description A maintenance setting that is on or off. */
+        MaintenanceFlag: {
+            /** @description The value that applies when this level sets none. */
+            inherited: boolean;
+            /** @description Where it is set. */
+            source: components["schemas"]["MaintenanceSource"];
+            /** @description The value that applies. */
+            value: boolean;
+        };
+        /** @description A maintenance setting that is a number. */
+        MaintenanceNumber: {
+            /**
+             * Format: int64
+             * @description The highest value it takes.
+             */
+            ceiling: number;
+            /**
+             * Format: int64
+             * @description The lowest value it takes.
+             */
+            floor: number;
+            /**
+             * Format: int64
+             * @description The value that applies when this level sets none.
+             */
+            inherited: number;
+            /** @description Where it is set. */
+            source: components["schemas"]["MaintenanceSource"];
+            /**
+             * Format: int64
+             * @description The value that applies.
+             */
+            value: number;
+        };
+        /** @description What happens to files no snapshot refers to. */
+        MaintenanceOrphans: {
+            /** @description Whether such files are deleted. */
+            enabled: components["schemas"]["MaintenanceFlag"];
+            /** @description Days since such a file was written before it may go. */
+            older_than_days: components["schemas"]["MaintenanceNumber"];
+        };
+        /** @description `orphans` of a [`MaintenanceUpdate`]. */
+        MaintenanceOrphansUpdate: {
+            /**
+             * @description Whether files no snapshot refers to are deleted.
+             * @default null
+             */
+            enabled: boolean | null;
+            /**
+             * Format: int64
+             * @description Days since such a file was written before it may go.
+             * @default null
+             */
+            older_than_days: number | null;
+        };
+        /** @description Where a maintenance setting that applies is set. */
+        MaintenanceSource: ("default" | "workspace" | "table") | string;
+        /**
+         * @description `PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or
+         *     `null`, is inherited. Takes `If-Match`.
+         */
+        MaintenanceUpdate: {
+            /**
+             * @description Files no snapshot refers to.
+             * @default {
+             *       "enabled": null,
+             *       "older_than_days": null
+             *     }
+             */
+            orphans: components["schemas"]["MaintenanceOrphansUpdate"];
+            /**
+             * @description Old snapshots.
+             * @default {
+             *       "enabled": null,
+             *       "keep_days": null,
+             *       "keep_last": null
+             *     }
+             */
+            snapshot_expiry: components["schemas"]["MaintenanceExpiryUpdate"];
         };
         /**
          * @description A MCP client id.
@@ -8281,6 +8478,16 @@ export interface components {
             total_bytes?: number | null;
             /**
              * Format: int64
+             * @description Data files after the commit; `null` too for a commit from before the platform kept this count.
+             */
+            total_data_files?: number | null;
+            /**
+             * Format: int64
+             * @description Delete files after the commit; `null` as `total_data_files` is.
+             */
+            total_delete_files?: number | null;
+            /**
+             * Format: int64
              * @description Equality-delete rows after the commit.
              */
             total_equality_deletes?: number | null;
@@ -8325,6 +8532,54 @@ export interface components {
             state: components["schemas"]["HealthState"];
             /** @description The version. */
             version: components["schemas"]["VersionFacts"];
+        };
+        /**
+         * @description `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata
+         *     file and its manifest list. No data file is read.
+         */
+        TableHealth: {
+            /** @description Every check, always all of them and in the same order. */
+            checks: components["schemas"]["HealthCheck"][];
+            /** @description When the commit that moved the head there was made; `null` when it is not known. */
+            committed_at?: string | null;
+            /**
+             * Format: int64
+             * @description Data files.
+             */
+            data_files?: number | null;
+            /**
+             * Format: int64
+             * @description Delete files.
+             */
+            delete_files?: number | null;
+            grade?: components["schemas"]["HealthGrade"] | null;
+            /**
+             * Format: int64
+             * @description Manifests of the head's snapshot.
+             */
+            manifests?: number | null;
+            /**
+             * Format: int64
+             * @description 100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is
+             *     `unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best
+             *     the table can have.
+             */
+            score?: number | null;
+            /**
+             * @description The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and
+             *     when it is not known.
+             */
+            snapshot_id?: string | null;
+            /**
+             * Format: int64
+             * @description Snapshots the table keeps.
+             */
+            snapshots?: number | null;
+            /**
+             * Format: int64
+             * @description Bytes of the data files and delete files.
+             */
+            total_bytes?: number | null;
         };
         /**
          * @description A table id.
@@ -18181,6 +18436,136 @@ export interface operations {
             };
         };
     };
+    get_workspace_maintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace's settings. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Maintenance"];
+                };
+            };
+            /** @description No such workspace, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_workspace_maintenance: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceUpdate"];
+            };
+        };
+        responses: {
+            /** @description The workspace's settings after the change. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Maintenance"];
+                };
+            };
+            /** @description A number is under its floor or over its ceiling, or a key is not one of the settings. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is not an admin of the workspace. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such workspace, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_my_capabilities: {
         parameters: {
             query?: never;
@@ -21440,6 +21825,214 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_table_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table's health. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableHealth"];
+                };
+            };
+            /** @description The caller sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_table_maintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table's settings. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Maintenance"];
+                };
+            };
+            /** @description The caller sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_table_maintenance: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceUpdate"];
+            };
+        };
+        responses: {
+            /** @description The table's settings after the change. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Maintenance"];
+                };
+            };
+            /** @description A number is under its floor or over its ceiling, or a key is not one of the settings. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Krishiv does not clean this table. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;

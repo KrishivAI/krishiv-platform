@@ -7,7 +7,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
-import { HEALTH, TABLE_HEALTH_API } from "./table-health";
+import { HEALTH, TABLE_HEALTH, TABLE_HEALTH_API } from "./table-health";
 import {
   COMPUTES,
   GRANTS,
@@ -649,7 +649,11 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByText("They start with the next commit to the main branch.")).toBeVisible();
   });
 
-  const healthWith = (over: object) => ({ ...LOOKUP, [TABLE_HEALTH_API]: { json: { ...HEALTH, ...over } } });
+  const healthWith = (over: object) => ({
+    ...LOOKUP,
+    ...TABLE_HEALTH,
+    [TABLE_HEALTH_API]: { json: { ...HEALTH, ...over } },
+  });
 
   test("Health: the grade in words, the score, and the reasons worst first with the unknown ones last", async ({
     page,

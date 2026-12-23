@@ -65,6 +65,7 @@ use crate::names::name_key;
 use crate::trash::Trash;
 
 mod health;
+mod maintenance;
 mod stats;
 mod writes;
 
@@ -1315,6 +1316,10 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::TABLE_COMMITS,
         &routes::TABLE_STATS,
         &routes::TABLE_HEALTH,
+        &routes::TABLE_MAINTENANCE,
+        &routes::TABLE_MAINTENANCE_PUT,
+        &routes::WORKSPACE_MAINTENANCE,
+        &routes::WORKSPACE_MAINTENANCE_PUT,
         &routes::TABLE_MUTE,
         &routes::TABLE_UNMUTE,
         &routes::CATALOG_CREATE,
@@ -1343,7 +1348,8 @@ where
 {
     let router = mount_lists(router, browse)?;
     let router = mount_items(router, browse)?;
-    mount_writes(router, browse)
+    let router = mount_writes(router, browse)?;
+    maintenance::mount(router, browse)
 }
 
 type Who = Option<Extension<Caller>>;

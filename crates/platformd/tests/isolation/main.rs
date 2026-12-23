@@ -793,10 +793,15 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
     }
 }
 
-/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
-/// capabilities are kinds, pages and verbs.
+/// The routes whose answer names no object at all, so it cannot show one of the caller's own: the capabilities are
+/// kinds, pages and verbs.
 const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
+    // The settings are numbers and flags, each with where it comes from.
+    "/api/v1/w/{ws}/maintenance",
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    // The grades and figures of the table the path names.
+    "/api/v1/w/{ws}/tables/{id}/health",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
 ];
@@ -906,7 +911,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 15, "the workspace GETs served");
+    assert_eq!(tested, 16, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

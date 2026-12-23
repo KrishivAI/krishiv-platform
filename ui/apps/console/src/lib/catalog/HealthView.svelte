@@ -9,6 +9,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import MaintenancePanel from "#lib/maintenance/MaintenancePanel.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { figures, healthQuery, isEmpty, noGradeCause, reasons, type Figure } from "./tablehealth.ts";
 
@@ -131,6 +132,7 @@
     {/if}
   {/if}
 </section>
+<MaintenancePanel {ws} table={id} />
 
 <style>
   .h-facts {

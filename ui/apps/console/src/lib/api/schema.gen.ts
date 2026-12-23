@@ -2327,6 +2327,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/tables/{id}/maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's maintenance settings as they apply, each with where it is set: on the table, on the workspace or by default. Needs `READ` on the table. */
+    get: operations["get_table_maintenance"];
+    /** Replaces the table's own maintenance settings; a key left out is inherited from the workspace. `If-Match` on their version. Needs `MANAGE` on the table or ownership. */
+    put: operations["set_table_maintenance"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The maintenance settings the workspace's tables inherit, each with where it is set. */
+    get: operations["get_workspace_maintenance"];
+    /** Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on their version. For an admin of the workspace. */
+    put: operations["set_workspace_maintenance"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/tables/{id}/commits": {
     parameters: {
       query?: never;
@@ -8119,6 +8155,87 @@ export interface components {
       level: components["schemas"]["HealthLevel"];
       /** @description Why it is `unknown`; `null` for any other level. */
       cause?: null | components["schemas"]["HealthUnknown"];
+    };
+    /** @description `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply. */
+    Maintenance: {
+      /**
+       * Format: int64
+       * @description The version of this level's own settings, for `If-Match`; 0 when it never set any.
+       */
+      version: number;
+      /** @description Whether the caller may change them. */
+      can_change: boolean;
+      /** @description Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a workspace. */
+      applies: boolean;
+      snapshot_expiry: components["schemas"]["MaintenanceExpiry"];
+      orphans: components["schemas"]["MaintenanceOrphans"];
+    };
+    /** @description How long a table's old snapshots stay. */
+    MaintenanceExpiry: {
+      enabled: components["schemas"]["MaintenanceFlag"];
+      keep_days: components["schemas"]["MaintenanceNumber"];
+      keep_last: components["schemas"]["MaintenanceNumber"];
+    };
+    /** @description What happens to files no snapshot refers to. */
+    MaintenanceOrphans: {
+      enabled: components["schemas"]["MaintenanceFlag"];
+      older_than_days: components["schemas"]["MaintenanceNumber"];
+    };
+    /** @description A maintenance setting that is on or off. */
+    MaintenanceFlag: {
+      /** @description The value that applies. */
+      value: boolean;
+      source: components["schemas"]["MaintenanceSource"];
+      /** @description The value that applies when this level sets none. */
+      inherited: boolean;
+    };
+    /** @description A maintenance setting that is a number. */
+    MaintenanceNumber: {
+      /**
+       * Format: int64
+       * @description The value that applies.
+       */
+      value: number;
+      source: components["schemas"]["MaintenanceSource"];
+      /**
+       * Format: int64
+       * @description The value that applies when this level sets none.
+       */
+      inherited: number;
+      /**
+       * Format: int64
+       * @description The lowest value it takes.
+       */
+      floor: number;
+      /**
+       * Format: int64
+       * @description The highest value it takes.
+       */
+      ceiling: number;
+    };
+    /**
+     * @description Where a maintenance setting that applies is set.
+     * @enum {string}
+     */
+    MaintenanceSource: "default" | "workspace" | "table";
+    /** @description `PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or `null`, is inherited. Takes `If-Match`. */
+    MaintenanceUpdate: {
+      snapshot_expiry?: components["schemas"]["MaintenanceExpiryUpdate"];
+      orphans?: components["schemas"]["MaintenanceOrphansUpdate"];
+    };
+    /** @description `snapshot_expiry` of a `MaintenanceUpdate`. */
+    MaintenanceExpiryUpdate: {
+      enabled?: boolean | null;
+      /** Format: int64 */
+      keep_days?: number | null;
+      /** Format: int64 */
+      keep_last?: number | null;
+    };
+    /** @description `orphans` of a `MaintenanceUpdate`. */
+    MaintenanceOrphansUpdate: {
+      enabled?: boolean | null;
+      /** Format: int64 */
+      older_than_days?: number | null;
     };
     /** @description `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read. */
     TableHealth: {
@@ -15212,6 +15329,152 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TableHealth"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_table_maintenance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The table's settings. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_table_maintenance: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceUpdate"];
+      };
+    };
+    responses: {
+      /** @description The table's settings after the change. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_workspace_maintenance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The workspace's settings. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_workspace_maintenance: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceUpdate"];
+      };
+    };
+    responses: {
+      /** @description The workspace's settings after the change. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
         };
       };
       /** @description The error object (TA4.6). */

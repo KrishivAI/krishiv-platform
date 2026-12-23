@@ -73,7 +73,31 @@ numbers that are known. This happens when the last commit has no file counts on 
 when its numbers contradict each other, and when the table's metadata or manifest list cannot be read or is too large.
 Orphan files are not measured yet: they take nothing off, so the score is the best the table can have.
 
-The tab only reports: it changes nothing in the table. You need `READ` on the table to see it.
+The grade only reports: it changes nothing in the table. You need `READ` on the table to see it.
+
+#### Automatic cleanup
+
+Below the grade, the **Health** tab shows what Krishiv may remove from the table. The settings are saved, but no
+cleanup runs yet: it comes with a later release.
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Remove old snapshots | On | On or off |
+| Days to keep a snapshot | 7 | 1 to 3,650 |
+| Newest snapshots to keep, whatever their age | 1 | 1 to 10,000 |
+| Delete orphan files | Off | On or off |
+| Days before an orphan file may be deleted | 7 | 7 to 3,650 |
+
+A workspace admin sets the values for the whole workspace under **Settings**. A table takes each value from the
+workspace unless it has its own, and each setting says where its value comes from. To go back to the inherited value,
+empty the field, or choose the first item of the list. A table's number may be lower or higher than its workspace's, as
+long as it is in the allowed range.
+
+Orphan files are files in the table's folder that no snapshot names. Before you turn on their deletion, the console
+asks: deleted files cannot be brought back.
+
+You need `READ` on a table to see its settings and `MANAGE` to change them. Krishiv does not clean a table whose files
+it does not manage; the tab says so.
 
 ## Give access
 

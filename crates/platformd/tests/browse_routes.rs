@@ -402,6 +402,18 @@ impl World {
         self.send(who, request).await
     }
 
+    /// The workspace role `role` for `who`.
+    async fn role(&self, who: Uuid, role: &str) -> TestResult {
+        self.run(
+            &format!(
+                "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+                 VALUES ($1, $2, $3, '{role}', $3)"
+            ),
+            who,
+        )
+        .await
+    }
+
     /// `CREATE` of `kind` for `to` on the securable `id` of type `on`.
     async fn grant_create(&self, to: Uuid, kind: &str, on: &str, id: Uuid) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
@@ -1026,6 +1038,190 @@ async fn a_mute_takes_manage_keeps_its_first_time_and_leaves_a_record() -> TestR
 }
 
 #[tokio::test]
+async fn a_tables_maintenance_setting_wins_over_the_workspaces_key_by_key() -> TestResult {
+    let w = world().await?;
+    w.role(w.boss, "admin").await?;
+    let table = w.table("2.json").await?;
+    let path = format!("tables/{table}/maintenance");
+    let number = |value: i64, source: &str, inherited: i64, floor: i64, ceiling: i64| json!({"value": value, "source": source, "inherited": inherited, "floor": floor, "ceiling": ceiling});
+    let flag = |value: bool, source: &str, inherited: bool| json!({"value": value, "source": source, "inherited": inherited});
+
+    let (status, tag, body) = w.get(w.boss, &path).await?;
+    assert_eq!((status, tag.as_deref()), (200, Some("\"0\"")), "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "version": 0, "can_change": true, "applies": true,
+            "snapshot_expiry": {
+                "enabled": flag(true, "default", true),
+                "keep_days": number(7, "default", 7, 1, 3650),
+                "keep_last": number(1, "default", 1, 1, 10_000),
+            },
+            "orphans": {
+                "enabled": flag(false, "default", false),
+                "older_than_days": number(7, "default", 7, 7, 3650),
+            },
+        })
+    );
+
+    let of_workspace =
+        json!({"snapshot_expiry": {"keep_days": 30, "keep_last": 5}, "orphans": {"enabled": true}});
+    let (status, tag, body) = w
+        .write(
+            w.boss,
+            "PUT",
+            "maintenance",
+            Some("\"0\""),
+            Some(&of_workspace),
+        )
+        .await?;
+    assert_eq!((status, tag.as_deref()), (200, Some("\"1\"")), "{body}");
+    assert_eq!(
+        body["snapshot_expiry"]["keep_days"],
+        number(30, "workspace", 7, 1, 3650)
+    );
+
+    let of_table = json!({"snapshot_expiry": {"keep_days": 90}, "orphans": {"enabled": false}});
+    let (status, tag, body) = w
+        .write(w.boss, "PUT", &path, Some("\"0\""), Some(&of_table))
+        .await?;
+    assert_eq!((status, tag.as_deref()), (200, Some("\"1\"")), "{body}");
+    let days = &body["snapshot_expiry"]["keep_days"];
+    assert_eq!(days, &number(90, "table", 30, 1, 3650));
+    let last = &body["snapshot_expiry"]["keep_last"];
+    assert_eq!(last, &number(5, "workspace", 5, 1, 10_000));
+    assert_eq!(body["orphans"]["enabled"], flag(false, "table", true));
+
+    // The same again changes nothing; a stale version is refused.
+    let (_, tag, _) = w
+        .write(w.boss, "PUT", &path, Some("\"1\""), Some(&of_table))
+        .await?;
+    assert_eq!(tag.as_deref(), Some("\"1\""));
+    let stale = w
+        .write(w.boss, "PUT", &path, Some("\"0\""), Some(&json!({})))
+        .await?;
+    assert_eq!(stale.0, StatusCode::PRECONDITION_FAILED.as_u16());
+
+    // A key left out is inherited again, and the version goes on.
+    let (_, tag, body) = w
+        .write(w.boss, "PUT", &path, None, Some(&json!({})))
+        .await?;
+    assert_eq!(tag.as_deref(), Some("\"2\""));
+    assert_eq!(
+        body["snapshot_expiry"]["keep_days"],
+        number(30, "workspace", 30, 1, 3650)
+    );
+    assert_eq!(
+        w.traces().await?,
+        [
+            "table.maintenance.update allowed",
+            "table.maintenance.update allowed",
+            "workspace.maintenance.update allowed",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_maintenance_number_under_its_floor_is_refused_by_name() -> TestResult {
+    let w = world().await?;
+    w.role(w.boss, "admin").await?;
+    let table = w.table("2.json").await?;
+    for path in [
+        "maintenance".to_owned(),
+        format!("tables/{table}/maintenance"),
+    ] {
+        for (bad, field) in [
+            (
+                json!({"snapshot_expiry": {"keep_days": 0}}),
+                "snapshot_expiry.keep_days",
+            ),
+            (
+                json!({"snapshot_expiry": {"keep_last": 10_001}}),
+                "snapshot_expiry.keep_last",
+            ),
+            (
+                json!({"orphans": {"older_than_days": 6}}),
+                "orphans.older_than_days",
+            ),
+            (
+                json!({"orphans": {"older_than_days": 4_294_967_303_i64}}),
+                "orphans.older_than_days",
+            ),
+            (json!({"orphans": {"now": true}}), "now"),
+        ] {
+            let (status, _, body) = w.write(w.boss, "PUT", &path, None, Some(&bad)).await?;
+            assert_eq!(status, 400, "{path} {bad}: {body}");
+            assert!(body.to_string().contains(field), "{path} {bad}: {body}");
+        }
+        assert_eq!(w.ok(w.boss, &path).await?["version"], 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn maintenance_settings_take_manage_and_a_table_that_krishiv_cleans() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    let path = format!("tables/{table}/maintenance");
+    let days = json!({"snapshot_expiry": {"keep_days": 30}});
+    w.enter().await?;
+
+    assert_eq!(w.get(w.reader, &path).await?.0, 404);
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 403);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.ok(w.reader, &path).await?["can_change"], false);
+    let refused = w.write(w.reader, "PUT", &path, None, Some(&days)).await?;
+    assert_eq!(refused.0, 403);
+    w.grant(w.reader, "MANAGE", "table", table).await?;
+    assert_eq!(w.ok(w.reader, &path).await?["can_change"], true);
+    let set = w.write(w.reader, "PUT", &path, None, Some(&days)).await?;
+    assert_eq!(set.0, 200, "{}", set.2);
+
+    // The workspace's are read by every member and changed by an admin.
+    assert_eq!(w.ok(w.reader, "maintenance").await?["can_change"], false);
+    // Who may not change them learns that, not what is wrong with the body.
+    let bad = json!({"snapshot_expiry": {"keep_days": 0}});
+    let refused = w
+        .write(w.reader, "PUT", "maintenance", None, Some(&bad))
+        .await?;
+    assert_eq!(refused.0, 403);
+    assert_eq!(
+        w.traces().await?,
+        [
+            "table.maintenance.update allowed",
+            "table.maintenance.update denied",
+            "table.read denied",
+            "workspace.maintenance.update denied",
+        ]
+    );
+
+    let of_view = format!("tables/{view}/maintenance");
+    assert_eq!(w.get(w.boss, &of_view).await?.0, 404);
+    assert_eq!(
+        w.write(w.boss, "PUT", &of_view, None, Some(&days)).await?.0,
+        404
+    );
+    w.run(
+        "UPDATE tables SET managed = false WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
+        table,
+    )
+    .await?;
+    let external = w.ok(w.boss, &path).await?;
+    assert_eq!(
+        (&external["applies"], &external["can_change"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(
+        w.write(w.boss, "PUT", &path, None, Some(&days)).await?.0,
+        409
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_comment_changes_by_version_and_leaves_a_record_and_an_event() -> TestResult {
     let w = world().await?;
     let table = w.table("2.json").await?;
@@ -1094,6 +1290,11 @@ async fn nobody_changes_what_lies_in_the_system_catalog() -> TestResult {
     assert_eq!(answer.0, 403);
     // Nobody can grant it: no hint, no record.
     assert!(!answer.2.to_string().contains("owner"), "{}", answer.2);
+    let table = w.object(access, "table", "relation", "events").await?;
+    let days = json!({"snapshot_expiry": {"keep_days": 30}});
+    let path = format!("tables/{table}/maintenance");
+    let answer = w.write(w.boss, "PUT", &path, None, Some(&days)).await?;
+    assert_eq!(answer.0, 403, "{}", answer.2);
     assert!(w.traces().await?.is_empty());
     Ok(())
 }
@@ -1104,12 +1305,7 @@ async fn a_full_page_tells_nothing_of_the_hidden_rows_behind_it() -> TestResult 
     for viewer in [false, true] {
         let w = world().await?;
         if viewer {
-            w.run(
-                "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
-                 VALUES ($1, $2, $3, 'viewer', $3)",
-                w.reader,
-            )
-            .await?;
+            w.role(w.reader, "viewer").await?;
             w.grant(w.reader, "USE", "schema", w.schema).await?;
         } else {
             w.enter().await?;

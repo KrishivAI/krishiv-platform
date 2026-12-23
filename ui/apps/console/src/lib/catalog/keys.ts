@@ -28,6 +28,9 @@ export const catalogKeys = {
   /** These two are under the same root as the commits: a commit changes them all. */
   stats: (ws: string, id: string) => ["w", ws, "table", "stats", id] as const,
   health: (ws: string, id: string) => ["w", ws, "table", "health", id] as const,
+  /** The cleanup settings of the workspace, or of one table. A table inherits, so both are under one root. */
+  maintenanceAll: (ws: string) => ["w", ws, "maintenance"] as const,
+  maintenance: (ws: string, table?: string) => ["w", ws, "maintenance", table ?? ""] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
   /**
    * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.
