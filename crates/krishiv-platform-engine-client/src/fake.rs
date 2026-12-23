@@ -13,7 +13,8 @@
 //! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
 //! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
 //! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
-//! a page.
+//! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
+//! not give.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -24,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
+use crate::client::{ACT_AS_GROUPS, ACT_AS_TOKEN, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
     AdminQuery, AdminSession, Any, ArrowBatch, ConfigRequest, ConfigResponse, ERROR_INFO_TYPE_URL,
@@ -33,11 +34,12 @@ use crate::proto::{
     GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetStatusRequest,
     GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest, InterruptResponse,
     KillSessionRequest, KillSessionResponse, ListQueriesRequest, ListQueriesResponse,
-    ListSessionsRequest, ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
+    ListResourceGroupsRequest, ListResourceGroupsResponse, ListSessionsRequest,
+    ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
     OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
     ReattachExecuteRequest, Relation, ReleaseExecuteRequest, ReleaseExecuteResponse,
     ReleaseSessionRequest, ReleaseSessionResponse, ReplaceResourceGroupConfigRequest,
-    ReplaceResourceGroupConfigResponse, ResultComplete, RpcStatus, SparkThrowable,
+    ReplaceResourceGroupConfigResponse, ResourceGroup, ResultComplete, RpcStatus, SparkThrowable,
     SqlCommandResult,
 };
 use prost::Message as _;
@@ -148,6 +150,8 @@ pub struct State {
     pub read_only: Vec<Option<String>>,
     /// The [`NO_PATHS`] value of every Spark Connect call, as sent.
     pub no_paths: Vec<Option<String>>,
+    /// The [`ACT_AS_TOKEN`] value of every Spark Connect call, as sent.
+    pub assertions: Vec<Option<String>>,
     /// `GetStatus` is refused (an engine error that names no session).
     pub refuse_status: bool,
     /// How many sessions' own ids were made.
@@ -172,6 +176,8 @@ pub struct State {
     pub admin: Admin,
     /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
     pub admin_sessions: Vec<AdminSession>,
+    /// The groups `ListResourceGroups` lists, in this order.
+    pub resource_groups: Vec<ResourceGroup>,
     /// The admin service never answers `ListSessions`, as a stalled engine's.
     pub stalled_sessions: bool,
 }
@@ -188,6 +194,8 @@ pub struct Admin {
     /// The resource group document; `None` is a member started without a group file. Kept as it was sent, where
     /// the engine makes it canonical.
     pub groups: Option<String>,
+    /// How many replacements of the document were taken.
+    pub group_writes: usize,
 }
 
 /// The fake's etag of a group document: it follows the content, as the engine's does.
@@ -972,6 +980,48 @@ impl UnaryService<ListSessionsRequest> for SessionsSvc {
     }
 }
 
+struct ListGroupsSvc(Fake);
+impl UnaryService<ListResourceGroupsRequest> for ListGroupsSvc {
+    type Response = ListResourceGroupsResponse;
+    type Future = BoxFuture<Result<Response<ListResourceGroupsResponse>, Status>>;
+    fn call(&mut self, request: Request<ListResourceGroupsRequest>) -> Self::Future {
+        let token = &request.get_ref().page_token;
+        let from = if token.is_empty() {
+            Some(0)
+        } else {
+            token.parse::<usize>().ok()
+        };
+        let state = self.0.lock();
+        let answer = match from.filter(|from| *from <= state.resource_groups.len()) {
+            None => Err(engine_error(
+                crate::admin::INVALID_REQUEST,
+                "22023",
+                "The page token is not valid.",
+            )),
+            Some(from) => {
+                let groups: Vec<ResourceGroup> = state
+                    .resource_groups
+                    .iter()
+                    .skip(from)
+                    .take(FAKE_SESSIONS_PAGE)
+                    .cloned()
+                    .collect();
+                let next = from + groups.len();
+                let next_page_token = if next < state.resource_groups.len() {
+                    next.to_string()
+                } else {
+                    String::new()
+                };
+                Ok(Response::new(ListResourceGroupsResponse {
+                    groups,
+                    next_page_token,
+                }))
+            }
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 struct GroupsSvc(Fake);
 impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
     type Response = GetResourceGroupConfigResponse;
@@ -1025,7 +1075,8 @@ impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
     type Future = BoxFuture<Result<Response<ReplaceResourceGroupConfigResponse>, Status>>;
     fn call(&mut self, request: Request<ReplaceResourceGroupConfigRequest>) -> Self::Future {
         let request = request.into_inner();
-        let answer = match &mut self.0.lock().admin.groups {
+        let admin = &mut self.0.lock().admin;
+        let answer = match &mut admin.groups {
             None => Err(admin_refusal(
                 tonic::Code::FailedPrecondition,
                 crate::admin::GROUPS_READ_ONLY,
@@ -1036,6 +1087,7 @@ impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
             )),
             Some(held) => {
                 *held = request.document;
+                admin.group_writes += 1;
                 Ok(Response::new(ReplaceResourceGroupConfigResponse {
                     etag: group_etag(held),
                 }))
@@ -1093,6 +1145,7 @@ impl tower_service::Service<http::Request<Body>> for Fake {
             // As the engine's layer: every answer to a request whose header was applied carries the confirmation.
             let connect = req.uri().path().starts_with("/spark.connect.");
             let (read_only, no_paths) = (sent(&req, READ_ONLY), sent(&req, NO_PATHS));
+            let assertion = sent(&req, ACT_AS_TOKEN);
             let applied = if connect {
                 let mut state = fake.lock();
                 let on = |v: &Option<String>| v.as_deref() == Some("true");
@@ -1104,6 +1157,7 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 };
                 state.read_only.push(read_only);
                 state.no_paths.push(no_paths);
+                state.assertions.push(assertion);
                 applied
             } else {
                 None
@@ -1167,6 +1221,11 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 "ListSessions" => {
                     Grpc::new(ProstCodec::default())
                         .unary(SessionsSvc(fake), req)
+                        .await
+                }
+                "ListResourceGroups" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ListGroupsSvc(fake), req)
                         .await
                 }
                 "KillSession" => {

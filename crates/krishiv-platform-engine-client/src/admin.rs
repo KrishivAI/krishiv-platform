@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The member's admin service (`krishiv.admin.v1`, gRPC on the engine's admin port), for the compute manager: the
 //! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`), the idle stop's `ListQueries`,
-//! the limits' `GetResourceGroupConfig` and `ReplaceResourceGroupConfig`, and the agent sweeper's `ListSessions` and
-//! `KillSession`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
+//! the limits' `GetResourceGroupConfig` and `ReplaceResourceGroupConfig`, the agent sweeper's and the sessions list's
+//! `ListSessions` and `KillSession`, and the workload view's `ListResourceGroups`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
 //! certificate presented, the member's server certificate checked under the install root and the member's own
 //! name). No act-as metadata: the program certificate calls as itself.
 
@@ -18,9 +18,9 @@ use crate::codec::ProstCodec;
 use crate::proto::{
     AdminSession, GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
     GetResourceGroupConfigResponse, GetVersionRequest, GetVersionResponse, KillSessionRequest,
-    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListSessionsRequest,
-    ListSessionsResponse, MEMBER_ID_REVISION, ReplaceResourceGroupConfigRequest,
-    ReplaceResourceGroupConfigResponse,
+    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
+    ListResourceGroupsResponse, ListSessionsRequest, ListSessionsResponse, MEMBER_ID_REVISION,
+    ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
 };
 
 const SERVICE: &str = "/krishiv.admin.v1.AdminService/";
@@ -33,6 +33,9 @@ const SESSIONS_PAGE: i32 = 1_000;
 
 /// What the engine answers for a session it does not hold.
 const NO_SESSION: &str = "INVALID_HANDLE.SESSION_NOT_FOUND";
+
+/// The class of a request the admin service cannot read: of a list, a page token it did not write.
+pub const INVALID_REQUEST: &str = "KRISHIV_ADMIN_INVALID_REQUEST";
 
 /// The state of a session that can still run statements.
 const OPEN: &str = "open";
@@ -164,6 +167,12 @@ impl AdminClient {
 
     /// `ListQueries` of the running and queued queries: whether any is there.
     ///
+    /// Every listed query counts as work, whatever its `statement_class` (CG-1): the engine's `SESSION` class holds
+    /// `CACHE TABLE`, which scans, and `READ` holds `SHOW` and `DESCRIBE`, which do not, so the class cannot tell
+    /// metadata from work. The health calls ([`Self::ready`], [`Self::version`]) and the session list run no query and
+    /// are never counted, and an open session that runs nothing is in no list. Leaving metadata statements out waits
+    /// for the engine to report a query's kind (K2-E1).
+    ///
     /// # Errors
     /// The engine's refusal of the call, or no answer.
     pub async fn busy(&self) -> Result<bool, CallError> {
@@ -222,6 +231,26 @@ impl AdminClient {
         }
         let open = page.sessions.into_iter().filter(|s| s.state == OPEN);
         Ok((open.collect(), page.next_page_token))
+    }
+
+    /// `ListResourceGroups`, one page in the engine's order (a parent before its subgroups). `page_token` is empty for
+    /// the first page; the answer's is empty after the last.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call ([`INVALID_REQUEST`] for a token it did not write), or no answer.
+    pub async fn resource_groups_page(
+        &self,
+        page_size: i32,
+        page_token: &str,
+    ) -> Result<ListResourceGroupsResponse, CallError> {
+        self.unary(
+            "ListResourceGroups",
+            ListResourceGroupsRequest {
+                page_size,
+                page_token: page_token.to_owned(),
+            },
+        )
+        .await
     }
 
     /// `KillSession`: ends the session and cancels its queries. Whether it was there to end; `request_id` names the

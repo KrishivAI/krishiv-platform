@@ -1488,6 +1488,8 @@ async fn the_locked_decision_of_another_module_follows_the_role_in_the_same_tran
         };
         let allowed = LockedManage.may_manage(&mut tx, caller, w.ws).await?;
         assert_eq!(allowed, expected, "{who}");
+        let unlocked = LockedManage.manages(&mut tx, caller, w.ws).await?;
+        assert_eq!(unlocked, expected, "{who}, without the locks");
     }
     // The decision reads the caller's rows as the transaction sees them, not a cached answer.
     sqlx::query("DELETE FROM role_bindings WHERE org_id = $1 AND principal_id = $2")
@@ -1500,7 +1502,46 @@ async fn the_locked_decision_of_another_module_follows_the_role_in_the_same_tran
         principal_id: w.admin,
     };
     assert!(!LockedManage.may_manage(&mut tx, caller, w.ws).await?);
+    assert!(!LockedManage.manages(&mut tx, caller, w.ws).await?);
     tx.rollback().await?;
+    Ok(())
+}
+
+/// A read's decision neither waits for a change of the workspace's permissions nor holds one up.
+#[tokio::test]
+async fn the_decision_of_a_read_takes_no_lock() -> TestResult {
+    let w = world().await?;
+    let caller = Caller {
+        org_id: w.org,
+        principal_id: w.admin,
+    };
+    let timeout = "SELECT set_config('lock_timeout', '200ms', true)";
+
+    let mut reading = w.db.store.workspace(w.org, w.ws).await?;
+    assert!(LockedManage.manages(&mut reading, caller, w.ws).await?);
+    let mut writing = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(timeout).execute(&mut *writing).await?;
+    assert!(
+        LockedManage.may_manage(&mut writing, caller, w.ws).await?,
+        "a read under way holds no write up"
+    );
+    reading.rollback().await?;
+
+    let mut reading = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(timeout).execute(&mut *reading).await?;
+    assert!(
+        LockedManage.manages(&mut reading, caller, w.ws).await?,
+        "a write under way holds no read up"
+    );
+    // The write does hold its lock: another write waits for it.
+    assert!(
+        LockedManage
+            .may_manage(&mut reading, caller, w.ws)
+            .await
+            .is_err()
+    );
+    reading.rollback().await?;
+    writing.rollback().await?;
     Ok(())
 }
 
