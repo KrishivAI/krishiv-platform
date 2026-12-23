@@ -1294,7 +1294,8 @@ macro_rules! role_certificate {
                 self.0.current(now)
             }
 
-            /// As [`ProgramCertificate::adopt`].
+            /// As [`ProgramCertificate::adopt`]. For the authority's renewal only: whoever holds the certificate to
+            /// present it calls [`Self::current`].
             ///
             /// # Errors
             /// As [`ProgramCertificate::adopt`].

@@ -30,7 +30,7 @@ A new compute is stopped until you start it.
 
 | Setting | Values |
 |---|---|
-| Name | 1 to 63 lower-case letters, digits and dashes, not starting or ending with a dash. `default` is taken by the compute that setup made |
+| Name | 1 to 63 lower-case letters, digits and dashes, starting with a letter and not ending with a dash. `default` is taken by the compute that setup made |
 | Size | XS (4 CPU cores, 16 GiB of memory), S (8, 32), M (16, 64), L (32, 128) or XL (64, 256) |
 | Stops when idle | After 15 minutes, 30 minutes (the default) or 1 hour, or never |
 | Engine version | A channel (stable, long-term support or preview), or a version you pin, such as `0.4` or `0.4.0` |
@@ -52,9 +52,11 @@ command yet. The API does: `POST /api/v1/w/{ws}/computes/{compute}:resize`.
 | Action | Needs | What happens |
 |---|---|---|
 | Start | `RUN` | The compute starts |
-| Stop | `MANAGE` | Running queries finish first. It then stays stopped until someone chooses **Start** |
+| Stop | `MANAGE` | Running queries get up to 5 minutes to finish. It then stays stopped until someone chooses **Start** |
 | Edit | `MANAGE` | The new settings are saved. A new engine version waits for the next restart |
-| Delete | `MANAGE` | You type the name to confirm. Running queries finish first, and the name is free at once |
+| Delete | `MANAGE` | You type the name to confirm. Running queries get up to 5 minutes to finish, and the name is free at once |
+
+A query still running after those 5 minutes is ended.
 
 A compute that stopped by itself because it was idle starts again on the next query. One that a person stopped does
 not.
@@ -120,7 +122,7 @@ own teams.
 | Unit | Core hours or cost |
 | Amount | A whole number from 1 to 5,000,000,000 |
 | Alerts at | 1 to 5 percentages of the amount, each from 1 to 1,000 |
-| Also alert | When the month is forecast to end over the amount, or when a day's use is more than twice what is usual for that weekday |
+| Also alert | When the month is forecast to end over the amount, or when a day's use is more than twice what is usual for that weekday (the median of the four weeks before) and more than 1% of the amount |
 
 What a budget is for and its unit cannot be changed later. Make a new budget instead.
 

@@ -61,6 +61,22 @@ async fn start(
     name: &str,
     now: SystemTime,
 ) -> Result<Server, Box<dyn Error>> {
+    start_with(
+        authority,
+        name,
+        now,
+        authority.member_trust(AdminTrust::Both),
+    )
+    .await
+}
+
+/// As [`start`], with `trust` in place of the start path's.
+async fn start_with(
+    authority: &Authority,
+    name: &str,
+    now: SystemTime,
+    trust: MemberTrust,
+) -> Result<Server, Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let dir = std::env::temp_dir().join(format!("krishiv-real-authority-{}", Uuid::new_v4()));
     std::fs::create_dir(&dir)?;
@@ -68,7 +84,7 @@ async fn start(
     let MemberTrust {
         program_ca_pem,
         settings,
-    } = authority.member_trust(AdminTrust::Both);
+    } = trust;
     std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
     // The engine refuses a key file that group or others can read.
     std::fs::OpenOptions::new()
@@ -356,12 +372,23 @@ async fn a_member_serves_no_flight_sql() -> TestResult {
     let now = SystemTime::now();
     let authority = Authority::create("install-test", now)?;
     let server = start(&authority, MEMBER, now).await?;
+    // The same member with Flight SQL on: the call reaches a service there, so the refusal comes from the setting.
+    let mut trust = authority.member_trust(AdminTrust::Both);
+    let (_, enabled) = trust
+        .settings
+        .iter_mut()
+        .find(|(key, _)| key == "krishiv.flightSql.enabled")
+        .ok_or("the member trust does not set Flight SQL")?;
+    "true".clone_into(enabled);
+    let serving = start_with(&authority, MEMBER, now, trust).await?;
     // Both are clients the engine knows, so the answer is that there is no such service, not a refused caller.
     for role in [ROLE_STATEMENTS, ROLE_MANAGER] {
         let cert = authority.issue_program(role, now)?;
         let path = "/arrow.flight.protocol.FlightService/ListActions";
         let status = status_of(&authority, &cert, server.address, path).await?;
         assert_eq!(status, Some(tonic::Code::Unimplemented), "{role}");
+        let status = status_of(&authority, &cert, serving.address, path).await?;
+        assert_ne!(status, Some(tonic::Code::Unimplemented), "{role}");
     }
     Ok(())
 }
