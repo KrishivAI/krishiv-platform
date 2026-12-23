@@ -769,6 +769,13 @@ async fn a_bad_search_is_refused_and_one_answer_has_at_most_twenty() -> TestResu
     let long = format!("q={}", "a".repeat(321));
     let refused = w.call(&token, "GET", &principals(ws, &long), None).await?;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "too long");
+    assert_eq!(refused.body["error"]["details"][0]["field"], json!("q"));
+    // 320 two-byte characters: the limit counts characters, not bytes.
+    let longest = format!("q={}", "%C3%A9".repeat(320));
+    let found = w
+        .call(&token, "GET", &principals(ws, &longest), None)
+        .await?;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
     let refused = w
         .call(&token, "GET", &principals(ws, "q=a&page_size=3"), None)
         .await?;

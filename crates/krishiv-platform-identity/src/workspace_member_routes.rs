@@ -196,7 +196,7 @@ fn invalid(message: &str, field: &str, problem: &str) -> HttpError {
     ))
 }
 
-/// The longest search, in characters: longer than any address.
+/// The longest search, in characters: more than an e-mail address needs.
 const LONGEST_SEARCH: usize = 320;
 
 /// The text to search for, trimmed: not blank, not longer than [`LONGEST_SEARCH`], and [`searchable`].
@@ -206,9 +206,9 @@ fn searched(q: Option<&str>) -> Result<&str, HttpError> {
         .filter(|q| !q.is_empty() && q.chars().count() <= LONGEST_SEARCH)
         .ok_or_else(|| {
             invalid(
-                "Give the start of a name or an e-mail address to search for.",
+                "Search for the start of a name or an e-mail address, of at most 320 characters.",
                 "q",
-                "From 1 to 320 characters.",
+                &format!("From 1 to {LONGEST_SEARCH} characters."),
             )
         })
 }

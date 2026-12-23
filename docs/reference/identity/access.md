@@ -104,7 +104,7 @@ name of at most 20 active members whose name or address starts with `q`, and the
 it to people, teams or service principals. People who joined through a team are found too. An admin of the workspace
 adds `scope=organization` to search everyone in the organization; any other member gets `403` with the class
 `KRISHIV_ADMIN_ONLY`. A principal can search 120 times in a minute, then gets `429`;
-`Retry-After` says how long to wait. `q` is at most 320 characters.
+`Retry-After` says how long to wait. Spaces at the ends of `q` are ignored, and it is at most 320 characters.
 
 ## What you can see
 
