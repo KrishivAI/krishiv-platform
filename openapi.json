@@ -207,6 +207,139 @@
         "description": "Where an agent stands.",
         "x-krishiv-open": true
       },
+      "Alert": {
+        "additionalProperties": false,
+        "description": "An alert definition.",
+        "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/Condition",
+            "description": "When the alert triggers."
+          },
+          "destinations": {
+            "description": "The notification destinations, by name.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "every_minutes": {
+            "description": "Minutes between two evaluations, 1 to 1440.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "for_seconds": {
+            "description": "How long the condition must hold before the alert triggers, in seconds, 0 to 86400.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "on_no_data": {
+            "$ref": "#/components/schemas/OnNoData",
+            "description": "The state when the query returns no row, or no number to compare."
+          },
+          "panel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PanelRef",
+                "description": "The dashboard panel the alert belongs to, if any: the panel shows its state."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values of the query's parameters by name, as text; one left out takes its default.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "saved_query": {
+            "description": "The saved query, by name.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title the list and a notification show.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The document version, `1`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "title",
+          "saved_query",
+          "condition",
+          "every_minutes"
+        ],
+        "type": "object"
+      },
+      "AlertEvaluation": {
+        "description": "One evaluation of an alert.",
+        "properties": {
+          "alert_version": {
+            "description": "The version of the alert that was evaluated.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended_at": {
+            "description": "When it ended.",
+            "type": "string"
+          },
+          "error_class": {
+            "description": "The class of a failed evaluation's error.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The evaluation's id, the list's last order field.",
+            "type": "string"
+          },
+          "observed": {
+            "description": "The number the threshold was compared with; absent for `any_rows`, no data and an error.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "started_at": {
+            "description": "When it started (RFC 3339).",
+            "type": "string"
+          },
+          "state": {
+            "description": "`ok`, `triggered`, `no_data` or `error`.",
+            "type": "string"
+          },
+          "statement_id": {
+            "description": "The statement it ran (`stmt_…`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "alert_version",
+          "started_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
       "AlertKind": {
         "anyOf": [
           {
@@ -224,6 +357,102 @@
         ],
         "description": "What an alert is about.",
         "x-krishiv-open": true
+      },
+      "AlertObject": {
+        "description": "An alert with its current document and state.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created.",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "document": {
+            "additionalProperties": {},
+            "description": "The current document, in the form a create takes.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "enabled": {
+            "description": "Whether it is evaluated.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "`alert_…`.",
+            "type": "string"
+          },
+          "last_evaluated_at": {
+            "description": "When it was last evaluated.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
+          "query_changed": {
+            "description": "Whether the saved query changed or was deleted since: the alert still runs the statement its run-as\nprincipal saved it with.",
+            "type": "boolean"
+          },
+          "run_as": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "The principal its statement runs as: whoever last saved the document."
+          },
+          "saved_query_version": {
+            "description": "The saved query's version that the alert runs.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "`pending` before the first evaluation, then `ok`, `triggered`, `no_data` or `error`.",
+            "type": "string"
+          },
+          "state_since": {
+            "description": "Since when it has that state (RFC 3339).",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`. An evaluation does not change it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "document",
+          "enabled",
+          "state",
+          "state_since",
+          "run_as",
+          "query_changed",
+          "saved_query_version",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "version",
+          "privileges"
+        ],
+        "type": "object"
       },
       "AlertRule": {
         "description": "An alert rule as the API answers it.",
@@ -3057,6 +3286,66 @@
         ],
         "type": "object"
       },
+      "Condition": {
+        "description": "When an alert triggers.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The query returned at least one row.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "any_rows"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One number made of a column compares so with a threshold.",
+            "properties": {
+              "column": {
+                "description": "The column.",
+                "type": "string"
+              },
+              "operator": {
+                "$ref": "#/components/schemas/Operator",
+                "description": "The comparison."
+              },
+              "reduce": {
+                "$ref": "#/components/schemas/Reduce",
+                "description": "How the column's values become one number."
+              },
+              "threshold": {
+                "description": "The threshold.",
+                "format": "double",
+                "type": "number"
+              },
+              "type": {
+                "enum": [
+                  "threshold"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "column",
+              "reduce",
+              "operator",
+              "threshold",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ContextDocument": {
         "description": "What a context item holds.",
         "oneOf": [
@@ -3316,6 +3605,39 @@
           "name",
           "owner",
           "purpose"
+        ],
+        "type": "object"
+      },
+      "CreateAlert": {
+        "additionalProperties": false,
+        "description": "`POST /alerts`.",
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Alert",
+            "description": "The document of version 1."
+          },
+          "name": {
+            "description": "`[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's alerts; it does not change.",
+            "type": "string"
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "saved_query_version": {
+            "description": "The `version` of the saved query whose statement the caller has seen, which the alert then runs as the caller.\nAnother version than the current one: `409`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "document",
+          "saved_query_version"
         ],
         "type": "object"
       },
@@ -3602,7 +3924,7 @@
             "description": "How often an open dashboard re-runs its panels."
           },
           "time_range": {
-            "description": "The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range.",
+            "description": "The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. A statement\nreads it as `:time_from` and `:time_to`.",
             "type": [
               "string",
               "null"
@@ -3658,6 +3980,13 @@
             "description": "The name.",
             "type": "string"
           },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
           "updated_at": {
             "description": "When it last changed.",
             "type": "string"
@@ -3676,7 +4005,31 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
+        ],
+        "type": "object"
+      },
+      "DashboardRun": {
+        "description": "The answer of a run: what each panel reads its rows from.",
+        "properties": {
+          "panels": {
+            "description": "One for each panel with a query, in document order.",
+            "items": {
+              "$ref": "#/components/schemas/PanelRun"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The dashboard's version that ran.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "panels"
         ],
         "type": "object"
       },
@@ -7439,11 +7792,16 @@
           "kind": {
             "description": "`person`, `service` or `agent`.",
             "type": "string"
+          },
+          "name": {
+            "description": "The display name; the id again when the principal is gone.",
+            "type": "string"
           }
         },
         "required": [
           "kind",
-          "id"
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -7592,6 +7950,23 @@
         },
         "type": "object"
       },
+      "ObjectPrivilege": {
+        "anyOf": [
+          {
+            "enum": [
+              "READ",
+              "WRITE",
+              "MANAGE"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What the caller may do with an object.",
+        "x-krishiv-open": true
+      },
       "ObjectSummary": {
         "description": "One object in a list, without its document.",
         "properties": {
@@ -7610,6 +7985,13 @@
           "name": {
             "description": "The name, unique among the workspace's objects of the kind.",
             "type": "string"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
           },
           "title": {
             "description": "The document's title.",
@@ -7633,7 +8015,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },
@@ -7786,6 +8169,16 @@
         },
         "type": "object"
       },
+      "OnNoData": {
+        "description": "The state of an evaluation that had nothing to compare.",
+        "enum": [
+          "no_data",
+          "ok",
+          "triggered"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "OneUseCode": {
         "description": "A one-use code shown once to the admin: an invitation or a reset.",
         "properties": {
@@ -7887,6 +8280,19 @@
           }
         ],
         "description": "An operation's state.",
+        "x-krishiv-open": true
+      },
+      "Operator": {
+        "description": "A comparison with the threshold on the right.",
+        "enum": [
+          "gt",
+          "gte",
+          "lt",
+          "lte",
+          "eq",
+          "ne"
+        ],
+        "type": "string",
         "x-krishiv-open": true
       },
       "OrgId": {
@@ -8054,6 +8460,59 @@
           "grid",
           "source",
           "viz"
+        ],
+        "type": "object"
+      },
+      "PanelRef": {
+        "additionalProperties": false,
+        "description": "A panel of a dashboard.",
+        "properties": {
+          "dashboard": {
+            "description": "The dashboard, by name.",
+            "type": "string"
+          },
+          "panel": {
+            "description": "The panel's `id` in it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dashboard",
+          "panel"
+        ],
+        "type": "object"
+      },
+      "PanelRun": {
+        "description": "One panel of a run. A panel that could not start leaves the others alone.",
+        "properties": {
+          "error_class": {
+            "description": "Why it did not start, as an error class.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_message": {
+            "description": "The same in a sentence.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "panel": {
+            "description": "The panel's `id`.",
+            "type": "string"
+          },
+          "statement_id": {
+            "description": "The statement to read the rows from (`stmt_…`); absent when it did not start.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "panel"
         ],
         "type": "object"
       },
@@ -9532,6 +9991,18 @@
         ],
         "type": "object"
       },
+      "Reduce": {
+        "description": "How a column's values become the one number a threshold compares.",
+        "enum": [
+          "first",
+          "min",
+          "max",
+          "sum",
+          "avg"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "Refresh": {
         "description": "How often an open dashboard re-runs its panels.",
         "enum": [
@@ -10081,6 +10552,40 @@
         ],
         "type": "object"
       },
+      "RunDashboard": {
+        "additionalProperties": false,
+        "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
+        "properties": {
+          "panels": {
+            "description": "Only these panels, by `id`; every panel when absent.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "time_range": {
+            "description": "The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a\n`/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not\nincluded; every panel of a run has the same two instants.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values of the dashboard's variables by name, as text; one left out takes its default. A value is bound as a\ntyped parameter and is never part of a statement's text. A list or query variable with no value is \"all\": its\nparameter is `NULL`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "RunEvent": {
         "description": "One move in `GET /runs/{run}/events`, the run's timeline.",
         "properties": {
@@ -10263,6 +10768,13 @@
             "description": "The name.",
             "type": "string"
           },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
           "updated_at": {
             "description": "When it last changed.",
             "type": "string"
@@ -10281,7 +10793,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },
@@ -11937,6 +12450,47 @@
             "description": "The new last name part, after a `409` for a reused name (`UNDROP ... AS new_name`); `null` keeps the name.",
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UpdateAlert": {
+        "additionalProperties": false,
+        "description": "`PATCH /alerts/{alert}`.",
+        "properties": {
+          "document": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Alert",
+                "description": "The new document, whole. The caller becomes the alert's run-as principal, and the alert runs the saved\nquery's statement as it is now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "description": "Turns the evaluations on or off. The alert's `version` moves, and no version is kept, since the document is the\nsame. Only the run-as principal turns one on: anyone else who may change the alert saves its document, and it\nthen runs as them.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "saved_query_version": {
+            "description": "Needed with `document`: the `version` of the saved query whose statement the caller has seen. Another version\nthan the current one: `409`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -22933,6 +23487,657 @@
         }
       }
     },
+    "/api/v1/w/{ws}/alerts": {
+      "get": {
+        "operationId": "list_alerts",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertObject"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's alerts the caller may read, by name, with their states.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertObject"
+                }
+              }
+            },
+            "description": "The alert.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`.",
+        "x-krishiv-needs": {
+          "resource_kind": "alert",
+          "verb": "create"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts/{alert}": {
+      "delete": {
+        "operationId": "delete_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes an alert. `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertObject"
+                }
+              }
+            },
+            "description": "The alert.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One alert with its state. `ETag` is the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertObject"
+                }
+              }
+            },
+            "description": "The alert.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts/{alert}/evaluations": {
+      "get": {
+        "operationId": "list_alert_evaluations",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order started_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertEvaluation"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of evaluations.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The alert's recent evaluations, newest first.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts/{alert}:evaluate": {
+      "post": {
+        "operationId": "evaluate_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertEvaluation"
+                }
+              }
+            },
+            "description": "The evaluation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/audit": {
       "get": {
         "operationId": "search_audit",
@@ -28186,6 +29391,108 @@
           }
         },
         "summary": "Saves a kept version's document as the current one. It always adds a version, so every kept version stays. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
+      "post": {
+        "operationId": "run_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRun"
+                }
+              }
+            },
+            "description": "What each panel reads its rows from.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state and the rows are read by each statement's id.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
