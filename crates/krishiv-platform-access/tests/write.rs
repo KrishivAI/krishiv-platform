@@ -519,6 +519,36 @@ async fn a_grant_on_a_foreign_path_stands_on_its_catalogs_row() -> TestResult {
         );
     }
 
+    // A path its kind cannot have, and a path under a managed catalog.
+    let mut making = tx(&w).await?;
+    let managed = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'm', 'm', 'managed', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(managed)
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    for (kind, id) in [
+        (Kind::Schema, format!("{catalog}/s/t")),
+        (Kind::Table, format!("{catalog}/s")),
+        (Kind::View, format!("{catalog}/s/t")),
+        (Kind::Schema, format!("{managed}/s")),
+        (Kind::Table, format!("{managed}/s/t")),
+    ] {
+        let mut wrong = tx(&w).await?;
+        let refused = grant_write(&mut wrong, &call(&w, kind, &id, &adds(read), &[])).await;
+        assert!(
+            matches!(&refused, Err(WriteError::Gone { .. })),
+            "{id}: {refused:?}"
+        );
+        wrong.commit().await?;
+    }
+
     let mut dropping = tx(&w).await?;
     sqlx::query("DELETE FROM catalogs WHERE id = $1")
         .bind(catalog)

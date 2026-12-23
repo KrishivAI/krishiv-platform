@@ -666,8 +666,15 @@ pub(crate) async fn lock_securable(
     };
     let (sql, id) = match Uuid::parse_str(object_id) {
         Ok(id) => (sql, id),
-        Err(_) => match foreign_catalog(kind, object_id) {
-            Some(catalog) => (LOCK_CATALOG, catalog),
+        // A volume's paths are under a row that no drop of a foreign catalog touches.
+        Err(_) => match ForeignObject::parse(object_id).filter(|_| kind != Kind::Volume) {
+            Some(object) => match (kind, &object.table) {
+                (Kind::Schema, None) | (Kind::Table, Some(_)) => {
+                    (LOCK_FOREIGN_CATALOG, object.catalog)
+                }
+                // A path its kind cannot have is no object, and would be written without a lock.
+                _ => return Ok(Securable::Gone),
+            },
             None => return Ok(Securable::NoTrash),
         },
     };
@@ -684,14 +691,9 @@ pub(crate) async fn lock_securable(
 
 const LOCK_CATALOG: &str = "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE";
 
-/// The catalog of a foreign schema or table ([`ForeignObject`]), when `object_id` is one of that kind.
-fn foreign_catalog(kind: Kind, object_id: &str) -> Option<Uuid> {
-    let object = ForeignObject::parse(object_id)?;
-    match (kind, &object.table) {
-        (Kind::Schema, None) | (Kind::Table, Some(_)) => Some(object.catalog),
-        _ => None,
-    }
-}
+/// [`LOCK_CATALOG`] for a path ([`ForeignObject`]): a managed catalog has none.
+const LOCK_FOREIGN_CATALOG: &str =
+    "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 AND kind = 'foreign' FOR SHARE";
 
 /// [`lock_securable`] of a tag (`<uuid>`) or of one of its values (`<uuid>=<value>`).
 async fn lock_tag(tx: &mut TenantTx, object_id: &str) -> Result<Securable, StoreError> {

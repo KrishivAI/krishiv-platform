@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 /// Deletes the `grants` and `grant_versions` rows of the securable `id` of workspace `workspace`, and those of the
 /// paths under it: every row whose `object_id` starts with `<id>/` (a volume's `volume_path` rows, a foreign
-/// catalog's `foreign_schema` and `foreign_table` rows), or with `<id>=` (the values of a tag). The tags on the
+/// catalog's schemas and tables), or with `<id>=` (the values of a tag). The tags on the
 /// securable go too (its `tag_assignments` rows). Ids are unique over all kinds, so no kind is asked for and
 /// a new one needs no change here.
 ///

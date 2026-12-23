@@ -1,1 +1,1 @@
-- Access: `CREATE FOREIGN CATALOG` can now be granted on a connection.
+- Access: the `CREATE FOREIGN CATALOG` privilege on a connection is defined. Granting it needs connections, which are not served yet.
