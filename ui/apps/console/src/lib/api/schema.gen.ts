@@ -537,6 +537,24 @@ export interface paths {
     patch: operations["update_organization"];
     trace?: never;
   };
+  "/api/v1/org/quotas": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organization's quotas. */
+    get: operations["get_organization_quotas"];
+    /** Sets the organization's quotas (the open edition; elsewhere they are the plan's). */
+    put: operations["set_organization_quotas"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/grants": {
     parameters: {
       query?: never;
@@ -2183,6 +2201,23 @@ export interface paths {
     };
     /** One target with its current deployment; for an admin also who has a row of it. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
     get: operations["get_project_target"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    get: operations["get_project_drift"];
     put?: never;
     post?: never;
     delete?: never;
@@ -4917,6 +4952,27 @@ export interface components {
      * @example org_01jde6x3rgf8xsrbaebxn7q34x
      */
     OrgId: string;
+    /** @description The body that sets the organization's limits. */
+    OrgQuotaValues: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once; `null` removes the limit.
+       */
+      compute_vcpus: number | null;
+    };
+    /** @description The organization's limits; `null` is no limit. */
+    OrgQuotas: {
+      /**
+       * Format: int64
+       * @description The vCPUs running at once, over every workspace.
+       */
+      compute_vcpus: number | null;
+      /**
+       * Format: int64
+       * @description Raised by every change, `0` while nothing is set; the `ETag`.
+       */
+      version: number;
+    };
     /** @description The caller's organization. */
     Organization: {
       /**
@@ -6196,6 +6252,12 @@ export interface components {
      */
     Run: {
       actor?: components["schemas"]["JobPrincipal"] | null;
+      /**
+       * Format: int64
+       * @description What the run's computes cost, at today's rates, in the smallest unit of the operator's currency; `None` while a size
+       *     that ran has no rate. Not served yet: the name follows `cost` of the usage answer.
+       */
+      cost?: number | null;
       /** @description When it ended. */
       ended_at?: string | null;
       /** @description The logical fire time of a cron run. */
@@ -6450,6 +6512,39 @@ export interface components {
       person: components["schemas"]["ProjectPrincipal"];
       /** @description The id of their current deployment, which may still be applying or have ended partly applied or cancelled. */
       current_deployment: string | null;
+    };
+    /** @description What differs in the workspace from what was last deployed to a target. */
+    ProjectDrift: {
+      deployment: components["schemas"]["ProjectDeployment"] | null;
+      /**
+       * Format: date-time
+       * @description When the workspace was read.
+       */
+      checked_at: string;
+      /** @description The objects that differ, by address. */
+      items: components["schemas"]["ProjectDriftItem"][];
+    };
+    /** @description An object that was changed outside the project since it was last deployed. */
+    ProjectDriftItem: {
+      /** @description The object's address in the project, `kind/name`. */
+      address: string;
+      /** @description The object's id. Null when it is gone. */
+      object_id: string | null;
+      /** @description `edited`: fields differ. `deleted`: the object is gone. */
+      change: string;
+      /** @description The fields that differ, by name. Empty when the object is gone. */
+      fields: components["schemas"]["ProjectDriftField"][];
+    };
+    /** @description A field that differs. */
+    ProjectDriftField: {
+      /** @description The field's name. */
+      name: string;
+      /** @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret. */
+      hidden: boolean;
+      /** @description The value that was last deployed. Null when it was not set; a field that is null on one side and absent on the other is not listed. */
+      deployed: unknown;
+      /** @description The value in the workspace. Null when it is not set. */
+      now: unknown;
     };
     /** @description A deployment of a target. */
     ProjectDeployment: {
@@ -9399,6 +9494,85 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Organization"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_organization_quotas: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OrgQuotaValues"];
+      };
+    };
+    responses: {
+      /** @description The quotas. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrgQuotas"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
@@ -14904,6 +15078,49 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ProjectTarget"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_project_drift: {
+    parameters: {
+      query?: {
+        /** @description On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person. */
+        person?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The project's name. */
+        project: string;
+        /** @description The target's name. */
+        target: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The differences, by address. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectDrift"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
