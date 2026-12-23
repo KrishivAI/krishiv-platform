@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, address AS \"address!\" FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state = 'running' AND accepts_new AND address IS NOT NULL ORDER BY created_at DESC, id LIMIT 1",
+  "query": "SELECT id, address AS \"address!\", act_as_path = 'statement' AS \"act_as_statement!\" FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state = 'running' AND accepts_new AND address IS NOT NULL ORDER BY created_at DESC, id LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,12 @@
             "name": "address"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "act_as_statement!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -35,8 +41,9 @@
     },
     "nullable": [
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "3b2661b09d482556e23a8f32615d8ad5b361d09040775f453263ab25f99c20b7"
+  "hash": "68e857123b2ba8ffce44e644d3ba4fc7944cefe1c4f5a79f1938f4b8a69a8075"
 }

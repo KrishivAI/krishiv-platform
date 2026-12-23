@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us FROM compute_members WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND compute_id = ANY($2::uuid[]) AND state NOT IN ('stopped', 'failed') ORDER BY compute_id, id",
+  "query": "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, groups_version, (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us FROM compute_members WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND compute_id = ANY($2::uuid[]) AND state NOT IN ('stopped', 'failed') ORDER BY compute_id, id",
   "describe": {
     "columns": [
       {
@@ -55,12 +55,23 @@
       },
       {
         "ordinal": 5,
+        "name": "groups_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "groups_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "ready_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "idle_us",
         "type_info": "Int8",
         "origin": "Expression"
@@ -78,9 +89,10 @@
       false,
       true,
       null,
+      true,
       null,
       null
     ]
   },
-  "hash": "976bc1c2662fd1dadf029c72d18858b0a7c9905dd754f9067c028482e4c56c80"
+  "hash": "e11c11cf106a23e5cfe69468ccd6db51b118fc6dd56c7793aa4caec81ed34713"
 }

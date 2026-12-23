@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, engine_setting, spark_version, idle_timeout, limits, owner_principal, created_by, url, flight_sql_url, trusts_install_root, limits_confirmed, mode, auto_bounds, pinned) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $14, $19, $20, $21) RETURNING id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, false AS \"fresh!\", health_reason, desired_state, stop_reason, start_refusal, generation, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\"",
+  "query": "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", health_reason, stop_reason, start_refusal, generation, CASE WHEN EXISTS (SELECT 1 FROM compute_claims q WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) THEN 'running' ELSE desired_state END AS \"desired_state!\", (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" FROM computes WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND (id = $4 OR ($4::uuid IS NULL AND name_key = $2)) AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -121,6 +121,12 @@
       },
       {
         "ordinal": 11,
+        "name": "limits_confirmed!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
         "name": "mode",
         "type_info": "Text",
         "origin": {
@@ -131,7 +137,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "auto_bounds",
         "type_info": "Jsonb",
         "origin": {
@@ -142,7 +148,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "pinned",
         "type_info": "TextArray",
         "origin": {
@@ -153,7 +159,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "auto_values",
         "type_info": "Jsonb",
         "origin": {
@@ -164,7 +170,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "owner_principal",
         "type_info": "Uuid",
         "origin": {
@@ -175,7 +181,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "url",
         "type_info": "Text",
         "origin": {
@@ -186,7 +192,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "flight_sql_url",
         "type_info": "Text",
         "origin": {
@@ -197,7 +203,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "health_ok",
         "type_info": "Bool",
         "origin": {
@@ -208,7 +214,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "trusts_install_root",
         "type_info": "Bool",
         "origin": {
@@ -219,7 +225,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "trust_stale",
         "type_info": "Bool",
         "origin": {
@@ -230,30 +236,19 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "fresh!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "health_reason",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "computes",
             "name": "health_reason"
-          }
-        }
-      },
-      {
-        "ordinal": 23,
-        "name": "desired_state",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "computes",
-            "name": "desired_state"
           }
         }
       },
@@ -292,6 +287,12 @@
       },
       {
         "ordinal": 27,
+        "name": "desired_state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 28,
         "name": "created_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -300,26 +301,9 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Uuid",
         "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Int4",
-        "Jsonb",
-        "Uuid",
-        "Text",
-        "Text",
-        "Bool",
-        "Text",
-        "Jsonb",
-        "TextArray"
+        "Float8",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -334,6 +318,7 @@
       false,
       true,
       null,
+      null,
       false,
       false,
       false,
@@ -346,12 +331,12 @@
       false,
       null,
       true,
-      false,
       true,
       true,
       false,
+      null,
       null
     ]
   },
-  "hash": "6858d475eeefff32b534c3a822233fdeb1c364c1d78e9bf716c66904cf562223"
+  "hash": "275a9a8aa18758ed9f08a464709b0f7be6774e1139db673e6a83664ec40d2e92"
 }

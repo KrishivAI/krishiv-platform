@@ -3438,6 +3438,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/access-requests": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's own access requests, and the open ones on objects the caller can `MANAGE`. Newest first. Requests on objects the caller cannot see are left out. */
+    get: operations["list_access_requests"];
+    put?: never;
+    /** Asks for verbs on an object the caller sees; only a person asks. Asking again while a request on the object is open changes its verbs and message and keeps its id. */
+    post: operations["create_access_request"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/access-requests/{request}:approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Grants the requester the body's verbs on the object and closes the request; needs `MANAGE` on the object. A request that is no longer open is `409`. */
+    post: operations["approve_access_request"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/access-requests/{request}:decline": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Closes the request and grants nothing; needs `MANAGE` on the object. A request that is no longer open is `409`. */
+    post: operations["decline_access_request"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8064,6 +8116,65 @@ export interface components {
       /** @description True when the scan stopped before the end: there is more than the pages hold. */
       truncated?: boolean;
     };
+    /** @description A person's request for verbs on an object. */
+    AccessRequest: {
+      /**
+       * Format: date-time
+       * @description When it was first made.
+       */
+      created_at: string;
+      /**
+       * Format: date-time
+       * @description When it was approved or declined.
+       */
+      decided_at?: string;
+      /** @description Who approved or declined it. */
+      decided_by?: components["schemas"]["PrincipalRef"];
+      /** @description The request's id (`arq_…`). */
+      id: string;
+      /** @description What the requester wrote; may be empty. */
+      message: string;
+      /** @description The object's name. */
+      name: string;
+      /** @description The object, `<kind>/<id>`. */
+      object: string;
+      /** @description Who asked. */
+      requester: components["schemas"]["PrincipalRef"];
+      /** @description Where the request stands. */
+      state: components["schemas"]["AccessRequestState"];
+      /** @description The verbs asked for; once approved, the verbs that were granted. */
+      verbs: string[];
+      /**
+       * Format: int64
+       * @description Rises with every change.
+       */
+      version: number;
+    };
+    /** @description `GET /api/v1/w/{ws}/access-requests`: one page. */
+    AccessRequestPage: {
+      /** @description The requests, newest first. */
+      items: components["schemas"]["AccessRequest"][];
+      /** @description The token for the next page; absent on the last, and when `truncated`. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The scan stopped at its bound (1,000 requests) before the page was full: the list ends here. */
+      truncated?: boolean;
+    };
+    /** @description The body of `POST /api/v1/w/{ws}/access-requests`. */
+    AccessRequestCreate: {
+      /** @description A message to whoever decides, at most 500 characters. */
+      message?: string;
+      /** @description The object, `<kind>/<id>`. */
+      object: string;
+      /** @description The verbs asked for, at least one: those the kind takes of `USE`, `READ`, `WRITE` and `RUN`. */
+      verbs: string[];
+    };
+    /** @description The body of `POST /api/v1/w/{ws}/access-requests/{request}:approve`. */
+    AccessRequestApprove: {
+      /** @description The verbs to grant, at least one; they may differ from those asked for. */
+      verbs: string[];
+    };
+    /** @description The state of an access request. */
+    AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
   };
   responses: never;
   parameters: never;
@@ -18710,6 +18821,182 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_access_requests: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequestPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_access_request: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AccessRequestCreate"];
+      };
+    };
+    responses: {
+      /** @description The request. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  approve_access_request: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        request: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AccessRequestApprove"];
+      };
+    };
+    responses: {
+      /** @description The request. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  decline_access_request: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        request: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The request. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

@@ -37,7 +37,7 @@ use krishiv_platform_api::FrameConfig;
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
-use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
     StatementEngine, Submission, Submitted, Target,
@@ -400,6 +400,7 @@ async fn run_at(
             operation_id: Uuid::new_v4(),
             mode: SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         },
         text: text.to_owned(),
         catalog: catalog.map(str::to_owned),
@@ -533,7 +534,7 @@ impl Lab {
         let refusals = Refusals::default();
         let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
         let ingest = IngestService::new(db.store.clone(), Arc::default());
-        let router = router_over(state, access, &ingest, keys, FrameConfig::default())?;
+        let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).
@@ -551,6 +552,7 @@ impl Lab {
             workspace_name: "w",
             catalogs: &names,
             managed_folder: &folder,
+            auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
         let server = start(&authority, &engine_dir, made.settings.clone(), &token).await?;
@@ -756,6 +758,7 @@ impl Lab {
                 operation_id: Uuid::new_v4(),
                 mode: SessionMode::Write,
                 engine_handle: None,
+                act_as: None,
             },
             text: text.to_owned(),
             catalog: None,
