@@ -27,6 +27,7 @@ CREATE TABLE lineage_views (
         'failed')),
     -- Counts the marks. An analysis that began at another generation is thrown away.
     generation bigint NOT NULL DEFAULT 1,
+    -- The claims since the last mark, the one that made the view complete too. A mark sets it back to 0.
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     -- When the loop looks at the view next; null when there is nothing to do. A claim moves it into the future, so that
     -- a view whose copy died is taken up again.
@@ -48,6 +49,9 @@ INSERT INTO lineage_views (org_id, workspace_id, view_id) SELECT org_id, workspa
 ALTER TABLE views FORCE ROW LEVEL SECURITY;
 SELECT tenancy_apply('lineage_views', 'workspace', 'org_id',
                      ARRAY['org_id', 'workspace_id', 'view_id', 'next_attempt_at']);
+
+-- The loop works for every organisation, so it registers its source of lineage with the cross-org role.
+GRANT INSERT ON lineage_writers TO krishiv_platform_xorg;
 
 -- Nothing has written view edges before this version, so the key has no rows to check.
 ALTER TABLE lineage_view_edges

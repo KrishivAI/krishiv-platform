@@ -271,7 +271,7 @@ async fn rows_come_in_the_order_of_their_positions_and_only_once_they_have_one()
     assert_eq!(f.names(0, 2).await?, [row(1), row(2)]);
     assert_eq!(f.names(2, 2).await?, [row(3)]);
     assert!(f.names(3, 2).await?.is_empty());
-    assert!(f.names(0, -1).await?.is_empty());
+    assert_eq!(f.names(0, -1).await?, [row(1)], "at least one row");
     Ok(())
 }
 

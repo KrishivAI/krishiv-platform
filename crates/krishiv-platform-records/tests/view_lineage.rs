@@ -6,9 +6,10 @@
 
 use std::error::Error;
 
+use krishiv_platform_records::lineage::{LineageSource, coverage};
 use krishiv_platform_records::view_lineage::{
-    ClaimedView, DueView, Gap, Stored, ViewReads, claim, due, incomplete_views, running_computes,
-    store_failure, store_no_compute, store_reads,
+    ClaimedView, DueView, Gap, Stored, ViewReads, claim, due, incomplete_views, register,
+    running_computes, store_failure, store_no_compute, store_reads,
 };
 use krishiv_platform_testkit::TestDb;
 use serde_json::json;
@@ -250,7 +251,7 @@ async fn a_view_is_complete_when_all_it_reads_is_known() -> TestResult {
         ("function", "upper"),
     ]);
     assert_eq!(w.analyse(APART, &all).await?, Stored::Complete);
-    assert_eq!(w.state(APART).await?, "complete 0 never");
+    assert_eq!(w.state(APART).await?, "complete 1 never");
     let edges = w.edges(APART).await?;
     assert_eq!(edges.len(), 5, "{edges:?}");
     assert!(edges[0].starts_with("path:"), "{edges:?}");
@@ -467,5 +468,26 @@ async fn views_are_due_only_where_a_compute_runs() -> TestResult {
     assert_eq!(due(store, 10).await?, [w.due_view(APART)]);
     assert!(due(store, 0).await?.is_empty());
     assert_eq!(running_computes(store, w.org, w.ws).await?, [id(0xd2)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_registers_the_source_and_a_later_one_keeps_its_time() -> TestResult {
+    let w = World::new().await?;
+    let mut since = Vec::new();
+    for _ in 0..2 {
+        register(&w.db.store).await?;
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let covered = coverage(&mut tx, w.org, w.ws).await?;
+        since.extend(
+            covered
+                .recorded
+                .iter()
+                .filter(|c| c.source == LineageSource::View)
+                .map(|c| c.since),
+        );
+    }
+    assert_eq!(since.len(), 2);
+    assert_eq!(since.first(), since.last());
     Ok(())
 }

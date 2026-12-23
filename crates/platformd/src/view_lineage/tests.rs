@@ -128,7 +128,9 @@ impl World {
             .await?;
         tx.commit().await?;
         w.write(
-            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             VALUES ({org}, {ws}, {owner}, {owner}); \
+             INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
              VALUES ({org}, {ws}, {ws}, 'main', 'main', 'managed', {owner}, {owner}); \
              INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
              VALUES ({org}, {ws}, {ws}, {ws}, 'sales', 'sales', {owner}, {owner}); \
@@ -266,9 +268,10 @@ fn plan() -> String {
 #[tokio::test]
 async fn a_pass_stores_what_a_due_view_reads_and_then_has_nothing_to_do() -> TestResult {
     let w = World::new().await?;
+    w.compute("ab", w.owner, false).await?;
     let lineage = w.lineage(Same(Some(plan())));
     assert_eq!(lineage.pass().await?, 1);
-    assert_eq!(w.state().await?, "f 0 orders");
+    assert_eq!(w.state().await?, "f 1 orders");
     assert_eq!(lineage.pass().await?, 0);
     Ok(())
 }
@@ -276,7 +279,8 @@ async fn a_pass_stores_what_a_due_view_reads_and_then_has_nothing_to_do() -> Tes
 #[tokio::test]
 async fn a_view_without_a_usable_plan_stays_incomplete_and_waits() -> TestResult {
     let w = World::new().await?;
-    // No compute first: that attempt does not count.
+    w.compute("ab", w.owner, false).await?;
+    // No plan first: that attempt does not count.
     for (attempts, plans) in [None, Some("not JSON".to_owned()), Some("{}".to_owned())]
         .into_iter()
         .enumerate()
@@ -294,12 +298,13 @@ async fn a_view_without_a_usable_plan_stays_incomplete_and_waits() -> TestResult
 #[tokio::test]
 async fn the_loop_registers_its_source_works_and_ends_when_told() -> TestResult {
     let w = World::new().await?;
+    w.compute("ab", w.owner, false).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let running = tokio::spawn(w.lineage(Same(Some(plan()))).run(async {
         let _ = stopped.await;
     }));
     tokio::time::timeout(Duration::from_secs(30), async {
-        while w.state().await? != "f 0 orders" {
+        while w.state().await? != "f 1 orders" {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         Ok::<_, Box<dyn Error>>(())
@@ -355,7 +360,7 @@ async fn the_plan_comes_from_the_first_serving_compute_the_owner_may_use() -> Te
 #[tokio::test]
 async fn a_text_that_is_not_one_query_never_reaches_the_engine() -> TestResult {
     let w = World::new().await?;
-    w.compute("a", w.owner, true).await?;
+    w.compute("ab", w.owner, true).await?;
     w.write(
         "UPDATE views SET dialects = '{\"spark\": \"SELECT 1; DROP TABLE t\"}', version = version + 1",
     )

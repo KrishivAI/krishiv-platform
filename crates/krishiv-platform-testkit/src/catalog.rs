@@ -210,7 +210,7 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
     InstallWide {
         table: "lineage_writers",
         row_security: false,
-        grants: &[(APP, "INSERT"), (APP, "SELECT")],
+        grants: &[(APP, "INSERT"), (APP, "SELECT"), (XORG, "INSERT")],
     },
     // The router table's version (`tenancy.md` section 5's row `router_table_version`; `router.md` section 4): one
     // number, taken by the application role's state changes and the reconcile loop's (CM-T4); its step is held by

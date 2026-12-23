@@ -207,6 +207,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/event_collectors.rs",
         ".cross_organization()",
     ),
+    // A module of tests only: it fills a test database's rows, in the workspace's own transaction, from literals and
+    // ids that the test draws.
+    (
+        "crates/platformd/src/view_lineage/tests.rs",
+        "AssertSqlSafe",
+    ),
 ];
 
 // The three entry points take no argument, so the empty parentheses of the method form tell `store.position()` from

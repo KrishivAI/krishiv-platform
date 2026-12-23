@@ -143,7 +143,8 @@ fn reason(refused: McpRefused) -> String {
         McpRefused::NotAllowed(e) | McpRefused::Engine(e) => e.class,
         McpRefused::NotShown(_) => "the plan cannot be shown as text".to_owned(),
         McpRefused::Api(e) => e.to_string(),
-        McpRefused::NoAnswer(e) => e.to_string(),
+        // Not its `Display`, which starts with the mark of a log call.
+        McpRefused::NoAnswer(e) => format!("the member's engine did not answer: {}", e.as_str()),
     }
 }
 
