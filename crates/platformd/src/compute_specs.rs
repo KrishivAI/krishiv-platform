@@ -11,15 +11,15 @@
 //! - **The size.** The member row's size from the install's size list, CPU in thousandths of a core.
 //! - **The trust** (CS13 (2)). A server certificate of the install authority's server key whose one DNS name is the
 //!   member's [`server_name`], so every caller checks this member's certificate and no other; the client trust
-//!   anchor is the program issuing certificate ([`Authority::member_trust`] with [`AdminTrust::Both`], whose settings
-//!   go in the engine configuration); the verification keys and the member's compute-internal token come from the
+//!   anchor is the program issuing certificate ([`Authority::member_trust`] with [`ADMIN_TRUST`], whose settings go in
+//!   the engine configuration and whose word the member's row records); the verification keys and the member's compute-internal token come from the
 //!   [`MemberCredentials`]. The certificate is kept per member in memory and issued again when 14 days of it are
 //!   left ([`RENEW_LEFT`]) or after a restart of `platformd` (the next pass then renews the member's material in
 //!   place), so [`Specs::trust_version`] signs at most once per member per renewal.
 //! - **No refusal causes** outside the compute row: the open edition has no admin run state and no organisation
 //!   certificate.
 //! - **The activity**: `ListQueries` on the member's admin port (`local`'s `backend_ref` `admin_port` at the
-//!   member's host), with the program certificate.
+//!   member's host), with the program certificate the member takes ([`admin_tls`]).
 
 use krishiv_platform_agent::limits::{BudgetPeriod, Limits as AgentLimits, capped, with_agents};
 use krishiv_platform_compute_kubernetes::backend::{self as kubernetes, ADMIN_PORT};
@@ -51,10 +51,14 @@ use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
 use serde_json::Value;
 use sqlx::Row as _;
 
+use crate::install_authority::ProgramCertificates;
 use crate::log_text::error_text;
 
 /// A member certificate is issued again when this much of it is left.
 pub const RENEW_LEFT: Duration = Duration::from_secs(14 * 24 * 3600);
+
+/// The program certificates a member started now takes.
+pub const ADMIN_TRUST: AdminTrust = AdminTrust::Both;
 
 /// The engine setting that names the member (engine need CM-E1).
 pub const MEMBER_ID_KEY: &str = "krishiv.server.memberId";
@@ -123,7 +127,7 @@ pub struct CatalogWiring {
 pub struct PlatformSpecs {
     engine: MemberEngine,
     sizes: SizeList,
-    certificate: Arc<StatementsCertificate>,
+    certificates: ProgramCertificates,
     credentials: Arc<dyn MemberCredentials>,
     /// Each member's certificate, under the fingerprint of the server-certificate CA in its chain.
     issued: Mutex<HashMap<MemberId, (String, Issued)>>,
@@ -156,19 +160,19 @@ fn invalid(reason: impl std::fmt::Display) -> BackendError {
 }
 
 impl PlatformSpecs {
-    /// A resolver running `engine` at `sizes`, with the authority and program certificate of `certificate` and the
+    /// A resolver running `engine` at `sizes`, with the authority and program certificates of `certificates` and the
     /// keys and tokens of `credentials`.
     #[must_use]
     pub fn new(
         engine: MemberEngine,
         sizes: SizeList,
-        certificate: Arc<StatementsCertificate>,
+        certificates: ProgramCertificates,
         credentials: Arc<dyn MemberCredentials>,
     ) -> Self {
         Self {
             engine,
             sizes,
-            certificate,
+            certificates,
             credentials,
             issued: Mutex::new(HashMap::new()),
             catalogs: None,
@@ -250,16 +254,20 @@ impl PlatformSpecs {
     }
 
     fn authority(&self) -> Arc<Authority> {
-        self.certificate.authority()
+        self.certificates.authority()
     }
 
-    /// The TLS material `platformd` presents to member `member`: the program certificate, the install root as the
-    /// server's anchor and the member's own name.
+    /// The TLS material `platformd` presents on the admin service of member `member`, whose row records `trust`
+    /// (see [`admin_tls`]).
     ///
     /// # Errors
     /// [`BackendError::Unavailable`] when the program certificate cannot be renewed.
-    pub fn member_tls(&self, member: MemberId) -> Result<TlsMaterial, BackendError> {
-        program_tls(&self.certificate, member)
+    pub fn member_tls(
+        &self,
+        member: MemberId,
+        trust: Option<AdminTrust>,
+    ) -> Result<TlsMaterial, BackendError> {
+        admin_tls(&self.certificates, trust, member)
     }
 
     /// The member's server certificate, issued when there is none here, less than [`RENEW_LEFT`] of it is left or
@@ -302,7 +310,7 @@ impl PlatformSpecs {
     /// The engine configuration of member `member`: the client-certificate settings of the program trust and, when
     /// the engine takes it, the member id. Sorted by key.
     fn engine_config(&self, member: MemberId) -> Result<Vec<(String, String)>, BackendError> {
-        let mut config = self.authority().member_trust(AdminTrust::Both).settings;
+        let mut config = self.authority().member_trust(ADMIN_TRUST).settings;
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
@@ -468,7 +476,35 @@ async fn workspace_agents(
     Ok(agents)
 }
 
-/// The TLS material for `member` from the statements certificate `certificate` (see [`PlatformSpecs::member_tls`]).
+/// The TLS material for the admin service of `member`, whose row records `trust`: the manager certificate when the
+/// member takes it, the statements certificate for a member started before there was one (`None`). The choice is made
+/// here alone, from the record: a refused call is never tried again with the other certificate.
+///
+/// # Errors
+/// [`BackendError::Unavailable`] when the certificate cannot be renewed.
+pub fn admin_tls(
+    certificates: &ProgramCertificates,
+    trust: Option<AdminTrust>,
+    member: MemberId,
+) -> Result<TlsMaterial, BackendError> {
+    match trust {
+        None => return program_tls(&certificates.statements, member),
+        Some(AdminTrust::Both | AdminTrust::Manager) => {}
+    }
+    let pair = certificates
+        .manager
+        .current(SystemTime::now())
+        .map_err(unavailable)?;
+    Ok(TlsMaterial {
+        ca_pem: certificates.manager.authority().root_pem().to_owned(),
+        cert_pem: pair.chain_pem,
+        key_pem: pair.key_pem,
+        domain: server_name(member),
+    })
+}
+
+/// The TLS material for `member` from the statements certificate `certificate`: the install root as the server's
+/// anchor and the member's own name.
 ///
 /// # Errors
 /// [`BackendError::Unavailable`] when the certificate cannot be renewed.
@@ -572,6 +608,10 @@ impl Specs for PlatformSpecs {
         }
     }
 
+    fn admin_trust(&self) -> Option<AdminTrust> {
+        Some(ADMIN_TRUST)
+    }
+
     async fn refusal_causes(&self, _key: &ComputeKey) -> Result<RefusalCauses, StoreError> {
         // No admin run state and no organisation certificate in the open edition: none holds.
         Ok(RefusalCauses {
@@ -586,7 +626,7 @@ impl Specs for PlatformSpecs {
         _compute: &ComputeRow,
         member: &MemberRow,
     ) -> Result<Activity, BackendError> {
-        let tls = self.member_tls(MemberId(member.id))?;
+        let tls = self.member_tls(MemberId(member.id), member.admin_trust)?;
         let client = AdminClient::connect_lazy(
             &admin_address(member.address.as_deref(), member.backend_ref.as_ref())?,
             Some(&tls),
@@ -695,7 +735,7 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
         document: &Value,
     ) -> Result<(), BackendError> {
-        let tls = self.member_tls(MemberId(member.id))?;
+        let tls = self.member_tls(MemberId(member.id), member.admin_trust)?;
         let client = AdminClient::connect_lazy(
             &admin_address(member.address.as_deref(), member.backend_ref.as_ref())?,
             Some(&tls),

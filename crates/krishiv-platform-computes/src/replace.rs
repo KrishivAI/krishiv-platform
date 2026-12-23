@@ -16,6 +16,7 @@
 //! Only a compute with a serving member replaces; a first start, and every compute while the router is off, take
 //! the stop-then-start path ([`Mode::StopStart`]), as before.
 
+use krishiv_platform_types::AdminTrust;
 use uuid::Uuid;
 
 use crate::member::MemberState;
@@ -57,6 +58,8 @@ pub struct Wanted {
     pub size: String,
     /// The engine version the compute's setting resolves to now.
     pub engine_version: String,
+    /// The least program certificates its engine must take; `None` asks for none.
+    pub admin_trust: Option<AdminTrust>,
 }
 
 /// One member as the decision sees it.
@@ -72,6 +75,8 @@ pub struct Seat {
     pub size: String,
     /// The engine version it runs; `None` before it reported one.
     pub engine_version: Option<String>,
+    /// The program certificates its engine takes; `None` before the manager certificate.
+    pub admin_trust: Option<AdminTrust>,
     /// It was started beside a serving member (cause `upgrade`): the only kind the decision ends on its own.
     pub beside: bool,
 }
@@ -83,9 +88,12 @@ impl Seat {
         self.state == MemberState::Running && self.accepts_new
     }
 
-    fn is_wanted(&self, wanted: &Wanted) -> bool {
+    /// Whether it is what the compute wants. A greater trust than the wanted one is no reason to replace it: a
+    /// `platformd` that went back a release keeps the newer members.
+    pub(crate) fn is_wanted(&self, wanted: &Wanted) -> bool {
         self.size == wanted.size
             && self.engine_version.as_deref() == Some(wanted.engine_version.as_str())
+            && self.admin_trust >= wanted.admin_trust
     }
 }
 
@@ -226,6 +234,7 @@ mod tests {
         Wanted {
             size: "M".to_owned(),
             engine_version: "2.0".to_owned(),
+            admin_trust: None,
         }
     }
 
@@ -236,6 +245,7 @@ mod tests {
             accepts_new,
             size: size.to_owned(),
             engine_version: Some(version.to_owned()),
+            admin_trust: None,
             beside: !accepts_new && state != MemberState::Draining,
         }
     }
@@ -279,6 +289,29 @@ mod tests {
             decide(&wanted(), &unreported, input(Probe::NotRun)),
             Step::StartBeside
         );
+    }
+
+    #[test]
+    fn a_member_is_replaced_for_a_lesser_trust_and_never_for_a_greater_one() {
+        use AdminTrust::{Both, Manager};
+        for (has, wants, replaced) in [
+            (None, Some(Both), true),
+            (Some(Both), Some(Manager), true),
+            (Some(Both), Some(Both), false),
+            (Some(Manager), Some(Both), false),
+            (Some(Both), None, false),
+        ] {
+            let wanted = Wanted {
+                admin_trust: wants,
+                ..wanted()
+            };
+            let members = [Seat {
+                admin_trust: has,
+                ..new(Running, true)
+            }];
+            let step = decide(&wanted, &members, input(Probe::NotRun));
+            assert_eq!(step == Step::StartBeside, replaced, "{has:?} {wants:?}");
+        }
     }
 
     #[test]

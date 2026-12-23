@@ -77,7 +77,11 @@ pub struct ProgramCertificates {
 }
 
 impl ProgramCertificates {
-    fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
+    /// Both, issued by `authority`.
+    ///
+    /// # Errors
+    /// [`AuthorityError`] when one cannot be issued.
+    pub fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
         Ok(Self {
             statements: Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?),
             manager: Arc::new(ManagerCertificate::new(authority, now)?),
@@ -85,7 +89,8 @@ impl ProgramCertificates {
     }
 
     /// The authority both are under. While [`Self::adopt`] is half done it is the old one.
-    fn authority(&self) -> Arc<Authority> {
+    #[must_use]
+    pub fn authority(&self) -> Arc<Authority> {
         self.statements.authority()
     }
 
