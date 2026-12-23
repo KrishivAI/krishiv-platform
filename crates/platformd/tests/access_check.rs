@@ -764,8 +764,11 @@ async fn a_token_is_live_only_for_a_person_of_its_own_living_workspace() -> Test
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    let (status, answer) = ask(&app, &w.program(w.asha, "j1")).await?;
-    assert_ne!(answer["allowed"], true, "{status}: a deleted workspace");
+    assert_eq!(
+        ask(&app, &w.program(w.asha, "j1")).await?,
+        refused("token_not_live"),
+        "a deleted workspace"
+    );
     Ok(())
 }
 

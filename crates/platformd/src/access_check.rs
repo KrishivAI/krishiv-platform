@@ -26,6 +26,10 @@
 //! Every refusal's reason goes to the compute, never to a person, and is counted by reason in
 //! `krishiv_platform_access_check_refused_total`.
 //!
+//! The compute names the principal, so a compute that lies can use up that principal's denial caps for a minute
+//! (10 a key, 100 a principal, `crate::statement_access`): denials past a cap are counted, not recorded. Its token
+//! reaches no principal outside its own organization.
+//!
 //! A record names the session and, for `program`, the token and the fingerprint. For `token` its token id is empty:
 //! the token of the request is the compute's, not the person's. The address and user agent are the compute's.
 //!
