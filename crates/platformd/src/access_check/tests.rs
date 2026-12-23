@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::{AccessReason, AccessRequest, confirmed_program, program_fields, proven};
+use super::{AccessReason, AccessRequest, confirmed_program, program_fields, proven, well_formed};
 
 const STATEMENTS: &str = "spiffe://o1/platformd/statements";
 
@@ -105,5 +105,40 @@ fn the_program_fields_go_with_the_kind_program_and_only_with_it() -> Result<(), 
     let mut delegated = whole;
     delegated["delegated_by"] = json!(STATEMENTS);
     assert!(program_fields(&request(&delegated)?).is_err());
+    Ok(())
+}
+
+#[test]
+fn what_a_record_keeps_is_an_id_or_a_fingerprint() -> Result<(), serde_json::Error> {
+    let with = |session: &str, jti: &str, sha256: &str| {
+        request(&json!({
+            "kind": "program",
+            "session_id": session,
+            "actor": "c",
+            "jti": jti,
+            "program": { "name": confirmed_program(), "sha256": sha256 },
+        }))
+    };
+    let (hex, long) = ("aB3".repeat(21) + "0", "é".repeat(256));
+    assert!(well_formed(&request(&json!({}))?).is_ok(), "no program");
+    assert!(well_formed(&with(&long, &long, &hex)?).is_ok());
+    let over = format!("{long}x");
+    for (session, jti, sha256) in [
+        ("", "j", hex.as_str()),
+        (&over, "j", &hex),
+        ("s\n", "j", &hex),
+        ("s", "", &hex),
+        ("s", &over, &hex),
+        ("s", "j\0", &hex),
+        ("s", "j", ""),
+        ("s", "j", &hex[1..]),
+        ("s", "j", &format!("{hex}0")),
+        ("s", "j", &format!("g{}", &hex[1..])),
+    ] {
+        assert!(
+            well_formed(&with(session, jti, sha256)?).is_err(),
+            "{session:?} {jti:?} {sha256:?}"
+        );
+    }
     Ok(())
 }

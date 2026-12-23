@@ -193,6 +193,7 @@ impl DecisionStatements {
             caller.principal_id,
             &Recorder::default(),
             None,
+            ErrorCode::PermissionDenied.as_str(),
             Refused::Workspace(workspace_id),
             Some(&serde_json::json!([])),
             self.denial_minute(),
@@ -235,14 +236,14 @@ impl DecisionStatements {
     }
 
     /// The answer to `RUN` for the principal `principal_id`, read in `tx`, with a denial's record written there too;
-    /// the caller commits with [`commit`] before it answers. `token_id` is the record's, when a token was named to
-    /// the route rather than sent to it.
+    /// the caller commits with [`commit`] before it answers. `asked` is the session a compute asked about, for the
+    /// record.
     pub(crate) async fn decide_and_record(
         &self,
         tx: &mut TenantTx,
         principal_id: Uuid,
         recorder: &Recorder,
-        token_id: Option<&str>,
+        asked: Option<&SessionAsked<'_>>,
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> Result<RunDecision, ApiError> {
@@ -263,7 +264,8 @@ impl DecisionStatements {
                 tx,
                 principal_id,
                 recorder,
-                token_id,
+                asked,
+                ErrorCode::PermissionDenied.as_str(),
                 Refused::Compute(compute_id),
                 Some(chain),
                 self.denial_minute(),
@@ -280,17 +282,40 @@ impl DecisionStatements {
         tx: &mut TenantTx,
         principal_id: Uuid,
         recorder: &Recorder,
-        token_id: Option<&str>,
+        asked: Option<&SessionAsked<'_>>,
         compute_id: Uuid,
     ) -> Result<(), ApiError> {
         execute(tx, "ROLLBACK TO SAVEPOINT run_decision")
             .await
             .map_err(|e| unrecorded_answer(&e))?;
+        self.record_refused(
+            tx,
+            principal_id,
+            recorder,
+            asked,
+            ErrorCode::PermissionDenied.as_str(),
+            compute_id,
+        )
+        .await
+    }
+
+    /// Writes the record of a `RUN` refused for `reason` before it was decided, in `tx`, which holds no lock yet: as a
+    /// denial's, with no chain.
+    pub(crate) async fn record_refused(
+        &self,
+        tx: &mut TenantTx,
+        principal_id: Uuid,
+        recorder: &Recorder,
+        asked: Option<&SessionAsked<'_>>,
+        reason: &'static str,
+        compute_id: Uuid,
+    ) -> Result<(), ApiError> {
         record_denial(
             tx,
             principal_id,
             recorder,
-            token_id,
+            asked,
+            reason,
             Refused::Compute(compute_id),
             None,
             self.denial_minute(),
@@ -399,6 +424,18 @@ async fn may_write(
         .is_some_and(|d| d.outcome == Outcome::Allowed))
 }
 
+/// The session a compute asked about, as the record of its refusal names it. The request's own token is the
+/// compute's, so the record holds `token_id` in its place, or none.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SessionAsked<'a> {
+    /// The token the program named; `None` when the compute proved the subject itself.
+    pub(crate) token_id: Option<&'a str>,
+    /// The session that was about to open.
+    pub(crate) session_id: &'a str,
+    /// The asking program's certificate fingerprint, as the compute gave it.
+    pub(crate) program_sha256: Option<&'a str>,
+}
+
 /// What a refused `RUN` was asked on.
 #[derive(Debug, Clone, Copy)]
 enum Refused {
@@ -409,11 +446,16 @@ enum Refused {
 
 /// Counts the refusal and, unless its key's cap is reached this minute, writes its `denied` record, in `tx`
 /// (see the module documentation). Any failure is `unavailable`: the `403` is not sent unrecorded.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parts of one record; each caller has them apart"
+)]
 async fn record_denial(
     tx: &mut TenantTx,
     principal_id: Uuid,
     recorder: &Recorder,
-    token_id: Option<&str>,
+    asked: Option<&SessionAsked<'_>>,
+    reason: &'static str,
     object: Refused,
     chain: Option<&serde_json::Value>,
     minute: Timestamp,
@@ -425,7 +467,6 @@ async fn record_denial(
         Refused::Compute(id) => ("compute", ComputeId::from_uuid(id).to_string()),
         Refused::Workspace(id) => ("workspace", WorkspaceId::from_uuid(id).to_string()),
     };
-    let reason = ErrorCode::PermissionDenied.as_str();
     let id = Uuid::now_v7();
     let denial = Denial::Data {
         principal_id: &principal,
@@ -465,8 +506,15 @@ async fn record_denial(
         record.compute_id = Some(&object_id);
     }
     recorder.fill(&mut record);
-    if token_id.is_some() {
-        record.token_id = token_id;
+    let fingerprint = asked
+        .and_then(|asked| asked.program_sha256)
+        .map(|sha256| [("program_sha256", sha256)]);
+    if let Some(asked) = asked {
+        record.token_id = asked.token_id;
+        record.session_id = Some(asked.session_id);
+    }
+    if let Some(details) = &fingerprint {
+        record.details = details;
     }
     audit::write_record(tx, &record)
         .await
@@ -575,6 +623,7 @@ impl StatementAccess for DecisionStatements {
                 caller.principal_id,
                 recorder,
                 None,
+                ErrorCode::PermissionDenied.as_str(),
                 Refused::Compute(compute_id),
                 Some(&serde_json::json!([])),
                 self.denial_minute(),
@@ -889,6 +938,7 @@ mod tests {
             Uuid::new_v4(),
             &Recorder::default(),
             None,
+            ErrorCode::PermissionDenied.as_str(),
             Refused::Compute(Uuid::new_v4()),
             Some(&serde_json::json!([])),
             DecisionStatements::new(db.store.clone(), Arc::new(SystemClock)).denial_minute(),

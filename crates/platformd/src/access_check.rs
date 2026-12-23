@@ -12,15 +12,22 @@
 //!   workspace is the member's own.
 //! - `program`: the platform MCP's certificate and what it says about a person: the subject, the `actor` (the OAuth
 //!   client) and the `jti`. The token must be live in `mcp_token_ids` for that principal and client, with MCP on in the
-//!   workspace. The answer names the principal; its tenant is the organization.
+//!   workspace; revoking a token deletes its row. The answer names the principal; its tenant is the organization.
+//!   The program is known by its name only: its certificate's fingerprint must be well formed and goes into the
+//!   record of a refusal, but it is not compared with the certificates this install issued.
 //!
 //! The principal's state, the token's row and `RUN` on the compute are read in one transaction.
 //!
 //! **A refusal** is `200` with `allowed: false` and a `reason`. One for `RUN` is counted and recorded as the statement
 //! route's is (`crate::statement_access`); a refusal that cannot be recorded is `503`, which a compute never reads
 //! as allowed. A compute hidden from the principal is `no_run` too, recorded with no chain, as the statement route's
-//! access check records it. Every refusal's reason goes to the compute, never to a person. The other refusals leave no
-//! audit record; every one is counted by reason in `krishiv_platform_access_check_refused_total`.
+//! access check records it. `token_not_live` and `actor_mismatch` are recorded the same way, under their own reason:
+//! the principal is known by then. `unknown_subject` and `program_not_allowed` have no principal to record against.
+//! Every refusal's reason goes to the compute, never to a person, and is counted by reason in
+//! `krishiv_platform_access_check_refused_total`.
+//!
+//! A record names the session and, for `program`, the token and the fingerprint. For `token` its token id is empty:
+//! the token of the request is the compute's, not the person's. The address and user agent are the compute's.
 //!
 //! `groups` is empty: the store has no groups of a principal yet. The role is always `user`.
 
@@ -49,7 +56,7 @@ use uuid::Uuid;
 use crate::act_as::principal_uuid;
 use crate::install_authority::InstallAuthority;
 use crate::serve::ServeError;
-use crate::statement_access::{DecisionStatements, commit, failure};
+use crate::statement_access::{DecisionStatements, SessionAsked, commit, failure};
 
 /// The engine's word for a platform bearer token it verified.
 const METHOD_BEARER: &str = "oidc";
@@ -57,6 +64,8 @@ const METHOD_BEARER: &str = "oidc";
 const METHOD_CERTIFICATE: &str = "mtls";
 /// The body's limit: ids and short names.
 const BODY_LIMIT: usize = 16 * 1024;
+/// The most characters of an id that a record keeps.
+const ID_LIMIT: usize = 256;
 
 static ANSWERS: &[Answer] = &[Answer::json(
     200,
@@ -121,7 +130,7 @@ pub struct AccessSubject {
 pub struct AccessProgram {
     /// `<program>/<role>` of the certificate.
     pub name: String,
-    /// The certificate's SHA-256 fingerprint.
+    /// The certificate's SHA-256 fingerprint: 64 hexadecimal digits.
     pub sha256: String,
 }
 
@@ -135,7 +144,7 @@ pub struct AccessRequest {
     pub compute_id: String,
     /// The privilege asked about.
     pub verb: AccessVerb,
-    /// The session about to open.
+    /// The session about to open: 1 to 256 characters, no control character.
     pub session_id: String,
     /// Who it would run as.
     pub subject: AccessSubject,
@@ -145,7 +154,7 @@ pub struct AccessRequest {
     /// The OAuth client acting for the subject.
     #[serde(default)]
     pub actor: Option<String>,
-    /// The id of the token the program verified.
+    /// The id of the token the program verified: 1 to 256 characters, no control character.
     #[serde(default)]
     pub jti: Option<String>,
     /// The program.
@@ -294,6 +303,12 @@ impl SessionAccess {
             return Err(not_this_compute());
         }
         let program = program_fields(request)?;
+        well_formed(request)?;
+        let asked = SessionAsked {
+            token_id: request.jti.as_deref(),
+            session_id: &request.session_id,
+            program_sha256: request.program.as_ref().map(|p| p.sha256.as_str()),
+        };
         // Read before the transaction: the first read after a start may make the certificate.
         let trusted = match (&program, request.subject.method.as_deref()) {
             (None, Some(METHOD_CERTIFICATE)) => self.statements_program().await?,
@@ -323,6 +338,17 @@ impl SessionAccess {
         if let Some((actor, jti, _)) = program
             && let Some(reason) = token_refusal(&mut tx, member, principal, actor, jti).await?
         {
+            self.decisions
+                .record_refused(
+                    &mut tx,
+                    principal,
+                    recorder,
+                    Some(&asked),
+                    reason.as_str(),
+                    compute,
+                )
+                .await?;
+            commit(tx, true).await?;
             return Ok(AccessAnswer::refused(reason));
         }
         let decision = self
@@ -331,20 +357,14 @@ impl SessionAccess {
                 &mut tx,
                 principal,
                 recorder,
-                program.map(|(_, jti, _)| jti),
+                Some(&asked),
                 member.workspace_id,
                 compute,
             )
             .await?;
         if matches!(decision, RunDecision::Hidden) {
             self.decisions
-                .record_hidden(
-                    &mut tx,
-                    principal,
-                    recorder,
-                    program.map(|(_, jti, _)| jti),
-                    compute,
-                )
+                .record_hidden(&mut tx, principal, recorder, Some(&asked), compute)
                 .await?;
         }
         let refused = !matches!(decision, RunDecision::Allowed { .. });
@@ -421,6 +441,28 @@ fn program_fields(request: &AccessRequest) -> Result<Option<(&str, &str, &str)>,
     }
 }
 
+/// `400` when what a refusal's record keeps cannot be an id or a fingerprint.
+fn well_formed(request: &AccessRequest) -> Result<(), ApiError> {
+    let id = |text: &str| {
+        (1..=ID_LIMIT).contains(&text.chars().count()) && !text.chars().any(char::is_control)
+    };
+    let fingerprint = |text: &str| text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let message = if !id(&request.session_id) {
+        "`session_id` is 1 to 256 characters with no control character."
+    } else if !request.jti.as_deref().is_none_or(id) {
+        "`jti` is 1 to 256 characters with no control character."
+    } else if !request
+        .program
+        .as_ref()
+        .is_none_or(|program| fingerprint(&program.sha256))
+    {
+        "`program.sha256` is 64 hexadecimal digits."
+    } else {
+        return Ok(());
+    };
+    Err(ApiError::new(ErrorCode::InvalidRequest, message))
+}
+
 /// Whether a `token` request's subject was proven in a way `platformd` takes; `trusted`: its statements program's name.
 fn proven(request: &AccessRequest, trusted: Option<&str>) -> bool {
     match (
@@ -448,13 +490,14 @@ async fn own_compute(tx: &mut TenantTx, member: &TokenCaller) -> Result<Uuid, Ap
     .ok_or_else(not_this_compute)
 }
 
-/// The active principal of `org_id` named `name`; a team is none, since nobody signs in as one.
+/// The active principal of `org_id` whose id is `name`, in lower case as the answer writes it; a team is none, since
+/// nobody signs in as one.
 async fn active_principal(
     tx: &mut TenantTx,
     org_id: Uuid,
     name: &str,
 ) -> Result<Option<Uuid>, ApiError> {
-    let Some(id) = principal_uuid(name) else {
+    let Some(id) = principal_uuid(name).filter(|id| id.to_string() == name) else {
         return Ok(None);
     };
     sqlx::query_scalar(
