@@ -338,5 +338,19 @@ export const keepsVersions = (details: Record<string, unknown> | undefined): boo
 /** Kinds whose page has Columns (`columns` in `GET /objects/{id}` for these only). */
 export const HAS_COLUMNS: readonly string[] = ["table", "view", "metric_view"];
 
+/** Kinds whose grants (and so the owner's name) `GET /grants` answers for; it refuses the others. */
+export const HAS_GRANTS: readonly string[] = [
+  "catalog",
+  "schema",
+  "table",
+  "view",
+  "metric_view",
+  "materialized_view",
+  "streaming_table",
+  "function",
+  "volume",
+  "secret",
+];
+
 /** Kinds with a Sample tab: a metric view is read through its measures, not `SELECT *`. */
 export const SAMPLED: readonly string[] = ["table", "view"];
