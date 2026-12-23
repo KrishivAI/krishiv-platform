@@ -891,6 +891,17 @@ async fn a_delete_from_an_old_read_deletes_nothing() -> TestResult {
         .map(|r| r.1)
         .collect();
     assert_eq!(outcomes, ["failed", "denied", "allowed"]);
+    // The refused delete names the tag and counts nothing: it took nothing along.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let details: Value = sqlx::query_scalar(
+        "SELECT details FROM audit_records WHERE action = 'tag.delete' AND outcome = 'failed'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(details["key"], "pii", "{details}");
+    assert_eq!(details.get("assignments"), None, "{details}");
+    assert_eq!(details.get("grants"), None, "{details}");
     Ok(())
 }
 

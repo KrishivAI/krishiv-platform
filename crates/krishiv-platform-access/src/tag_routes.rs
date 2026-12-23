@@ -666,6 +666,12 @@ impl TagRoutes {
             ("assignments", assignments.as_str()),
             ("grants", grants.as_str()),
         ];
+        // What a delete took along: a refused one took nothing, and a zero would read as a count.
+        let details = if made.is_ok() {
+            &details[..]
+        } else {
+            &details[..1]
+        };
         let on = Changed {
             table: RecordTable::Workspace,
             object: Object {
@@ -674,7 +680,7 @@ impl TagRoutes {
                 name: Some(&row.1),
             },
             changes: &[],
-            details: &details,
+            details,
             compute_id: None,
         };
         let made = match made {
