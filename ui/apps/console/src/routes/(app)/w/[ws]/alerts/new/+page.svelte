@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A new alert on a saved query. -->
+<!-- A new alert on a saved query. Without the right to create alerts the page says so. -->
 <script lang="ts">
   import "#lib/queries/queries.css";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import AlertForm, { type AlertSave } from "#lib/alerts/AlertForm.svelte";
   import { emptyAlert } from "#lib/alerts/form.ts";
   import NotScheduled from "#lib/alerts/NotScheduled.svelte";
@@ -14,9 +14,13 @@
   import * as m from "#lib/i18n/gen/alerts.ts";
   import * as e from "#lib/i18n/gen/alerts-edit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
+  import Empty from "#lib/states/Empty.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const allowed = $derived(caps.data?.create.includes("alert") ?? false);
   let values = $state(emptyAlert());
 
   const create = createMutation(() => ({
@@ -35,12 +39,16 @@
     <a href={resolve("/(app)/w/[ws]/alerts", { ws })}>{m.title()}</a>
   </nav>
   <div class="k-page-head"><h1>{m.newAlert()}</h1></div>
-  <div class="al-stack">
-    <NotScheduled />
-    <AlertForm {ws} bind:values busy={create.isPending} error={create.error} onsubmit={(s) => create.mutateAsync(s)}>
-      {#snippet cancel()}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts", { ws })}>{e.cancel()}</a>
-      {/snippet}
-    </AlertForm>
-  </div>
+  {#if caps.isSuccess && !allowed}
+    <Empty title={m.newAlert()} body={m.noRightCreate()} icon="lock" />
+  {:else}
+    <div class="al-stack">
+      <NotScheduled />
+      <AlertForm {ws} bind:values busy={create.isPending} error={create.error} onsubmit={(s) => create.mutateAsync(s)}>
+        {#snippet cancel()}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts", { ws })}>{e.cancel()}</a>
+        {/snippet}
+      </AlertForm>
+    </div>
+  {/if}
 </div>
