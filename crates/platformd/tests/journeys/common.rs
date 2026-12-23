@@ -96,7 +96,9 @@ impl ComputeFiles {
 
 impl Drop for ComputeFiles {
     fn drop(&mut self) {
-        let members = self.members();
+        // The id of a member that ended unrecorded can be another process's by now.
+        let mut members = self.members();
+        members.retain(|pid| runs(*pid));
         for pid in &members {
             signal("-TERM", *pid);
         }

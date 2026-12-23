@@ -31473,7 +31473,7 @@
             }
           },
           {
-            "description": "Only this job's fires: `job_…`.",
+            "description": "Only this job's fires: its id (`job_…`) or its name.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -36469,7 +36469,7 @@
             }
           },
           {
-            "description": "Only this job's runs: `job_…`.",
+            "description": "Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -36570,7 +36570,7 @@
             }
           }
         },
-        "summary": "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
+        "summary": "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

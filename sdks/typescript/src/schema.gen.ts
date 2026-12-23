@@ -3196,7 +3196,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`. */
+        /** The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`. */
         get: operations["list_runs"];
         put?: never;
         post?: never;
@@ -18333,7 +18333,7 @@ export interface operations {
                 from: string;
                 /** @description The end of the range (RFC 3339), not in it; at most 31 days after its start. */
                 to: string;
-                /** @description Only this job's fires: `job_…`. */
+                /** @description Only this job's fires: its id (`job_…`) or its name. */
                 job?: string;
             };
             header?: never;
@@ -20787,7 +20787,7 @@ export interface operations {
                 page_size?: number;
                 /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order queued_at, newest first, id. */
                 page_token?: string;
-                /** @description Only this job's runs: `job_…`. */
+                /** @description Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id. */
                 job?: string;
                 /** @description Only runs in this state. */
                 state?: "queued" | "waiting" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";

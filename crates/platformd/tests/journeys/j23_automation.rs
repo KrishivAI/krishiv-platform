@@ -138,10 +138,10 @@ fn items(page: &Value) -> Result<&Vec<Value>, Box<dyn Error>> {
 }
 
 /// The attempts of a page that sent a statement. One that ended `lost` before it did is left out: the platform
-/// repeats it for free, at most [`MAX_LOST`] times for a task in one pass, and the first task of a run has some while
-/// the start of its compute still waits for its turn. No other end is left out.
+/// repeats it for free, at most [`MAX_LOST`] times for a task in one run, its repairs included, and the first task of
+/// a run has some while the start of its compute still waits for its turn. No other end is left out.
 fn sent(page: &Value) -> Result<Vec<&Value>, Box<dyn Error>> {
-    let mut lost: HashMap<(Option<u64>, Option<&str>), u32> = HashMap::new();
+    let mut lost: HashMap<Option<&str>, u32> = HashMap::new();
     let mut sent = Vec::new();
     for attempt in items(page)? {
         let queries = attempt["query_ids"].as_array().ok_or("no query ids")?;
@@ -149,10 +149,7 @@ fn sent(page: &Value) -> Result<Vec<&Value>, Box<dyn Error>> {
             sent.push(attempt);
             continue;
         }
-        let task = (
-            attempt["repair_pass"].as_u64(),
-            attempt["task_key"].as_str(),
-        );
+        let task = attempt["task_key"].as_str();
         let count = lost.entry(task).or_default();
         *count += 1;
         if *count > MAX_LOST {
@@ -343,20 +340,32 @@ async fn s06_a_job_that_keeps_failing_pauses_itself() -> Step {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "JB-1: the record of a scheduled run names the scheduler, not the service identity; a run by hand runs"]
 async fn s07_every_run_is_audited_as_the_service_identity() -> Step {
     let install = Install::start().await?;
     let robot = Robot::new(&install).await?;
     let job = robot
-        .create(&json!({ "tasks": [sql_task("load", "SELECT 1", &[])] }))
+        .create(&json!({
+            "tasks": [sql_task("load", "SELECT 1", &[])],
+            "triggers": [{ "kind": "cron", "expression": "*/10 * * * * *", "time_zone": "UTC" }],
+        }))
         .await?;
     assert_eq!(job["owner"]["id"], robot.id.as_str(), "{job}");
+    // One run by hand, and one the schedule starts. No engine runs here, so the fires after it may be skipped.
+    let scheduled = |record: &Value| record["details"]["actor"] == "scheduler";
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !robot.audit("job.run").await?.iter().any(scheduled) {
+        if Instant::now() > deadline {
+            return Err("the schedule started no run in 60 s".into());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     robot.run().await?;
-    for action in ["job.create", "job.run"] {
-        let records = robot.audit(action).await?;
-        let [record] = records.as_slice() else {
-            return Err(format!("not one {action}: {records:?}").into());
-        };
+    let mut records = robot.audit("job.run").await?;
+    assert!(records.iter().any(|r| !scheduled(r)), "{records:?}");
+    let created = robot.audit("job.create").await?;
+    assert_eq!(created.len(), 1, "{created:?}");
+    records.extend(created);
+    for record in &records {
         assert_eq!(record["principal"]["id"], robot.id.as_str(), "{record}");
         assert_eq!(record["principal"]["kind"], "service", "{record}");
         assert_eq!(record["outcome"], "allowed", "{record}");
