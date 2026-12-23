@@ -16,6 +16,7 @@ import {
   FOREIGN_CATALOGS_SERVED,
   TABLE_LOADS_SERVED,
 } from "../src/lib/catalog/served";
+import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
@@ -43,6 +44,7 @@ import {
   type Overrides,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  onboarding,
 } from "./stubs";
 import { TABLE_HISTORY } from "./table-history";
 
@@ -80,6 +82,23 @@ const PAGES: {
     controls: 2,
   },
   { path: "/w/acme", ready: "Home", controls: 20 },
+  // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
+  ...(ONBOARDING_SERVED
+    ? [
+        {
+          path: "/w/acme/onboarding",
+          ready: "Set up with your agent",
+          controls: 25,
+          // With the right to create a connection, so the connection form's entry is audited too.
+          overrides: {
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+              json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+            },
+          },
+        },
+      ]
+    : []),
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
   { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 26, part: ".bu-list > li:nth-child(2) .bu-alerts" },

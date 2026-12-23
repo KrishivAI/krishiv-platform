@@ -27,6 +27,7 @@
   "newCatalog": "Catalog",
   "newConnection": "Connection",
   "help": "Help",
+  "helpSetup": "Set up with your agent",
   "helpVersions": "Krishiv Platform {platform}, API {api}",
   "theme": "Theme",
   "themeSystem": "System",
