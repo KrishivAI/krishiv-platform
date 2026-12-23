@@ -24,6 +24,8 @@
   import { dataBytes, durationText } from "#lib/format.ts";
   import { planLines } from "#lib/sql/model.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import { offerOf } from "#lib/requests/offer.ts";
+  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -49,6 +51,7 @@
       ? detailOf(record.data, ran?.name, !computes.data || ran !== undefined || live(record.data.state))
       : undefined,
   );
+  const offer = $derived(record.data ? undefined : offerOf(record.error));
   const notFound = $derived(record.error instanceof ApiError && record.error.status === 404);
 
   const loc = $derived(locale());
@@ -102,6 +105,8 @@
 
   {#if record.isPending}
     <Loading lines={6} />
+  {:else if offer}
+    <Refused {ws} {offer} />
   {:else if notFound}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
       {#snippet actions()}

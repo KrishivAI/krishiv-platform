@@ -15,6 +15,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
+  import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
@@ -31,7 +32,6 @@
   import {
     allowed,
     type Area,
-    type Command,
     currentEntry,
     ME_MENU,
     type MenuEntry,
@@ -162,25 +162,6 @@
     }
   }
 
-  const commands = $derived<Command[]>([
-    ...nav.entries.map((e) => ({
-      id: `go:${e.id}`,
-      label: m.paletteGo({ page: label(e.id) }),
-      run: () => void openPath(base + e.path, goto),
-    })),
-    ...creatable.map((e) => ({
-      id: `new:${e.create}`,
-      label: newLabel(e.create),
-      run: () => void openPath(base + e.path, goto),
-    })),
-    ...THEMES.map((t) => ({
-      id: `theme:${t}`,
-      label: m.paletteTheme({ theme: themeLabel(t) }),
-      run: () => setTheme(t),
-    })),
-    { id: "sign-out", label: m.signOut(), run: () => signOut(false) },
-  ]);
-
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape" && navOpen) navOpen = false;
     if (head) return; // The Admin area: no palette there.
@@ -275,6 +256,9 @@
         <div class="lbl">
           {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
         </div>
+        {#if ONBOARDING_SERVED && ws !== undefined}
+          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {/if}
         {#if !head}
           <button
             role="menuitem"
@@ -347,7 +331,21 @@
       <div class={{ "k-page": paletteFailed }}>
         <Lazy load={palette}>
           {#snippet children(Palette)}
-            <Palette {commands} bind:open={paletteOpen} />
+            <Palette
+              menu={nav.entries}
+              {creatable}
+              {label}
+              {newLabel}
+              {themeLabel}
+              {setTheme}
+              {signOut}
+              {base}
+              {ws}
+              me={me.data?.id}
+              {client}
+              go={(path) => void openPath(path, goto)}
+              bind:open={paletteOpen}
+            />
           {/snippet}
         </Lazy>
       </div>

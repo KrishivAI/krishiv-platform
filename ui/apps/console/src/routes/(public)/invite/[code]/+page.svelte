@@ -20,6 +20,7 @@
   import { httpsUrl } from "#lib/auth/ceremony.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
+  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/invite.ts";
@@ -70,6 +71,7 @@
   });
 
   function signedIn() {
+    forgetSetupRedirects(); // someone else may have used this browser: their first run is not this person's
     queryClient.clear();
     void goto(resolve("/"), { replaceState: true });
   }

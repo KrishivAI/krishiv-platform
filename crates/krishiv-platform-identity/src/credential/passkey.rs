@@ -63,10 +63,10 @@ use crate::sign_in;
 pub const CEREMONY_MINUTES: i32 = 5;
 
 /// The organization's `sign_in.methods` value under which no passkey signs in (section 6a rule 3).
-const OIDC_ONLY: &str = "oidc_only";
+pub(crate) const OIDC_ONLY: &str = "oidc_only";
 
 /// The organization's `sign_in.methods` value under which a passkey is the only way in.
-const PASSKEY_ONLY: &str = "passkey_only";
+pub(crate) const PASSKEY_ONLY: &str = "passkey_only";
 
 /// The relying party: the install's host name (WebAuthn's RP id) and the console's origin. One per process.
 #[derive(Debug)]
@@ -107,6 +107,9 @@ pub enum PasskeyError {
     /// No live registration of the caller has the id (`404`).
     #[error("no such passkey ceremony")]
     UnknownCeremony,
+    /// The session that asked ended before the registration held the person's row (`401`).
+    #[error("the session has ended")]
+    SessionEnded,
     /// The authenticator's answer is not WebAuthn's JSON form (`400`).
     #[error("the authenticator's answer is malformed: {0}")]
     Malformed(String),
@@ -139,6 +142,7 @@ impl PasskeyError {
                 | Self::NoPasskey
                 | Self::StepEnded
                 | Self::UnknownCeremony
+                | Self::SessionEnded
                 | Self::Malformed(_)
                 | Self::Refused(_)
                 | Self::Name(_)
@@ -278,7 +282,8 @@ pub async fn register_begin(
 /// # Errors
 /// Refusals, after which the handler commits (the ceremony is spent): [`PasskeyError::UnknownCeremony`] (none of
 /// the caller's, ended, or used), [`PasskeyError::Malformed`], [`PasskeyError::Name`], [`PasskeyError::Refused`]
-/// (also a credential that is not discoverable under `passkey_only`), [`PasskeyError::AlreadyRegistered`]. Failures,
+/// (also a credential that is not discoverable under `passkey_only`), [`PasskeyError::AlreadyRegistered`],
+/// [`PasskeyError::SessionEnded`] (the caller's session is gone by the time the person's row is held). Failures,
 /// after which it rolls back: [`PasskeyError::StoredState`], a database or random-source failure.
 pub async fn register_finish(
     conn: &mut PgConnection,
@@ -330,6 +335,19 @@ pub async fn register_finish(
         .bind(principal_id)
         .execute(&mut *conn)
         .await?;
+    // A new code, a reset or a deactivation holds the same row while it ends the person's sessions, so a session that
+    // is gone here must not leave a passkey behind.
+    let signed_in: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE org_id = $1 AND principal_id = $2 AND id = $3)",
+    )
+    .bind(org_id)
+    .bind(principal_id)
+    .bind(caller.id.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if !signed_in {
+        return Err(PasskeyError::SessionEnded);
+    }
     let first: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM credentials \
          WHERE org_id = $1 AND principal_id = $2 AND kind IN ('passkey', 'totp'))",
@@ -367,11 +385,7 @@ pub async fn register_finish(
         Vec::new()
     };
     let session = if caller.stage == Stage::Enrol {
-        sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND id = $2")
-            .bind(org_id)
-            .bind(caller.id.as_uuid())
-            .execute(&mut *conn)
-            .await?;
+        session::end_enrol(conn, org_id, principal_id).await?;
         Some(session::open(conn, org_id, principal_id, Stage::Full, origin).await?)
     } else {
         None
@@ -488,7 +502,7 @@ pub async fn sign_in_finish(
             .await
         }
         // The ceremony's kind decides, not the cookie: a browser that holds a step from a password sign-in sends
-        // its cookie on a passkey-alone finish too (Fable e853aec2d finding 3), and the assertion is verified in
+        // its cookie on a passkey-alone finish too, and the assertion is verified in
         // full with user verification, so a step adds nothing to it.
         // A step the browser still holds is ended with the sign-in, in its transaction (Fable 7ed2cf7af nit 2).
         ("sign_in", step) => {

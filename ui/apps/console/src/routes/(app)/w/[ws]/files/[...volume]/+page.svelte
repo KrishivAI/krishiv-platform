@@ -13,7 +13,11 @@
   import { placesOf, placesQuery } from "#lib/files/places.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import * as sh from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import ShareActions from "#lib/share/ShareActions.svelte";
+  import { offerOf } from "#lib/requests/offer.ts";
+  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
@@ -39,6 +43,9 @@
   /** The volume itself: the lookup does not say whether it keeps versions, which a delete must know first. */
   const volume = createQuery(() => ({ ...objectQuery(ws, found?.id ?? ""), enabled: found !== undefined }));
 
+  /** A volume the person may only ask for. */
+  const offer = $derived(volume.data ? undefined : (offerOf(lookup.error) ?? offerOf(volume.error)));
+
   let view = $state<{ open: (prefix: string) => void }>();
   const pathOf = (names: string[]) => names.map(encodeURIComponent).join("/");
   /** The open volume's own place leads back to its root: the address alone would leave the open folder on screen. */
@@ -54,7 +61,13 @@
 </svelte:head>
 <div class="k-page">
   <div class="k-page-head"><h1>{f.menuFiles()}</h1></div>
-  <div class="fp" class:fp-two={!narrow.current && (chosen || volumes.length > 0)}>
+  {#if listed}
+    <nav class="row places" aria-label={sh.listPlaces()}>
+      <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })}>{sh.withMe()}</a>
+      <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })}>{sh.byMe()}</a>
+    </nav>
+  {/if}
+  <div class="fp" class:fp-two={chosen || volumes.length > 0}>
     {#if listed}
       <nav class="fp-places" aria-label={m.filesPlaces()}>
         {#if places.isPending}
@@ -98,12 +111,15 @@
           <h2 id="fp-volume">{found?.full_name ?? parts.join(".")}</h2>
           {#if found}
             <a href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: pathOf(parts) })}>{m.filesInCatalog()}</a>
+            {#key found.id}<ShareActions {ws} object={`volume/${found.id}`} name={found.full_name} />{/key}
           {/if}
         </div>
         {#if name === undefined}
           <Empty title={m.filesNotFound()} body={m.filesNotFoundBody()} icon="folder" />
         {:else if lookup.isPending}
           <Loading />
+        {:else if offer}
+          <Refused {ws} {offer} heading={2} />
         {:else if lookup.isError || !found}
           <ErrorState read error={lookup.error} title={m.filesNotFound()} onRetry={() => lookup.refetch()} />
         {:else if volume.isPending}
@@ -119,6 +135,7 @@
                 {ws}
                 vol={found.id}
                 name={parts.at(-1) ?? ""}
+                fullName={found.full_name}
                 versioned={keepsVersions(volume.data?.details)}
               />{/key}
           {:catch error}
@@ -133,13 +150,23 @@
 </div>
 
 <style>
+  /* Padding, so that the links are large enough to press and stand clear of what follows. */
+  .places {
+    margin-bottom: var(--space-3);
+  }
+  .places a {
+    padding-block: var(--space-1);
+  }
   .fp {
     display: grid;
     gap: var(--space-6);
     align-items: start;
   }
-  .fp-two {
-    grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  /* Here and not in the script, which hears of a new width only after the page was laid out at it. The same width as `narrow`. */
+  @media not (max-width: 1023px) {
+    .fp-two {
+      grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+    }
   }
   .fp-places ul {
     display: grid;

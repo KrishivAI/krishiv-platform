@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
 // capability report and the version. A route that no row serves yet has no answer here, as on the server, so a page
-// that calls one fails its tests (src/lib/api/served.test.ts holds the list). `settled` waits for the frame's reads
+// that calls one fails its tests (src/lib/api/served.test.ts holds the list); the setup read has one, all steps done, so Home stays Home. `settled` waits for the frame's reads
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
@@ -10,6 +10,7 @@ import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
+import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
 export const ME = {
   id: "m-1",
@@ -28,6 +29,8 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's quotas: 64 vCPUs running at once. */
+export const QUOTAS = { compute_vcpus: 64, version: 2 };
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -61,13 +64,16 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
-/** Each organization setting the sign-in page edits: the defaults of identity section 6a, one of them set. */
+/** Each organization setting the console edits: the sign-in page's (the defaults of identity section 6a, one of them
+ * set) and the product analytics of the settings page. */
 export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
+      { key: "analytics.events", value: "off", version: 0 },
+      { key: "analytics.retention_days", value: 90, version: 2 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -166,6 +172,47 @@ export const SYSTEM_HEALTH = {
     { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
   ],
 };
+
+/** The backup schedule: daily, kept in the install's own object store, which is on the same machine. */
+export const BACKUP_SCHEDULE = {
+  enabled: true,
+  cron: "0 2 * * *",
+  timezone: "UTC",
+  keep: 7,
+  target: "install",
+  targets: [
+    { name: "install", same_machine: true },
+    { name: "offsite", same_machine: false },
+  ],
+  next_at: "2026-11-29T02:00:00Z",
+  version: 3,
+};
+
+const backup = (id: string, day: string, more: object) => ({
+  id: `bkp_01jde6x3rgf8xsrbaebxn7${id}`,
+  state: "complete",
+  trigger: "schedule",
+  target: "install",
+  platform_version: "0.3.0",
+  requested_at: `${day}T02:00:00Z`,
+  started_at: `${day}T02:00:04Z`,
+  finished_at: `${day}T02:01:16Z`,
+  size_bytes: 48_234_496,
+  ...more,
+});
+export const BACKUP_ASKED = {
+  id: "bkp_01jde6x3rgf8xsrbaebxn7q9zz",
+  state: "queued",
+  trigger: "manual",
+  target: "install",
+  requested_at: "2026-11-28T17:41:00Z",
+};
+/** The backups, newest first: one that failed, one made by the schedule, and one before an upgrade that was tried. */
+export const BACKUPS = [
+  backup("q9c3", "2026-11-28", { state: "failed", reason: "target_unreachable", size_bytes: null }),
+  backup("q9c2", "2026-11-27", {}),
+  backup("q9c1", "2026-11-26", { trigger: "upgrade", target: "offsite", verified_at: "2026-11-26T09:30:00Z" }),
+];
 
 /** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
 export const MONITORING_OVERRIDES = {
@@ -938,10 +985,11 @@ export const WS_MEMBERS = {
 
 /** A service principal that is not a member of acme. */
 export const NIGHTLY = { id: "sp_01jde6x3rgf8xsrbaebxn7q3ad", kind: "service_principal", name: "nightly-load" };
+/** An agent of acme: only the search of the workspace, which the Share dialog uses, answers agents. */
+const FORECASTER = { id: "agt_01jde6x3rgf8xsrbaebxn7q3ae", kind: "agent", name: "forecaster" };
 /** The principal picker over the organization (`GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals`): the active people, the teams with an
  * active person and the service principals whose name or address starts with `q`, at most 20. */
 function found(query: URLSearchParams): { items: { id: string; kind: string; name: string; email?: string }[] } {
-  if (query.get("scope") !== "organization") return { items: [] };
   const q = (query.get("q") ?? "").toLowerCase();
   const all: { id: string; kind: string; name: string; email?: string }[] = [
     ...PEOPLE.items
@@ -949,7 +997,7 @@ function found(query: URLSearchParams): { items: { id: string; kind: string; nam
       .map((p) => ({ id: p.id, kind: "person", name: p.name, email: p.email })),
     ...TEAMS.items.filter((t) => t.member_count > 0).map((t) => ({ id: t.id, kind: "team", name: t.name })),
     { id: "sp_01jde6x3rgf8xsrbaebxn7q3aa", kind: "service_principal", name: "ci-deploy" },
-    NIGHTLY,
+    query.get("scope") === "organization" ? NIGHTLY : FORECASTER,
   ];
   const starts = (text: string | undefined) => text?.toLowerCase().startsWith(q) ?? false;
   return { items: all.filter((p) => starts(p.name) || starts(p.email)).slice(0, 20) };
@@ -1314,6 +1362,59 @@ export const FILES_PAGE: Overrides = {
     json: { items: [volume("vol_landing", "raw", "landing")] },
   },
 };
+/** What two teams were given on a table, a volume and a secret (the secret has no page to open). */
+export const SHARED_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared": {
+    json: {
+      items: [
+        { id: "g1", object: "table/tbl_order", name: "main.sales.order", verb: "READ" },
+        { id: "g2", object: "table/tbl_order", name: "main.sales.order", verb: "WRITE" },
+        { id: "g3", object: "volume/vol_landing", name: "main.raw.landing", verb: "READ" },
+        { id: "g4", object: "secret/sec_smtp", name: "smtp", verb: "READ", expires_at: "2027-01-31T09:00:00Z" },
+      ].map((x) => ({
+        ...x,
+        kind: "",
+        grantee: { kind: "group", id: "grp_eng", name: "data-eng" },
+        granted_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+        granted_at: "2026-11-20T09:00:00Z",
+      })),
+    },
+  },
+};
+/** Two requests that wait for the caller, and two of the caller's own. */
+const accessRequest = (id: string, object: string, name: string, verbs: string[], more: object = {}) => ({
+  id,
+  object,
+  name,
+  verbs,
+  requester: { kind: "person", id: "usr_ravi", name: "Ravi Shah" },
+  message: "",
+  state: "open",
+  created_at: "2026-11-20T09:00:00Z",
+  version: 1,
+  ...more,
+});
+const MINE = { requester: { kind: "person", id: ME.id, name: ME.name } };
+export const ACCESS_REQUESTS_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests": {
+    json: {
+      items: [
+        accessRequest("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
+          message: "I am on call this week and need to run the health checks.",
+        }),
+        accessRequest("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
+        accessRequest("arq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
+        accessRequest("arq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
+          ...MINE,
+          state: "approved",
+          decided_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+          decided_at: "2026-11-21T09:00:00Z",
+          version: 2,
+        }),
+      ],
+    },
+  },
+};
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
@@ -1546,10 +1647,42 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
+/** A returning person's Home: the newest is a query the list still knows, the last one is not. */
+export const HOME: components["schemas"]["HomeBody"] = {
+  workspace_id: WORKSPACE.id,
+  recent: [
+    { kind: "query", id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1", state: "running", at: "2026-11-28T17:40:40Z" },
+    { kind: "query", id: "stmt_2", state: "failed", at: "2026-11-28T17:38:51Z" },
+    { kind: "query", id: "stmt_3", state: "succeeded", at: "2026-11-28T17:20:00Z" },
+    { kind: "query", id: "stmt_4", state: "cancelled", at: "2026-11-28T17:10:00Z" },
+  ],
+  failed_runs: [],
+  first_steps: {
+    done: 1,
+    total: 3,
+    steps: [
+      { step: "mcp_connected", at: "2026-11-20T09:00:00Z" },
+      { step: "data_connected", at: null },
+      { step: "first_query", at: null },
+    ],
+  },
+  compute: { name: "default", state: "running", size: "XS", idle_timeout_seconds: 1800 },
+};
+
 export const CAPABILITIES_CREATE_COMPUTE = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
+
+const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
+
+/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default, so Home stays Home. */
+export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
+  sample: { state: extra.sample ?? "absent", operation: null },
+  dismissed: extra.dismissed ?? false,
+});
 
 /** Every request to the API, in order, for the tests that check what was sent. */
 /** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
@@ -1576,7 +1709,6 @@ export const NOTEBOOK_SESSION = {
   id: "nbs_1",
   file_id: NB_FILE,
   compute: "default",
-  connect_session_id: "cs-7f3a",
   kernels: [],
   created_at: NOW,
 };
@@ -1730,6 +1862,7 @@ export const fullRun = (i: number, state: string, extra: Record<string, unknown>
   job_id: "job_daily_device_stats",
   job_name: "daily_device_stats",
   job_version: 3,
+  first_job_version: 3,
   parameters: {},
   state,
   trigger_kind: "cron",
@@ -1889,6 +2022,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let quietSince = Date.now();
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
+  const decisions: Decisions = new Map();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -1928,7 +2062,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
-    (route) => route.fulfill({ json: { cells: [] } }),
+    (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
   /** How many calls each override has answered. */
@@ -1952,6 +2086,17 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       return;
     }
     // A password change: a current password starting with `wrong` is `400 wrong_password`, any other a 204.
+    if (method === "PUT" && url.pathname === "/api/v1/org/system/backup-schedule") {
+      const set = route.request().postDataJSON() as object;
+      await route.fulfill({ json: { ...BACKUP_SCHEDULE, ...set, version: BACKUP_SCHEDULE.version + 1 } });
+      answer(url);
+      return;
+    }
+    if (method === "POST" && url.pathname === "/api/v1/org/system/backups") {
+      await route.fulfill({ status: 202, json: BACKUP_ASKED });
+      answer(url);
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/v1/me/credentials/password:change") {
       const { current } = route.request().postDataJSON() as { current: string };
       await (current.startsWith("wrong")
@@ -2031,7 +2176,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         return;
       }
     }
-    const json = answerFor(method, url, route.request());
+    const json = answerFor(method, url, route.request(), decisions);
     if (json === undefined) {
       await route.fulfill({
         status: 404,
@@ -2074,7 +2219,7 @@ function servicePrincipalConflict(method: string, path: string, request: Request
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
 }
 
-function answerFor(method: string, url: URL, request: Request): unknown {
+function answerFor(method: string, url: URL, request: Request, decisions: Decisions): unknown {
   const path = url.pathname;
   if (method === "GET") {
     switch (path) {
@@ -2082,6 +2227,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/quotas":
+        return QUOTAS;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
@@ -2099,6 +2246,9 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
+        return onboarding();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -2111,6 +2261,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return MY_SESSIONS;
       case "/api/v1/org/system/health":
         return SYSTEM_HEALTH;
+      case "/api/v1/org/system/backup-schedule":
+        return BACKUP_SCHEDULE;
+      case "/api/v1/org/system/backups":
+        return { items: BACKUPS };
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -2131,6 +2285,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return OBJECT_ORDER;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
         return HEALTH;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
+        return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
@@ -2241,6 +2397,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
+  const proposal = proposalAnswer(method, path, decisions);
+  if (proposal) return proposal;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
@@ -2318,14 +2476,21 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org/quotas" && method === "PUT")
+    return { ...request.postDataJSON(), version: QUOTAS.version + 1 };
   if (path === "/api/v1/org" && method === "PATCH")
     return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
+  // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
+      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+        url.searchParams.get("object") ?? "",
+      )
       ? GRANTS
       : undefined;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
@@ -2386,3 +2551,34 @@ function teamConflict(method: string, path: string, request: Request): boolean {
   }
   return false;
 }
+
+/** An external Postgres, registered as the catalog `crm`. */
+export const FOREIGN = {
+  id: "cat_crm",
+  name: "crm",
+  kind: "foreign",
+  owner: "usr_asha",
+  comment: null,
+  created_at: NOW,
+  version: 1,
+  connection: "con_crm",
+};
+
+export const CRM = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+    json: { items: [{ id: "cat_crm", kind: "catalog", full_name: "crm" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm": { json: FOREIGN },
+  // As the server lists them: no id, a schema is its name.
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas": {
+    json: { items: [{ name: "public" }, { name: "sales" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas/sales/tables": {
+    json: {
+      items: [
+        { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
+        { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
+      ],
+    },
+  },
+};
