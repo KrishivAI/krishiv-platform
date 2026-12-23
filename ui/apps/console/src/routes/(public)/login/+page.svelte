@@ -27,10 +27,14 @@
   import * as m from "#lib/i18n/gen/login.ts";
   import * as states from "#lib/i18n/gen/states.ts";
   import { openPath, safeNext } from "#lib/nav.ts";
+  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import { keys } from "#lib/query.ts";
   import Loading from "#lib/states/Loading.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+
+  // Every session ends here (sign out, revoke all, a `401`): the next person in this tab gets their own first run.
+  forgetSetupRedirects();
 
   const queryClient = useQueryClient();
   const methods = createQuery(() => ({

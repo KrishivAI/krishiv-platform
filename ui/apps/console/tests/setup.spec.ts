@@ -103,6 +103,7 @@ test("a link that lasts past today names the day as well", async ({ page }) => {
 });
 
 test("one call makes the first person, then a passkey and Home, each page naming its step", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("krishiv.setupShown", "ws_01jde6x3rgf8xsrbaebxn7q37a"));
   await standInPasskey(page);
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/setup", { json: { state: "enrol" } });
@@ -148,6 +149,8 @@ test("one call makes the first person, then a passkey and Home, each page naming
   // The server's ten codes are not shown: nothing in 0.1 takes them.
   await expect(page).toHaveURL(/\/w\/acme$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  // What the old install's sign-in left here is forgotten: Home may open the setup page again.
+  expect(await page.evaluate(() => localStorage.getItem("krishiv.setupShown"))).toBeNull();
 });
 
 test("a password under 8 characters is caught before the call", async ({ page }) => {
