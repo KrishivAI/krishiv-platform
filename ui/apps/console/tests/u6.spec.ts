@@ -116,7 +116,7 @@ const PAGES: {
   { path: "/org/sign-in", ready: "Sign-in", controls: 29 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 19 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 19 },
-  { path: "/org/settings", ready: "Settings", controls: 17 },
+  { path: "/org/settings", ready: "Settings", controls: 19 },
   { path: "/org/quotas", ready: "Quotas", controls: 17 },
   { path: "/org/flags", ready: "Feature flags", controls: 26 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 26 },
