@@ -252,7 +252,7 @@ impl Dump {
 }
 
 /// Reads to the end and keeps the last [`SAID`] bytes.
-pub(super) async fn last_words(from: &mut ChildStderr) -> String {
+async fn last_words(from: &mut ChildStderr) -> String {
     let mut kept = VecDeque::with_capacity(SAID * 2);
     let mut chunk = [0_u8; 1024];
     // A read error ends it as the end does: these words only help the log.

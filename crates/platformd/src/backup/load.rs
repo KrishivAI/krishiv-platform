@@ -3,6 +3,7 @@
 //! A backup's dump into an empty database: `pg_restore` as the owner role, never as a superuser, so that what a dump
 //! holds can do no more than the owner may.
 
+use std::collections::VecDeque;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -11,10 +12,11 @@ use std::sync::Arc;
 use krishiv_platform_backup::{BackupError, Facts, Kit, Manifest, RowCounts, Vault, open};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions, Connection, PgConnection};
+use tokio::io::AsyncReadExt as _;
 use tokio::process::Command;
 use tokio::runtime::Handle;
 
-use super::dump::{last_words, pg_env, row_counts};
+use super::dump::{pg_env, row_counts};
 use super::worker::database;
 use crate::serve::ServeError;
 
@@ -22,6 +24,10 @@ use crate::serve::ServeError;
 pub const PG_RESTORE: &str = "KRISHIV_PG_RESTORE";
 /// How much of the dump is handed on at once.
 const CHUNK: usize = 1 << 16;
+/// How many of the lines in which `pg_restore` names an error are kept, the last ones.
+const ERRORS: usize = 8;
+/// How much of the start of such a line is kept, in bytes.
+const ERROR_LINE: usize = 512;
 
 /// Whether the database of `conn` has a table of its own.
 ///
@@ -63,7 +69,7 @@ pub(super) async fn load<V: Vault + Send + 'static>(
             "--exit-on-error",
             "--single-transaction",
         ])
-        .arg(format!("--dbname={name}"))
+        .arg(format!("--dbname={}", conninfo(name)))
         .env_clear()
         .envs(env)
         .stdin(Stdio::piped())
@@ -83,7 +89,15 @@ pub(super) async fn load<V: Vault + Send + 'static>(
         (fed, into)
     });
     // What it says is read all the while: a full pipe would stop it.
-    let said = tokio::spawn(async move { last_words(&mut stderr).await });
+    let said = tokio::spawn(async move {
+        let mut said = Said::default();
+        let mut chunk = [0_u8; 1024];
+        // A read error ends it as the end does: these words only help the reader.
+        while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
+            said.hears(chunk.get(..n).unwrap_or_default());
+        }
+        said.errors()
+    });
     let (fed, into) = feeding
         .await
         .map_err(|e| ServeError::Config(format!("reading the backup: {e}")))?;
@@ -101,23 +115,57 @@ pub(super) async fn load<V: Vault + Send + 'static>(
         Ok(facts)
     } else {
         Err(ServeError::Config(format!(
-            "pg_restore ended with {status}: {}",
-            without_rows(&said)
+            "pg_restore ended with {status}: {said}"
         )))
     }
 }
 
-/// The errors in what `pg_restore` said, without the lines that quote the failed statement or a row: those can hold
-/// anything the database holds, and this text ends up in a terminal or a log.
-fn without_rows(said: &str) -> String {
-    let errors: Vec<&str> = said
-        .lines()
-        .filter(|line| line.starts_with("pg_restore:"))
-        .collect();
-    if errors.is_empty() {
-        "it named no error of its own".to_owned()
-    } else {
-        errors.join("\n")
+/// The connection string that names the database `name` and nothing else: `pg_restore` reads a bare name with a `=`
+/// or a URL in it as a connection string of its own.
+fn conninfo(name: &str) -> String {
+    let quoted = name.replace('\\', r"\\").replace('\'', r"\'");
+    format!("dbname='{quoted}'")
+}
+
+/// The errors in what `pg_restore` says, without the lines that quote the failed statement or a row: those can hold
+/// anything the database holds, and this text ends up in a terminal or a log. They are picked while it is read, as
+/// the statement comes after its error and can be of any length.
+#[derive(Default)]
+struct Said {
+    /// The start of the line being read.
+    line: Vec<u8>,
+    kept: VecDeque<String>,
+}
+
+impl Said {
+    fn hears(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            if *byte == b'\n' {
+                self.line_ends();
+            } else if self.line.len() < ERROR_LINE {
+                self.line.push(*byte);
+            }
+        }
+    }
+
+    fn line_ends(&mut self) {
+        if self.line.starts_with(b"pg_restore:") {
+            if self.kept.len() == ERRORS {
+                self.kept.pop_front();
+            }
+            self.kept
+                .push_back(String::from_utf8_lossy(&self.line).trim_end().to_owned());
+        }
+        self.line.clear();
+    }
+
+    fn errors(mut self) -> String {
+        self.line_ends();
+        if self.kept.is_empty() {
+            "it named no error of its own".to_owned()
+        } else {
+            Vec::from(self.kept).join("\n")
+        }
     }
 }
 
@@ -219,6 +267,15 @@ pub(super) async fn connect(
 mod tests {
     use super::*;
 
+    fn errors_in(said: &str) -> String {
+        let mut heard = Said::default();
+        // In pieces, as a pipe gives them.
+        for piece in said.as_bytes().chunks(7) {
+            heard.hears(piece);
+        }
+        heard.errors()
+    }
+
     #[test]
     fn a_failed_restore_quotes_no_row_and_no_statement() {
         let said = "pg_restore: error: COPY failed for table \"tokens\": ERROR:  duplicate key value\n\
@@ -226,13 +283,34 @@ mod tests {
                     CONTEXT:  COPY tokens, line 1\n\
                     Command was: INSERT INTO tokens\nVALUES ('secret-2');";
         assert_eq!(
-            without_rows(said),
+            errors_in(said),
             "pg_restore: error: COPY failed for table \"tokens\": ERROR:  duplicate key value"
         );
         assert_eq!(
-            without_rows("VALUES ('secret-3');"),
+            errors_in("VALUES ('secret-3');"),
             "it named no error of its own"
         );
+    }
+
+    #[test]
+    fn a_long_statement_does_not_push_its_error_out() {
+        let error = "pg_restore: error: could not execute query: ERROR:  no such type";
+        let said = format!("{error}\nCommand was: {}\n", "SELECT 1;\n".repeat(2000));
+        assert_eq!(errors_in(&said), error);
+        let many: Vec<String> = (0..20)
+            .map(|n| format!("pg_restore: warning: {n}"))
+            .collect();
+        let last: Vec<String> = many.iter().skip(20 - ERRORS).cloned().collect();
+        assert_eq!(errors_in(&many.join("\n")), last.join("\n"));
+        let long = format!("pg_restore: {}", "x".repeat(ERROR_LINE * 2));
+        assert_eq!(errors_in(&long).len(), ERROR_LINE);
+    }
+
+    #[test]
+    fn a_database_name_is_never_read_as_a_connection_string() {
+        assert_eq!(conninfo("krishiv_restore_1"), "dbname='krishiv_restore_1'");
+        assert_eq!(conninfo("host=other"), "dbname='host=other'");
+        assert_eq!(conninfo(r"a' host=\b"), r"dbname='a\' host=\\b'");
     }
 
     #[test]
