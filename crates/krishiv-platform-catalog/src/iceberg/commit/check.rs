@@ -229,7 +229,7 @@ fn path_properties(location: &TableLocation, new: &TableMetadata) -> Result<(), 
 }
 
 /// The files of `list` (`statistics` or `partition-statistics`); the ones the stored metadata does not hold add
-/// their stated size.
+/// their stated size. A local path is compared as [`file_url`] spells it.
 fn statistics(
     location: &TableLocation,
     old: Option<&TableMetadata>,
@@ -237,14 +237,22 @@ fn statistics(
     list: &str,
     sizes: &mut Sizes,
 ) -> Result<(), CheckError> {
+    let spelled = |file: &Map<String, Value>| {
+        let mut file = file.clone();
+        if let Some(Value::String(path)) = file.get_mut("statistics-path") {
+            *path = file_url(path).into_owned();
+        }
+        file
+    };
     let stored = old.map(|m| items(m, list)).transpose()?.unwrap_or_default();
+    let stored: Vec<_> = stored.into_iter().map(spelled).collect();
     for file in items(new, list)? {
         let path = file
             .get("statistics-path")
             .and_then(Value::as_str)
             .ok_or_else(|| malformed(format!("a file of `{list}` has no `statistics-path`")))?;
         location.check(path)?;
-        if !stored.contains(&file) {
+        if !stored.contains(&spelled(file)) {
             let size = file.get("file-size-in-bytes").and_then(Value::as_u64);
             sizes.add(path, size.unwrap_or(0));
         }
@@ -534,6 +542,27 @@ mod tests {
             Ok(CommitBytes::default())
         );
         assert_eq!(files.reads(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_stored_statistics_file_in_hadoops_spelling_is_not_added_again() {
+        let files = Mem::default();
+        let location = TableLocation::parse("file:///t").expect("location");
+        for list in ["statistics", "partition-statistics"] {
+            let with = |path: &str| {
+                md(json!({"location": "file:///t", "snapshots": [],
+                    list: [{"snapshot-id": 1, "statistics-path": path, "file-size-in-bytes": 5}]}))
+            };
+            for (stored, sent, added) in [
+                ("file:///t/s", "file:/t/s", 0),
+                ("file:/t/s", "file:///t/s", 0),
+                ("file:///t/s", "file:/t/new", 5),
+            ] {
+                let (old, new) = (with(stored), with(sent));
+                let got = check(&files, &location, Some(&old), &new, None, MAX_COMMIT_READ).await;
+                assert_eq!(got.map(|b| b.added), Ok(added), "{list}: {stored}, {sent}");
+            }
+        }
     }
 
     /// Spark's Hadoop paths have one slash after `file:`, the table's own files three: one file either way, read and

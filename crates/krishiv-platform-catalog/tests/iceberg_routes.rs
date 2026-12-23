@@ -1374,7 +1374,34 @@ async fn a_table_under_a_nested_namespace_is_absent() -> TestResult {
         let (status, _) = call(&app, Method::HEAD, &path, None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{table}");
     }
-    // A table to make there is still a bad request, as the namespace is.
+    // So it is for a commit to it and for a rename of it.
+    let commit = json!({"requirements": [], "updates": []});
+    let rename = json!({"source": {"namespace": ["a", "t1"], "name": "snapshots"},
+        "destination": {"namespace": ["a"], "name": "t2"}});
+    for (path, sent) in [
+        (format!("{base}/a%1Ft1/tables/snapshots"), commit),
+        (format!("/iceberg/v1/{}/tables/rename", w.prefix()), rename),
+    ] {
+        let (status, body) = call(&app, Method::POST, &path, Some(sent)).await?;
+        assert_eq!(
+            (status, kind(&body)),
+            (StatusCode::NOT_FOUND, "NoSuchTableException"),
+            "{path}"
+        );
+    }
+    // A table to rename into one is a bad request, as a table to make there and the namespace are.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/iceberg/v1/{}/tables/rename", w.prefix()),
+        Some(json!({"source": {"namespace": ["a"], "name": "t1"},
+            "destination": {"namespace": ["a", "t1"], "name": "t2"}})),
+    )
+    .await?;
+    assert_eq!(
+        (status, kind(&body)),
+        (StatusCode::BAD_REQUEST, "BadRequestException")
+    );
     let (status, body) = call(
         &app,
         Method::POST,

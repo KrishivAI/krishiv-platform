@@ -149,8 +149,8 @@ pub fn namespace_from_path(segment: &str) -> Result<String, IcebergError> {
     namespace_from_levels(&levels)
 }
 
-/// The one level of a namespace a path names as one that exists. Namespaces have one level, so a nested one is absent,
-/// and the answer reads nothing of the catalog. Spark asks for the metadata table `ns.t.snapshots` as the table
+/// The one level of a namespace a path names as one that exists. Namespaces have one level, so a nested one is absent
+/// without a look for it. Spark asks for the metadata table `ns.t.snapshots` as the table
 /// `snapshots` of the namespace `ns.t`, and falls back to the table `ns.t` only on an absence.
 ///
 /// # Errors
@@ -167,10 +167,22 @@ pub fn existing_namespace(segment: &str) -> Result<String, IcebergError> {
 /// # Errors
 /// [`IcebergError::NoSuchTable`] for more than one level; [`IcebergError::BadRequest`] for an empty one.
 pub fn namespace_of_table(segment: &str, table: &str) -> Result<String, IcebergError> {
-    namespace_from_path(segment).map_err(|e| match e {
+    namespace_from_path(segment).map_err(|e| absent_table(e, table))
+}
+
+/// [`namespace_of_table`] for a namespace given as its levels (the source of a rename).
+///
+/// # Errors
+/// [`IcebergError::NoSuchTable`] for more than one level; [`IcebergError::BadRequest`] for none or an empty one.
+pub fn levels_of_table(levels: &[String], table: &str) -> Result<String, IcebergError> {
+    namespace_from_levels(levels).map_err(|e| absent_table(e, table))
+}
+
+fn absent_table(e: IcebergError, table: &str) -> IcebergError {
+    match e {
         IcebergError::NestedNamespace(name) => IcebergError::NoSuchTable(format!("{name}.{table}")),
         e => e,
-    })
+    }
 }
 
 /// The one level of a namespace given as its levels (a request body, the `parent` of a list).

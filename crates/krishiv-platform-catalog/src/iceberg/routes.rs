@@ -61,8 +61,8 @@ use serde::Serialize;
 use crate::branches::store::BranchKey;
 use crate::branches::{self, Branch, BranchScope, BranchState, BranchTable};
 use crate::iceberg::address::{
-    PageToken, Prefix, Warehouse, existing_namespace, namespace_from_levels, namespace_of_table,
-    page_size,
+    PageToken, Prefix, Warehouse, existing_namespace, levels_of_table, namespace_from_levels,
+    namespace_of_table, page_size,
 };
 use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::route::{
@@ -1219,7 +1219,10 @@ async fn rename_table(
         let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
         let request = body(request)?;
         let from = scope
-            .schema(&namespace_from_levels(&request.source.namespace)?)
+            .schema(&levels_of_table(
+                &request.source.namespace,
+                &request.source.name,
+            )?)
             .await?;
         let table = scope.table(&from, &request.source.name).await?;
         if let Err(no) = scope.require(

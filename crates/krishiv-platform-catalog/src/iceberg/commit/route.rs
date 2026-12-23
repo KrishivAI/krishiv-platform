@@ -36,7 +36,7 @@ use uuid::Uuid;
 use crate::api::wire::dotted;
 use crate::branches::through::Through;
 use crate::branches::{self, BranchTable};
-use crate::iceberg::address::namespace_from_path;
+use crate::iceberg::address::namespace_of_table;
 use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::admission::admit;
 use crate::iceberg::commit::check::{Files, MAX_COMMIT_READ, MAX_FILE, ReadError, check};
@@ -199,7 +199,7 @@ async fn commit(
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace, name) = path(names)?;
     let request = body(request)?;
-    let namespace = namespace_from_path(&namespace)?;
+    let namespace = namespace_of_table(&namespace, &name)?;
     let step = resolve(
         state,
         caller,

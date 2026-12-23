@@ -53,8 +53,8 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 | `renameTable` | `POST /v1/{prefix}/tables/rename` | `MANAGE` on the table and `CREATE TABLE` on the target namespace |
 
 - **Namespaces have one level.** A namespace is a schema of the catalog. A request that would create a
-  nested namespace, or a table in one, is refused with `400`. A request that names one as existing gets
-  `404`: `NoSuchTableException` for a table in it, `NoSuchNamespaceException` for the namespace. Spark
+  nested namespace, or a table in one (also by a rename into it), is refused with `400`. A request that
+  names one as existing, such as a load, a commit or the source of a rename, gets `404`: `NoSuchTableException` for a table in it, `NoSuchNamespaceException` for the namespace. Spark
   relies on this to read metadata tables such as `ns.table.snapshots`. Listing with a `parent` returns no
   namespaces, and an unknown `parent` is `NoSuchNamespaceException`.
 - **Properties.** `createNamespace` stores the namespace's properties. `updateProperties` answers `updated`,
