@@ -213,6 +213,9 @@ struct Side {
     table: Uuid,
     /// A branch of that table.
     branch: Uuid,
+    /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
+    /// the days its workspace keeps snapshots. The table keeps them one day more.
+    figure: i64,
     token: String,
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
@@ -415,12 +418,6 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
-            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
-                                             operation) \
-             VALUES ($1, $2, $4, 1, 1, 2, $4::text)",
-            vec![table],
-        ),
-        (
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
@@ -430,6 +427,30 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         binds.extend(ids);
         exec(db, org, Some(ws), sql, &binds).await?;
     }
+    let figure = if name == "alpha" { 111 } else { 222 };
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_data_files) \
+         VALUES ($1, $2, $3, 1, 1, 2, $3::text, $4)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(figure)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), NULL, NULL, $4), ($1, $2, gen_random_uuid(), $3, 'table', $4 + 1)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(i32::try_from(figure)?)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
         db,
@@ -517,6 +538,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         schema,
         table,
         branch,
+        figure,
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
@@ -806,6 +828,29 @@ const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/tags",
 ];
 
+/// An answer of [`NAMES_NO_OBJECT`] shows no id of the other side, and the caller's own number where it has one.
+fn assert_own_figures(path: &str, answer: &Value, me: &Side, other: &Side, what: &str) {
+    assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
+    let shown = match path {
+        "/api/v1/w/{ws}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![(&days["value"], me.figure)]
+        }
+        "/api/v1/w/{ws}/tables/{id}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![
+                (&days["value"], me.figure + 1),
+                (&days["inherited"], me.figure),
+            ]
+        }
+        "/api/v1/w/{ws}/tables/{id}/health" => vec![(&answer["data_files"], me.figure)],
+        _ => Vec::new(),
+    };
+    for (number, own) in shown {
+        assert_eq!(number, &json!(own), "{what}: {answer}");
+    }
+}
+
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
     assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
@@ -879,7 +924,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 );
                 let what = format!("GET {} own", uri(&me.ws_id()));
                 if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
-                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                    assert_own_figures(entry.path, &own, me, other, &what);
                 } else {
                     assert_own_only(&own, me, other, &what);
                 }

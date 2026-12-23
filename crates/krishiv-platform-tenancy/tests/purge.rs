@@ -157,8 +157,8 @@ impl Fixture {
     }
 }
 
-/// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog, and a table when `table` is
-/// true.
+/// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog, the workspace's cleanup
+/// settings, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -223,6 +223,14 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(catalog.to_string())
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), 30)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -264,6 +272,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     f.run(&job).await?;
     for table in [
         "saved_queries",
+        "maintenance_policies",
         "tag_assignments",
         "tags",
         "objects",

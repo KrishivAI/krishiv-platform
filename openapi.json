@@ -6876,7 +6876,6 @@
         "description": "`snapshot_expiry` of a [`MaintenanceUpdate`].",
         "properties": {
           "enabled": {
-            "default": null,
             "description": "Whether old snapshots are removed.",
             "type": [
               "boolean",
@@ -6884,7 +6883,6 @@
             ]
           },
           "keep_days": {
-            "default": null,
             "description": "Days a snapshot stays.",
             "format": "int64",
             "type": [
@@ -6893,7 +6891,6 @@
             ]
           },
           "keep_last": {
-            "default": null,
             "description": "The newest snapshots that stay whatever their age.",
             "format": "int64",
             "type": [
@@ -6987,7 +6984,6 @@
         "description": "`orphans` of a [`MaintenanceUpdate`].",
         "properties": {
           "enabled": {
-            "default": null,
             "description": "Whether files no snapshot refers to are deleted.",
             "type": [
               "boolean",
@@ -6995,7 +6991,6 @@
             ]
           },
           "older_than_days": {
-            "default": null,
             "description": "Days since such a file was written before it may go.",
             "format": "int64",
             "type": [
@@ -7029,19 +7024,10 @@
         "properties": {
           "orphans": {
             "$ref": "#/components/schemas/MaintenanceOrphansUpdate",
-            "default": {
-              "enabled": null,
-              "older_than_days": null
-            },
             "description": "Files no snapshot refers to."
           },
           "snapshot_expiry": {
             "$ref": "#/components/schemas/MaintenanceExpiryUpdate",
-            "default": {
-              "enabled": null,
-              "keep_days": null,
-              "keep_last": null
-            },
             "description": "Old snapshots."
           }
         },

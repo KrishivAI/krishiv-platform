@@ -6681,23 +6681,18 @@ export interface components {
         };
         /** @description `snapshot_expiry` of a [`MaintenanceUpdate`]. */
         MaintenanceExpiryUpdate: {
-            /**
-             * @description Whether old snapshots are removed.
-             * @default null
-             */
-            enabled: boolean | null;
+            /** @description Whether old snapshots are removed. */
+            enabled?: boolean | null;
             /**
              * Format: int64
              * @description Days a snapshot stays.
-             * @default null
              */
-            keep_days: number | null;
+            keep_days?: number | null;
             /**
              * Format: int64
              * @description The newest snapshots that stay whatever their age.
-             * @default null
              */
-            keep_last: number | null;
+            keep_last?: number | null;
         };
         /** @description A maintenance setting that is on or off. */
         MaintenanceFlag: {
@@ -6742,17 +6737,13 @@ export interface components {
         };
         /** @description `orphans` of a [`MaintenanceUpdate`]. */
         MaintenanceOrphansUpdate: {
-            /**
-             * @description Whether files no snapshot refers to are deleted.
-             * @default null
-             */
-            enabled: boolean | null;
+            /** @description Whether files no snapshot refers to are deleted. */
+            enabled?: boolean | null;
             /**
              * Format: int64
              * @description Days since such a file was written before it may go.
-             * @default null
              */
-            older_than_days: number | null;
+            older_than_days?: number | null;
         };
         /** @description Where a maintenance setting that applies is set. */
         MaintenanceSource: ("default" | "workspace" | "table") | string;
@@ -6761,23 +6752,10 @@ export interface components {
          *     `null`, is inherited. Takes `If-Match`.
          */
         MaintenanceUpdate: {
-            /**
-             * @description Files no snapshot refers to.
-             * @default {
-             *       "enabled": null,
-             *       "older_than_days": null
-             *     }
-             */
-            orphans: components["schemas"]["MaintenanceOrphansUpdate"];
-            /**
-             * @description Old snapshots.
-             * @default {
-             *       "enabled": null,
-             *       "keep_days": null,
-             *       "keep_last": null
-             *     }
-             */
-            snapshot_expiry: components["schemas"]["MaintenanceExpiryUpdate"];
+            /** @description Files no snapshot refers to. */
+            orphans?: components["schemas"]["MaintenanceOrphansUpdate"];
+            /** @description Old snapshots. */
+            snapshot_expiry?: components["schemas"]["MaintenanceExpiryUpdate"];
         };
         /**
          * @description A MCP client id.

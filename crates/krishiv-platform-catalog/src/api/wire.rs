@@ -412,7 +412,7 @@ pub struct Maintenance {
 
 /// `snapshot_expiry` of a [`MaintenanceUpdate`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct MaintenanceExpiryUpdate {
     /// Whether old snapshots are removed.
     pub enabled: Option<bool>,
@@ -424,7 +424,7 @@ pub struct MaintenanceExpiryUpdate {
 
 /// `orphans` of a [`MaintenanceUpdate`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct MaintenanceOrphansUpdate {
     /// Whether files no snapshot refers to are deleted.
     pub enabled: Option<bool>,
@@ -435,11 +435,13 @@ pub struct MaintenanceOrphansUpdate {
 /// `PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or
 /// `null`, is inherited. Takes `If-Match`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct MaintenanceUpdate {
     /// Old snapshots.
+    #[serde(default)]
     pub snapshot_expiry: MaintenanceExpiryUpdate,
     /// Files no snapshot refers to.
+    #[serde(default)]
     pub orphans: MaintenanceOrphansUpdate,
 }
 

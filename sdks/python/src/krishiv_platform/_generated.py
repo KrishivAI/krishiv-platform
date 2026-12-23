@@ -1564,6 +1564,72 @@ class LookupItem(TypedDict):
     kind: Required["SecurableKind"]
 
 
+class Maintenance(TypedDict):
+    """`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply."""
+
+    applies: Required[bool]
+    can_change: Required[bool]
+    orphans: Required["MaintenanceOrphans"]
+    snapshot_expiry: Required["MaintenanceExpiry"]
+    version: Required[int]
+
+
+class MaintenanceExpiry(TypedDict):
+    """How long a table's old snapshots stay."""
+
+    enabled: Required["MaintenanceFlag"]
+    keep_days: Required["MaintenanceNumber"]
+    keep_last: Required["MaintenanceNumber"]
+
+
+class MaintenanceExpiryUpdate(TypedDict):
+    """`snapshot_expiry` of a [`MaintenanceUpdate`]."""
+
+    enabled: NotRequired[Union[bool, None]]
+    keep_days: NotRequired[Union[int, None]]
+    keep_last: NotRequired[Union[int, None]]
+
+
+class MaintenanceFlag(TypedDict):
+    """A maintenance setting that is on or off."""
+
+    inherited: Required[bool]
+    source: Required["MaintenanceSource"]
+    value: Required[bool]
+
+
+class MaintenanceNumber(TypedDict):
+    """A maintenance setting that is a number."""
+
+    ceiling: Required[int]
+    floor: Required[int]
+    inherited: Required[int]
+    source: Required["MaintenanceSource"]
+    value: Required[int]
+
+
+class MaintenanceOrphans(TypedDict):
+    """What happens to files no snapshot refers to."""
+
+    enabled: Required["MaintenanceFlag"]
+    older_than_days: Required["MaintenanceNumber"]
+
+
+class MaintenanceOrphansUpdate(TypedDict):
+    """`orphans` of a [`MaintenanceUpdate`]."""
+
+    enabled: NotRequired[Union[bool, None]]
+    older_than_days: NotRequired[Union[int, None]]
+
+
+class MaintenanceUpdate(TypedDict):
+    """`PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or
+    `null`, is inherited. Takes `If-Match`."""
+
+    orphans: NotRequired["MaintenanceOrphansUpdate"]
+    snapshot_expiry: NotRequired["MaintenanceExpiryUpdate"]
+
+
 class McpToken(TypedDict):
     """An MCP client's tokens (RFC 6749 section 5.1)."""
 
@@ -3299,6 +3365,8 @@ Kind: TypeAlias = Union[Literal["value", "none", "other", "idle", "not_attribute
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
+MaintenanceSource: TypeAlias = Union[Literal["default", "workspace", "table"], str]
+
 McpClientId: TypeAlias = str
 
 ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
@@ -3619,6 +3687,15 @@ __all__ = [
     "ListedKernel",
     "LookupAnswer",
     "LookupItem",
+    "Maintenance",
+    "MaintenanceExpiry",
+    "MaintenanceExpiryUpdate",
+    "MaintenanceFlag",
+    "MaintenanceNumber",
+    "MaintenanceOrphans",
+    "MaintenanceOrphansUpdate",
+    "MaintenanceSource",
+    "MaintenanceUpdate",
     "McpClientId",
     "McpToken",
     "McpTokenError",
@@ -3996,6 +4073,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_table_health": ("GET", "/api/v1/w/{ws}/tables/{id}/health"),
+    "get_table_maintenance": ("GET", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
@@ -4006,6 +4084,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
     "get_workspace_health": ("GET", "/api/v1/w/{ws}/health"),
+    "get_workspace_maintenance": ("GET", "/api/v1/w/{ws}/maintenance"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
@@ -4125,6 +4204,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
+    "set_table_maintenance": ("PUT", "/api/v1/w/{ws}/tables/{id}/maintenance"),
+    "set_workspace_maintenance": ("PUT", "/api/v1/w/{ws}/maintenance"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
     "sign_in_oidc_begin": ("POST", "/api/v1/auth/oidc/{provider}:begin"),

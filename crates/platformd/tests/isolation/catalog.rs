@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Class, NAMES_NO_OBJECT, Side, TestResult, assert_own_only, classes, error_shape, exec, leaks,
-    public_gets, world,
+    Class, NAMES_NO_OBJECT, Side, TestResult, assert_own_figures, assert_own_only, classes,
+    error_shape, exec, leaks, public_gets, world,
 };
 
 /// The public `GET`s of the area, classified.
@@ -231,7 +231,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             let (status, answer) = w.send(me, "GET", &own, None).await?;
             assert_eq!(status, StatusCode::OK, "GET {own}: {answer}");
             if NAMES_NO_OBJECT.contains(path) {
-                assert!(leaks(&answer, other).is_empty(), "GET {own}: {answer}");
+                assert_own_figures(path, &answer, me, other, &format!("GET {own}"));
             } else {
                 assert_own_only(&answer, me, other, &format!("GET {own}"));
             }

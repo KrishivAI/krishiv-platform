@@ -7,5 +7,4 @@
   and of a workspace: how long snapshots are kept, and whether and when orphan files are deleted. The console has them
   on the Health tab and in the workspace settings. They are only saved so far: no cleanup runs yet.
 - Upgrade: migrations add two columns to the `table_commit_stats` table and add the `maintenance_policies` table; no
-  action is needed. A table gets its score
-  with its next commit.
+  action is needed. A table gets its score with its next commit.

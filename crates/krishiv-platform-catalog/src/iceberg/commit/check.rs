@@ -293,7 +293,9 @@ fn list_path(snapshot: &Map<String, Value>) -> Result<&str, CheckError> {
 const MAX_COUNTED: u64 = 32 << 20;
 /// The manifest lists read and counted at once: each may take [`MAX_COUNTED`], and more once decoded.
 const COUNTED: usize = 8;
-/// Those of one organisation, so its slow store does not hold up the others.
+/// Those of one organisation, so its slow store alone does not hold up the others. The slow stores of four can: a
+/// turn is held during the read too, since the read's memory is what it bounds. The caller's time limit ends such a
+/// read, and who gets no turn within its own answers that the number is not known.
 const COUNTED_OF_ORG: usize = 2;
 static COUNTING: LazyLock<Turns> = LazyLock::new(Turns::new);
 
