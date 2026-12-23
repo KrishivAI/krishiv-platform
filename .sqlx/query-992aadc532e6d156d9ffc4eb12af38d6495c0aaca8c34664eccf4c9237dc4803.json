@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cut AS (\n                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS capped,\n                          ((now() AT TIME ZONE 'UTC')::date - $4::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,\n                          (SELECT x.position FROM system_exports x\n                           WHERE x.org_id = $1 AND x.workspace_id = $2 AND x.table_name = 'lineage_events') AS cursor\n               )\n               SELECT count(*) AS \"held!\" FROM lineage_events e, cut\n               WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.day < cut.capped\n                 AND e.day >= cut.uncapped AND NOT coalesce(e.position <= cut.cursor, false)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "992aadc532e6d156d9ffc4eb12af38d6495c0aaca8c34664eccf4c9237dc4803"
+}
