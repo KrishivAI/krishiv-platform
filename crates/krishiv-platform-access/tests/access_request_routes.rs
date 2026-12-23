@@ -344,6 +344,18 @@ impl World {
         Ok(n)
     }
 
+    /// `(person, kind, subject kind, subject id)` of every notice, sorted.
+    async fn told(&self) -> Result<Vec<(Uuid, String, String, String)>, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let mut rows: Vec<_> =
+            sqlx::query_as("SELECT principal_id, kind, subject_kind, subject_id FROM notices")
+                .fetch_all(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        rows.sort();
+        Ok(rows)
+    }
+
     fn app(&self, who: Uuid) -> Result<Router, Box<dyn Error>> {
         let thing = |kind| Thing {
             kind,
@@ -675,6 +687,59 @@ async fn asking_again_updates_the_open_request_and_two_at_once_make_one() -> Tes
     let (_, body) = w.ask(w.asker, Kind::Job, &["WRITE"]).await?;
     assert_ne!(id_of(&body), first);
     assert_eq!(w.rows().await?.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_is_told_of_a_new_request_and_the_requester_of_the_decision() -> TestResult {
+    let w = world().await?;
+    let notice = |person, kind: &str, id: &str| {
+        let subject = "access_request".to_owned();
+        (person, kind.to_owned(), subject, id.to_owned())
+    };
+    let first = w.asked().await?;
+    let mut want = vec![notice(w.owner, "access_request.received", &first)];
+    assert_eq!(w.told().await?, want);
+
+    // Asking again changes the open request; a refused decision changes nothing.
+    let (status, _) = w.ask(w.asker, Kind::Job, &["RUN"]).await?;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = w.approve(w.asker, &first, &["RUN"]).await?;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(w.told().await?, want);
+
+    let (status, body) = w.decline(w.owner, &first).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    want.push(notice(w.asker, "access_request.declined", &first));
+    want.sort();
+    assert_eq!(w.told().await?, want);
+
+    // An approval is a share too.
+    let (_, body) = w.ask(w.asker, Kind::Job, &["WRITE"]).await?;
+    let second = id_of(&body);
+    let (status, body) = w.approve(w.owner, &second, &["WRITE"]).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    want.push(notice(w.owner, "access_request.received", &second));
+    want.push(notice(w.asker, "access_request.approved", &second));
+    let (share, job) = ("share.received".to_owned(), "job".to_owned());
+    want.push((w.asker, share, job, w.thing.to_string()));
+    want.sort();
+    assert_eq!(w.told().await?, want);
+
+    // Nobody who has left the workspace is told.
+    let (_, body) = w.ask(w.asker, Kind::Job, &["RUN"]).await?;
+    let third = id_of(&body);
+    w.exec_in(
+        w.ws,
+        "DELETE FROM workspace_members WHERE principal_id = $1",
+        &[w.asker],
+    )
+    .await?;
+    let (status, body) = w.decline(w.owner, &third).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    want.push(notice(w.owner, "access_request.received", &third));
+    want.sort();
+    assert_eq!(w.told().await?, want);
     Ok(())
 }
 

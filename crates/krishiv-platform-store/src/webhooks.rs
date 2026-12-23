@@ -202,6 +202,7 @@ pub async fn pending(
                 data::text AS \"data!\", schema \
          FROM outbox \
          WHERE org_id = $1 AND workspace_id = $2 AND type = ANY ($3) AND position > $4 AND position <= $5 \
+           AND subject_type <> 'notice' \
          ORDER BY position LIMIT $6",
         endpoint.org_id,
         endpoint.workspace_id,

@@ -20,7 +20,7 @@
 //! form (`400` on `credential`) makes no record: section 5.1 rule 1 (b), a body that does not parse. **The `/me/`
 //! pair** is session only (`403 session_required` for a token): a passkey is a credential, made only from a
 //! console session. A registration also uses up the person's live invitation, if any (section 6a rule 3). The
-//! enrolment notice (section 6a rule 4) waits for the notices module (queue row).
+//! enrolment writes the person's `credential.enrolled` notice in its transaction (section 6a rule 4).
 
 use std::net::SocketAddr;
 
@@ -48,6 +48,7 @@ use crate::auth::{self, PasskeyChallenge, PasskeyResponse, SignIn, SignInState};
 use crate::authn::{Signed, cookie};
 use crate::credential::passkey::{self, Party, PasskeyError, SignInOutcome};
 use crate::me::{self, Enrolled, NewPasskey};
+use crate::notice_routes::credential_enrolled;
 use crate::own::{Context, session_required, signed};
 use crate::routes::{
     AuthApi, Caller, action, commit, failed_sign_in, field, internal, signed_in, store_failure,
@@ -436,6 +437,7 @@ async fn register_finish(
                 &[("kind", "passkey")],
             )
             .await?;
+        credential_enrolled(tx, &context.signed, &credential).await?;
         Ok(registered)
     }
     .await;

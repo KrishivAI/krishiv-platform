@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT org_id AS \"org_id!\" FROM notices WHERE created_at < to_timestamp($1::bigint / 1000000.0) AND dismissed_at IS NULL UNION SELECT org_id FROM notices WHERE dismissed_at < to_timestamp($2::bigint / 1000000.0)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a46f59009a7cc9df1dfeb9be8bf3b25dab672fc72e39c84850baff4d5f90694c"
+}

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id FROM principals p WHERE p.kind = 'person' AND p.state = 'active' AND (p.id = ANY ($2) OR EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = ANY ($2) AND t.principal_id = p.id)) AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = $1 AND m.principal_id = p.id) ORDER BY p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4c381459e6d426960ba8e3c619bdb86acc7fd404cdcb341c7897e41807bc2447"
+}

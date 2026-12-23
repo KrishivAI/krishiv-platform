@@ -380,6 +380,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('oidc_subjects', 'org_id', 'organization',
          'INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id) VALUES ({org}, ''https://idp'', ''other'', ''00000000-0000-4000-8000-0000000000c1'')',
          'bound_at = now()', false, NULL, false, NULL),
+        ('notices', 'org_id', 'organization',
+         'INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''x'', ''x'', ''x'')',
+         'dismissed_at = now()', false, NULL, false, NULL),
         ('sessions', 'org_id', 'organization',
          'INSERT INTO sessions (org_id, id, hash, principal_id, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''00000000-0000-4000-8000-0000000000c1'', now())',
          'client = ''renamed''', false, NULL, false, NULL),
@@ -935,6 +938,8 @@ BEGIN
     INSERT INTO credentials (org_id, id, principal_id, kind, secret)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'password', '\x00'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'x', 'x', 'x' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref)
     SELECT tap_tests.id(o), gen_random_uuid(), o, 'https://idp', o, 'secret/' || o FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id)

@@ -7936,6 +7936,57 @@
         ],
         "type": "object"
       },
+      "Notice": {
+        "description": "A notice: a change that concerns the caller (`api.md` section 3).",
+        "properties": {
+          "created_at": {
+            "description": "When the change was made (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "dismissed_at": {
+            "description": "When the caller dismissed it (RFC 3339); absent: not yet.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/NoticeId",
+            "description": "Its id."
+          },
+          "kind": {
+            "description": "What it reports: `share.received`, `credential.enrolled`, `access_request.received`,\n`access_request.approved` or `access_request.declined`. A later version adds kinds; a client shows one it\ndoes not know in a general form.",
+            "type": "string"
+          },
+          "subject_id": {
+            "description": "Its id, as its own routes take it. The thing can be gone, or no longer the caller's to see.",
+            "type": "string"
+          },
+          "subject_kind": {
+            "description": "The kind of thing it is about (`table`, `credential`, `access_request`).",
+            "type": "string"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId",
+            "description": "The workspace of what it reports; absent for the caller's own account."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subject_kind",
+          "subject_id",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "NoticeId": {
+        "description": "A notice id.",
+        "examples": [
+          "ntc_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^ntc_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
       "ObjectAuthor": {
         "description": "Who made an object or saved a version.",
         "properties": {
@@ -10340,7 +10391,8 @@
                   "tag",
                   "tag assignment",
                   "compute policy",
-                  "access request"
+                  "access request",
+                  "notice"
                 ],
                 "type": "string"
               },
@@ -15814,6 +15866,170 @@
           }
         },
         "summary": "Denies the request: the waiting CLI's poll ends.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/notices": {
+      "get": {
+        "operationId": "list_my_notices",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Notice"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's notices, newest first. One is kept 90 days, or 30 days after it is dismissed.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/notices/{notice}:dismiss": {
+      "post": {
+        "operationId": "dismiss_my_notice",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "notice",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dismissed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Marks one of the caller's notices dismissed; a repeat changes nothing.",
         "x-krishiv-needs": {
           "resource_kind": "principal",
           "verb": "use"

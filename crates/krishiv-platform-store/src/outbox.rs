@@ -153,6 +153,50 @@ pub async fn append(tx: &mut TenantTx, event: &NewEvent) -> Result<(), StoreErro
     Ok(())
 }
 
+/// Appends every one of `events` as [`append`] does, in one statement, and wakes the relay once.
+///
+/// # Errors
+/// As [`append`]; one event that is refused refuses them all.
+pub async fn append_all(tx: &mut TenantTx, events: &[NewEvent]) -> Result<(), StoreError> {
+    fn column<T>(events: &[NewEvent], of: impl Fn(&NewEvent) -> T) -> Vec<T> {
+        events.iter().map(of).collect()
+    }
+    if events.is_empty() {
+        return Ok(());
+    }
+    let done = sqlx::query!(
+        "INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema) \
+         SELECT s.org, e.id, coalesce(s.ws, e.ws), e.type, e.subject_type, e.subject_id, e.seq, e.actor::jsonb, \
+                e.data::jsonb, e.schema \
+         FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::uuid[], $6::bigint[], $7::text[], \
+                     $8::text[], $9::integer[]) \
+                AS e (id, ws, type, subject_type, subject_id, seq, actor, data, schema), \
+              (SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid AS org, \
+                      nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS ws) s \
+         WHERE s.ws IS NULL OR e.ws IS NULL OR s.ws = e.ws",
+        &column(events, |e| e.id),
+        &column(events, |e| e.workspace_id) as &[Option<Uuid>],
+        &column(events, |e| e.kind.clone()),
+        &column(events, |e| e.subject_type.clone()),
+        &column(events, |e| e.subject_id),
+        &column(events, |e| e.seq),
+        &column(events, |e| e.actor.clone()),
+        &column(events, |e| e.data.clone()),
+        &column(events, |e| e.schema),
+    )
+    .execute(&mut **tx)
+    .await?;
+    if usize::try_from(done.rows_affected()).ok() != Some(events.len()) {
+        return Err(StoreError::Refused(
+            "outbox: an event names a workspace other than its transaction's".to_owned(),
+        ));
+    }
+    sqlx::query!("SELECT pg_notify($1, '') AS sent", APPENDED)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// Appends an event as the cross-organization role, in the change's transaction `tx` with a holder set
 /// (`krishiv.org_id` and `krishiv.workspace_id`): the row's organization **and** workspace are the holder's, never
 /// an argument, so `event.workspace_id` is not read. The role may insert the content columns only (the outbox grant
@@ -248,7 +292,8 @@ pub async fn start_position(tx: &mut TenantTx) -> Result<i64, StoreError> {
     Ok(start)
 }
 
-/// Up to `limit` events of `scope` after `after`, in position order; [`Read::Reload`] when housekeeping may have
+/// Up to `limit` events of `scope` after `after`, in position order, without the notices' (each is one person's:
+/// [`crate::notices`]); [`Read::Reload`] when housekeeping may have
 /// removed rows after `after`, or when `after` is past the organization's newest stamped event.
 ///
 /// # Errors
@@ -285,7 +330,7 @@ pub async fn read_after(
                     data::text AS \"data!\", schema \
              FROM outbox \
              WHERE org_id = nullif(current_setting('krishiv.org_id', true), '')::uuid \
-               AND workspace_id = $2 AND position > $1 \
+               AND workspace_id = $2 AND position > $1 AND subject_type <> 'notice' \
              ORDER BY position LIMIT $3",
             after,
             ws,
@@ -301,7 +346,7 @@ pub async fn read_after(
                     data::text AS \"data!\", schema \
              FROM outbox \
              WHERE org_id = nullif(current_setting('krishiv.org_id', true), '')::uuid \
-               AND workspace_id IS NULL AND position > $1 \
+               AND workspace_id IS NULL AND position > $1 AND subject_type <> 'notice' \
              ORDER BY position LIMIT $2",
             after,
             limit,

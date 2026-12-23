@@ -32,7 +32,8 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PersonId, PlatformId as _, SessionId, TokenId, WorkspaceId, audit_action,
+    AuditRecords, NoticeId, PersonId, PlatformId as _, SessionId, TokenId, WorkspaceId,
+    audit_action,
 };
 use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
@@ -133,6 +134,20 @@ struct World {
 }
 
 impl World {
+    /// A notice of the person, by its wire id.
+    async fn notice(&self) -> Result<String, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+             VALUES ($1, gen_random_uuid(), $2, 'credential.enrolled', 'credential', 'x') RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.person)
+        .fetch_one(&mut admin)
+        .await?;
+        Ok(NoticeId::from_uuid(id).to_string())
+    }
+
     /// A served platform whose first person, the admin of the organization and of its workspace, redeemed the setup
     /// link.
     async fn new() -> Result<Self, Box<dyn Error>> {

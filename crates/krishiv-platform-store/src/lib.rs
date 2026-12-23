@@ -30,6 +30,7 @@ pub mod flags;
 pub mod install;
 pub mod listen;
 pub mod migrate;
+pub mod notices;
 pub mod onboarding;
 pub mod outbox;
 pub mod owned;
