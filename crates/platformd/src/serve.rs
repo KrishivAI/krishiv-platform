@@ -994,9 +994,6 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
-    .with_catalog(Arc::new(
-        krishiv_platform_catalog::workspace_names::WorkspaceNames,
-    ))
     .with_mcp_signer(signer.clone())
     .with_compute_tokens(
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
@@ -1009,10 +1006,6 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
-    // A member added gets their personal schema in the add's transaction (catalog.md section 4.2).
-    .with_member_step(Arc::new(
-        krishiv_platform_catalog::personal::PersonalSchemas,
-    ))
     .with_origin(config.console_url.as_str())
     // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
     .with_owned_kinds(
@@ -1022,6 +1015,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
             .chain(krishiv_platform_jobs::OWNED_KINDS)
             .copied(),
     );
+    let auth = crate::catalog_wiring::wire(auth);
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
@@ -1715,22 +1709,12 @@ impl Started {
         // The loop's shutdown is the stage, never the caller's future: a pass has no bound, and the listeners must
         // not wait for it.
         // The volumes' copy worker shares the task, so a panic of either ends the process and none stops unseen.
-        // Its backfill makes what the member step could not: a team's members, a workspace's creator, and those added
-        // before the workspace had its `users` catalog.
-        let personal = krishiv_platform_catalog::personal::Backfill::new(self.store.clone());
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
-            let stop_filling = at(staged.clone(), 1);
-            let defaults = krishiv_platform_catalog::defaults::Backfill::new(self.store.clone());
-            let stop_personal = at(staged.clone(), 1);
+            let backfills =
+                crate::catalog_wiring::backfills(self.store.clone(), at(staged.clone(), 1));
             async move {
-                let schemas = async {
-                    tokio::select! {
-                        () = stop_personal => {}
-                        () = personal.run(|e| log_error("personal_schemas_failed", None, e)) => {}
-                    }
-                };
                 let copying = async {
                     if let Some(copies) = &mut copies {
                         copies.run(stop_copies).await;
@@ -1744,14 +1728,7 @@ impl Started {
                         }
                     }
                 });
-                // Workspaces made before they were given default catalogs get them here.
-                let filling = async {
-                    tokio::select! {
-                        () = stop_filling => {}
-                        () = defaults.run(|e| log_error("default_catalogs_failed", None, e)) => {}
-                    }
-                };
-                tokio::join!(passes, copying, filling, schemas);
+                tokio::join!(passes, copying, backfills);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.

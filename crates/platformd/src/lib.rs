@@ -10,6 +10,7 @@ mod act_as;
 pub mod agent_sessions;
 mod capability_lists;
 pub mod catalog_objects;
+mod catalog_wiring;
 pub mod compute_internal;
 pub mod compute_loop;
 pub mod compute_specs;
