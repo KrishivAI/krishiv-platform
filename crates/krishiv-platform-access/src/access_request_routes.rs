@@ -716,7 +716,8 @@ impl Deciding<'_> {
         decide: &Decide,
     ) -> Result<(Response, Row), ApiError> {
         // The object before the request, as a purge takes them (it deletes the object's requests while it holds the
-        // object's row). `grant_write` reads the state again and refuses an object that is gone.
+        // object's row). Only the lock is wanted here, so what it found is dropped: `grant_write` reads the state again
+        // under the same lock, and it is what refuses an object that is in the trash or gone.
         if matches!(decide, Decide::Approve(_)) {
             write::lock_securable(tx, self.kind, &self.object.node.id)
                 .await

@@ -21,6 +21,7 @@ use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
     GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, workspace_named,
 };
+use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{
     ApiRouter, Audit, Caller, Credential, FrameConfig, Listener, Method, RouteEntry, RouteTable,
@@ -746,6 +747,51 @@ async fn two_approvals_at_once_grant_once() -> TestResult {
     assert_eq!(w.list(w.asker, w.ws).await?, vec![request.clone()]);
     // The message is the requester's prose: it is in no record.
     assert!(records.iter().all(|r| !r.2.contains("for the report")));
+    Ok(())
+}
+
+/// A purge deletes the object's row and then its requests. An approval that starts in between waits for the object
+/// before it takes the request, so the two never wait for each other, and it finds no request afterwards.
+#[tokio::test]
+async fn an_approval_during_a_purge_waits_and_grants_nothing() -> TestResult {
+    let w = world().await?;
+    w.give(w.asker, Kind::Table, "READ").await?;
+    let (status, body) = w.ask(w.asker, Kind::Table, &["WRITE"]).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let request = id_of(&body);
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("DELETE FROM objects WHERE id = $1")
+        .bind(w.thing)
+        .execute(&mut *tx)
+        .await?;
+    let purge = async {
+        let mut tx = tx;
+        let started = std::time::Instant::now();
+        loop {
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                 WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if waits {
+                break;
+            }
+            if started.elapsed().as_secs() > 30 {
+                return Err("the approval did not wait for the purge".into());
+            }
+        }
+        purge_grants(&mut tx, w.org, w.ws, w.thing).await?;
+        tx.commit().await?;
+        TestResult::Ok(())
+    };
+    let (approved, purged) = tokio::join!(w.approve(w.admin, &request, &["WRITE"]), purge);
+    purged?;
+    let (status, body) = approved?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(w.rows().await?.len(), 0);
+    assert_eq!(w.held(w.asker, Kind::Table).await?, BTreeSet::new());
     Ok(())
 }
 

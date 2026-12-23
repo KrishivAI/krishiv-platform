@@ -9,15 +9,45 @@ use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, Team
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Area, As, Run, TestResult, World, text, to, with};
+use super::{Area, As, Run, TestResult, World, leaves_its_records, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "access",
-    operations: 17,
+    operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        tags(run).await?;
+        let home = run.w.home();
+        walk(run, &home).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 17] = [
+    "add_grants",
+    "add_member",
+    "add_org_grants",
+    "approve_access_request",
+    "assign_tag",
+    "create_access_request",
+    "create_tag",
+    "decline_access_request",
+    "delete_tag",
+    "explain_access",
+    "remove_grants",
+    "remove_member",
+    "remove_org_grants",
+    "set_org_role_binding",
+    "set_role_binding",
+    "unassign_tag",
+    "update_tag",
+];
 
 /// No failing call here, and why.
 const WITHOUT_FAILED: [&str; 5] = [
@@ -33,15 +63,8 @@ const WITHOUT_FAILED: [&str; 5] = [
     "unassign_tag",
 ];
 
-/// A governed tag: a second tag of the key is refused, and so is a change that removes a value in use. `nia`, a member
-/// whose token is `hers`, asks for access to it.
-pub(crate) async fn tags<'a>(
-    run: &mut Run<'a>,
-    home: &str,
-    nia: Uuid,
-    hers: &'a str,
-) -> TestResult {
-    run.area = AREA.name;
+/// A governed tag: a second tag of the key is refused, and so is a change that removes a value in use.
+async fn tags(run: &mut Run<'_>) -> TestResult {
     let pii = json!({"key": "pii", "allowed_values": ["email", "phone"]});
     let tag = run.made("create_tag", with("", pii.clone())).await?;
     let tag = text(&tag, "id")?;
@@ -60,19 +83,17 @@ pub(crate) async fn tags<'a>(
     )
     .await?;
     run.made("unassign_tag", to(&on)).await?;
-    requests(run, home, &tag, nia, hers).await?;
+    requests(run, &tag).await?;
     run.made("delete_tag", to(&tag)).await?;
     Ok(())
 }
 
 /// A person who sees the tag asks to read it, twice: one request is approved, the other declined.
-async fn requests<'a>(
-    run: &mut Run<'a>,
-    home: &str,
-    tag: &str,
-    nia: Uuid,
-    hers: &'a str,
-) -> TestResult {
+async fn requests(run: &mut Run<'_>, tag: &str) -> TestResult {
+    let home = run.w.home();
+    let (nia, hers) = run.w.nia().await?;
+    // The caller of a run outlives this call; a test may leak the token.
+    let hers: &'static str = hers.leak();
     let (asha, nia) = (run.who, PersonId::from_uuid(nia).to_string());
     let the_tag = format!("tag/{tag}");
     for object in [&format!("workspace/{home}"), &the_tag] {
@@ -105,9 +126,8 @@ async fn requests<'a>(
     Ok(())
 }
 
-/// Who may do what, for Ravi and the team Data, neither of them in the workspace. Answers with the id of Ravi.
-pub(crate) async fn walk(run: &mut Run<'_>, home: &str) -> Result<Uuid, Box<dyn Error>> {
-    run.area = AREA.name;
+/// Who may do what, for Ravi and the team Data, neither of them in the workspace.
+async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     let mut admin = run.w.db.connect_admin().await?;
     let (ravi, data) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(
@@ -199,7 +219,7 @@ pub(crate) async fn walk(run: &mut Run<'_>, home: &str) -> Result<Uuid, Box<dyn 
         with(&team, json!({"roles": ["org_admin"]})),
     )
     .await?;
-    Ok(ravi)
+    Ok(())
 }
 
 /// A catalog of the caller's, for a tag to go on.
