@@ -11,5 +11,6 @@
 pub mod activity;
 pub mod api;
 pub mod limits;
+pub mod prepare;
 pub mod proposal;
 pub mod suspension;

@@ -19,10 +19,11 @@ use krishiv_platform_api::internal::UnixPeer;
 use krishiv_platform_api::{FrameConfig, protocol_app};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_mcp::internal::STATEMENTS;
+use krishiv_platform_mcp::proposals::PROPOSALS;
 use krishiv_platform_mcp::reads::READS;
 use krishiv_platform_mcp::{
-    ConfigError, McpConfig, McpService, ReadAnswer, ReadRequest, StatementRequest, StatementRoute,
-    StatementText, Vocabulary,
+    ConfigError, McpConfig, McpService, ProposeRequest, ReadAnswer, ReadRequest, StatementRequest,
+    StatementRoute, StatementText, Vocabulary,
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::Clock;
@@ -114,6 +115,14 @@ impl StatementRoute for InProcess {
     ) -> impl Future<Output = Result<ReadAnswer, ApiError>> + Send {
         let body = serde_json::to_vec(&request);
         Self::call(self.programs.clone(), READS.path, body)
+    }
+
+    fn propose(
+        &self,
+        request: ProposeRequest,
+    ) -> impl Future<Output = Result<ReadAnswer, ApiError>> + Send {
+        let body = serde_json::to_vec(&request);
+        Self::call(self.programs.clone(), PROPOSALS.path, body)
     }
 }
 
