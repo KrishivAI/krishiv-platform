@@ -9,6 +9,7 @@
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import AlertForm, { type AlertSave } from "#lib/alerts/AlertForm.svelte";
   import { emptyAlert } from "#lib/alerts/form.ts";
+  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
   import { alertKey, alertsKey, createAlert } from "#lib/alerts/queries.ts";
   import * as m from "#lib/i18n/gen/alerts.ts";
   import * as e from "#lib/i18n/gen/alerts-edit.ts";
@@ -34,9 +35,12 @@
     <a href={resolve("/(app)/w/[ws]/alerts", { ws })}>{m.title()}</a>
   </nav>
   <div class="k-page-head"><h1>{m.newAlert()}</h1></div>
-  <AlertForm {ws} bind:values busy={create.isPending} error={create.error} onsubmit={(s) => create.mutateAsync(s)}>
-    {#snippet cancel()}
-      <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts", { ws })}>{e.cancel()}</a>
-    {/snippet}
-  </AlertForm>
+  <div class="al-stack">
+    <NotScheduled />
+    <AlertForm {ws} bind:values busy={create.isPending} error={create.error} onsubmit={(s) => create.mutateAsync(s)}>
+      {#snippet cancel()}
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts", { ws })}>{e.cancel()}</a>
+      {/snippet}
+    </AlertForm>
+  </div>
 </div>
