@@ -12,6 +12,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/me/credentials/{credential}:rename",
   "POST /api/v1/me/device-requests/{user_code}:approve",
   "POST /api/v1/me/device-requests/{user_code}:deny",
+  "POST /api/v1/me/notices/{notice}:dismiss",
   "POST /api/v1/me/product-events",
   "POST /api/v1/me/sessions:revoke-all",
   "POST /api/v1/me/tokens",

@@ -25,7 +25,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 15] = [
+const OPERATIONS: [&str; 16] = [
     "add_passkey_begin",
     "add_passkey_finish",
     "approve_device_request",
@@ -37,6 +37,7 @@ const OPERATIONS: [&str; 15] = [
     "delete_my_session",
     "delete_my_token",
     "deny_device_request",
+    "dismiss_my_notice",
     "regenerate_my_recovery_codes",
     "rename_my_credential",
     "revoke_my_sessions",
@@ -54,7 +55,7 @@ const WITHOUT_ALLOWED: [&str; 4] = [
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 6] = [
+const WITHOUT_FAILED: [&str; 7] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
@@ -64,6 +65,8 @@ const WITHOUT_FAILED: [&str; 6] = [
     "delete_my_token",
     // As `approve_device_request`.
     "deny_device_request",
+    // `404` for a notice that is not the caller's; else only an error of ours.
+    "dismiss_my_notice",
     // Fails only of an error of ours.
     "revoke_my_sessions",
 ];
@@ -202,6 +205,8 @@ async fn last(run: &mut Run<'_>) -> TestResult {
         .as_array()
         .and_then(|all| all.iter().find(|s| s["current"] == false))
         .ok_or_else(|| format!("no other session: {listed}"))?;
+    let notice = run.w.notice().await?;
+    run.made("dismiss_my_notice", to(&notice)).await?;
     run.made("delete_my_session", to(&text(other, "id")?))
         .await?;
     // The password is the only way in the organization takes.

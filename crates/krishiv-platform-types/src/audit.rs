@@ -441,6 +441,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "notebook_session.switch_compute",
         &["switch_notebook_compute"],
     ),
+    action("notice.dismiss", &["dismiss_my_notice"]),
     action("object.create", &[]),
     action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),

@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema) SELECT s.org, e.id, coalesce(s.ws, e.ws), e.type, e.subject_type, e.subject_id, e.seq, e.actor::jsonb, e.data::jsonb, e.schema FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::uuid[], $6::bigint[], $7::text[], $8::text[], $9::integer[]) AS e (id, ws, type, subject_type, subject_id, seq, actor, data, schema), (SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid AS org, nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS ws) s WHERE s.ws IS NULL OR e.ws IS NULL OR s.ws = e.ws",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "UuidArray",
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "988b398c3497c8c5826ed0d9019ee82ea2a397075b06f4c2d2f49014012e5f64"
+}

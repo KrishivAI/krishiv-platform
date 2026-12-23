@@ -354,7 +354,9 @@ const IDENTITY_ORG_ROWS: &str = "\
                FROM c RETURNING id) \
     INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s; \
     INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
-    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus'); \
+    INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'credential.enrolled', 'credential', 'x')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -688,6 +690,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("oidc_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),
     ("sessions", "org_id", "client = 'renamed'"),
+    ("notices", "org_id", "dismissed_at = now()"),
     ("sign_in_steps", "org_id", "tries = 1"),
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),

@@ -192,6 +192,9 @@ is `404`.
 | job, pipeline | `READ`, `RUN`, `WRITE` |
 | tag | `USE`, `READ`, `WRITE` |
 
+The object's owner, or the members of the team that owns it, get a [notice](tokens.md#notices) of a new request, and
+you get one of the decision.
+
 Nobody can ask for `MANAGE`, or for any verb on another kind of object. Grant those directly.
 
 | Route | What it does |

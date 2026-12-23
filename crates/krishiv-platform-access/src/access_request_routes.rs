@@ -8,8 +8,12 @@
 //! **One open request per person and object.** Asking takes an advisory lock on the requester, so two asks at once
 //! make one row and the count behind [`OPEN_MAX`] is exact.
 //!
+//! **Notices.** A new request tells the object's owner, or the owning team's members in the workspace; asking again
+//! tells nobody. A decision tells the requester, whose approval also brings the grant's own `share.received`.
+//!
 //! **Deciding** is one transaction: the permission lock, the caller's `MANAGE`, the request row, the requester's own
-//! standing, the grant, the audit record and the event. A refusal rolls all of it back and the request stays open.
+//! standing, the grant, the audit record, the event and the requester's notice. A refusal rolls all of it back
+//! and the request stays open.
 //!
 //! **The list** follows `shared.rs`'s paging rule: rounds of candidates, at most [`ROUNDS`], and a token that names
 //! only a row the caller was shown.
@@ -23,6 +27,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, RouteEntry, page,
 };
+use krishiv_platform_store::notices::{self, NewNotice};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable,
 };
@@ -223,6 +228,28 @@ async fn announce(
     )
     .await
     .map_err(|e| failure(&e))
+}
+
+/// Writes a notice about the request `row` to each of `people`.
+async fn tell(
+    tx: &mut TenantTx,
+    caller: Caller,
+    workspace: Uuid,
+    kind: notices::Kind,
+    row: &Row,
+    people: &[Uuid],
+) -> Result<(), ApiError> {
+    let actor = json!({ "principal_id": caller.principal_id.to_string() }).to_string();
+    let notice = NewNotice {
+        kind,
+        workspace: Some(workspace),
+        subject_kind: "access_request",
+        subject_id: &AccessRequestId::from_uuid(row.id).to_string(),
+        actor: &actor,
+    };
+    notices::write(tx, &notice, people)
+        .await
+        .map_err(|e| failure(&e))
 }
 
 fn grant_failure(error: &WriteError) -> ApiError {
@@ -428,6 +455,17 @@ impl GrantRoutes {
             let tx = attempt.tx();
             let row = save(tx, caller, workspace, object, &words, &message).await?;
             announce(tx, caller, workspace, &ACCESS_REQUEST_CREATE, &row).await?;
+            // The first ask only: asking again changes the open request.
+            if row.version == 1
+                && let Some(owner) = object.node.owner
+            {
+                let mut owners = notices::members_reached(tx, workspace, &[owner])
+                    .await
+                    .map_err(|e| failure(&e))?;
+                owners.retain(|person| *person != caller.principal_id);
+                let kind = notices::Kind::AccessRequestReceived;
+                tell(tx, caller, workspace, kind, &row, &owners).await?;
+            }
             let id = AccessRequestId::from_uuid(row.id).to_string();
             Ok::<_, ApiError>((wire_one(tx, row, listed).await?, id))
         }
@@ -754,6 +792,15 @@ impl Deciding<'_> {
         .await
         .map_err(db)?;
         announce(tx, self.caller, self.workspace, self.entry, &row).await?;
+        let kind = match decide {
+            Decide::Approve(_) => notices::Kind::AccessRequestApproved,
+            Decide::Decline => notices::Kind::AccessRequestDeclined,
+        };
+        // Nobody who has left the workspace.
+        let requester = notices::members_reached(tx, self.workspace, &[row.requester_id])
+            .await
+            .map_err(|e| failure(&e))?;
+        tell(tx, self.caller, self.workspace, kind, &row, &requester).await?;
         let response = wire_one(tx, row.clone(), self.listed.clone()).await?;
         Ok((response, row))
     }

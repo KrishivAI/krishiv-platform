@@ -22,7 +22,7 @@ use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId};
+use krishiv_platform_types::{NoticeId, PersonId, PlatformId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -1008,5 +1008,153 @@ async fn a_service_principal_changes_its_theme_and_not_its_name() -> TestResult 
             .await?;
     tx.rollback().await?;
     assert_eq!(kind.as_deref(), Some("service_principal"));
+    Ok(())
+}
+
+/// A notice of `person` in `org`; its id as the API names it.
+async fn notice(
+    world: &World,
+    org: Uuid,
+    person: Uuid,
+    subject: &str,
+) -> Result<String, Box<dyn Error>> {
+    use krishiv_platform_store::notices::{self, Kind, NewNotice};
+    let mut tx = world.db.store.organization(org).await?;
+    let new = NewNotice {
+        kind: Kind::ShareReceived,
+        workspace: None,
+        subject_kind: "table",
+        subject_id: subject,
+        actor: "{}",
+    };
+    notices::write(&mut tx, &new, &[person]).await?;
+    let made = notices::list(&mut tx, person, None, 1).await?;
+    tx.commit().await?;
+    Ok(NoticeId::from_uuid(made.first().ok_or("the notice")?.id).to_string())
+}
+
+/// Another person of the first organization, and one of a second organization.
+async fn strangers(world: &World) -> Result<[(Uuid, Uuid); 2], Box<dyn Error>> {
+    let other = Uuid::new_v4();
+    let mut tx = world.db.store.organization(other).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'other', 'other')")
+        .bind(other)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let made = [(world.org, Uuid::new_v4()), (other, Uuid::new_v4())];
+    for (org, person) in made {
+        let mut tx = world.db.store.organization(org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', 'ben', 'ben', 'ben@example.com', 'ben@example.com')",
+        )
+        .bind(org)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+    Ok(made)
+}
+
+#[tokio::test]
+async fn a_person_lists_their_own_notices_newest_first() -> TestResult {
+    let world = World::new().await?;
+    let cookie = world.full_session("browser").await?;
+    let first = notice(&world, world.org, world.person, "first").await?;
+    let second = notice(&world, world.org, world.person, "second").await?;
+    for (org, person) in strangers(&world).await? {
+        notice(&world, org, person, "not yours").await?;
+    }
+    let get = |uri: String| {
+        let (world, cookie) = (&world, &cookie);
+        async move { world.call("GET", &uri, As::Cookie(cookie), None).await }
+    };
+    let all = get("/api/v1/me/notices".to_owned()).await?;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+    let items = all.body["items"].as_array().ok_or("items")?;
+    let ids: Vec<_> = items.iter().map(|i| i["id"].as_str()).collect();
+    assert_eq!(ids, [Some(second.as_str()), Some(first.as_str())]);
+    assert_eq!(items[0]["kind"], "share.received");
+    assert_eq!(items[0]["subject_kind"], "table");
+    assert_eq!(items[0]["subject_id"], "second");
+
+    let page = get("/api/v1/me/notices?page_size=1".to_owned()).await?;
+    assert_eq!(page.body["items"][0]["id"], second.as_str());
+    let next = page.body["next_page_token"].as_str().ok_or("a next page")?;
+    let last = get(format!("/api/v1/me/notices?page_size=1&page_token={next}")).await?;
+    assert_eq!(last.body["items"][0]["id"], first.as_str());
+    assert!(
+        last.body.get("next_page_token").is_none_or(Value::is_null),
+        "{}",
+        last.body
+    );
+
+    let nobody = world
+        .call("GET", "/api/v1/me/notices", As::Nobody, None)
+        .await?;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_person_dismisses_their_own_notice_only_and_once() -> TestResult {
+    let world = World::new().await?;
+    let cookie = world.full_session("browser").await?;
+    let mine = notice(&world, world.org, world.person, "mine").await?;
+    let mut refused = vec![NoticeId::from_uuid(Uuid::new_v4()).to_string()];
+    for (org, person) in strangers(&world).await? {
+        refused.push(notice(&world, org, person, "not yours").await?);
+    }
+    refused.push("nonsense".to_owned());
+    let dismiss = |id: String, bearer: Option<String>| {
+        let (world, cookie) = (&world, &cookie);
+        async move {
+            let who = bearer.as_deref().map_or(As::Cookie(cookie), As::Bearer);
+            let uri = format!("/api/v1/me/notices/{id}:dismiss");
+            world.call("POST", &uri, who, None).await
+        }
+    };
+    for id in refused {
+        let answer = dismiss(id.clone(), None).await?;
+        assert_eq!(
+            answer.status,
+            StatusCode::NOT_FOUND,
+            "{id}: {}",
+            answer.body
+        );
+    }
+    let read = world.token(TokenKind::Personal, TokenScope::Read).await?;
+    let answer = dismiss(mine.clone(), Some(read)).await?;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(class(&answer.body), Some(TOKEN_SCOPE));
+
+    let dismissed_at = || async {
+        let list = world
+            .call("GET", "/api/v1/me/notices", As::Cookie(&cookie), None)
+            .await?;
+        Ok::<_, Box<dyn Error>>(list.body["items"][0]["dismissed_at"].clone())
+    };
+    assert_eq!(dismissed_at().await?, Value::Null);
+    let answer = dismiss(mine.clone(), None).await?;
+    assert_eq!(answer.status, StatusCode::NO_CONTENT, "{}", answer.body);
+    let first = dismissed_at().await?;
+    assert!(first.is_string(), "{first}");
+    let answer = dismiss(mine.clone(), None).await?;
+    assert_eq!(answer.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        dismissed_at().await?,
+        first,
+        "a repeat keeps the first time"
+    );
+
+    let records = world.records("notice.dismiss").await?;
+    assert!(!records.is_empty());
+    assert!(
+        records
+            .iter()
+            .all(|r| r.1.as_deref() == Some(mine.as_str()))
+    );
     Ok(())
 }

@@ -30,6 +30,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),
     ("/api/v1/me/credentials", Class::Me),
+    ("/api/v1/me/notices", Class::Me),
     ("/api/v1/me/device-requests/{user_code}", Class::Device),
     ("/api/v1/me/client-consent", Class::Consent),
 ];

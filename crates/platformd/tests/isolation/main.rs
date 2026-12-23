@@ -456,6 +456,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, credential, admin],
     )
     .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, gen_random_uuid(), $3, 'credential.enrolled', 'credential', $2::uuid::text)",
+        &[org, credential, admin],
+    )
+    .await?;
     let provider = Uuid::new_v4();
     exec(
         db,
@@ -1076,7 +1085,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             assert_own_only(&answer, me, other, &format!("GET {uri}"));
         }
     }
-    assert_eq!(tested, 9, "the organization and own GETs served");
+    assert_eq!(tested, 10, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

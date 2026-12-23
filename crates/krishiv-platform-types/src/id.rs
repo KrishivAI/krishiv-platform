@@ -351,6 +351,8 @@ ids! {
     ComputePolicyId => "cpl", "compute policy";
     /// A person's request for verbs on an object (ACC-S). The prefix is ours.
     AccessRequestId => "arq", "access request";
+    /// A notice to a person. The prefix is ours.
+    NoticeId => "ntc", "notice";
 }
 
 #[cfg(test)]

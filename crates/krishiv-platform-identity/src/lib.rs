@@ -7,6 +7,7 @@
 //! by its entry here.
 
 mod common;
+mod notice_routes;
 
 pub mod accept;
 pub mod agent;
