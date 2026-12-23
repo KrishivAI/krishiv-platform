@@ -39,7 +39,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("set_org_role_binding", [403, 403, 403, 200]),
     ("set_role_binding", [403, 403, 404, 200]),
     ("unassign_tag", [404, 404, 404, 204]),
-    ("update_tag", [404, 404, 404, 200]),
+    ("update_tag", [404, 404, 404, 412]),
 ];
 
 /// Makes what the paths of this area name.

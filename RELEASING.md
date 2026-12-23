@@ -52,12 +52,13 @@ and `changelog-fold` alike): fold them into the section and delete them. A relea
 | Check | Fails when |
 |---|---|
 | `version` | VERSION is not `X.Y.Z[-pre]`, or differs from the workspace version |
-| `files` | One of the release files is missing (this file, `CHANGELOG.md`, `changelog.d/README.md`, `generated.toml`, `release/support.toml`, `compat.json`, the workflow, the bundle script) |
+| `files` | One of the release files is missing (this file, `CHANGELOG.md`, `changelog.d/README.md`, `generated.toml`, `release/support.toml`, `release/uat.toml`, `compat.json`, the workflow, the bundle script) |
 | `inherit` | A crate (or xtask) does not use `version.workspace = true` |
 | `compat` | `compat.json` differs from what the code generates |
 | `previous-minor` | 0.1 sets one; a later minor has none, names a minor that is not lower, a pre-release, or one without its tag; it is not the newest released minor below VERSION (read from the local `v*` tags: fetch them first, `git fetch --tags`; the release workflow checks out with `fetch-depth: 0`) |
 | `changelog` | No `[VERSION]` section in `CHANGELOG.md` and no fragment; both a section and fragments; a fragment it cannot read; migrations changed since `previous_minor` without upgrade notes (an `Upgrade` fragment, or text under the section's `### Upgrade notes`) |
 | `workflow` | `release-bundle.yml` breaks the structural rule: another trigger than `workflow_dispatch`, no top-level `permissions: {}`, a permission other than `read`/`none`, a runner other than the release runner `vps2-release` (`${{ matrix.runner }}` only with listed `runner:` values), an action outside the list or not pinned by a full commit SHA, a secret, the job token anywhere but `GH_TOKEN: ${{ github.token }}`, the whole `github` context in an expression, or a YAML form the rule does not read (a tab, a flow `{...}`/`[...]` other than `{}` and `on: [...]`, an anchor, alias, tag or merge key, a line that is not `key: value` or a list item); or it or the bundle script has a publishing, tagging or signing command on a line that is not a comment |
+| `uat` | A journey of `release/uat.toml` has no result (`pass`, or a dated exception of the owner); the file names another release, misses a journey or cannot be read. A pre-release VERSION needs no results: the journeys are walked on it |
 | `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from the default branch's merge queue count (a push's run has the light checks only; its check run, a `pull_request` run's and another workflow's are skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
 | `tag` | `v<VERSION>` exists already |
 
@@ -116,7 +117,11 @@ Not yet isolated (finding 3 and the owner note):
    `gh api repos/KrishivAI/krishiv-platform/actions/runners --jq '.runners[]|[.name,([.labels[].name]|join(","))]|@tsv'`:
    the runner with `vps2-release` has the labels `self-hosted,Linux,X64,vps2-release` and **not** `vps2`, and no
    other runner has `vps2-release`. Anything else: stop, fix the labels, run it again.
-2. The dry run (above) passed on the commit to tag.
+2. The dry run (above) passed on the commit to tag, **with the version to tag** (`0.2.0`): only that run checks the
+   results of the manual test journeys in `release/uat.toml`, walked on the release candidate. A dry run with a `-` in
+   its version (`0.2.0-rc.1`, a `-dev` one) skips them, so it is a rehearsal and no go. The journeys are
+   J1 to J10, whose steps are in the maintainers' test plan, and those of
+   `crates/platformd/tests/journeys/README.md`.
 3. One explicit line from the owner: the tag may be signed on the release runner as it is
    ("Not yet isolated" above), or it waits for the separate OS user.
 4. The engine image of `engine-version.toml` is on GHCR with its attestation:
