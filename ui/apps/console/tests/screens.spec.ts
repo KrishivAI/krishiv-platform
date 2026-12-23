@@ -4,6 +4,7 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
@@ -11,6 +12,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
@@ -146,6 +148,7 @@ const PAGES: Screen[] = [
   { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
   { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
   { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "org-quotas", path: "/org/quotas", ready: "Quotas", at: NOW },
   { name: "flags", path: "/org/flags", ready: "Feature flags", at: NOW },
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
@@ -207,6 +210,17 @@ const PAGES: Screen[] = [
     at: NOW,
     overrides: SHARED_PAGE,
   },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          name: "access-requests",
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          at: NOW,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
   { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {
     name: "catalog-deleted",

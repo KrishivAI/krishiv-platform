@@ -89,6 +89,30 @@ pub(super) async fn teams_of(tx: &mut TenantTx, principal: Uuid) -> Result<Vec<U
         .map_err(internal)
 }
 
+/// Whether `owner`'s policies allow a compute of `size`: what a job compute is held to.
+pub(super) async fn size_allowed(
+    tx: &mut TenantTx,
+    api: &ComputeApi,
+    workspace_id: Uuid,
+    owner: Uuid,
+    size: &str,
+) -> Result<bool, HttpError> {
+    let policies = load(tx, workspace_id).await?;
+    if policies.is_empty() {
+        return Ok(true);
+    }
+    let teams = teams_of(tx, owner).await?;
+    let applicable = policy::applicable(&policies, owner, &teams);
+    let sizes: Vec<&str> = api
+        .rules
+        .sizes
+        .all()
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    Ok(policy::allows_size(&applicable, size, &sizes))
+}
+
 /// The refusal for what `found` lists: `400` naming the first field.
 fn refusal(found: &[Violation]) -> HttpError {
     let words: Vec<&str> = found.iter().map(|v| v.word()).collect();
