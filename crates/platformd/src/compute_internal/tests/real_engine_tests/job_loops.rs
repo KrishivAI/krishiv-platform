@@ -163,6 +163,31 @@ fn over(state: &str) -> bool {
     matches!(state, "succeeded" | "failed" | "cancelled")
 }
 
+/// The query of `run`'s statement is its job's in the records, and the engine's events name the same query of the
+/// same session, so what ingest reads from them lands on that row.
+async fn metered(lab: &Lab, run: Uuid) -> TestResult {
+    let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
+    let (query_id, session_id, task_key): (String, String, String) = sqlx::query_as(
+        "SELECT query_id, session_id, task_key FROM query_history WHERE job_run_id = $1",
+    )
+    .bind(RunId::from_uuid(run).to_string())
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(task_key, "t");
+    let folder = lab.base.0.join("engine/events");
+    let mut seen = false;
+    for segment in std::fs::read_dir(folder)? {
+        for line in std::fs::read_to_string(segment?.path())?.lines() {
+            let event: Value = serde_json::from_str(line)?;
+            seen |= event["query"]["query_id"] == json!(query_id)
+                && event["query"]["session_id"] == json!(session_id);
+        }
+    }
+    assert!(seen, "no event of {query_id} in session {session_id}");
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestResult {
@@ -234,7 +259,7 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
         json!({"statements": ["INSERT INTO lab.n.t VALUES (1)"]}),
     )
     .await?;
-    let (_, state, attempts) = run_of(&lab, "writes", over).await?;
+    let (written, state, attempts) = run_of(&lab, "writes", over).await?;
     assert_eq!(
         (state.as_str(), attempts),
         ("succeeded", 1),
@@ -242,6 +267,7 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
         lab.log()
     );
     holds(&lab, ben, &[1]).await?;
+    metered(&lab, written).await?;
 
     due_job(
         &lab,

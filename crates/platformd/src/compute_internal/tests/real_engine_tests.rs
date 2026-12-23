@@ -312,6 +312,14 @@ async fn start(
         .args(["--host", "127.0.0.1"])
         .args(["--port", &admin.port().to_string()])
         .args(["--connect-port", &connect.port().to_string()]);
+    // The event file, at the place under its folder that a local member has.
+    let events = dir.join("events");
+    std::fs::create_dir_all(&events)?;
+    let events = events.join("ev");
+    command.args([
+        "--conf",
+        &format!("krishiv.events.file.path={}", events.display()),
+    ]);
     let tls = [
         (
             "krishiv.server.tls.certFile".to_owned(),
