@@ -47,6 +47,7 @@
   "notSaved": "[Ñöthîñg wáš šávéd: {reason} ·········]",
   "lostAnswer": "[Thé áñšwér dîd ñöt árrîvé, šö thé tág máý ör máý ñöt bé šávéd. Löök át thé lîšt béföré ýöü trý ágáîñ. ·······································]",
   "keyTaken": "[Thîš wörkšpáçé álréádý háš á tág {key}. Yöü máý ñöt bé áblé tö šéé ît. Pîçk áñöthér kéý. ··································]",
+  "changedMeanwhile": "[Ñöthîñg wáš šávéd, béçáüšé šöméöñé élšé çháñgéd thé tág {key} îñ thé méáñtîmé. Thé lîšt šhöwš ît áš ît îš ñöw. Šávé ágáîñ tö ádd ýöür válüéš tö ît; á déšçrîptîöñ ýöü çháñgéd héré théñ répláçéš thé öñé îñ thé lîšt. ····················································································]",
   "valueInUse": "[Thé tág îš štîll öñ šömé dátá îñ á wáý thé ñéw válüéš dö ñöt állöw, šö ñöthîñg wáš šávéd: {reason} ······································]",
   "mayNotCreate": "[Yöü máý ñöt máké tágš îñ thîš wörkšpáçé. Å wörkšpáçé ádmîñ çáñ gîvé ýöü thé rîght tö çréáté tágš. ·····································]",
   "mayNotChange": "[Öñlý thé öwñér öf {key}, ör šöméöñé whö máñágéš ît, çáñ çháñgé ît. ·························]",

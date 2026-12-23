@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import {
   changeBody,
+  ChangedMeanwhile,
   createBody,
   DESCRIPTION_MAX,
   type Draft,
@@ -11,6 +12,7 @@ import {
   KEY_MAX,
   matching,
   notDeleted,
+  overwrites,
   ownerText,
   problems,
   refusal,
@@ -90,6 +92,14 @@ describe("what is sent", () => {
     expect(changeBody(added, TAG, now("public", "personal data", "internal"))).toBeUndefined();
     expect(changeBody({ ...d, description: "x" }, TAG, now("public"))).toEqual({ description: "x" });
   });
+  it("does not replace a description this person has not seen", () => {
+    const theirs = { ...TAG, description: "theirs" };
+    expect(overwrites({ description: "mine" }, TAG, theirs)).toBe(true);
+    expect(overwrites({ description: "" }, { ...TAG, description: undefined }, theirs)).toBe(true);
+    expect(overwrites({ description: "mine" }, theirs, theirs)).toBe(false);
+    expect(overwrites({ description: "theirs" }, TAG, theirs)).toBe(false);
+    expect(overwrites({ allowed_values: [] }, TAG, theirs)).toBe(false);
+  });
   it("leaves stored text with outer spaces as it is until it is changed", () => {
     const spaced = { ...TAG, allowed_values: [" a", "a"], description: " careful " };
     const d = draftOf(spaced);
@@ -118,6 +128,11 @@ describe("refusals", () => {
     expect(refusal(refused(403, "x"), false, "team")).toContain("Only the owner of team");
     expect(refusal(refused(404, "x"), false, "team")).toContain("does not exist any more");
     expect(refusal(refused(422, "x"), true, "team")).toContain("the server's words");
+  });
+  it("says that someone else changed the tag, and that nothing was saved", () => {
+    for (const error of [new ChangedMeanwhile(), refused(412, "x")]) {
+      expect(refusal(error, false, "team")).toMatch(/^Nothing was saved, because someone else changed the tag team/);
+    }
   });
   it("does not say a lost answer changed nothing", () => {
     for (const error of [new TypeError("network"), refused(502, "x")]) {

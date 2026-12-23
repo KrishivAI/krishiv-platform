@@ -81,10 +81,19 @@ export function createBody(d: Draft): NewTag {
 /** With the values others added meanwhile, the tag would have more than it can: nothing was sent. */
 export class TooManyValues extends Error {}
 
+/** Someone else wrote another description since this person last saw it: nothing was sent. */
+export class ChangedMeanwhile extends Error {}
+
+/** Whether saving `change` to the tag as it is `now` would replace a description this person has not `seen`. */
+export function overwrites(change: TagPatch, seen: Tag, now: Tag): boolean {
+  const theirs = now.description ?? "";
+  return change.description !== undefined && theirs !== (seen.description ?? "") && theirs !== change.description;
+}
+
 /**
- * Only what was changed since the tag was opened, so that a save does not undo what someone else did: the API has no
- * version to check a tag against. `now` is the tag as just read: the values put in and taken out here are applied to
- * its list, which can hold values that came after the form was opened. Undefined when nothing was changed.
+ * Only what was changed since the tag was opened, so that a save does not undo what someone else did. `now` is the tag
+ * as just read: the values put in and taken out here are applied to its list, which can hold values that came after the
+ * form was opened. Undefined when nothing was changed.
  */
 export function changeBody(d: Draft, opened: Tag, now: Tag = opened): TagPatch | undefined {
   const typed = valuesOf(d.values, opened.allowed_values);
@@ -111,8 +120,10 @@ export function changeBody(d: Draft, opened: Tag, now: Tag = opened): TagPatch |
 /** Why the server refused a new tag (`create`) or a change to one, in the page's words. */
 export function refusal(error: unknown, create: boolean, key: string): string {
   if (error instanceof TooManyValues) return m.valuesTooManyNow();
+  if (error instanceof ChangedMeanwhile) return m.changedMeanwhile({ key });
   // A lost answer, or a gateway's error, does not say what the server did with the request.
   if (!(error instanceof ApiError) || error.status >= 500) return m.lostAnswer();
+  if (error.status === 412) return m.changedMeanwhile({ key });
   if (/TAG_EXISTS$/i.test(error.code)) return m.keyTaken({ key });
   if (/TAG_VALUE_IN_USE$/i.test(error.code)) return m.valueInUse({ reason: error.message });
   if (error.status === 403) return create ? m.mayNotCreate() : m.mayNotChange({ key });

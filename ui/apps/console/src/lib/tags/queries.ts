@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The calls of the Tags page and of one tag's page.
-import { api, body } from "#lib/api/client.ts";
+import { api, body, ifMatch } from "#lib/api/client.ts";
 import type { TagAssignment, TagAssignmentBody, Target } from "./assign.ts";
 import type { NewTag, Tag, TagPatch } from "./model.ts";
 
@@ -30,8 +30,14 @@ export async function readTag(ws: string, tag: string): Promise<Tag> {
   return body(await api.GET("/api/v1/w/{ws}/tags/{tag}", { params: { path: { ws, tag } } }));
 }
 
-export async function changeTag(ws: string, tag: string, change: TagPatch): Promise<Tag> {
-  return body(await api.PATCH("/api/v1/w/{ws}/tags/{tag}", { params: { path: { ws, tag } }, body: change }));
+/** Changes the tag as `now` has it; one that changed since is refused with a 412. */
+export async function changeTag(ws: string, now: Tag, change: TagPatch): Promise<Tag> {
+  return body(
+    await api.PATCH("/api/v1/w/{ws}/tags/{tag}", {
+      params: { path: { ws, tag: now.id }, header: ifMatch(now.version) },
+      body: change,
+    }),
+  );
 }
 
 export async function deleteTag(ws: string, tag: string): Promise<void> {

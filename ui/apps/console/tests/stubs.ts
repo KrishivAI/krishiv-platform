@@ -1099,6 +1099,7 @@ export const TAGS = {
       created_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
       created_at: "2026-11-02T09:00:00Z",
       updated_at: "2026-11-20T09:00:00Z",
+      version: 3,
     },
     {
       id: "tag_reviewed",
@@ -1108,6 +1109,7 @@ export const TAGS = {
       created_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
       created_at: "2026-11-02T09:00:00Z",
       updated_at: "2026-11-02T09:00:00Z",
+      version: 1,
     },
   ],
 } satisfies { items: components["schemas"]["Tag"][] };

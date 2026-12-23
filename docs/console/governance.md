@@ -25,6 +25,11 @@ You need `CREATE TAG` on the workspace. The tag is yours: you own it and can cha
 
 You cannot take away a value that is still on some data or that a grant names. Change those first.
 
+Two people can edit a tag at the same time. Values that someone else added while your form was open stay on the tag when
+you save. If you both changed the description, or both saved at the same moment, the console tells you and saves
+nothing: the list shows the tag as it is now, and your form keeps what you typed. Select **Save tag** again to add your
+values to theirs. A description you changed then replaces theirs.
+
 ## Put a tag on data
 
 Open the tag and select **Put on data**. Type the full name of a catalog, a schema or something in a schema, for example

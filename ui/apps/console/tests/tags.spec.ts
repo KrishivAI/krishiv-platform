@@ -130,6 +130,61 @@ test("Save keeps a value someone else added while the form was open", async ({ p
   ]);
 });
 
+test("a tag changed between the read and the save is said, and Save again takes both changes", async ({ page }) => {
+  const path = `${W}/tags/${LEVEL.id}`;
+  const overrides: Overrides = { [`PATCH ${path}`]: { status: 412, json: ERROR("precondition_failed") } };
+  const stubs = await open(page, overrides);
+  await page.getByRole("button", { name: "Edit: sensitivity" }).click();
+  const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
+  const typed = [...LEVEL.allowed_values, "restricted"];
+  await form.getByLabel("Allowed values").fill(typed.join("\n"));
+  await form.getByRole("button", { name: "Save tag" }).click();
+  await expect(form.getByRole("alert")).toContainText("someone else changed the tag sensitivity");
+  await expect(form.getByLabel("Allowed values")).toHaveValue(typed.join("\n"));
+  await fitsEverywhere(page, page.getByRole("main"));
+
+  const theirs = { ...LEVEL, allowed_values: [...LEVEL.allowed_values, "secret"], version: 4 };
+  overrides[`GET ${path}`] = { json: theirs };
+  overrides[`PATCH ${path}`] = { json: { ...theirs, version: 5 } };
+  await form.getByRole("button", { name: "Save tag" }).click();
+  await expect(page.getByRole("status").getByText("Saved the tag sensitivity.")).toBeVisible();
+  const sent = sentTo(stubs, "PATCH", path);
+  expect(sent.map((s) => s.request.headers()["if-match"])).toEqual(['"3"', '"4"']);
+  expect(sent[1]?.request.postDataJSON()).toEqual({
+    allowed_values: [...LEVEL.allowed_values, "secret", "restricted"],
+  });
+});
+
+test("Save does not replace a description written meanwhile until the person has seen it", async ({ page }) => {
+  const path = `${W}/tags/${LEVEL.id}`;
+  const overrides: Overrides = { [`PATCH ${path}`]: { json: { ...LEVEL, version: 5 } } };
+  const stubs = await open(page, overrides);
+  await page.getByRole("button", { name: "Edit: sensitivity" }).click();
+  const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
+  await form.getByLabel("Description").fill("Mine.");
+  const theirs = { ...LEVEL, description: "Theirs.", version: 4 };
+  overrides[`GET ${path}`] = { json: theirs };
+  // The list cannot be read again at first, so it does not show their description: Save again is refused too.
+  overrides[`GET ${W}/tags`] = { status: 403, json: ERROR("permission_denied") };
+  const reads = () => sentTo(stubs, "GET", path).length;
+  for (const tries of [1, 2]) {
+    await form.getByRole("button", { name: "Save tag" }).click();
+    await expect.poll(reads).toBe(tries);
+    await expect(form.getByRole("alert")).toContainText("someone else changed the tag sensitivity");
+  }
+  overrides[`GET ${W}/tags`] = { json: { items: [theirs, TEAM] } };
+  await form.getByRole("button", { name: "Save tag" }).click();
+  await expect(row(page, "sensitivity")).toContainText("Theirs.");
+  await expect(form.getByRole("alert")).toContainText("someone else changed the tag sensitivity");
+  expect(sentTo(stubs, "PATCH", path)).toHaveLength(0);
+
+  await form.getByRole("button", { name: "Save tag" }).click();
+  await expect(page.getByRole("status").getByText("Saved the tag sensitivity.")).toBeVisible();
+  const [sent] = sentTo(stubs, "PATCH", path);
+  expect(sent?.request.headers()["if-match"]).toBe('"4"');
+  expect(sent?.request.postDataJSON()).toEqual({ description: "Mine." });
+});
+
 test("Delete asks for the key and says what goes with the tag", async ({ page }) => {
   const path = `${W}/tags/${TEAM.id}`;
   const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };
