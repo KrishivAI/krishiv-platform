@@ -21,7 +21,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_org_grants", [403, 403, 403, 200]),
     ("assign_tag", [404, 404, 404, 200]),
     ("create_tag", [403, 403, 404, 201]),
-    ("delete_tag", [404, 404, 404, 204]),
+    ("delete_tag", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
     ("get_my_capabilities", [200, 200, 404, 200]),
     ("get_tag", [404, 404, 404, 200]),

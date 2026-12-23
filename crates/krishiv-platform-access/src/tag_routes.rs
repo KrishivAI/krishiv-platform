@@ -25,7 +25,8 @@
 //! A `DELETE` takes the tag's assignments (the foreign key cascades) and its grants ([`purge_grants`]) with its
 //! row, in one transaction. No `grant.*` record or event is written. What carried the tag may have been read through
 //! it, so the workspace's permission version rises and a `tag.deleted` event drops the cached decisions. The
-//! `tag.delete` record carries the counts.
+//! `tag.delete` record carries the counts. `If-Match` is checked against the locked row, as for a `PATCH`: a stale
+//! one is `412` and deletes nothing. An assignment or a grant does not raise the tag's version.
 //!
 //! **Grants on a tag** ([`TagObject`]): `tag/tag_…` is the tag with any value, `tag/tag_…=<value>` one of its
 //! allowed values, which lies under the tag, so `MANAGE` on the tag reaches it. A `READ` on either reads what
@@ -645,6 +646,7 @@ impl TagRoutes {
         caller: Caller,
         recorder: &Recorder,
         (workspace, wire): (Uuid, &str),
+        if_match: &IfMatch,
     ) -> Result<Response, ApiError> {
         let tx = self.begin(caller, workspace).await?;
         let (tx, row) = self
@@ -652,7 +654,11 @@ impl TagRoutes {
             .await?;
         let wire = TagId::from_uuid(row.0).to_string();
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
-        let made = delete_tag(attempt.tx(), caller.org_id, workspace, row.0).await;
+        let current = version_of(row.8).and_then(|v| if_match.check(v).map_err(|e| e.0));
+        let made = match current {
+            Ok(()) => delete_tag(attempt.tx(), caller.org_id, workspace, row.0).await,
+            Err(error) => Err(error),
+        };
         let (assignments, grants) = made.as_ref().map_or((0, 0), |counts| *counts);
         let (assignments, grants) = (assignments.to_string(), grants.to_string());
         let details = [
@@ -1137,10 +1143,11 @@ where
             &tags::TAG_DELETE,
             move |caller: Option<Extension<Caller>>,
                   recorder: Recorder,
-                  Path((ws, tag)): Path<(String, String)>| async move {
+                  Path((ws, tag)): Path<(String, String)>,
+                  if_match: IfMatch| async move {
                 let caller = signed_in(caller)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
-                e.delete(caller, &recorder, (ws, &tag))
+                e.delete(caller, &recorder, (ws, &tag), &if_match)
                     .await
                     .map_err(HttpError)
             },

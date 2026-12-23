@@ -853,6 +853,48 @@ async fn deleting_a_tag_takes_its_assignments_and_grants_and_records_the_counts(
 }
 
 #[tokio::test]
+async fn a_delete_from_an_old_read_deletes_nothing() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &["email"]).await?;
+    let id = uuid_of(&tag)?;
+    let more = json!({"allowed_values": ["email", "phone"]});
+    let (status, _, answer) = w
+        .tagged(w.admin, "PATCH", &tag, Some("\"1\""), Some(more))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    w.assign(id, "phone").await?;
+    // The caller read version 1, before `phone` was allowed and assigned.
+    let (status, _, answer) = w
+        .tagged(w.admin, "DELETE", &tag, Some("\"1\""), None)
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+    let (status, now) = w.one(w.admin, &tag).await?;
+    assert_eq!(status, StatusCode::OK, "{now}");
+    assert_eq!(now["version"], 2);
+    let assigned = "SELECT count(*) FROM tag_assignments WHERE tag_id = $1";
+    assert_eq!(w.count(assigned, id).await?, 1);
+    // One who does not see the tag learns nothing of its version.
+    let (status, _, answer) = w
+        .tagged(w.stranger, "DELETE", &tag, Some("\"1\""), None)
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let (status, _, answer) = w
+        .tagged(w.admin, "DELETE", &tag, Some("\"2\""), None)
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(w.count(assigned, id).await?, 0);
+    let outcomes: Vec<String> = w
+        .records()
+        .await?
+        .into_iter()
+        .filter(|r| r.0 == "tag.delete")
+        .map(|r| r.1)
+        .collect();
+    assert_eq!(outcomes, ["failed", "denied", "allowed"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn pages_walk_the_tags_one_sees_with_hidden_ones_between() -> TestResult {
     let w = world().await?;
     let mut seen = Vec::new();
