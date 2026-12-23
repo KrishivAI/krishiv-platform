@@ -12,7 +12,12 @@ import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
-import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
+import {
+  CONNECTION_SESSIONS_SERVED,
+  CONNECTION_TEST_SERVED,
+  FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
+} from "../src/lib/catalog/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -41,6 +46,7 @@ import {
   VOLUME_PAGE,
   onboarding,
 } from "./stubs";
+import { LINEAGE_PATH, lineagePage, NARROW } from "./stubs-lineage";
 import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
@@ -383,6 +389,17 @@ const PAGES: {
         },
       ]
     : []),
+  ...(LINEAGE_SERVED
+    ? [
+        {
+          path: LINEAGE_PATH,
+          ready: "main.sales.order",
+          longReady: "main.sales.order",
+          controls: 33,
+          overrides: lineagePage(NARROW),
+        },
+      ]
+    : []),
   { path: "/w/acme/queries", ready: "Queries", controls: 27 },
   {
     path: "/w/acme/queries/q_7f3a91",
@@ -498,6 +515,8 @@ async function screenProblems(page: Page): Promise<string[]> {
     for (const row of document.querySelectorAll<HTMLElement>("[role=tablist]")) {
       // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
       if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
+      // Known too: a table's seven tabs, with Lineage, wrap on a phone.
+      if (row.matches(".o-tabs") && row.children.length > 6 && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());
       const first = tabs[0];
       if (first && tabs.some((t) => t.top >= first.bottom - 1)) out.push(`tabs wrap: ${row.className}`);

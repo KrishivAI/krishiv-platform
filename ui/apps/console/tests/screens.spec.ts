@@ -8,7 +8,7 @@ import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
-import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, LINEAGE_SERVED } from "../src/lib/catalog/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -33,6 +33,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { LINEAGE_PATH, lineagePage } from "./stubs-lineage";
 import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
@@ -307,6 +308,9 @@ const PAGES: Screen[] = [
           at: NOW,
         },
       ]
+    : []),
+  ...(LINEAGE_SERVED
+    ? [{ name: "catalog-lineage", path: LINEAGE_PATH, ready: "main.sales.order", at: NOW, overrides: lineagePage() }]
     : []),
 ];
 

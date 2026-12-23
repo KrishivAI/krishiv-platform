@@ -3,7 +3,8 @@
 <!-- An object's page under the lookup: read by id, its comment changed on
      the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Definition (metric views; MetricView, its own chunk), Columns, Details, History and Branches (tables; a chunk each).
      Sample (SampleView) runs on the person's compute; Grants (GrantsView, its own chunk) lists and changes the object's
-     grants. The tab is kept in the address (`?tab=`). -->
+     grants. Lineage (LineageView, its own chunk) and Rename and Drop (ObjectActions, its own chunk) are for tables and
+     views, once `LINEAGE_SERVED`. The tab is kept in the address (`?tab=`). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -18,9 +19,20 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import {
+    branchable,
+    detailRows,
+    HAS_COLUMNS,
+    HAS_LINEAGE,
+    keepsVersions,
+    nameParts,
+    SAMPLED,
+    setComment,
+  } from "./objects.ts";
   import { withoutDefinition } from "./metricview.ts";
   import SampleView from "./SampleView.svelte";
+  import { LINEAGE_SERVED } from "./served.ts";
+  import type { DropAnswer } from "#lib/lineage/lineage.ts";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
 
   let { ws, id }: { ws: string; id: string } = $props();
@@ -32,8 +44,22 @@
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
 
-  type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "branches" | "grants";
-  const ALL: readonly Tab[] = ["files", "definition", "columns", "sample", "details", "history", "branches", "grants"];
+  const hasLineage = $derived(LINEAGE_SERVED && HAS_LINEAGE.includes(o?.kind ?? ""));
+  // What the drop answered. The object itself is gone, so its page is not read again.
+  let dropped = $state.raw<DropAnswer>();
+
+  type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "branches" | "lineage" | "grants";
+  const ALL: readonly Tab[] = [
+    "files",
+    "definition",
+    "columns",
+    "sample",
+    "details",
+    "history",
+    "branches",
+    "lineage",
+    "grants",
+  ];
   const TABS = $derived(
     ALL.filter((t) =>
       t === "files"
@@ -46,7 +72,9 @@
               ? SAMPLED.includes(o?.kind ?? "")
               : t === "branches"
                 ? isTable && branchable(o?.details)
-                : t !== "history" || isTable,
+                : t === "lineage"
+                  ? hasLineage
+                  : t !== "history" || isTable,
     ),
   );
   const fromUrl = page.url.searchParams.get("tab") as Tab | null;
@@ -60,6 +88,7 @@
     details: m.tabDetails,
     history: m.tabHistory,
     branches: m.tabBranches,
+    lineage: m.tabLineage,
     grants: m.tabGrants,
   };
   function choose(t: Tab) {
@@ -137,9 +166,18 @@
   const historyView = () => import("./HistoryView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const grantsView = () => import("./GrantsView.svelte");
+  const lineageView = () => import("#lib/lineage/LineageView.svelte");
+  const droppedView = () => import("#lib/lineage/Dropped.svelte");
+  const objectActions = () => import("#lib/lineage/ObjectActions.svelte");
 </script>
 
-{#if object.isPending}
+{#if dropped}
+  <Lazy load={droppedView} loading={Loading}>
+    {#snippet children(Dropped)}
+      {#if dropped}<Dropped {ws} {dropped} />{/if}
+    {/snippet}
+  </Lazy>
+{:else if object.isPending}
   <Loading />
 {:else if object.isError}
   <ErrorState read error={object.error} title={m.objectNotFound()} onRetry={() => object.refetch()} />
@@ -172,6 +210,20 @@
         <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={startEdit}>{m.commentEdit()}</button>
       </p>
       {#if saved}<p role="status">{m.commentSaved()}</p>{/if}
+    {/if}
+    {#if hasLineage}
+      <Lazy load={objectActions} loading={Loading}>
+        {#snippet children(ObjectActions)}
+          <ObjectActions
+            {ws}
+            {o}
+            ondropped={(answer) => {
+              dropped = answer;
+              void client.invalidateQueries({ queryKey: keys.objects(ws, o.schema_id) });
+            }}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
   </div>
 
@@ -248,6 +300,14 @@
       <Lazy load={branchesView} loading={Loading}>
         {#snippet children(BranchesView)}
           <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "lineage"}
+      <Lazy load={lineageView} loading={Loading}>
+        {#snippet children(LineageView)}
+          {#key o.id}
+            <LineageView {ws} id={o.id} name={o.full_name} columns={(o.columns ?? []).map((c) => c.name)} {dateText} />
+          {/key}
         {/snippet}
       </Lazy>
     {:else if tab === "sample"}

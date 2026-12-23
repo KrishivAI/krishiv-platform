@@ -12,3 +12,9 @@ export const CONNECTION_TEST_SERVED: boolean = false;
 export const CONNECTION_SESSIONS_SERVED: boolean = false;
 /** `POST /api/v1/w/{ws}/catalogs` with a `connection`: a catalog over an outside database. */
 export const FOREIGN_CATALOGS_SERVED: boolean = false;
+/**
+ * `GET /api/v1/w/{ws}/lineage/graph` and `GET /api/v1/w/{ws}/lineage/impact`: the Lineage tab, and the Rename and Drop
+ * buttons that show what a change would affect. Renaming and dropping are served already, but the buttons wait for the
+ * notice.
+ */
+export const LINEAGE_SERVED: boolean = false;
