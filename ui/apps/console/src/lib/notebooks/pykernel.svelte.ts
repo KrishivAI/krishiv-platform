@@ -6,6 +6,7 @@
 // each cell's output by the bridge's numbering (`outputs.ts`), reading the stored outputs first on every socket.
 import { ApiError } from "#lib/api/client.ts";
 import {
+  isKernelCell,
   readOutputs,
   readSession,
   requestTicket,
@@ -13,6 +14,7 @@ import {
   stopKernel,
   type Kernel,
   type NotebookSession,
+  type StoredCell,
 } from "./calls.ts";
 import { KernelConnection, socketUrl, type ConnectionState, type SocketLike } from "./kernel.ts";
 import { applyMessage, applyRead, emptyOutput, needsRead, release, type CellOutput } from "./outputs.ts";
@@ -53,6 +55,8 @@ export interface PythonKernelOptions {
   file: string;
   /** The page's own ticket (`edit` or `read`), for the stored-outputs read. */
   pageTicket: () => string;
+  /** SQL cells' stored results: the outputs read carries every cell, and these have no kernel and no numbers. */
+  onSql?: (cells: StoredCell[]) => void;
   /** Tests pass their own socket. */
   open?: (url: string, protocol: string) => SocketLike;
 }
@@ -319,7 +323,8 @@ export class PythonKernel {
   /** The stored outputs, read before each replay; answers what the page now shows, per cell. */
   async #readStored(): Promise<ShownExecution[]> {
     const cells = await readOutputs(this.#o.file, this.#o.pageTicket());
-    for (const c of cells) {
+    this.#o.onSql?.(cells.filter((c) => !isKernelCell(c)));
+    for (const c of cells.filter(isKernelCell)) {
       // `readFor` counts reads per connection: a new socket starts again, and the bridge sends what was held again.
       this.#reads[c.cell_id] = (this.#reads[c.cell_id] ?? 0) + 1;
       const cur = { ...(this.outputs[c.cell_id] ?? emptyOutput()), readFor: [], held: undefined };
@@ -341,7 +346,11 @@ export class PythonKernel {
     try {
       const [obj] = await readOutputs(this.#o.file, this.#o.pageTicket(), cell);
       if (this.#reads[cell] !== no) return;
-      this.outputs[cell] = applyRead(this.outputs[cell] ?? emptyOutput(), obj, this.#table[cell]);
+      this.outputs[cell] = applyRead(
+        this.outputs[cell] ?? emptyOutput(),
+        obj && isKernelCell(obj) ? obj : undefined,
+        this.#table[cell],
+      );
     } catch {
       // What was held shows without the object; the next replay's table catches the rest.
       const o = this.outputs[cell];
