@@ -41,6 +41,11 @@ services:
       # bucket with your own rules and take this line out.
       KRISHIV_OBJECT_STORE_MAKE_BUCKET: "true"
       KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
+      # Each upload's and download's URL is signed with a key of minutes that minio's STS cuts for that one file, not
+      # with the store's own key above. For a store without an STS set the mode to "static" and take the dialect out;
+      # AWS takes "aws" with KRISHIV_OBJECT_STORE_STS_URL and KRISHIV_OBJECT_STORE_STS_ROLE_ARN.
+      KRISHIV_OBJECT_STORE_KEY_MODE: sts
+      KRISHIV_OBJECT_STORE_STS_DIALECT: minio
       # Managed tables (the Iceberg catalog's commits, the samples) on the platformd volume (storage.md section 3.1).
       # One platformd per database: a second one's start ends a running samples install as failed (retryable), so
       # stop the old container before starting the new one on an upgrade.

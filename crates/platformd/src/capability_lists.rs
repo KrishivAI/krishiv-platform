@@ -49,6 +49,10 @@ pub(crate) const PAGES: &[Page] = &[
     ),
     ("access", Some(&krishiv_platform_access::roles::BINDINGS)),
     (
+        "approvals",
+        Some(&krishiv_platform_catalog::proposals::routes::LIST_PROPOSALS),
+    ),
+    (
         "audit",
         Some(&krishiv_platform_records::audit::SEARCH_AUDIT),
     ),

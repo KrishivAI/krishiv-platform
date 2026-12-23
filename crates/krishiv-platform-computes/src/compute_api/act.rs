@@ -460,7 +460,7 @@ async fn accepted(
 }
 
 /// The `202` with `operation`, stored for the idempotency key.
-async fn answer(
+pub(super) async fn answer(
     tx: &mut TenantTx,
     reservation: Option<&Reservation>,
     key: &ComputeKey,

@@ -591,7 +591,7 @@ async fn insert_in(
                                auto_bounds, pinned) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $14, $19, $20, $21) \
          RETURNING id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                   limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
+                   limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                    trusts_install_root, trust_stale, \
                    false AS \"fresh!\", health_reason, desired_state, stop_reason, start_refusal, generation, \
                    (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\"",

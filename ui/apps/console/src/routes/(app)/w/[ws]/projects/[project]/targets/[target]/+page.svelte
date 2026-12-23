@@ -27,6 +27,7 @@
     shortVersion,
   } from "#lib/projects/model.ts";
   import { deploymentsQuery, targetQuery } from "#lib/projects/queries.ts";
+  import { DRIFT_SERVED } from "#lib/projects/served.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -92,6 +93,13 @@
         </p>
       {/if}
     </div>
+    {#if DRIFT_SERVED && t?.current}
+      <div class="actions">
+        <a class="k-btn" href={resolve(`${route}/drift`, { ws, project, target: name }) + personSearch(person)}>
+          {m.seeDrift()}
+        </a>
+      </div>
+    {/if}
   </div>
 
   {#if missing}
