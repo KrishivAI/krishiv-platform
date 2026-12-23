@@ -6,6 +6,9 @@
 //! rows in the order of their `position`, the order in which the export to the workspace's `system` tables goes on
 //! where it stopped. An event has no position until the database stamps it, so an event of a transaction that commits
 //! late is never skipped. [`SystemLineage`] gives the same rows to a caller, admins only.
+//!
+//! The rows name the tables of every schema, other people's personal ones too. [`SystemLineage`] records no such read
+//! yet: before SQL or a route shows the table to people, an admin's read of them has to become an audited one.
 
 use std::sync::Arc;
 
@@ -147,8 +150,9 @@ impl End {
     }
 }
 
-/// At most `limit` rows (and at most [`MAX_ROWS`]) after the position `after`, in order, in a transaction of the
-/// workspace. `after` is 0 for the first read.
+/// At most `limit` rows (at least one, at most [`MAX_ROWS`]) after the position `after`, in order, in a transaction of
+/// the workspace. `after` is 0 for the first read. Nothing is checked here: a caller that answers a person uses
+/// [`SystemLineage`].
 ///
 /// # Errors
 ///
@@ -173,7 +177,7 @@ pub async fn rows_after(
         org,
         workspace,
         after,
-        limit.clamp(0, MAX_ROWS),
+        limit.clamp(1, MAX_ROWS),
     )
     .fetch_all(conn)
     .await

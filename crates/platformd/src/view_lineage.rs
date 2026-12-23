@@ -5,7 +5,9 @@
 //! Each view that is due is planned by the engine, never run: `EXPLAIN FORMAT JSON` of the stored query, as the view's
 //! owner, in the view's catalog and schema, in a read-only session. It uses a compute of the workspace that is already
 //! running and that the owner may use, and never starts one. A view whose plan cannot be had stays incomplete and is
-//! looked at again later, after a pause that grows with each failure.
+//! looked at again later, after a pause that grows with each failure (a missing compute is no failure of the view: that
+//! pause stays the same). A plan counts as use of the compute, so it can keep one running a little longer; the pauses
+//! bound how often.
 //!
 //! Every copy of `platformd` runs the loop: a view belongs to the copy that claimed it until the claim ends.
 
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_computes::statement_api::{
-    McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, run_read_only,
+    McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, is_one_query, run_read_only,
 };
 use krishiv_platform_records::view_lineage::{
     self, ClaimedView, DueView, LEASE, Stored, ViewReads, running_computes,
@@ -53,6 +55,9 @@ pub(crate) enum NoPlan {
     /// The engine, or the way to it, refused.
     #[error("no plan of the engine: {0}")]
     Refused(String),
+    /// The stored text is not one query, so it is not put behind `EXPLAIN`.
+    #[error("the view's text is not one query")]
+    NotAQuery,
     /// The plan did not fit the limits.
     #[error("the plan was cut by its limits")]
     Cut,
@@ -81,6 +86,9 @@ impl ComputePlans {
             workspace_id,
             ..
         } = view.view;
+        if !is_one_query(&view.query) {
+            return Err(NoPlan::NotAQuery);
+        }
         let outside = self.access.outside_of(org_id).await?;
         for compute_id in running_computes(&self.store, org_id, workspace_id).await? {
             let decision = self
@@ -100,14 +108,14 @@ impl ComputePlans {
                 },
                 compute_id,
                 text: format!("EXPLAIN FORMAT JSON {}", view.query),
-                outside: outside.clone(),
+                outside,
                 max_rows: 1,
                 max_bytes: PLAN_BYTES,
                 time: PLAN_TIME,
             };
             let answer = match run_read_only(&self.statements, statement).await {
                 // It is meant to run but no member serves now: the next one may.
-                Err(McpRefused::NotServing) => continue,
+                Err(McpRefused::Starting | McpRefused::NotServing) => continue,
                 Err(refused) => return Err(NoPlan::Refused(reason(refused))),
                 Ok(answer) => answer,
             };
@@ -230,7 +238,11 @@ async fn analyse(store: &Store, plans: &dyn Plans, due: DueView) -> Result<bool,
         },
         Err(e) => {
             log_error("view_lineage_no_plan", Some(&view), &e);
-            view_lineage::store_failure(store, &claimed).await?;
+            if matches!(e, NoPlan::NoCompute) {
+                view_lineage::store_no_compute(store, &claimed).await?;
+            } else {
+                view_lineage::store_failure(store, &claimed).await?;
+            }
             return Ok(true);
         }
     };

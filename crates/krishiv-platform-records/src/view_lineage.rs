@@ -774,8 +774,42 @@ pub async fn store_failure(store: &Store, claimed: &ClaimedView) -> Result<(), A
     tx.commit().await.map_err(store_error)
 }
 
+/// Seconds until a view that found no compute is looked at again.
+const NO_COMPUTE_PAUSE: f64 = 300.0;
+
+/// Gives a claimed view back because no compute served that could plan it. That says nothing about the view, so the
+/// attempt is not counted, the reason stays, and the pause does not grow.
+///
+/// A claim made after this one may get the same attempt number. An answer that a former holder then stores is still
+/// of the same `generation`, so of the same view text and names.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn store_no_compute(store: &Store, claimed: &ClaimedView) -> Result<(), ApiError> {
+    let mut tx = store
+        .workspace(claimed.view.org_id, claimed.view.workspace_id)
+        .await
+        .map_err(store_error)?;
+    sqlx::query!(
+        "UPDATE lineage_views
+         SET attempts = attempts - 1, next_attempt_at = clock_timestamp() + make_interval(secs => $6)
+         WHERE org_id = $1 AND workspace_id = $2 AND view_id = $3 AND generation = $4 AND attempts = $5 AND incomplete",
+        claimed.view.org_id,
+        claimed.view.workspace_id,
+        claimed.view.view_id,
+        claimed.generation,
+        claimed.attempts,
+        NO_COMPUTE_PAUSE,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    tx.commit().await.map_err(store_error)
+}
+
 /// The live views of a workspace whose edges cannot be trusted, in a transaction of that workspace. A view that was
-/// never analysed is one of them.
+/// never analysed is one of them. The list has no limit: a caller that refuses for these views needs all of them.
 ///
 /// # Errors
 ///

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
+#![expect(clippy::expect_used, reason = "tests")]
+
 use std::error::Error;
 use std::sync::Mutex;
 
@@ -274,13 +276,14 @@ async fn a_pass_stores_what_a_due_view_reads_and_then_has_nothing_to_do() -> Tes
 #[tokio::test]
 async fn a_view_without_a_usable_plan_stays_incomplete_and_waits() -> TestResult {
     let w = World::new().await?;
+    // No compute first: that attempt does not count.
     for (attempts, plans) in [None, Some("not JSON".to_owned()), Some("{}".to_owned())]
         .into_iter()
         .enumerate()
     {
         let lineage = w.lineage(Same(plans));
         assert_eq!(lineage.pass().await?, 1);
-        assert_eq!(w.state().await?, format!("t {} t", attempts + 1));
+        assert_eq!(w.state().await?, format!("t {attempts} t"));
         assert_eq!(lineage.pass().await?, 0, "it waits");
         w.write("UPDATE lineage_views SET next_attempt_at = now()")
             .await?;
@@ -350,6 +353,21 @@ async fn the_plan_comes_from_the_first_serving_compute_the_owner_may_use() -> Te
 }
 
 #[tokio::test]
+async fn a_text_that_is_not_one_query_never_reaches_the_engine() -> TestResult {
+    let w = World::new().await?;
+    w.compute("a", w.owner, true).await?;
+    w.write(
+        "UPDATE views SET dialects = '{\"spark\": \"SELECT 1; DROP TABLE t\"}', version = version + 1",
+    )
+    .await?;
+    let engine = Arc::new(engine(&[Some("{}")]));
+    let refused = w.plans(&engine).plan(&w.claimed().await?).await;
+    assert!(matches!(refused, Err(NoPlan::NotAQuery)));
+    assert!(engine.sent.lock().map_err(|_| "poisoned")?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_answer_that_is_no_whole_plan_is_not_used() -> TestResult {
     let w = World::new().await?;
     w.compute("ab", w.owner, true).await?;
@@ -407,5 +425,8 @@ fn a_refusal_is_named_without_the_engines_words() {
         reason(McpRefused::Api(Box::new(ApiError::not_found()))),
         error.to_string()
     );
-    assert!(!reason(McpRefused::NoAnswer("down".into())).is_empty());
+    assert_eq!(
+        reason(McpRefused::NoAnswer("down".into())),
+        "the member's engine did not answer: down"
+    );
 }

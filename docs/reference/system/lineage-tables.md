@@ -8,8 +8,8 @@ description: "The system.lineage.tables table: one row per run, table read and t
 > writers that report their lineage.
 
 One row per run, table read (the source) and table written (the target). A run that reads two tables and writes one
-has two rows. A row is never changed after it is written, and keeps the names the tables had then: renaming or
-dropping a table does not change its old rows.
+has two rows. What a row says never changes after it is written. It keeps the names the tables had
+then: renaming or dropping a table does not change its old rows.
 
 | Column | Type | |
 |---|---|---|

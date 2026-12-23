@@ -1457,6 +1457,32 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
     Ok(())
 }
 
+/// The look at a view is the platform's own query: its failure is nobody's history and is not diagnosed.
+#[tokio::test]
+async fn the_end_of_the_platforms_own_look_at_a_view_writes_no_history_and_no_diagnosis()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "h2").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let m = member(&db, &k, "running").await?;
+    let t0 = at(0)?;
+    let look = NewStatement {
+        origin: Origin::Lineage,
+        ..new_statement(&k, "f", 1, t0)
+    };
+    statements::insert(&db.store, &o, &look).await?;
+    statements::submitted(&db.store, &o, look.id, m, None, t0).await?;
+    let end = End::Failed {
+        class: "DIVIDE_BY_ZERO".to_owned(),
+        error: None,
+    };
+    assert!(statements::finish(&db.store, &o, look.id, &end, t0).await?);
+    let (rows, live) = history_of(&db, &k, &look).await?;
+    assert!(rows.is_empty() && live.is_none());
+    assert_eq!(due_of(&db, &k, &look).await?, 0);
+    Ok(())
+}
+
 /// A failed or cancelled end keeps its class; an MCP statement is an agent's source; a row that never named a member
 /// (never submitted, so no engine query) writes nothing.
 #[tokio::test]

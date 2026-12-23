@@ -41,6 +41,11 @@ CREATE TABLE lineage_views (
     CHECK (incomplete OR (analysed_at IS NOT NULL AND view_version IS NOT NULL))
 );
 CREATE INDEX lineage_views_due ON lineage_views (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
+-- Every view that exists now is due. The owner of the tables is held to the policies too (FORCE) and names no
+-- workspace here, so `views` is read without them for this one statement.
+ALTER TABLE views NO FORCE ROW LEVEL SECURITY;
+INSERT INTO lineage_views (org_id, workspace_id, view_id) SELECT org_id, workspace_id, object_id FROM views;
+ALTER TABLE views FORCE ROW LEVEL SECURITY;
 SELECT tenancy_apply('lineage_views', 'workspace', 'org_id',
                      ARRAY['org_id', 'workspace_id', 'view_id', 'next_attempt_at']);
 
@@ -53,9 +58,11 @@ COMMENT ON COLUMN lineage_view_edges.source_catalog IS
     'The key (folded form, as catalogs.name_key) of the name that the view resolved to; so are the next two.';
 
 -- Marks the views incomplete, and every view that reads one of them, at any depth, and makes them due now. The rows
--- are locked in one order, so that two writers do not wait for each other. The readers are looked up again under the
--- locks, until there are no more: an analysis that was storing its edges has them committed by then, and one that
--- comes later finds the rows locked.
+-- of one round are locked in one order, so that two writers do not wait for each other. The readers are looked up
+-- again under the locks, until there are no more: an analysis that was storing its edges has them committed by then,
+-- and one that comes later finds the rows locked. A further round happens only when an analysis stored edges in
+-- between. It may lock out of that order; if two writers then wait for each other, Postgres ends one of them with a
+-- deadlock error. That may be the change of a view or a name, which then changes nothing and can be sent again.
 CREATE FUNCTION lineage_mark_views(p_org uuid, p_workspace uuid, p_views uuid[], p_reason text) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE

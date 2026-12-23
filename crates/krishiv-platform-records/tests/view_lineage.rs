@@ -8,7 +8,7 @@ use std::error::Error;
 
 use krishiv_platform_records::view_lineage::{
     ClaimedView, DueView, Gap, Stored, ViewReads, claim, due, incomplete_views, running_computes,
-    store_failure, store_reads,
+    store_failure, store_no_compute, store_reads,
 };
 use krishiv_platform_testkit::TestDb;
 use serde_json::json;
@@ -209,6 +209,7 @@ fn reads(objects: &[(&str, &str)]) -> ViewReads {
     with(objects, &[])
 }
 
+#[expect(clippy::expect_used, reason = "tests")]
 fn with(objects: &[(&str, &str)], warnings: &[&str]) -> ViewReads {
     let securables: Vec<_> = objects
         .iter()
@@ -400,6 +401,28 @@ async fn a_failed_analysis_keeps_the_edges_and_is_tried_again_later() -> TestRes
     store_failure(&w.db.store, &w.claim(VIEW).await?).await?;
     assert_eq!(w.state(VIEW).await?, "failed 2 4");
     assert_eq!(w.edges(VIEW).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_view_without_a_compute_waits_and_the_attempt_is_not_counted() -> TestResult {
+    let w = World::new().await?;
+    let before = w.edges(VIEW).await?;
+    w.commit(VIEW).await?;
+    for _ in 0..2 {
+        let claimed = w.claim(VIEW).await?;
+        assert_eq!(w.state(VIEW).await?, "changed 1 5", "leased");
+        store_no_compute(&w.db.store, &claimed).await?;
+        assert_eq!(w.state(VIEW).await?, "changed 0 5");
+    }
+    assert_eq!(w.edges(VIEW).await?, before);
+
+    // The view changed after the claim: the old claimant changes nothing.
+    let claimed = w.claim(VIEW).await?;
+    w.commit(VIEW).await?;
+    let changed = w.state(VIEW).await?;
+    store_no_compute(&w.db.store, &claimed).await?;
+    assert_eq!(w.state(VIEW).await?, changed);
     Ok(())
 }
 

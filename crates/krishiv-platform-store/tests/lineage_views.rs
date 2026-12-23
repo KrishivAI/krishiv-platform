@@ -39,8 +39,15 @@ impl World {
     /// `main.sales` with the table `orders`, the view `v1` on it and the view `v2` on that; `main.other` with the table
     /// `items` and the view `v3` on it. Every view's lineage is known.
     async fn new() -> Result<Self, Box<dyn Error>> {
+        let w = Self::on(TestDb::new().await?).await?;
+        w.known().await?;
+        Ok(w)
+    }
+
+    /// The same names in `db`, with no lineage written.
+    async fn on(db: TestDb) -> Result<Self, Box<dyn Error>> {
         let w = Self {
-            db: TestDb::new().await?,
+            db,
             org: Uuid::new_v4(),
             ws: Uuid::new_v4(),
         };
@@ -67,7 +74,6 @@ impl World {
         w.view(VIEW, SCHEMA, "v1").await?;
         w.view(READER, SCHEMA, "v2").await?;
         w.view(APART, OTHER_SCHEMA, "v3").await?;
-        w.known().await?;
         Ok(w)
     }
 
@@ -157,6 +163,38 @@ impl World {
         .fetch_all(&mut *tx)
         .await?)
     }
+}
+
+/// The migration that adds the tables.
+const MIGRATION: i64 = 20_261_223_120_000;
+
+#[tokio::test]
+async fn a_view_that_exists_at_the_upgrade_is_due() -> TestResult {
+    let db = TestDb::empty().await?;
+    let mut before = sqlx::migrate!();
+    before
+        .migrations
+        .to_mut()
+        .retain(|migration| migration.version < MIGRATION);
+    let mut owner = db.connect(Role::Owner).await?;
+    before.run(&mut owner).await?;
+    owner.close().await?;
+    let w = World::on(db).await?;
+
+    let mut owner = w.db.connect(Role::Owner).await?;
+    sqlx::migrate!().run(&mut owner).await?;
+    assert_eq!(
+        w.incomplete().await?,
+        ["v1 changed", "v2 changed", "v3 changed"]
+    );
+    let forced: bool = sqlx::query_scalar(
+        "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'views'::regclass",
+    )
+    .fetch_one(&mut owner)
+    .await?;
+    assert!(forced, "the policies hold for the owner again");
+    owner.close().await?;
+    Ok(())
 }
 
 const TRASH: &str = "SET deleted_at = now(), purge_after = now() + interval '7 days'";

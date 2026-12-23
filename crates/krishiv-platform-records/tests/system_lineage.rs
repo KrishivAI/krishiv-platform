@@ -186,6 +186,10 @@ async fn a_row_has_the_columns_and_what_each_kind_of_object_is_called() -> TestR
     f.stamp().await?;
 
     let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    for limit in [i64::MIN, 0] {
+        let one = rows_after(&mut tx, f.org, f.ws, 0, limit).await?;
+        assert_eq!(one.len(), 1, "a read always moves on");
+    }
     let rows = rows_after(&mut tx, f.org, f.ws, 0, 100).await?;
     let mut sources: Vec<_> = rows
         .iter()
