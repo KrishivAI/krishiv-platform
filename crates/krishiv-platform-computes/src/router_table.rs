@@ -10,8 +10,9 @@
 //! compute take turns, so the compared rows are the last ones written; the counter's row lock makes versions commit
 //! in order with no gap. Every pass compares once more when it ends, so a missed caller is seen within one timer.
 //!
-//! **Two names a compute**: `<compute label>` for Spark Connect and `<compute label>-f` for Flight SQL; both lead to
-//! the member's one address, since the engine serves both on one listener. A `job` or `pipeline` compute and a
+//! **Three names a compute**: `<compute label>` for Spark Connect, `<compute label>-f` for Flight SQL and
+//! `<compute label>-http` for the statement API over HTTPS (HQ14-1); all lead to the member's one address, since the
+//! engine serves the three on one listener. A `job` or `pipeline` compute and a
 //! `registered` one have no router name. Names are stored without the install's domain.
 //!
 //! A deleted compute is `deleted` while members drain; with none left its names are removed (the stream's `remove`).
@@ -25,6 +26,7 @@ use sqlx::PgConnection;
 use crate::claims::ComputeKey;
 use crate::compute_state::{ComputeView, LastEnded, LiveMember, RouterState, derive};
 use crate::member::MemberState;
+use crate::wake_route::{FLIGHT_SQL_SUFFIX, STATEMENTS_SUFFIX};
 
 /// The `LISTEN` channel a changed table notifies (at commit, empty payload).
 pub const CHANNEL: &str = "krishiv_router_table";
@@ -257,7 +259,14 @@ async fn wanted(
     let zone = format!("{}.{}", c.workspace_label, c.region).to_ascii_lowercase();
     Ok(Some(vec![
         (format!("{}.{zone}", c.endpoint_label), row.clone()),
-        (format!("{}-f.{zone}", c.endpoint_label), row),
+        (
+            format!("{}{FLIGHT_SQL_SUFFIX}.{zone}", c.endpoint_label),
+            row.clone(),
+        ),
+        (
+            format!("{}{STATEMENTS_SUFFIX}.{zone}", c.endpoint_label),
+            row,
+        ),
     ]))
 }
 

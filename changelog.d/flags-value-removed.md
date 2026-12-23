@@ -1,0 +1,1 @@
+- Fixed: Admin > Feature flags: when a value is removed by someone else while its form is open, the form now says "Set a value" for that place, and closes if the workspace is gone too.

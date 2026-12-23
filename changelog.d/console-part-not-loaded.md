@@ -1,0 +1,1 @@
+- Fixed: a catalog tab or page, the command palette or a feature flag's question whose code does not load says so and offers a reload; it showed nothing.

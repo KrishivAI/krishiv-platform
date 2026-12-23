@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- An object's page under the lookup: read by id, its comment changed on
-     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Columns, Details, History and Branches (tables; a chunk each).
+     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Definition (metric views; MetricView, its own chunk), Columns, Details, History and Branches (tables; a chunk each).
      Sample (SampleView) runs on the person's compute; Grants (GrantsView, its own chunk) lists and changes the object's
      grants. The tab is kept in the address (`?tab=`). -->
 <script lang="ts">
@@ -16,8 +16,10 @@
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { branchable, detailRows, HAS_COLUMNS, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import { withoutDefinition } from "./metricview.ts";
   import SampleView from "./SampleView.svelte";
   import { objectQuery } from "./queries.ts";
 
@@ -26,21 +28,24 @@
   const client = useQueryClient();
   const object = createQuery(() => ({ ...objectQuery(ws, id), retry: false }));
   const o = $derived(object.data);
+  const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
 
-  type Tab = "files" | "columns" | "sample" | "details" | "history" | "branches" | "grants";
-  const ALL: readonly Tab[] = ["files", "columns", "sample", "details", "history", "branches", "grants"];
+  type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "branches" | "grants";
+  const ALL: readonly Tab[] = ["files", "definition", "columns", "sample", "details", "history", "branches", "grants"];
   const TABS = $derived(
     ALL.filter((t) =>
       t === "files"
         ? o?.kind === "volume"
-        : t === "columns"
-          ? HAS_COLUMNS.includes(o?.kind ?? "")
-          : t === "sample"
-            ? SAMPLED.includes(o?.kind ?? "")
-            : t === "branches"
-              ? isTable && branchable(o?.details)
-              : t !== "history" || isTable,
+        : t === "definition"
+          ? isMetricView
+          : t === "columns"
+            ? HAS_COLUMNS.includes(o?.kind ?? "") && !(isMetricView && o?.columns === undefined)
+            : t === "sample"
+              ? SAMPLED.includes(o?.kind ?? "")
+              : t === "branches"
+                ? isTable && branchable(o?.details)
+                : t !== "history" || isTable,
     ),
   );
   const fromUrl = page.url.searchParams.get("tab") as Tab | null;
@@ -48,6 +53,7 @@
   const tab = $derived<Tab>(chosen && TABS.includes(chosen) ? chosen : (TABS[0] ?? "details"));
   const label: Record<Tab, () => string> = {
     files: m.tabFiles,
+    definition: m.tabDefinition,
     columns: m.tabColumns,
     sample: m.tabSample,
     details: m.tabDetails,
@@ -120,7 +126,16 @@
     commentError = undefined;
   }
 
-  const details = $derived(detailRows(o?.details ?? {}, (n) => dataBytes(n, locale())));
+  const details = $derived(
+    detailRows((isMetricView ? withoutDefinition(o?.details) : o?.details) ?? {}, (n) => dataBytes(n, locale())),
+  );
+
+  // Loaded when first shown.
+  const filesView = () => import("./FilesView.svelte");
+  const metricView = () => import("./MetricView.svelte");
+  const historyView = () => import("./HistoryView.svelte");
+  const branchesView = () => import("./BranchesView.svelte");
+  const grantsView = () => import("./GrantsView.svelte");
 </script>
 
 {#if object.isPending}
@@ -176,11 +191,17 @@
 
   <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="o-panel">
     {#if tab === "files"}
-      {#await import("./FilesView.svelte")}
-        <Loading />
-      {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} />
-      {/await}
+      <Lazy load={filesView} loading={Loading}>
+        {#snippet children(FilesView)}
+          <FilesView {ws} vol={o.id} name={o.name} versioned={keepsVersions(o.details)} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "definition"}
+      <Lazy load={metricView} loading={Loading}>
+        {#snippet children(MetricView)}
+          <MetricView {ws} details={o.details} columns={o.columns} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "columns"}
       {#if (o.columns ?? []).length === 0}
         <Empty title={m.columnsNone()} body="" icon="db" />
@@ -215,25 +236,25 @@
         </dl>
       {/if}
     {:else if tab === "history"}
-      {#await import("./HistoryView.svelte")}
-        <Loading />
-      {:then { default: HistoryView }}
-        <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
-      {/await}
+      <Lazy load={historyView} loading={Loading}>
+        {#snippet children(HistoryView)}
+          <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "branches"}
-      {#await import("./BranchesView.svelte")}
-        <Loading />
-      {:then { default: BranchesView }}
-        <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
-      {/await}
+      <Lazy load={branchesView} loading={Loading}>
+        {#snippet children(BranchesView)}
+          <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "sample"}
       <SampleView {ws} parts={nameParts(o.full_name)} />
     {:else}
-      {#await import("./GrantsView.svelte")}
-        <Loading />
-      {:then { default: GrantsView }}
-        <GrantsView {ws} object="{o.kind}/{o.id}" />
-      {/await}
+      <Lazy load={grantsView} loading={Loading}>
+        {#snippet children(GrantsView)}
+          <GrantsView {ws} object="{o.kind}/{o.id}" />
+        {/snippet}
+      </Lazy>
     {/if}
   </div>
 {/if}

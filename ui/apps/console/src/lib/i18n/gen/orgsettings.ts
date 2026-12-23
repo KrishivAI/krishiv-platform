@@ -26,15 +26,15 @@ export const forbiddenTitle = (): string => msg("orgsettings", "forbiddenTitle",
 export const forbiddenBody = (): string => msg("orgsettings", "forbiddenBody", "Ask an organization admin to change them.");
 export const analytics = (): string => msg("orgsettings", "analytics", "Product analytics");
 export const analyticsIntro = (): string => msg("orgsettings", "analyticsIntro", "Which pages people open, which parts of the product they use and how long calls take. Never names, email addresses, SQL text or data.");
-export const analyticsRule = (): string => msg("orgsettings", "analyticsRule", "The open-source edition sends nothing anywhere. While this is on, events stay inside this installation and only organization admins can read them.");
+export const analyticsRule = (): string => msg("orgsettings", "analyticsRule", "The open-source edition sends nothing anywhere. While this is on, events stay in this installation's storage, where anyone who administers that storage can read them.");
 export const analyticsFormLabel = (): string => msg("orgsettings", "analyticsFormLabel", "Product analytics settings");
 export const analyticsEvents = (): string => msg("orgsettings", "analyticsEvents", "Record events");
 export const analyticsOff = (): string => msg("orgsettings", "analyticsOff", "Off");
-export const analyticsOffHelp = (): string => msg("orgsettings", "analyticsOffHelp", "No event is made or stored. Events recorded before stay until they are as old as set below.");
+export const analyticsOffHelp = (): string => msg("orgsettings", "analyticsOffHelp", "No event is made or stored. Events recorded before are kept.");
 export const analyticsOn = (): string => msg("orgsettings", "analyticsOn", "On");
 export const analyticsOnHelp = (): string => msg("orgsettings", "analyticsOnHelp", "Events of everyone in the organization are recorded, with a code in place of who did it.");
 export const analyticsDays = (): string => msg("orgsettings", "analyticsDays", "Keep events for (days)");
-export const analyticsDaysHelp = (values: { least: string | number; most: string | number }): string => msg("orgsettings", "analyticsDaysHelp", "{least} to {most}. Older events are deleted every day.", values);
+export const analyticsDaysHelp = (values: { least: string | number; most: string | number }): string => msg("orgsettings", "analyticsDaysHelp", "{least} to {most}. The number is saved, but this version does not delete old events yet.", values);
 export const analyticsDaysInvalid = (values: { least: string | number; most: string | number }): string => msg("orgsettings", "analyticsDaysInvalid", "Enter a whole number from {least} to {most}.", values);
 export const analyticsSave = (): string => msg("orgsettings", "analyticsSave", "Save analytics settings");
 export const analyticsLoading = (): string => msg("orgsettings", "analyticsLoading", "Loading product analytics");

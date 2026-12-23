@@ -5,6 +5,7 @@
 // only be removed; no access for a member who is not an admin; and a workspace page works without its flags.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { FLAGS } from "./stubs-flags";
 
@@ -221,6 +222,39 @@ test("a place that got a value while the form was open is changed on the next sa
   expect(await versionOf(stubs, "PUT", rule)).toBe('"8"');
 });
 
+test("a value removed while its form was open is set anew on the next save", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, "/org/flags/new_editor", overrides);
+  const rule = `${LIST}/new_editor/rules/workspace/${ACME}`;
+  await page.getByRole("button", { name: "Change the value for acme" }).click();
+  await page.getByRole("combobox", { name: "Value" }).selectOption("Off");
+  overrides[`PUT ${rule}`] = { status: 412, json: ERROR("version_conflict") };
+  const rules = EDITOR.rules.filter((r) => r.scope_id !== ACME);
+  overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, rules } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed new_editor in the meantime.");
+  await expect(page.getByRole("heading", { name: "Set a value" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Where" })).toHaveValue(ACME);
+  await expect(page.getByRole("combobox", { name: "Value" })).toHaveValue("false");
+  delete overrides[`PUT ${rule}`];
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("new_editor is Off for acme.");
+  expect(bodies(stubs, "PUT", rule).at(-1)).toEqual({ value: false, expires_at: null });
+  expect(await versionOf(stubs, "PUT", rule)).toBe('"8"');
+});
+
+test("a value removed with its workspace closes its form", async ({ page }) => {
+  const gone = { scope: "workspace", scope_id: "ws_gone", value: true, expires_at: null };
+  const overrides: Overrides = { [`GET ${LIST}/new_editor`]: { json: { ...EDITOR, rules: [gone] } } };
+  await open(page, "/org/flags/new_editor", overrides);
+  await page.getByRole("button", { name: /^Change the value for/ }).click();
+  overrides[`PUT ${LIST}/new_editor/rules/workspace/ws_gone`] = { status: 412, json: ERROR("version_conflict") };
+  overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, rules: [] } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed new_editor in the meantime.");
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+});
+
 test("a removal is on the flag as it was when it was asked, not as read again since", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, "/org/flags/new_editor", overrides);
@@ -257,4 +291,22 @@ test("a workspace page reads its flags once, and works when they cannot be read"
   const stubs = await open(page, "/w/acme/computes", { [`GET ${path}`]: { status: 500, json: ERROR("internal") } });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
   expect(sentTo(stubs, "GET", path)).toHaveLength(1);
+});
+
+test("a question whose code does not load says so, changes nothing, and offers a reload", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  const stubs = await open(page, "/org/flags/new_editor");
+  chunks.failing = true;
+  // The message is at the end of the page, below a window this low.
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("new_editor");
+  expect(chunks.refused).toBeGreaterThan(0);
+  expect(sentTo(stubs, "PATCH", `${LIST}/new_editor`)).toHaveLength(0);
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+  await page.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("dialog", { name: "Archive new_editor?" })).toBeVisible();
 });

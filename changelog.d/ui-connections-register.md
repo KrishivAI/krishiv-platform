@@ -1,0 +1,1 @@
+- Internal: until the server can register an outside database, a new connection ends on its own page and no page offers the step after it.
