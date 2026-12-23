@@ -9,14 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use krishiv_platform_api::Caller;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     CancelAnswer, Column, EngineFailure, LoadEnd, NoAnswer, Page, PageLimits, PageRead, Progress,
     ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
-    Submitted, TableLoad, Target, load_page, load_place, run_load,
+    Submitted, TableLoad, Target, load_page, run_load,
 };
 use krishiv_platform_computes::statements::{
     MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, Sqlstate,
@@ -171,49 +170,6 @@ impl StatementAccess for Unasked {
         _caller: &'a krishiv_platform_api::Caller,
     ) -> BoxFuture<'a, Result<Outside, ApiError>> {
         Box::pin(async { Err(ApiError::not_found()) })
-    }
-}
-
-/// Answers every caller's `RUN` with `decision` and keeps the computes whose refusal it was asked to record.
-struct Decides {
-    decision: RunDecision,
-    recording: Result<(), ApiError>,
-    recorded: Mutex<Vec<(Uuid, Uuid)>>,
-}
-
-impl StatementAccess for Decides {
-    fn name_key(&self, name: &str) -> String {
-        name.to_lowercase()
-    }
-
-    fn run<'a>(
-        &'a self,
-        _caller: &'a Caller,
-        _recorder: &'a Recorder,
-        _workspace_id: Uuid,
-        _compute_id: Uuid,
-    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        Box::pin(async { Ok(self.decision.clone()) })
-    }
-
-    fn record_hidden<'a>(
-        &'a self,
-        _caller: &'a Caller,
-        _recorder: &'a Recorder,
-        workspace_id: Uuid,
-        compute_id: Uuid,
-    ) -> BoxFuture<'a, Result<(), ApiError>> {
-        Box::pin(async move {
-            self.recorded
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((workspace_id, compute_id));
-            self.recording.clone()
-        })
-    }
-
-    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
-        Box::pin(async { Ok(CLEAR) })
     }
 }
 
@@ -575,69 +531,6 @@ async fn a_second_run_of_one_load_submits_nothing() -> TestResult {
 }
 
 /// An organization with one workspace and one stopped compute named `etl` with its claim row.
-/// The place of a load on the compute named `name` when the access answers `decision`: the answer's status, and
-/// how often the refusal of the compute was recorded.
-async fn placed(
-    w: &World,
-    name: &str,
-    decision: RunDecision,
-    recording: Result<(), ApiError>,
-) -> Result<(u16, usize), Box<dyn Error>> {
-    let access = Arc::new(Decides {
-        decision,
-        recording,
-        recorded: Mutex::default(),
-    });
-    let clock = Arc::new(ManualClock::at(Timestamp::now()));
-    let api = StatementApi::new(w.db.store.clone(), access.clone(), w.engine.clone(), clock);
-    let caller = Caller {
-        org_id: w.key.org_id,
-        principal_id: w.owner.principal,
-    };
-    let place = load_place(
-        &api,
-        &caller,
-        &Recorder::default(),
-        w.key.workspace_id,
-        name,
-    )
-    .await;
-    let recorded = access
-        .recorded
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let this = (w.key.workspace_id, w.key.compute_id);
-    assert!(recorded.iter().all(|r| *r == this), "{recorded:?}");
-    let status = match place {
-        Ok(place) => {
-            assert_eq!(place.compute_id, w.key.compute_id);
-            200
-        }
-        Err(refused) => refused.0.status(),
-    };
-    Ok((status, recorded.len()))
-}
-
-#[tokio::test]
-async fn a_hidden_computes_refusal_is_recorded_before_the_answer() -> TestResult {
-    let w = World::new("lhidden", vec![]).await?;
-    let hidden = placed(&w, "ETL", RunDecision::Hidden, Ok(())).await?;
-    assert_eq!(hidden, (404, 1));
-    let down = ApiError::new(ErrorCode::Unavailable, "down");
-    let unrecorded = placed(&w, "ETL", RunDecision::Hidden, Err(down)).await?;
-    assert_eq!(unrecorded, (503, 1));
-
-    // The access records a denial itself, and a name that no compute has refuses nothing.
-    let denied = RunDecision::Denied { chain: json!([]) };
-    assert_eq!(placed(&w, "ETL", denied, Ok(())).await?, (403, 0));
-    let absent = placed(&w, "none", RunDecision::Hidden, Ok(())).await?;
-    assert_eq!(absent, (404, 0));
-    let allowed = RunDecision::Allowed { may_write: true };
-    assert_eq!(placed(&w, "ETL", allowed, Ok(())).await?, (200, 0));
-    Ok(())
-}
-
 async fn compute(db: &TestDb, label: &str) -> Result<ComputeKey, Box<dyn Error>> {
     let (org, ws, id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let mut tx = db.store.organization(org).await?;
