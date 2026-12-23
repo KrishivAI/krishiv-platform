@@ -102,6 +102,7 @@
   "runStarted": "[Štártéd {time} ····]",
   "runEnded": "[Éñdéd {time} ···]",
   "runTookLine": "[Töök {took} ···]",
+  "runCostLine": "[Çöšt {cost}, át tödáý'š rátéš, îñ thé šmálléšt üñît öf ýöür öpérátör'š çürréñçý ······························]",
   "runWaiting": "[Wáîtîñg: {reason} ·····]",
   "cancelRun": "[Çáñçél rüñ ··]",
   "compareRun": "[Çömpáré wîth áñöthér rüñ ········]",
