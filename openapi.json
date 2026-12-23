@@ -9315,6 +9315,49 @@
         },
         "type": "object"
       },
+      "PrincipalChoice": {
+        "description": "One principal the Share picker offers: nothing else of it (no state, credentials or bindings).",
+        "properties": {
+          "email": {
+            "description": "A person's address.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PrincipalKind",
+            "description": "Its kind."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PrincipalChoices": {
+        "description": "The picker's answer: at most 20, no page token.",
+        "properties": {
+          "items": {
+            "description": "The matches, exact names first.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "PrincipalKind": {
         "anyOf": [
           {
@@ -12192,6 +12235,12 @@
             "description": "When it last changed.",
             "format": "date-time",
             "type": "string"
+          },
+          "version": {
+            "description": "Its version, which each change raises: the `ETag`, for `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -12201,7 +12250,8 @@
           "owner",
           "created_by",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "version"
         ],
         "type": "object"
       },
@@ -34265,6 +34315,105 @@
         }
       }
     },
+    "/api/v1/w/{ws}/principals": {
+      "get": {
+        "operationId": "find_principals",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A prefix of the name or the address, at least one character.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only principals of this kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "person",
+                "team",
+                "service_principal"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "`workspace` (the default): the workspace's members; `organization`: the whole organization, for an admin of the workspace only.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "workspace",
+                "organization"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalChoices"
+                }
+              }
+            },
+            "description": "The matches.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The Share picker: active members matching `q` (required, a prefix), at most 20; `scope=organization` searches the whole organization for an admin of the workspace (`403 KRISHIV_ADMIN_ONLY` for any other member).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/projects": {
       "get": {
         "operationId": "list_project_targets",
@@ -39266,6 +39415,12 @@
             },
             "description": "The tag.",
             "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "description": "The request's support id.",
                 "schema": {
@@ -39295,7 +39450,7 @@
             }
           }
         },
-        "summary": "One governed tag; needs `USE` on it.",
+        "summary": "One governed tag; needs `USE` on it. `ETag` is the `version`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -39319,6 +39474,16 @@
             "name": "tag",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
               "type": "string"
             }
           },
@@ -39353,6 +39518,24 @@
             },
             "description": "The tag.",
             "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The tag changed since the version in `If-Match`.",
+            "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
                 "schema": {
@@ -39382,7 +39565,7 @@
             }
           }
         },
-        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`.",
+        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
