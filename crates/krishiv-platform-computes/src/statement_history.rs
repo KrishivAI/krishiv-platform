@@ -4,10 +4,11 @@
 //! `console_statements` row final also writes the query's platform end, so the Queries page lists it before the
 //! engine's own events reach the platform.
 //!
-//! The query is the engine's: its key is (`compute_id`, `session_id`, `query_id` = the statement's operation id), the
-//! ids `platformd` chose and sent with the submit. The write is the spec's **platform end**: a `query_live` row `ended`
+//! The row's key is (`compute_id`, `session_id`, `query_id` = the statement's operation id), the ids `platformd` chose
+//! and sent with the submit. The engine keeps the operation id, but its events name its own session: records ingest
+//! finds the statement by the operation id and writes them under this key. The write is the spec's **platform end**: a `query_live` row `ended`
 //! with `ended_by = platform` and `seq` 0, and a `query_history` row with `ended_by = platform`, `seq` null and the
-//! usage columns null. An engine end of the same key that the collector ingests later has a higher `seq`, so it
+//! usage columns null. An engine end of the same query that the collector ingests later has a higher `seq`, so it
 //! replaces the platform's history row by's rule (one row per query, the engine's numbers win). This rests on an engine
 //! end never carrying `seq` 0: the engine's counter starts at 0 per event bus and a query's first event is its
 //! `Submitted`, so its end has `seq` 1 or more. The engine's events after the platform's row are its `Submitted` (which
