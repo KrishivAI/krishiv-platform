@@ -1,0 +1,27 @@
+{
+  "title": "[Fréšhñéšš áñd šîzé ······]",
+  "lastData": "[Lášt ñéw dátá ····]",
+  "lastDataNone": "[Ñö çömmît háš áddéd ör çháñgéd röwš ýét ··············]",
+  "lastDataOlder": "[Ñöñé îñ thé çömmîtš šhöwñ bélöw ···········]",
+  "rows": "[Röwš ·]",
+  "size": "[Dátá fîléš ··]",
+  "sizeUnknown": "[Üñkñöwñ: thé lášt çömmît dîd ñöt réçörd ît ···············]",
+  "rowsMissing": "[Üñkñöwñ: thé lášt çömmît dîd ñöt réçörd ît ···············]",
+  "rowsDeletes": "[Üñkñöwñ: thé táblé háš délété fîléš, áñd röwš théý rémövé áré štîll îñ thé réçördéd tötál ··································]",
+  "rowsInconsistent": "[Üñkñöwñ: thé lášt çömmît'š ñümbérš dö ñöt ádd üp ··················]",
+  "chart": "[Röwš áftér éáçh çömmît ·······]",
+  "chartGaps": "[Å gáp îš á çömmît whöšé röw çöüñt îš ñöt kñöwñ. ·················]",
+  "none": "[Ñö štátîštîçš ýét ·····]",
+  "noneBody": "[Théý štárt wîth thé ñéxt çömmît tö thé máîñ bráñçh. ···················]",
+  "added": {
+    "one": "[{count} röw áddéd ·····]",
+    "other": "[{count} röwš áddéd ······]"
+  },
+  "deleted": {
+    "one": "[{count} röw délétéd ······]",
+    "other": "[{count} röwš délétéd ······]"
+  },
+  "forward": "[Mövéd förwárd tö thîš šñápšhöt ··········]",
+  "rollback": "[Rölléd báçk tö thîš šñápšhöt ··········]",
+  "inconsistent": "[Röw çöüñtš dö ñöt ádd üp ········]"
+}
