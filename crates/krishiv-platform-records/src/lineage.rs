@@ -224,7 +224,11 @@ fn hex(bytes: &[u8]) -> String {
 /// a table that is exported. A `?` in an object's key cuts that key short, which is the safe side. When it is not
 /// clear where the host ends, as in `sftp://user:pa?ss@host`, only the scheme is kept.
 fn without_secrets(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
+    // A `://` after a `?` is part of the query string, not the end of a scheme.
+    let Some((scheme, rest)) = url
+        .split_once("://")
+        .filter(|(scheme, _)| !scheme.contains('?'))
+    else {
         return before(url, &['?']).to_owned();
     };
     let lower = scheme.to_ascii_lowercase();
@@ -247,7 +251,7 @@ fn without_secrets(url: &str) -> String {
         Some((_, host)) => host,
         // The `?` or the `/` may stand in a password: what is before it is then not a host.
         None if (path.is_empty() && cut.contains('@'))
-            || (authority.contains(':') && path.contains('@'))
+            || (authority.contains(':') && (path.contains('@') || cut.contains('@')))
             || !ports_are_numbers(authority) =>
         {
             return format!("{scheme}://");
@@ -674,6 +678,8 @@ mod tests {
             ("https://user:pa#ss@h/x", "https://"),
             ("sftp://user:pa/ss@h/x", "sftp://"),
             ("sftp://user:12/ss@h/x", "sftp://"),
+            ("sftp://user:12/ss?x@h", "sftp://"),
+            ("f?token=abc://x", "f"),
             ("https://h/x@y", "https://h/x@y"),
             ("https://h?sig=a@b", "https://"),
             ("https://h:8443?sig=s", "https://h:8443"),
