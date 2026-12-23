@@ -1,22 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The acting principal of the Iceberg routes on the compute-internal listener (J6-E3). A member calls the catalog
-//! with its own compute-internal token and names the principal it acts for in `x-krishiv-act-as-user`: the owner
-//! of the statement it runs (which the engine percent-encodes). A UDF can read the member's token file, so the
-//! token alone proves nothing about whom the call is for: the header is taken only from a `kind=compute` token,
-//! and only when the principal owns an open (`pending` or `running`) statement on the token's member, in the
-//! token's workspace, or a running attempt of a job's SQL task acts as it there. Anything else is `403` [`IcebergError::PrincipalRequired`]
-//! (`KRISHIV_CATALOG_PRINCIPAL_REQUIRED`) in the specification's body.
+//! The acting principal of the Iceberg routes on the compute-internal listener (J6-E3, RT2-f). How a member names
+//! the person it acts for is fixed when it starts, on its row (`compute_members.act_as_path`):
+//!
+//! - **`member_token`** (every member an older `platformd` started): the member calls with its own `kind=compute`
+//!   token and names the owner of the statement it runs in `x-krishiv-act-as-user` (which the engine
+//!   percent-encodes). A UDF can read the member's token file, so the token alone proves nothing about whom the
+//!   call is for: the header is taken only when the principal owns an open statement on the token's member, in the
+//!   token's workspace (customer code is refused on such a member).
+//! - **`statement`**: the member calls with a `kind=statement` token, exchanged for that statement's signed
+//!   assertion ([`crate::statement_exchange`]). The statement is looked up by its id and must still be open, on
+//!   this member, owned by the token's principal; any `x-krishiv-act-as-user` is refused, and so is the member's
+//!   own `kind=compute` token, with or without the header.
+//!
+//! "Open" is `pending` or `running` and younger than the 23-hour statement time limit, on both paths. Anything
+//! else is `403` [`IcebergError::PrincipalRequired`] (`KRISHIV_CATALOG_PRINCIPAL_REQUIRED`) in the specification's
+//! body.
 //!
 //! On success the layer puts the principal in the request as its [`Caller`] (the routes then decide on the
 //! principal's grants through the same gate as a person's token) beside a [`TokenCap`] limited to the token's
 //! workspace, so an owner who sees other workspaces is never read there through a member. The cap's scope is
 //! `write` while one of the owner's open statements on the member may write (the grants decide what), else `read`:
-//! code in a statement that only reads cannot change the catalog with the member's token. The catalog cannot tell
-//! two open statements of one owner on one member apart, so then the one that writes decides for both.
-//! A job's attempt always may write. It counts from the moment its session's member is stored, which is before its first
+//! code in a statement that only reads cannot change the catalog with the member's token. On the `member_token`
+//! path the catalog cannot tell two open statements of one owner on one member apart, so then the one that writes
+//! decides for both; a statement token names its one statement.
+//!
+//! On the `member_token` path a running attempt of a job's SQL task counts as open work of the principal its run
+//! acts as, and always may write. It counts from the moment its session's member is stored, which is before its first
 //! statement, until it ends: what an engine still sends for an attempt that is over is refused, a late commit too, unless
-//! the same principal has other open work on the member. So a repair waits until the old session is closed.
+//! the same principal has other open work on the member. So a repair waits until the old session is closed. A job's
+//! attempt has no signed assertion yet, so on a `statement` member its catalog calls are refused.
 //!
 //! The header is read **only** here: the public listener's authenticator never looks at it.
 //!
@@ -34,11 +47,17 @@ use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{Caller, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
+use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_store::Store;
 use uuid::Uuid;
 
+use crate::statement_exchange::open_statement;
+
 /// The header that names the acting principal (the engine client's `ACT_AS_USER`).
 pub(crate) const ACT_AS_USER: &str = "x-krishiv-act-as-user";
+
+/// The refusal of any caller but a member's token.
+const MEMBER_TOKEN_ONLY: &str = "the catalog takes a member's compute or statement token here";
 
 /// The Iceberg routes for the compute-internal listener over `state` (the public listener's
 /// [`crate::mounts::iceberg_state`]), behind [`act_as`].
@@ -73,34 +92,81 @@ async fn acting(
     headers: &HeaderMap,
 ) -> Result<(Caller, TokenCap), IcebergError> {
     let Some(InternalCaller::Token(token)) = internal else {
-        return Err(IcebergError::PrincipalRequired(
-            "the catalog takes a member's compute token here",
-        ));
+        return Err(IcebergError::PrincipalRequired(MEMBER_TOKEN_ONLY));
     };
-    if token.kind != TokenKind::Compute {
-        return Err(IcebergError::PrincipalRequired(
-            "the catalog takes a member's compute token here",
-        ));
+    if !matches!(token.kind, TokenKind::Compute | TokenKind::Statement) {
+        return Err(IcebergError::PrincipalRequired(MEMBER_TOKEN_ONLY));
     }
-    let principal = principal(headers)?;
     let mut tx = store.workspace(token.org_id, token.workspace_id).await?;
-    // NULL: no open statement. Else whether one of them may write (a row's member and mode are written together).
-    let writes: Option<bool> = sqlx::query_scalar(
-        "SELECT bool_or(writes) FROM ( \
-             SELECT writes FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
-             AND workspace_id = $3 AND state IN ('pending', 'running') \
-             UNION ALL \
-             SELECT true FROM task_attempts a JOIN runs r \
-             ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
-             WHERE a.engine_member_id = $1 AND r.run_as_principal = $2 AND a.workspace_id = $3 \
-             AND a.state = 'running' AND a.session_closed_at IS NULL \
-         ) open",
+    // The path is the member row's (fixed when it started). No row (a member a test or an older store names
+    // without one) keeps today's check, which a statement token never passes.
+    let path: Option<String> = sqlx::query_scalar(
+        "SELECT act_as_path FROM compute_members WHERE id = $1 AND workspace_id = $2",
     )
     .bind(token.holder_id)
-    .bind(principal)
     .bind(token.workspace_id)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    let statement_path = path.as_deref() == Some(ActAsPath::Statement.as_str());
+    // The principal, and whether one of its open statements here may write (no row: none is open).
+    let (principal, writes): (Uuid, Option<bool>) = match (token.kind, statement_path) {
+        (TokenKind::Statement, true) => {
+            if headers.contains_key(ACT_AS_USER) {
+                return Err(IcebergError::PrincipalRequired(
+                    "a statement token names its principal: send no x-krishiv-act-as-user",
+                ));
+            }
+            let Some(claim) = token.statement.as_ref() else {
+                return Err(IcebergError::PrincipalRequired(
+                    "the statement token names no statement",
+                ));
+            };
+            let writes = sqlx::query_scalar(concat!(
+                "SELECT writes FROM console_statements WHERE id = $1 AND member_id = $2 \
+                 AND owner_principal = $3 AND workspace_id = $4 AND ",
+                open_statement!()
+            ))
+            .bind(claim.statement_id)
+            .bind(token.holder_id)
+            .bind(claim.principal_id)
+            .bind(token.workspace_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            (claim.principal_id, writes)
+        }
+        (TokenKind::Compute, false) => {
+            let principal = principal(headers)?;
+            // NULL: no open work. Else whether some of it may write (a row's member and mode are written together).
+            let writes = sqlx::query_scalar(concat!(
+                "SELECT bool_or(writes) FROM ( \
+                     SELECT writes FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
+                     AND workspace_id = $3 AND ",
+                open_statement!(),
+                " UNION ALL \
+                     SELECT true FROM task_attempts a JOIN runs r \
+                     ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
+                     WHERE a.engine_member_id = $1 AND r.run_as_principal = $2 AND a.workspace_id = $3 \
+                     AND a.state = 'running' AND a.session_closed_at IS NULL \
+                 ) open"
+            ))
+            .bind(token.holder_id)
+            .bind(principal)
+            .bind(token.workspace_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            (principal, writes)
+        }
+        (TokenKind::Compute, true) => {
+            return Err(IcebergError::PrincipalRequired(
+                "this member's catalog calls take a statement token",
+            ));
+        }
+        _ => {
+            return Err(IcebergError::PrincipalRequired(
+                "a statement token is taken only on a member that exchanges them",
+            ));
+        }
+    };
     tx.commit().await?;
     let Some(writes) = writes else {
         return Err(IcebergError::PrincipalRequired(
@@ -225,6 +291,7 @@ mod tests {
         ws: Uuid,
         asha: Uuid,
         member: Uuid,
+        compute: Uuid,
     }
 
     async fn world(states: &[(&str, Uuid)]) -> Result<World, Box<dyn std::error::Error>> {
@@ -302,6 +369,7 @@ mod tests {
             ws,
             asha,
             member: states.first().map_or_else(Uuid::new_v4, |s| s.1),
+            compute,
         })
     }
 
@@ -313,7 +381,178 @@ mod tests {
             org_id: w.org,
             workload: None,
             person_id: None,
+            statement: None,
         })
+    }
+
+    /// The member's row, on `path`.
+    async fn member_row(
+        w: &World,
+        member: Uuid,
+        path: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query(
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+             accepts_new, act_as_path) VALUES ($1, $2, $3, $4, 'small', 'running', 'start', true, $5)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(member)
+        .bind(w.compute)
+        .bind(path)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Runs `sql` on the workspace with `$1` the idempotency key of row `n`.
+    async fn change(
+        w: &World,
+        n: usize,
+        sql: &'static str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let done = sqlx::query(sql)
+            .bind(format!("k{n}"))
+            .execute(&mut *tx)
+            .await?;
+        assert_eq!(done.rows_affected(), 1, "{sql}");
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The id of row `n`.
+    async fn statement_id(w: &World, n: usize) -> Result<Uuid, Box<dyn std::error::Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let id = sqlx::query_scalar("SELECT id FROM console_statements WHERE idempotency_key = $1")
+            .bind(format!("k{n}"))
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A `statement` token of `member` for `statement`, acting for `principal`.
+    fn statement_token(
+        w: &World,
+        member: Uuid,
+        statement: Uuid,
+        principal: Uuid,
+    ) -> InternalCaller {
+        InternalCaller::Token(krishiv_platform_api::internal::TokenCaller {
+            kind: TokenKind::Statement,
+            holder_id: member,
+            workspace_id: w.ws,
+            org_id: w.org,
+            workload: None,
+            person_id: None,
+            statement: Some(krishiv_platform_api::internal::StatementClaim {
+                statement_id: statement,
+                principal_id: principal,
+            }),
+        })
+    }
+
+    fn refused(result: &Result<(Caller, TokenCap), IcebergError>) -> bool {
+        matches!(result, Err(IcebergError::PrincipalRequired(_)))
+    }
+
+    /// RT2-f: on a `statement` member, only a statement token for an open statement of its own opens the catalog,
+    /// as that statement's owner, with that statement's mode.
+    #[tokio::test]
+    async fn a_statement_member_takes_its_open_statements_token_and_nothing_else()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let w = world(&[("running", Uuid::new_v4()), ("pending", Uuid::new_v4())]).await?;
+        member_row(&w, w.member, "statement").await?;
+        let first = statement_id(&w, 0).await?;
+        let no_header = HeaderMap::new();
+        let asha = headers(&[&w.asha.to_string()]);
+        let good = statement_token(&w, w.member, first, w.asha);
+        let (caller, cap) = acting(&w.db.store, Some(&good), &no_header).await?;
+        assert_eq!((caller.org_id, caller.principal_id), (w.org, w.asha));
+        assert_eq!((cap.scope, &*cap.workspaces), (CapScope::Read, &[w.ws][..]));
+        change(
+            &w,
+            0,
+            "UPDATE console_statements SET writes = true WHERE idempotency_key = $1",
+        )
+        .await?;
+        let (_, cap) = acting(&w.db.store, Some(&good), &no_header).await?;
+        assert_eq!(cap.scope, CapScope::Write);
+
+        // The header is refused beside a statement token, even naming the same principal.
+        assert!(refused(&acting(&w.db.store, Some(&good), &asha).await));
+        // The member's own token, with or without the header.
+        let compute = token(&w, TokenKind::Compute, w.member);
+        assert!(refused(&acting(&w.db.store, Some(&compute), &asha).await));
+        assert!(refused(
+            &acting(&w.db.store, Some(&compute), &no_header).await
+        ));
+        // A statement token without its claim, for another principal, another statement, or one on another member.
+        let unnamed = token(&w, TokenKind::Statement, w.member);
+        let second = statement_id(&w, 1).await?;
+        for caller in [
+            unnamed,
+            statement_token(&w, w.member, first, Uuid::new_v4()),
+            statement_token(&w, w.member, Uuid::new_v4(), w.asha),
+            statement_token(&w, w.member, second, w.asha),
+        ] {
+            assert!(
+                refused(&acting(&w.db.store, Some(&caller), &no_header).await),
+                "{caller:?}"
+            );
+        }
+        // Past the 23-hour limit, before the housekeeping pass ends it; then finished.
+        change(
+            &w,
+            0,
+            "UPDATE console_statements SET created_at = now() - interval '24 hours', \
+             submitted_at = now() - interval '23 hours 1 minute' WHERE idempotency_key = $1",
+        )
+        .await?;
+        assert!(refused(&acting(&w.db.store, Some(&good), &no_header).await));
+        change(
+            &w,
+            0,
+            "UPDATE console_statements SET submitted_at = now(), state = 'succeeded', finished_at = now() \
+             WHERE idempotency_key = $1",
+        )
+        .await?;
+        assert!(refused(&acting(&w.db.store, Some(&good), &no_header).await));
+        Ok(())
+    }
+
+    /// A statement token opens nothing on a `member_token` member, nor on a member without a row; the member
+    /// token keeps today's check there, with the same 23-hour limit.
+    #[tokio::test]
+    async fn a_member_token_member_keeps_todays_check_and_refuses_statement_tokens()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let rowless = Uuid::new_v4();
+        let w = world(&[("running", Uuid::new_v4()), ("running", rowless)]).await?;
+        member_row(&w, w.member, "member_token").await?;
+        let asha = headers(&[&w.asha.to_string()]);
+        for (n, member) in [(0, w.member), (1, rowless)] {
+            let id = statement_id(&w, n).await?;
+            let caller = statement_token(&w, member, id, w.asha);
+            assert!(refused(
+                &acting(&w.db.store, Some(&caller), &HeaderMap::new()).await
+            ));
+            assert!(refused(&acting(&w.db.store, Some(&caller), &asha).await));
+            let compute = token(&w, TokenKind::Compute, member);
+            assert!(acting(&w.db.store, Some(&compute), &asha).await.is_ok());
+        }
+        change(
+            &w,
+            0,
+            "UPDATE console_statements SET created_at = now() - interval '24 hours', \
+             submitted_at = now() - interval '23 hours 1 minute' WHERE idempotency_key = $1",
+        )
+        .await?;
+        let compute = token(&w, TokenKind::Compute, w.member);
+        assert!(refused(&acting(&w.db.store, Some(&compute), &asha).await));
+        Ok(())
     }
 
     #[tokio::test]
@@ -386,6 +625,13 @@ mod tests {
         )
         .await?;
         assert_eq!(scope(w.member, w.asha).await, None, "the attempt is over");
+
+        // A running attempt sends no signed assertion, so a member on the statement path refuses its catalog calls.
+        set("UPDATE task_attempts SET state = 'running', ended_at = NULL WHERE engine_member_id = $1")
+            .await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        member_row(&w, w.member, "statement").await?;
+        assert_eq!(scope(w.member, w.asha).await, None, "a statement member");
         Ok(())
     }
 

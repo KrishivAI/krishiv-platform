@@ -73,6 +73,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/dispatch.rs",
         "AssertSqlSafe",
     ),
+    // The statement token exchange (C-6) is called by a member with no organization in hand: the verified assertion
+    // names the statement, whose row tells the organization, so the row is read and the record written in it as the
+    // cross-organization role.
+    (
+        "crates/platformd/src/statement_exchange.rs",
+        ".cross_organization()",
+    ),
     // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
     // holder's settings.
     (

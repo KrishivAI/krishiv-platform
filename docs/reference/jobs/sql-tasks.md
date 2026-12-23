@@ -7,8 +7,10 @@ description: "How a job's SQL task runs its statements: one session, at most one
 `platformd` runs jobs when computes are configured; without them a run stays `queued`. SQL tasks need engine 0.4.0 or
 later. With an earlier engine every SQL task run fails, and the console does not offer Jobs.
 
-Compute policies do not limit job computes yet: a job can name a size that its run-as principal's policy does not allow.
-Job computes do not count toward the policy's number of computes.
+The compute policy of a job's run-as principal limits the size of its job computes. A run that needs a new compute of a
+size the policy does not allow ends `failed` with `KRISHIV_COMPUTE_POLICY_VIOLATION`; `auto` takes the smallest size,
+so a policy that leaves that size out refuses `auto` too. A compute already made for a run is kept when the policy
+changes. The policy's number of computes, profiles and idle stop do not apply to job computes.
 
 A SQL task runs its statements in order, in one engine session on the task's compute. The session acts as the job's
 run-as principal, so the statements read and write what that principal's grants allow.

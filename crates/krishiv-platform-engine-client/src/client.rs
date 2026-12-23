@@ -58,6 +58,10 @@ pub struct Ids<'a> {
     pub groups: &'a [&'a str],
     /// What the session may do. The engine binds a session to it as to the groups.
     pub mode: SessionMode,
+    /// The statement's signed act-as assertion ([`ACT_AS_TOKEN`]), on a member whose catalogs act for the statement
+    /// (C-6). Sent on every call when present: the engine keeps the credential of a session's latest call, and a call
+    /// with only the plain act-as metadata clears it. The engine checks the plain metadata, still sent, against it.
+    pub assertion: Option<&'a str>,
     /// The engine's own id of the session ([`EngineClient::open_session`]). With it, a call reaches that session or
     /// none: the engine refuses it (`INVALID_HANDLE.SESSION_*`) when the session was closed or the engine restarted,
     /// and runs nothing.
@@ -102,6 +106,8 @@ impl SessionMode {
 pub const ACT_AS_USER: &str = "x-krishiv-act-as-user";
 /// The groups it acts with, comma separated.
 pub const ACT_AS_GROUPS: &str = "x-krishiv-act-as-groups";
+/// A signed act-as assertion (`krishiv.auth.impersonation.signedAssertion`): a compact JWS, sent as it is.
+pub const ACT_AS_TOKEN: &str = "x-krishiv-act-as-token";
 
 /// Asks for a session that only reads (`true`); the engine's answer carries it as [`APPLIED`].
 pub const READ_ONLY: &str = "x-krishiv-read-only";
@@ -181,6 +187,11 @@ impl Ids<'_> {
             let value = MetadataValue::try_from(value)
                 .map_err(|e| CallError::NoAnswer(no_value(name, &e)))?;
             request.metadata_mut().insert(name, value);
+        }
+        if let Some(assertion) = self.assertion {
+            let value = MetadataValue::try_from(assertion)
+                .map_err(|e| CallError::NoAnswer(no_value(ACT_AS_TOKEN, &e)))?;
+            request.metadata_mut().insert(ACT_AS_TOKEN, value);
         }
         Ok(request)
     }
