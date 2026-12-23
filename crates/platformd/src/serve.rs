@@ -1102,7 +1102,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
-    let task_logs = VolumeLogs::new(&store, volumes.as_ref());
+    let task_logs = VolumeLogs::open(&store, volumes.as_ref());
     let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     let job_loops = match (&config.computes, &authority) {

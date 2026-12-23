@@ -85,7 +85,7 @@ pub(crate) struct VolumeLogs {
 
 impl VolumeLogs {
     /// The logs in `volumes`; `None` for an install with no store for its volumes.
-    pub(crate) fn new(store: &Store, volumes: Option<&VolumeStore>) -> Option<Arc<dyn LogStore>> {
+    pub(crate) fn open(store: &Store, volumes: Option<&VolumeStore>) -> Option<Arc<dyn LogStore>> {
         let files = Files::of(volumes?);
         Some(Arc::new(Self {
             store: store.clone(),
