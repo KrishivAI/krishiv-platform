@@ -40,9 +40,9 @@ A new compute is stopped until you start it.
 On an install on one machine a size is a plan and not a limit: the engine keeps its queries within 80% of the size's
 memory, but nothing stops its process from using more. See [What an install starts](../reference/install.md).
 
-You can edit these later, except the name, the size and **Runs as**. A new engine version is used from the next
-restart. If someone else changed the compute while you were typing, the console keeps both changes, and asks you about
-a setting you both changed.
+You can edit these later, except the name, the size and **Runs as**. A new engine version or new limits are used from
+the next restart. If someone else changed the compute while you were typing, the console keeps both changes, and asks
+you about a setting you both changed.
 
 To change the size, the console names the command `krishiv compute resize`. The command line tool does not have this
 command yet. The API does: `POST /api/v1/w/{ws}/computes/{compute}:resize`.
@@ -53,7 +53,7 @@ command yet. The API does: `POST /api/v1/w/{ws}/computes/{compute}:resize`.
 |---|---|---|
 | Start | `RUN` | The compute starts |
 | Stop | `MANAGE` | Running queries get up to 5 minutes to finish. It then stays stopped until someone chooses **Start** |
-| Edit | `MANAGE` | The new settings are saved. A new engine version waits for the next restart |
+| Edit | `MANAGE` | The new settings are saved. A new engine version or new limits wait for the next restart |
 | Delete | `MANAGE` | You type the name to confirm. Running queries get up to 5 minutes to finish, and the name is free at once |
 
 A query still running after those 5 minutes is ended.

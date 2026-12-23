@@ -309,6 +309,7 @@ async fn status_of(
     address: SocketAddr,
     path: &str,
 ) -> Result<Option<tonic::Code>, Box<dyn Error>> {
+    use http_body_util::BodyExt as _;
     use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
     use tower::ServiceExt as _;
     let tls = ClientTlsConfig::new()
@@ -326,10 +327,16 @@ async fn status_of(
         .header("te", "trailers")
         .body(tonic::body::Body::new(message))?;
     let answer = channel.oneshot(request).await?;
-    Ok(answer
-        .headers()
-        .get("grpc-status")
-        .map(|code| tonic::Code::from_bytes(code.as_bytes())))
+    let code = |h: &http::HeaderMap| {
+        h.get("grpc-status")
+            .map(|code| tonic::Code::from_bytes(code.as_bytes()))
+    };
+    // A refusal has its status in the headers, a stream that ran has it in the trailers.
+    if let Some(refused) = code(answer.headers()) {
+        return Ok(Some(refused));
+    }
+    let body = answer.into_body().collect().await?;
+    Ok(body.trailers().and_then(code))
 }
 
 #[tokio::test]
@@ -372,7 +379,7 @@ async fn a_member_serves_no_flight_sql() -> TestResult {
     let now = SystemTime::now();
     let authority = Authority::create("install-test", now)?;
     let server = start(&authority, MEMBER, now).await?;
-    // The same member with Flight SQL on: the call reaches a service there, so the refusal comes from the setting.
+    // The same member with Flight SQL on: the call runs there, so the refusal comes from the setting.
     let mut trust = authority.member_trust(AdminTrust::Both);
     let (_, enabled) = trust
         .settings
@@ -388,7 +395,7 @@ async fn a_member_serves_no_flight_sql() -> TestResult {
         let status = status_of(&authority, &cert, server.address, path).await?;
         assert_eq!(status, Some(tonic::Code::Unimplemented), "{role}");
         let status = status_of(&authority, &cert, serving.address, path).await?;
-        assert_ne!(status, Some(tonic::Code::Unimplemented), "{role}");
+        assert_eq!(status, Some(tonic::Code::Ok), "{role}");
     }
     Ok(())
 }
