@@ -183,7 +183,8 @@ impl Keeper {
         if let Some(last) = &turn.last
             && last.ended.elapsed() < SHARED_FOR
         {
-            // Those who waited for the same check share its answer, so they do not wait for one another's.
+            // Those who waited for the same check share its answer, so they do not wait for one another's. That check
+            // may have started before this caller arrived.
             if last.ended >= came {
                 return answer(&last.outcome);
             }
