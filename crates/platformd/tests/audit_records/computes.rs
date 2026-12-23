@@ -124,3 +124,13 @@ pub(crate) async fn policies(run: &mut Run<'_>) -> TestResult {
     run.made("delete_compute_policy", to(&policy)).await?;
     Ok(())
 }
+
+/// A compute called `name` that its user stopped.
+pub(crate) async fn stopped(run: &mut Run<'_>, name: &str) -> TestResult {
+    run.area = AREA.name;
+    let body = json!({"name": name, "size": "XS"});
+    run.made("create_compute", with("", body)).await?;
+    run.made("start_compute", to(name)).await?;
+    run.made("stop_compute", to(name)).await?;
+    Ok(())
+}

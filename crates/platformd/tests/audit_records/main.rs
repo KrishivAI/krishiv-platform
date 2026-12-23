@@ -656,6 +656,8 @@ async fn every_operation_leaves_records() -> TestResult {
     platform::webhook(&mut run, ravi).await?;
     records::alert_rule(&mut run).await?;
     platform::flag(&mut run, ravi).await?;
+    computes::stopped(&mut run, "off").await?;
+    dashboards::alert(&mut run, "off").await?;
     jobs::walk(&mut run).await?;
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     organization::last(&mut run, &home).await?;

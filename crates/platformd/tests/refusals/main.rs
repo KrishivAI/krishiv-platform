@@ -376,7 +376,7 @@ impl World {
         platform::fill(self).await?;
         cost::fill(self, boss).await?;
         access::fill(self).await?;
-        dashboards::fill(self).await?;
+        dashboards::fill(self, boss).await?;
         jobs::fill(self, boss).await?;
         projects::fill(self).await?;
         notebooks::fill(self).await?;

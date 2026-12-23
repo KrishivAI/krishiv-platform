@@ -68,3 +68,6 @@ export const create = (): string => msg("alerts-edit", "create", "Create alert")
 export const cancel = (): string => msg("alerts-edit", "cancel", "Cancel");
 export const staleBody = (values: { version: string | number }): string => msg("alerts-edit", "staleBody", "Somebody saved version {version} of this alert while you were here. Your changes are still in the form; save again to replace theirs.", values);
 export const otherProblem = (values: { problem: string | number }): string => msg("alerts-edit", "otherProblem", "The server refused the alert: {problem}", values);
+export const readerTitle = (): string => msg("alerts-edit", "readerTitle", "You cannot change this alert");
+export const readerBody = (): string => msg("alerts-edit", "readerBody", "You can read it. To change it, ask its owner or a workspace admin for the right to edit.");
+export const read = (): string => msg("alerts-edit", "read", "Open the alert");
