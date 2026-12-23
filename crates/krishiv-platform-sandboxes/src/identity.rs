@@ -129,19 +129,21 @@ impl IdentityMaker {
             (name("endpoints.json")?, self.endpoints(sandbox, &by)?),
             (name("trust.pem")?, Sensitive::new(&*self.config.trust)),
         ]);
-        if matches!(by, RequestedBy::GitOperation { .. }) {
-            remove.push(name("token")?);
-        } else {
-            if sandbox.compute.is_none() {
-                return Err(unavailable("the sandbox has no compute"));
+        // No wildcard: a new kind of sandbox does not get a token until someone says so here.
+        match &by {
+            RequestedBy::GitOperation { .. } => remove.push(name("token")?),
+            RequestedBy::Notebook(_) | RequestedBy::Run { .. } => {
+                if sandbox.compute.is_none() {
+                    return Err(unavailable("the sandbox has no compute"));
+                }
+                let token = self.tokens.workspace_token(sandbox, &by, now).await?;
+                let left = token.expires_at.duration_since(now);
+                if left <= SignedDuration::ZERO {
+                    return Err(unavailable("the new token has already expired"));
+                }
+                renew_at = renew_at.min(now + left / 2);
+                files.insert(name("token")?, token.text);
             }
-            let token = self.tokens.workspace_token(sandbox, &by, now).await?;
-            let left = token.expires_at.duration_since(now);
-            if left <= SignedDuration::ZERO {
-                return Err(unavailable("the new token has already expired"));
-            }
-            renew_at = renew_at.min(now + left / 2);
-            files.insert(name("token")?, token.text);
         }
         Ok(IdentityFiles {
             files,
