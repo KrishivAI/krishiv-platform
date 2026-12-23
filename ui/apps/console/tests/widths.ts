@@ -64,12 +64,15 @@ function partProblems(part: Locator): Promise<string[]> {
   });
 }
 
-/** `modal`: a dialog, which must also be whole between the top and the bottom of the screen, and in its middle. */
-export async function fitsEverywhere(page: Page, part: Locator, { modal = false } = {}): Promise<void> {
+/** `modal`: a dialog, which must also be whole between the top and the bottom of the screen, and in its middle.
+ *  `from`: the narrowest screen the part is on. The page is left at the size it had. */
+export async function fitsEverywhere(page: Page, part: Locator, { modal = false, from = 0 } = {}): Promise<void> {
   const inks = new Set<string>();
+  const before = page.viewportSize();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     for (const [width, height] of SIZES) {
+      if (width < from) continue;
       const at = `${colorScheme} ${width}x${height}`;
       await page.setViewportSize({ width, height });
       await expect(part, at).toBeVisible();
@@ -92,5 +95,6 @@ export async function fitsEverywhere(page: Page, part: Locator, { modal = false 
       colorScheme,
     ).toEqual([]);
   }
+  if (before) await page.setViewportSize(before);
   expect(inks.size, "light and dark are drawn differently").toBe(2);
 }

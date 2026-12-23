@@ -23,6 +23,7 @@
   import { meQuery } from "#lib/session.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import ShareActions from "#lib/share/ShareActions.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -110,6 +111,7 @@
         </p>
       </div>
       <div class="actions">
+        <ShareActions {ws} object={`dashboard/${id}`} name={d.title} />
         {#if d.panels.some(hasRows)}
           <button class="k-btn" disabled={run.isFetching} onclick={() => run.refetch()}>
             <Icon name="refresh" small />{m.refresh()}
