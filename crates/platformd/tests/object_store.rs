@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
 
+use krishiv_platform_ext::storage::policy::PolicyDialect;
 use platformd::object_store::{
-    BUCKET, CREDENTIALS_FILE, DEFAULT_REGION, MAKE_BUCKET, ObjectStoreConfig, PUBLIC_URL, REGION,
-    URL,
+    BUCKET, CREDENTIALS_FILE, DEFAULT_REGION, KEY_MODE, MAKE_BUCKET, ObjectStoreConfig, PUBLIC_URL,
+    REGION, STS_DIALECT, STS_ROLE_ARN, STS_URL, StoreKeys, StsSettings, URL,
 };
 use platformd::serve::ServeError;
 
@@ -250,5 +251,104 @@ fn a_bad_credentials_file_is_refused_without_its_content() -> TestResult {
         let text = refusal(read(&compose(&path)))?;
         assert!(text.starts_with(CREDENTIALS_FILE), "{content}: {text}");
     }
+    Ok(())
+}
+
+#[test]
+fn keys_are_the_one_configured_unless_sts_is_asked_for() -> TestResult {
+    const ARN: &str = "arn:aws:iam::123456789012:role/krishiv-files";
+    let creds = good_credentials()?;
+    let mut vars = compose(&creds);
+    assert_eq!(read(&vars)?.ok_or("no store")?.keys, StoreKeys::Static);
+    vars.insert(KEY_MODE, "static".to_owned());
+    assert_eq!(read(&vars)?.ok_or("no store")?.keys, StoreKeys::Static);
+
+    // MinIO answers STS at the store's own address unless another is named.
+    vars.insert(KEY_MODE, "sts".to_owned());
+    vars.insert(STS_DIALECT, "minio".to_owned());
+    let mut want = StsSettings {
+        endpoint: "http://minio:9000".to_owned(),
+        role_arn: None,
+        dialect: PolicyDialect::Minio,
+    };
+    assert_eq!(
+        read(&vars)?.ok_or("no store")?.keys,
+        StoreKeys::Sts(want.clone())
+    );
+    vars.insert(STS_URL, "https://sts.eu-west-1.amazonaws.com/".to_owned());
+    vars.insert(STS_ROLE_ARN, ARN.to_owned());
+    vars.remove(STS_DIALECT);
+    want = StsSettings {
+        endpoint: "https://sts.eu-west-1.amazonaws.com".to_owned(),
+        role_arn: Some(ARN.to_owned()),
+        dialect: PolicyDialect::Aws,
+    };
+    assert_eq!(read(&vars)?.ok_or("no store")?.keys, StoreKeys::Sts(want));
+    // AWS has no default for either.
+    for missing in [STS_URL, STS_ROLE_ARN] {
+        let mut vars = vars.clone();
+        vars.remove(missing);
+        let text = refusal(read(&vars))?;
+        assert!(text.starts_with(&format!("{missing} is not set")), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bad_key_setting_is_refused_by_its_name() -> TestResult {
+    let creds = good_credentials()?;
+    for (name, value) in [
+        (KEY_MODE, ""),
+        (KEY_MODE, "STS"),
+        (KEY_MODE, "none"),
+        (STS_URL, ""),
+        (STS_URL, "sts.amazonaws.com"),
+        (STS_URL, "https://sts.amazonaws.com/x"),
+        (STS_ROLE_ARN, ""),
+        (STS_ROLE_ARN, "krishiv-files"),
+        (STS_ROLE_ARN, "arn:aws:iam::1:user/a"),
+        (STS_ROLE_ARN, "arn:aws:iam::1:role/"),
+        (STS_ROLE_ARN, "arn:aws:iam:::role/a"),
+        (STS_ROLE_ARN, "arn:aws-cn:iam::1:role/a"),
+        (STS_ROLE_ARN, "arn:aws:s3::1:role/a"),
+        (STS_ROLE_ARN, "arn:aws:iam::1:role/a b"),
+        (STS_DIALECT, ""),
+        (STS_DIALECT, "AWS"),
+    ] {
+        let mut vars = compose(&creds);
+        vars.insert(KEY_MODE, "sts".to_owned());
+        vars.insert(name, value.to_owned());
+        let text = refusal(read(&vars))?;
+        assert!(
+            text.starts_with(&format!("{name}: ")),
+            "{name}={value}: {text}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn key_settings_nobody_would_use_are_refused() -> TestResult {
+    let creds = good_credentials()?;
+    for (name, value) in [
+        (STS_URL, "https://sts.amazonaws.com"),
+        (STS_ROLE_ARN, "arn:aws:iam::1:role/a"),
+        (STS_DIALECT, "minio"),
+    ] {
+        for mut vars in [compose(&creds), BTreeMap::new()] {
+            vars.insert(name, value.to_owned());
+            let text = refusal(read(&vars))?;
+            assert!(text.starts_with(&format!("{name} is set")), "{text}");
+            vars.insert(KEY_MODE, "static".to_owned());
+            let text = refusal(read(&vars))?;
+            assert!(text.starts_with(&format!("{name} is set")), "{text}");
+        }
+    }
+    // Keys of a store that is not there.
+    let mut vars = BTreeMap::from([(KEY_MODE, "static".to_owned())]);
+    assert_eq!(read(&vars)?, None);
+    vars.insert(KEY_MODE, "sts".to_owned());
+    let text = refusal(read(&vars))?;
+    assert!(text.contains("no object store"), "{text}");
     Ok(())
 }
