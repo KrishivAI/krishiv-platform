@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The default catalogs of a workspace (`catalog.md` section 4.1): `<workspace>` with its schema `shared`, `users`,
-//! `admin`, and `system` with its hidden schema `__workspace`. A new workspace gets them in the transaction that
-//! makes it ([`create_default_catalogs`]); a workspace that has none yet gets them from [`Backfill`].
+//! `admin`, and `system` with its hidden schema `__workspace` and that schema's hidden volumes
+//! ([`crate::volumes::hidden`]). A new workspace gets them in the transaction that makes it
+//! ([`create_default_catalogs`]); a workspace that lacks some gets them from [`Backfill`].
 
 use std::time::Duration;
 
@@ -10,6 +11,10 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::names::name_key;
 use sqlx::PgConnection;
 use uuid::Uuid;
+
+use crate::iceberg::store::Writer;
+use crate::volumes::create::insert_workspace_volumes;
+use crate::volumes::hidden::WORKSPACE_VOLUMES;
 
 /// The schema made in the workspace's default catalog.
 pub const SHARED_SCHEMA: &str = "shared";
@@ -34,7 +39,7 @@ pub struct Workspace<'a> {
     pub owner_id: Uuid,
 }
 
-/// Makes the default catalogs the workspace lacks, and says how many it made. `conn` is a transaction of that
+/// Makes the default catalogs and hidden volumes the workspace lacks, and says how many catalogs it made. `conn` is a transaction of that
 /// workspace; the caller commits it.
 ///
 /// A default is left out when the workspace has had it (a catalog with its role, dropped or not) or when a live
@@ -92,10 +97,41 @@ pub async fn create_default_catalogs(
             .await?;
         }
     }
+    make_hidden_volumes(conn, workspace).await?;
     Ok(made)
 }
 
-/// The workspaces, in every organization, that lack a default they can be given, after the last one listed. The
+/// The hidden volumes the hidden schema of the workspace's live `system` catalog lacks; nothing without one.
+async fn make_hidden_volumes(
+    conn: &mut PgConnection,
+    workspace: Workspace<'_>,
+) -> Result<(), sqlx::Error> {
+    // The lock holds a drop of the schema off until the transaction ends.
+    let schema: Option<Uuid> = sqlx::query_scalar(
+        "SELECT s.id FROM schemas s \
+         JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
+         WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.name_key = $3 AND s.deleted_at IS NULL \
+             AND c.role = 'system' AND c.deleted_at IS NULL \
+         FOR SHARE OF s",
+    )
+    .bind(workspace.org_id)
+    .bind(workspace.workspace_id)
+    .bind(HIDDEN_WORKSPACE_SCHEMA)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(schema) = schema {
+        let writer = Writer {
+            org_id: workspace.org_id,
+            workspace_id: workspace.workspace_id,
+            principal: workspace.owner_id,
+        };
+        insert_workspace_volumes(conn, writer, schema).await?;
+    }
+    Ok(())
+}
+
+/// The workspaces, in every organization, that lack a default or a hidden volume they can be given, after the last
+/// one listed. The
 /// owner is the person who made the workspace, or without an active one the organization's first admin.
 const MISSING: &str = "\
     SELECT w.org_id, w.id, w.name, coalesce(( \
@@ -106,11 +142,20 @@ const MISSING: &str = "\
         WHERE b.org_id = w.org_id AND b.role = 'org_admin' \
         ORDER BY p.created_at, p.id LIMIT 1)) \
     FROM workspaces w \
-    WHERE w.deleted_at IS NULL AND (w.org_id, w.id) > ($1, $2) AND EXISTS ( \
+    WHERE w.deleted_at IS NULL AND (w.org_id, w.id) > ($1, $2) AND (EXISTS ( \
         SELECT 1 FROM (VALUES ('workspace', w.name_key), ('users', 'users'), ('admin', 'admin'), \
                               ('system', 'system')) AS d (role, name_key) \
         WHERE NOT EXISTS (SELECT 1 FROM catalogs c WHERE c.org_id = w.org_id AND c.workspace_id = w.id \
             AND (c.role = d.role OR (c.name_key = d.name_key AND c.deleted_at IS NULL)))) \
+    OR EXISTS ( \
+        SELECT 1 FROM catalogs c \
+        JOIN schemas s ON s.org_id = c.org_id AND s.workspace_id = c.workspace_id AND s.catalog_id = c.id \
+            AND s.name_key = '__workspace' AND s.deleted_at IS NULL \
+        CROSS JOIN unnest($4::text[]) AS v (name_key) \
+        WHERE c.org_id = w.org_id AND c.workspace_id = w.id AND c.role = 'system' AND c.deleted_at IS NULL \
+            AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.org_id = c.org_id AND o.workspace_id = c.workspace_id \
+                AND o.schema_id = s.id AND o.ns_class = 'volume' AND o.name_key = v.name_key \
+                AND o.deleted_at IS NULL))) \
     ORDER BY w.org_id, w.id LIMIT $3";
 
 /// Makes the default catalogs that are missing. Any number of processes may run it at once.
@@ -148,6 +193,7 @@ impl Backfill {
                 .bind(after.0)
                 .bind(after.1)
                 .bind(BATCH)
+                .bind(WORKSPACE_VOLUMES.map(|volume| volume.name))
                 .fetch_all(&mut *tx)
                 .await?;
             tx.rollback().await?;

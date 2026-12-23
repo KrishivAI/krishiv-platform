@@ -151,19 +151,26 @@ pub async fn page(
 }
 
 /// Locks the row of `principal` against a delete until `tx` ends; `false` when the organization has no principal
-/// of that id and one of `kinds`.
+/// of that id and one of `kinds`. It is taken before any version raise. A person's row is also held against a change
+/// of state, which the member step reads: a deactivation locks the person before it raises permission versions, so a
+/// lock strengthened after the raise would deadlock with it. Other kinds take the weaker lock: a deactivation
+/// suspends agents after it has raised those versions, and must not wait for an add that waits for them.
 pub(crate) async fn lock_principal(
     tx: &mut TenantTx,
     org: Uuid,
     principal: Uuid,
     kinds: &[&str],
 ) -> Result<bool, StoreError> {
-    let found: Option<(String,)> =
-        sqlx::query_as("SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
-            .bind(org)
-            .bind(principal)
-            .fetch_optional(&mut **tx)
-            .await?;
+    let query = if kinds == kinds_of("person") {
+        "SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR SHARE"
+    } else {
+        "SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR KEY SHARE"
+    };
+    let found: Option<(String,)> = sqlx::query_as(query)
+        .bind(org)
+        .bind(principal)
+        .fetch_optional(&mut **tx)
+        .await?;
     Ok(found.is_some_and(|(kind,)| kinds.contains(&kind.as_str())))
 }
 

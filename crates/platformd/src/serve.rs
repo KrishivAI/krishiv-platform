@@ -115,7 +115,7 @@ use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
-use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
+use krishiv_platform_computes::statement_api::{EngineReattach, StatementApi, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
@@ -706,6 +706,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
+    entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(alert_rule_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
@@ -990,6 +991,10 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
+    // A member added gets their personal schema in the add's transaction (catalog.md section 4.2).
+    .with_member_step(Arc::new(
+        krishiv_platform_catalog::personal::PersonalSchemas,
+    ))
     .with_origin(config.console_url.as_str())
     // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
     .with_owned_kinds(
@@ -1053,7 +1058,25 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         store.clone(),
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
-    let router = workspace_routes(router, &store, &queries, &signer)?;
+    let webhooks = webhook_routes::Webhooks::new(
+        store.clone(),
+        Rules {
+            egress: config.egress.clone(),
+            allow_http: false,
+        },
+        Arc::new(SystemResolver),
+        Arc::new(webhook_routes::NoSecrets),
+    );
+    let public_state = PublicState::new(
+        store.clone(),
+        auth,
+        computes.clone(),
+        Arc::clone(&engine),
+        webhooks,
+    );
+    // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
+    let statements = Arc::new(public_state.statements());
+    let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     let job_loops = match (&config.computes, &authority) {
         (Some(_), Some(authority)) => Some(JobLoops {
@@ -1187,7 +1210,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     );
     let router = mount_context(router, &context)?;
     let mcp_reads = Arc::new(StoreReads::new(
-        computes.clone(),
+        computes,
         queries,
         context,
         Arc::new(RoleCheck::new(store.clone())),
@@ -1202,21 +1225,9 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
     let router = webhook_routes::mount(router)?;
     let router = flag_routes::mount(router)?;
-    let webhooks = webhook_routes::Webhooks::new(
-        store.clone(),
-        Rules {
-            egress: config.egress.clone(),
-            allow_http: false,
-        },
-        Arc::new(SystemResolver),
-        Arc::new(webhook_routes::NoSecrets),
-    );
     let public_router = mount_operations(router, &operations)?
         .protocol(iceberg)?
-        .finish(
-            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine), webhooks),
-            frame.clone(),
-        )?;
+        .finish(public_state, frame.clone())?;
     let keys = PlatformKeys::new();
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
     let public_router = match mcp_mount::router(
@@ -1352,12 +1363,14 @@ fn identity_routes(
     Ok(router)
 }
 
-/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards and notebooks.
+/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
+/// notebooks.
 fn workspace_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
     queries: &Queries,
     signer: &TokenSignerSlot,
+    statements: Arc<StatementApi>,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
@@ -1402,8 +1415,15 @@ fn workspace_routes(
     let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
+        Arc::clone(&statements) as _,
     );
     let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
+    // The alerts' routes. Nothing evaluates a saved alert on its schedule yet: only `:evaluate` does.
+    let router = krishiv_platform_dashboards::alert_routes::mount_alerts(
+        router,
+        &dashboards,
+        statements as _,
+    )?;
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
@@ -1663,12 +1683,22 @@ impl Started {
         // The loop's shutdown is the stage, never the caller's future: a pass has no bound, and the listeners must
         // not wait for it.
         // The volumes' copy worker shares the task, so a panic of either ends the process and none stops unseen.
+        // Its backfill makes what the member step could not: a team's members, a workspace's creator, and those added
+        // before the workspace had its `users` catalog.
+        let personal = krishiv_platform_catalog::personal::Backfill::new(self.store.clone());
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
             let stop_filling = at(staged.clone(), 1);
             let defaults = krishiv_platform_catalog::defaults::Backfill::new(self.store.clone());
+            let stop_personal = at(staged.clone(), 1);
             async move {
+                let schemas = async {
+                    tokio::select! {
+                        () = stop_personal => {}
+                        () = personal.run(|e| log_error("personal_schemas_failed", None, e)) => {}
+                    }
+                };
                 let copying = async {
                     if let Some(copies) = &mut copies {
                         copies.run(stop_copies).await;
@@ -1689,7 +1719,7 @@ impl Started {
                         () = defaults.run(|e| log_error("default_catalogs_failed", None, e)) => {}
                     }
                 };
-                tokio::join!(passes, copying, filling);
+                tokio::join!(passes, copying, filling, schemas);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.

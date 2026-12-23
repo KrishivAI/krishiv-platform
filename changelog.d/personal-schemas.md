@@ -1,0 +1,1 @@
+- Added: each person of a workspace with a `users` catalog gets a personal schema, `users.<name>`, which they own, with the volume `files`. It is made when they are added as a member; the workspace's creator, members of a member team and earlier members get theirs from a pass that runs every five minutes.

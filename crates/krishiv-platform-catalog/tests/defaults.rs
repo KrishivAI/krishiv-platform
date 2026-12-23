@@ -6,6 +6,7 @@ use std::error::Error;
 
 use krishiv_platform_api::catalog_names::{CatalogNames, WorkspaceMade};
 use krishiv_platform_catalog::defaults::{Backfill, Workspace, create_default_catalogs};
+use krishiv_platform_catalog::volumes::hidden::WORKSPACE_VOLUMES;
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
@@ -128,6 +129,32 @@ fn row(
     (text(name), text(kind), text(role), owner, text(schemas))
 }
 
+/// The live volumes of the workspace with their folders' last level under the workspace.
+async fn volumes(db: &TestDb, w: Ws) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT o.name, v.location = 'o/' || $1::text || '/w/' || $2::text || '/v/' || o.id::text || '/' \
+         FROM objects o JOIN volumes v \
+           ON v.org_id = o.org_id AND v.workspace_id = o.workspace_id AND v.object_id = o.id \
+         WHERE o.org_id = $1 AND o.workspace_id = $2 AND o.deleted_at IS NULL ORDER BY o.name",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .fetch_all(&mut *tx)
+    .await?;
+    assert!(rows.iter().all(|(_, in_place)| *in_place), "{rows:?}");
+    Ok(rows.into_iter().map(|(name, _)| name).collect())
+}
+
+fn hidden_volumes() -> Vec<String> {
+    let mut names: Vec<String> = WORKSPACE_VOLUMES
+        .iter()
+        .map(|volume| volume.name.to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
 fn all_four(owner: Uuid) -> Vec<(String, String, String, Uuid, String)> {
     vec![
         row("Acme", "managed", "workspace", owner, "shared"),
@@ -150,8 +177,10 @@ async fn a_new_workspace_gets_the_four_catalogs_and_their_schemas() -> TestResul
 
     assert_eq!(create(&db, w, "Acme").await?, 4);
     assert_eq!(catalogs(&db, w).await?, all_four(w.owner));
+    assert_eq!(volumes(&db, w).await?, hidden_volumes());
     assert_eq!(create(&db, w, "Acme").await?, 0);
     assert_eq!(catalogs(&db, w).await?, all_four(w.owner));
+    assert_eq!(volumes(&db, w).await?, hidden_volumes());
     Ok(())
 }
 
@@ -237,5 +266,17 @@ async fn the_backfill_gives_existing_workspaces_their_catalogs() -> TestResult {
 
     let filled = backfill.pass().await?;
     assert_eq!((filled.made, filled.failed.len()), (0, 0));
+
+    // A workspace that has its catalogs and not all the hidden volumes gets the ones it lacks.
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() WHERE name = '__system_logs'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let filled = backfill.pass().await?;
+    assert_eq!((filled.made, filled.failed.len()), (0, 0));
+    assert_eq!(volumes(&db, w).await?, hidden_volumes());
     Ok(())
 }
