@@ -2293,6 +2293,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/tables/{id}/stats": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, and its `muted_at`. Needs `READ` on the table, as its commits do. */
+    get: operations["get_table_stats"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/tables/{id}/commits": {
     parameters: {
       query?: never;
@@ -3404,6 +3421,23 @@ export interface paths {
     patch: operations["update_compute_policy"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/shared": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What is shared with the caller (`with_me`) or by the caller (`by_me`); objects it cannot see are left out. */
+    get: operations["list_shared"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4059,6 +4093,66 @@ export interface components {
     /** @description GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json. */
     LookupAnswer: {
       items: components["schemas"]["LookupItem"][];
+    };
+    /** @description `GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted. */
+    TableStats: {
+      /** @description The commits that moved the head of `main`, newest first. */
+      items: components["schemas"]["StatsItem"][];
+      /** @description When the table was muted (RFC 3339), `null` for a table that is not. */
+      muted_at?: string | null;
+      /** @description The token of the next page, null on the last. */
+      next_page_token?: string | null;
+    };
+    /** @description One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none. */
+    StatsItem: {
+      /**
+       * Format: int64
+       * @description Rows the commit added.
+       */
+      added_records?: number | null;
+      /** @description When. */
+      committed_at: string;
+      /**
+       * Format: int64
+       * @description Rows the commit deleted.
+       */
+      deleted_records?: number | null;
+      /**
+       * Format: int64
+       * @description The commit's sequence number on the table (`commit_log.seq`): the list's order.
+       */
+      id: number;
+      /** @description `true` when the summary's numbers contradict each other, so they are not to be trusted. */
+      inconsistent: boolean;
+      /**
+       * @description `forward` or `rollback` for a commit that only moved the head to a snapshot the table had; `null` for a new
+       *     snapshot.
+       */
+      moved?: string | null;
+      /** @description The Iceberg operation of the snapshot (`append`, `overwrite`, `delete`, `replace`). */
+      operation?: string | null;
+      /** @description The snapshot the head of `main` points at (its decimal id as a string). */
+      snapshot_id: string;
+      /**
+       * Format: int64
+       * @description Bytes of the data files after the commit.
+       */
+      total_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Equality-delete rows after the commit.
+       */
+      total_equality_deletes?: number | null;
+      /**
+       * Format: int64
+       * @description Position-delete rows after the commit.
+       */
+      total_position_deletes?: number | null;
+      /**
+       * Format: int64
+       * @description Rows in the table after the commit.
+       */
+      total_records?: number | null;
     };
     /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
     CommitItem: {
@@ -6054,6 +6148,12 @@ export interface components {
       ended_at?: string | null;
       /** @description The logical fire time of a cron run. */
       fire_time?: string | null;
+      /**
+       * Format: int32
+       * @description The number of the version it started with, which a repair with `original` runs; `job_version` is the version
+       *     of the last repair. `None` once the job is deleted.
+       */
+      first_job_version?: number | null;
       /** @description `run_…`. */
       id: string;
       /** @description `job_…`; the job may since be deleted. */
@@ -7170,6 +7270,8 @@ export interface components {
       last_evaluated_at?: string | null;
       /** @description The name. */
       name: string;
+      /** @description What the caller may do with it. */
+      privileges: components["schemas"]["ObjectPrivilege"][];
       /**
        * @description Whether the saved query changed or was deleted since: the alert still runs the statement its run-as
        *     principal saved it with.
@@ -7934,6 +8036,33 @@ export interface components {
       profiles_allowed?: string[] | null;
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
+    };
+    /** @description One verb on one object, granted directly to a principal. */
+    Shared: {
+      /**
+       * Format: date-time
+       * @description When the grant ends; absent when it does not.
+       */
+      expires_at?: string;
+      /** Format: date-time */
+      granted_at: string;
+      granted_by: components["schemas"]["PrincipalRef"];
+      grantee: components["schemas"]["PrincipalRef"];
+      id: string;
+      /** @description The kind `CREATE` is for; empty for every other verb. */
+      kind: string;
+      /** @description The object's name. */
+      name: string;
+      /** @description `<kind>/<id>`. */
+      object: string;
+      verb: string;
+    };
+    SharedPage: {
+      /** @description Oldest first. */
+      items: components["schemas"]["Shared"][];
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description True when the scan stopped before the end: there is more than the pages hold. */
+      truncated?: boolean;
     };
   };
   responses: never;
@@ -14921,6 +15050,45 @@ export interface operations {
       };
     };
   };
+  get_table_stats: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of statistics. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TableStats"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   list_table_commits: {
     parameters: {
       query?: {
@@ -18497,6 +18665,51 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_shared: {
+    parameters: {
+      query: {
+        /** @description `with_me`: the rows granted to the caller or its teams; `by_me`: the rows the caller granted. */
+        direction: "with_me" | "by_me";
+        /** @description Only objects of this kind. */
+        kind?: string;
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SharedPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
         };
       };
     };

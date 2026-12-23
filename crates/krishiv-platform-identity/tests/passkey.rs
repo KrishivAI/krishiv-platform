@@ -1067,6 +1067,34 @@ async fn two_registrations_at_once_answer_one_set_of_codes() -> TestResult {
     Ok(())
 }
 
+/// A session ended between the request's check and the finish (a new code, a reset) registers nothing.
+#[tokio::test]
+async fn a_session_that_ended_registers_no_passkey() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, asha, enrol) = enrolling(&db).await?;
+    let full = Live {
+        stage: Stage::Full,
+        ..enrol.clone()
+    };
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2")
+        .bind(org)
+        .bind(asha)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for (seed, caller) in [(1, &enrol), (2, &full)] {
+        let refused = register(&db, caller, &mut Authenticator::new(seed)?).await?;
+        assert!(
+            matches!(refused, Err(PasskeyError::SessionEnded)),
+            "{refused:?}"
+        );
+    }
+    let kept = "SELECT count(*) FROM credentials WHERE kind IN ('passkey', 'recovery')";
+    assert_eq!(scalar(&db, org, kept).await?, 0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_refused_registration_leaves_the_enrolment_window() -> TestResult {
     let db = TestDb::new().await?;

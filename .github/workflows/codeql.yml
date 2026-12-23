@@ -22,6 +22,10 @@ jobs:
       fail-fast: false
       matrix:
         language: [rust, javascript-typescript, actions]
+    env:
+      # The Rust extractor turns `cfg(test)` on by itself; `-` turns it off. For the whole job: the code is extracted in
+      # the analyze step.
+      CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: "-test"
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -35,6 +39,12 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
+          # Test code is left out: its sample passwords and fixed keys were nearly all of the alerts.
+          config: |
+            paths-ignore:
+              - "**/*.test.ts"
+              - "**/*.test.js"
+              - "**/tests/**"
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}

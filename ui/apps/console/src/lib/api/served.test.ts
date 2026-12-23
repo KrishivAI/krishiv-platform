@@ -37,8 +37,6 @@ function sources(): { file: string; text: string }[] {
 
 /** Called by pages the menu does not open yet, or by a part that has its own row. */
 const WAITING: Record<string, readonly string[]> = {
-  // Accepting an invitation by its code, and resetting a person's sign-in.
-  "ID1-k": ["POST /auth/invitations/{}:accept", "POST /org/people/{}:reset-credentials"],
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
@@ -48,17 +46,6 @@ const WAITING: Record<string, readonly string[]> = {
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
-  // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
-  "DB-1": [
-    "GET /w/{}/alerts",
-    "POST /w/{}/alerts",
-    "GET /w/{}/alerts/{}",
-    "PATCH /w/{}/alerts/{}",
-    "DELETE /w/{}/alerts/{}",
-    "GET /w/{}/alerts/{}/evaluations",
-    "POST /w/{}/alerts/{}:evaluate",
-    "POST /w/{}/dashboards/{}:run",
-  ],
   // Connections to outside databases and their foreign catalogs.
   "PG-1 piece 12": [
     "GET /w/{}/connections",

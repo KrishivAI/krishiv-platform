@@ -16,6 +16,7 @@ import {
   DROPPED_PAGE,
   EXTERNAL,
   FILES_PAGE,
+  SHARED_PAGE,
   lookedUp,
   MONITORING_OVERRIDES,
   NO_VOLUMES,
@@ -27,6 +28,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -165,6 +167,14 @@ const PAGES: Screen[] = [
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
+    name: "catalog-table-history",
+    path: "/w/acme/catalog/main/sales/order?tab=history",
+    ready: "main.sales.order",
+    at: NOW,
+    part: ".db-plot svg",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
+  },
+  {
     name: "catalog-metric-view",
     path: "/w/acme/catalog/main/sales/sales_metrics",
     ready: "main.sales.sales_metrics",
@@ -187,6 +197,13 @@ const PAGES: Screen[] = [
     at: NOW,
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
+  },
+  {
+    name: "files-shared",
+    path: "/w/acme/files/shared-with-me",
+    ready: "Shared with me",
+    at: NOW,
+    overrides: SHARED_PAGE,
   },
   { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {

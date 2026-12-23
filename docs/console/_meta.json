@@ -2,5 +2,6 @@
   "sql": "SQL editor and queries",
   "catalog": "Catalog and files",
   "load-data": "Load data",
+  "dashboards-and-alerts": "Dashboards and alerts",
   "jobs": "Jobs"
 }

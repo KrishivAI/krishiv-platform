@@ -72,14 +72,24 @@ pub struct PublicState {
 }
 
 impl PublicState {
-    /// Over `statements`, made once by [`statements`]: the table loads run on the same one.
+    /// Over `engine`, `serve`'s [`ProgramEngine`](crate::program_engine::ProgramEngine).
     pub(crate) fn new(
         store: Store,
         auth: AuthApi,
         computes: ComputeApi,
-        statements: StatementApi,
+        engine: Arc<dyn StatementEngine>,
         webhooks: Webhooks,
     ) -> Self {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let mut statements = StatementApi::new(
+            store.clone(),
+            Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+            engine,
+            clock,
+        );
+        // One set of bounds for every path into the queue of starts.
+        statements.admission = computes.rules.admission;
+        statements.metrics = Arc::clone(&computes.metrics);
         Self {
             flags: Flags::new(store.clone(), REGISTRY),
             store,
@@ -91,23 +101,11 @@ impl PublicState {
     }
 }
 
-/// The statement routes' state over `engine`, `serve`'s [`ProgramEngine`](crate::program_engine::ProgramEngine).
-pub(crate) fn statements(
-    store: &Store,
-    computes: &ComputeApi,
-    engine: Arc<dyn StatementEngine>,
-) -> StatementApi {
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let mut statements = StatementApi::new(
-        store.clone(),
-        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
-        engine,
-        clock,
-    );
-    // One set of bounds for every path into the queue of starts.
-    statements.admission = computes.rules.admission;
-    statements.metrics = Arc::clone(&computes.metrics);
-    statements
+impl PublicState {
+    /// The statement routes' state, which also starts a dashboard's statements.
+    pub(crate) fn statements(&self) -> StatementApi {
+        self.statements.clone()
+    }
 }
 
 impl FromRef<PublicState> for AuthApi {

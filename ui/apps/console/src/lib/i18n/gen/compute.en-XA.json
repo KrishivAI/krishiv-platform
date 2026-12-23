@@ -22,6 +22,9 @@
     "one": "[{count} mîñüté ····]",
     "other": "[{count} mîñütéš ····]"
   },
+  "stopsWhenIdle": "[Štöpš whéñ îdlé ····]",
+  "idleAfterLong": "[áftér {duration} wîthöüt á qüérý ···········]",
+  "idleNeverLong": "[Ñévér: ît rüñš, áñd çöštš, üñtîl šöméöñé štöpš ît ··················]",
   "healthNotChecked": "[ñöt çhéçkéd ýét ····]",
   "healthDns": "[îtš ñámé döéš ñöt réšölvé ········]",
   "healthConnectionRefused": "[çöññéçtîöñ réfüšéd ······]",
