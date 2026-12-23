@@ -67,6 +67,10 @@ impl Work for AuthorityRenewal {
         SignedDuration::from_hours(1)
     }
 
+    fn runs_while_held(&self) -> bool {
+        true
+    }
+
     fn run<'a>(
         &'a self,
         _tx: &'a mut CrossOrgTx,

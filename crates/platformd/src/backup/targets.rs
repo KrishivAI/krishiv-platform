@@ -127,18 +127,7 @@ impl BackupSettings {
         install: Option<&ObjectStoreConfig>,
     ) -> Result<Option<S3Store<StoreTransport>>, ServeError> {
         if name == INSTALL {
-            return install
-                .map(|own| {
-                    let key = (own.access_key_id.clone(), own.secret_access_key.clone());
-                    client(
-                        CREDENTIALS_FILE,
-                        &own.endpoint,
-                        &own.region,
-                        &own.bucket,
-                        key,
-                    )
-                })
-                .transpose();
+            return install.map(own_store).transpose();
         }
         let Some(target) = self.targets.get(name) else {
             return Ok(None);
@@ -152,6 +141,21 @@ impl BackupSettings {
         )?;
         client(&setting, &address, &target.region, &target.bucket, key).map(Some)
     }
+}
+
+/// The installation's own store.
+///
+/// # Errors
+/// [`ServeError::Config`] when the store's client cannot be made.
+pub(super) fn own_store(own: &ObjectStoreConfig) -> Result<S3Store<StoreTransport>, ServeError> {
+    let key = (own.access_key_id.clone(), own.secret_access_key.clone());
+    client(
+        CREDENTIALS_FILE,
+        &own.endpoint,
+        &own.region,
+        &own.bucket,
+        key,
+    )
 }
 
 fn client(

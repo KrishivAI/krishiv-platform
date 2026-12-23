@@ -9,6 +9,7 @@
 //! - [`cost_tag_values`]: which values of a cost tag count under their own name in a month, at most 1,000 from clients.
 //! - [`cost_tags`]: the cost tag keys an organization declares, and the rules for tags on objects and queries.
 //! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
+//! - [`restore`]: what a restored database's rows become, table by table, and the hold that follows.
 //! - [`roles`]: the five database roles and the SQL that makes them.
 //! - [`migrate`](mod@migrate): the embedded, forward-only migrations and the schema's compatibility row.
 //! - [`queue`]: leases with a fencing epoch, and the one housekeeping loop other areas register work in.
@@ -35,6 +36,7 @@ pub mod outbox;
 pub mod owned;
 pub mod queue;
 pub mod records;
+pub mod restore;
 pub mod roles;
 pub mod settings;
 mod store;

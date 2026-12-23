@@ -101,8 +101,8 @@ services:
     restart: unless-stopped
 
   # The schema migration, run once by install.sh before `platformd` starts, on every start it makes: `docker
-  # compose run --rm --no-deps -T migrate`. Only this one-off container holds the migration owner's URL, the
-  # role that owns every table; the long-running `platformd` has none. The profile keeps `up` from starting it.
+  # compose run --rm --no-deps -T migrate`. Only the one-off containers (this and `restore`) hold the migration owner's
+  # URL, the role that owns every table; the long-running `platformd` has none. The profile keeps `up` from starting it.
   migrate:
     image: "@@IMAGE_PLATFORMD@@"
     command: ["migrate"]
@@ -111,6 +111,28 @@ services:
       KRISHIV_DATABASE_OWNER_URL_FILE: /run/secrets/database_owner_url
     secrets:
       - database_owner_url
+
+  # Restores a backup: `krishiv-host restore` runs it as a one-off container, with the kit on its standard input.
+  # Like `migrate` it holds the owner's URL, and it sees the authority's folder and the files, so it has no port
+  # and never runs beside a request.
+  restore:
+    image: "@@IMAGE_PLATFORMD@@"
+    command: ["restore", "held"]
+    profiles: ["restore"]
+    environment:
+      KRISHIV_DATABASE_OWNER_URL_FILE: /run/secrets/database_owner_url
+      KRISHIV_DATABASE_XORG_URL_FILE: /run/secrets/database_xorg_url
+      KRISHIV_OBJECT_STORE_URL: http://minio:9000
+      KRISHIV_OBJECT_STORE_BUCKET: krishiv
+      KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
+      KRISHIV_STORAGE_ROOT: file:///var/lib/krishiv/lake/
+      KRISHIV_AUTHORITY_DIR: /var/lib/krishiv/authority
+    volumes:
+      - krishiv-platformd:/var/lib/krishiv
+    secrets:
+      - database_owner_url
+      - database_xorg_url
+      - object_store
 
   # Makes the backups. It runs only after `krishiv-host backup init`, which writes its two files below. It alone
   # holds the URL of the role that reads every organization's rows, so it has no port and answers nobody: it takes

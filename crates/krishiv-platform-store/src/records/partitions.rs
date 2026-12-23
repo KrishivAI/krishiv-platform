@@ -92,6 +92,16 @@ pub async fn ensure(store: &Store) -> Result<i32, StoreError> {
 /// The database refused the connection or a call; the drops already committed stay.
 pub async fn run(store: &Store) -> Result<PartitionRun, StoreError> {
     let made = ensure(store).await?;
+    // While the install is held after a restore, days are made and none is dropped.
+    let mut tx = store.cross_organization().await?;
+    let held = crate::restore::held(&mut tx).await?;
+    tx.rollback().await?;
+    if held {
+        return Ok(PartitionRun {
+            made,
+            ..PartitionRun::default()
+        });
+    }
     let mut tx = store.partition_housekeeping().await?;
     let candidates: Vec<Candidate> = sqlx::query!(
         r#"SELECT tbl AS "tbl!", day::text AS "day!" FROM records_partition_candidates()"#
@@ -176,6 +186,10 @@ impl Work for Partitions {
 
     fn period(&self) -> SignedDuration {
         SignedDuration::from_hours(1)
+    }
+
+    fn runs_while_held(&self) -> bool {
+        true
     }
 
     fn run<'a>(

@@ -135,6 +135,8 @@ same_machine = false                # whether losing this machine loses the stor
 Mount the file into both the `platformd` and the `backup-worker` container and set `KRISHIV_PLATFORMD_CONFIG` in both.
 Mount the credentials file into `backup-worker` alone. Backups lie under `_krishiv_backups/` in the bucket.
 
+[Restore a backup](../operations/backup-and-restore.md) says how to try a backup and how to put one back.
+
 An upgrade and a backup exclude each other: `platformd migrate` stops with a message that names a backup that runs.
 
 `backup init` also adds the database role `krishiv_platform_backup` to an install that was made before backups. When you

@@ -392,6 +392,28 @@ async fn the_housekeeping_loop_runs_the_partition_work() -> TestResult {
 }
 
 #[tokio::test]
+async fn while_the_install_is_held_days_are_made_and_none_is_dropped() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    old_partition(&mut admin, "install_audit_records", 400).await?;
+    let ahead: String = sqlx::query_scalar(
+        "SELECT 'audit_records_p' || to_char((now() AT TIME ZONE 'UTC')::date + 3, 'YYYYMMDD')",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    admin_sql(&mut admin, &format!("DROP TABLE {ahead}")).await?;
+    db.hold(Timestamp::now()).await?;
+    let held = partitions::run(&db.store).await?;
+    assert_eq!((held.made, held.tried.len()), (1, 0), "{held:?}");
+    assert!(attached(&mut admin, "install_audit_records_old400").await?);
+    db.release(Timestamp::now()).await?;
+    partitions::run(&db.store).await?;
+    assert!(!attached(&mut admin, "install_audit_records_old400").await?);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_drops_of_one_day_at_once_answer_dropped_and_absent() -> TestResult {
     let db = TestDb::new().await?;
     let mut admin = db.connect_admin().await?;

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# Builds the layer of platformd-image.sh that holds `pg_dump` for the backup worker, for one architecture:
-# /usr/lib/postgresql/<major>/bin/pg_dump, the libraries it needs that BASE does not have, and their licenses, as
-# pg-dump-packages.txt lists them. Nothing is compiled or run. Each package keeps its dpkg entry in
+# Builds the layer of platformd-image.sh that holds `pg_dump` for the backup worker and `pg_restore` for a restore, for
+# one architecture: both in /usr/lib/postgresql/<major>/bin, the libraries they need that BASE does not have, and their
+# licenses, as pg-dump-packages.txt lists them. Nothing is compiled or run. Each package keeps its dpkg entry in
 # /var/lib/dpkg/status.d, as distroless does, so scanners see it and its version.
 # The script stops when a library that pg_dump or one of its libraries names is neither in the layer nor in BASE,
 # when a file would replace one of BASE's, and when pg_dump's major version is not the one of our server. It reads the
 # `NEEDED` entries, so it does not see a library that is only opened while running (`dlopen`).
 # Only files and links go into the layer, no folders, owned by root, with mtime SOURCE_DATE_EPOCH.
 # Usage: CRANE=<crane> SOURCE_DATE_EPOCH=<seconds> pg-dump-layer.sh BASE ARCH OUT_TAR
-# Prints the path of pg_dump in the image. Needs tar and readelf (binutils).
+# Prints the folder of both programs in the image. Needs tar and readelf (binutils).
 set -euo pipefail
 
 base="${1:?usage: pg-dump-layer.sh BASE ARCH OUT_TAR}"
@@ -69,6 +69,11 @@ done < "$list"
 tar -x -C "$root" --no-recursion -f "$work/from.tar" -T "$work/take"
 find "$root" -type f -perm /7000 -exec chmod a-s,-t {} +
 
+bin="usr/lib/postgresql/$major/bin"
+for program in pg_dump pg_restore; do
+  [ -x "$root/$bin/$program" ] || die "$from (linux/$arch) has no $program"
+done
+
 (cd "$root" && find . ! -type d -printf '%P\n' | LC_ALL=C sort) > "$work/files"
 double=$(LC_ALL=C comm -12 "$work/files" "$work/in-base" | tr '\n' ' ')
 [ -z "$double" ] || die "$base (linux/$arch) already has ${double% }"
@@ -84,4 +89,4 @@ absent=$(LC_ALL=C comm -23 "$work/needed" "$work/libs" | tr '\n' ' ')
 tar --no-recursion --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --format=posix \
   --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
   -C "$root" -cf "$out" -T "$work/files"
-echo "/usr/lib/postgresql/$major/bin/pg_dump"
+echo "/$bin"

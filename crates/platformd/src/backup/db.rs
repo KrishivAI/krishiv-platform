@@ -191,6 +191,16 @@ impl Ledger {
             .await
     }
 
+    /// Whether the install is held after a restore; the worker then deletes no backup on its own.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn held(&mut self) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM restore_epoch WHERE released_at IS NULL)")
+            .fetch_one(&mut self.conn)
+            .await
+    }
+
     /// The value of a setting of the install.
     ///
     /// # Errors
@@ -308,7 +318,8 @@ impl Ledger {
     }
 
     /// Queues a backup when the schedule says one is due, and moves the schedule past `now` in the same
-    /// transaction: however many times passed, one backup makes up for them. A backup already queued serves.
+    /// transaction: however many times passed, one backup makes up for them. A backup already queued serves. None is
+    /// due while the install is held after a restore.
     ///
     /// # Errors
     /// The database's.
@@ -316,7 +327,8 @@ impl Ledger {
         let mut tx = self.conn.begin().await?;
         let due: Option<(String, String, String)> = sqlx::query_as(
             "SELECT cron, timezone, target FROM backup_schedule
-             WHERE enabled AND next_at <= $1::text::timestamptz FOR UPDATE",
+             WHERE enabled AND next_at <= $1::text::timestamptz
+               AND NOT EXISTS (SELECT 1 FROM restore_epoch WHERE released_at IS NULL) FOR UPDATE",
         )
         .bind(now.to_string())
         .fetch_optional(&mut *tx)
@@ -505,6 +517,52 @@ impl Ledger {
         )
         .await?;
         tx.commit().await
+    }
+}
+
+impl Ledger {
+    /// Notes that the complete backup `id` was restored and found whole. Nothing when this install has no such one.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn verified(&mut self, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE backups SET verified_at = clock_timestamp() WHERE id = $1 AND state = 'complete'",
+        )
+        .bind(id)
+        .execute(&mut self.conn)
+        .await?;
+        Ok(())
+    }
+
+    /// In a freshly restored database: the backup `id` it came from, which its own dump has as unfinished, is
+    /// complete, and the restore is on the audit list. `false` when the database does not know that backup.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn restored(
+        &mut self,
+        id: Uuid,
+        version: &str,
+        size: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.conn.begin().await?;
+        let target: Option<String> = sqlx::query_scalar(
+            "UPDATE backups SET state = 'complete', reason = NULL, size_bytes = $2, platform_version = $3,
+                 finished_at = greatest(finished_at, started_at), verified_at = clock_timestamp()
+             WHERE id = $1 AND started_at IS NOT NULL RETURNING target",
+        )
+        .bind(id)
+        .bind(size)
+        .bind(version)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(target) = target else {
+            return Ok(false);
+        };
+        audit(&mut tx, "backup.restore", id, &target, "allowed", None).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 }
 

@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 # The services the database and storage tests need, as ci.yml's `rust` job, the coverage run and the mutation run
 # start them: the job's own Postgres (with pgTAP) and MinIO, each in a container on a loopback port. It exports
-# KRISHIV_PLATFORM_TEST_*, PG_CONTAINER, PG_IMAGE, PG_PORT and MINIO_CONTAINER to the job's environment; the caller
+# KRISHIV_PLATFORM_TEST_*, KRISHIV_PG_DUMP, KRISHIV_PG_RESTORE, PG_CONTAINER, PG_IMAGE, PG_PORT and MINIO_CONTAINER to the job's environment; the caller
 # removes the containers in an `if: always()` step.
 name: test-services
 description: a run-owned Postgres 16 with pgTAP and a MinIO for the platform tests
@@ -99,6 +99,16 @@ runs:
         echo "PG_PORT=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')" >> "$GITHUB_ENV"
         port=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')
         echo "KRISHIV_PLATFORM_TEST_DATABASE_URL=postgres://postgres:ci@127.0.0.1:${port}/postgres" >> "$GITHUB_ENV"
+        # The backup and restore tests' pg_dump and pg_restore: the server's own, so of its version, run in its
+        # container over the local socket. The runner has none.
+        for program in pg_dump pg_restore; do
+          tool="$RUNNER_TEMP/$program"
+          printf '#!/bin/sh\nexec docker exec -i -e PGUSER -e PGDATABASE -e PGPASSWORD -e PGAPPNAME %s %s "$@"\n' \
+            "$name" "$program" > "$tool"
+          chmod 755 "$tool"
+          "$tool" --version
+          echo "KRISHIV_$(tr '[:lower:]' '[:upper:]' <<<"$program")=$tool" >> "$GITHUB_ENV"
+        done
     - name: MinIO for the storage isolation tests (ST-T3)
       # A missing MinIO fails the tests, never skips them (krishiv-platform-ext-tests). The run's own container on
       # a loopback port, data on tmpfs, removed in the last step; Docker was found by the Postgres step.

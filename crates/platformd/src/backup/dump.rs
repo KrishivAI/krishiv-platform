@@ -252,7 +252,7 @@ impl Dump {
 }
 
 /// Reads to the end and keeps the last [`SAID`] bytes.
-async fn last_words(from: &mut ChildStderr) -> String {
+pub(super) async fn last_words(from: &mut ChildStderr) -> String {
     let mut kept = VecDeque::with_capacity(SAID * 2);
     let mut chunk = [0_u8; 1024];
     // A read error ends it as the end does: these words only help the log.
@@ -267,7 +267,7 @@ async fn last_words(from: &mut ChildStderr) -> String {
 }
 
 /// `count(*)` of every ordinary table that is not the server's own.
-async fn row_counts(conn: &mut PgConnection) -> Result<RowCounts, sqlx::Error> {
+pub(super) async fn row_counts(conn: &mut PgConnection) -> Result<RowCounts, sqlx::Error> {
     let tables: Vec<(String, String)> = sqlx::query_as(
         r"SELECT n.nspname || '.' || c.relname, format('%I.%I', n.nspname, c.relname)
           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -289,7 +289,7 @@ async fn row_counts(conn: &mut PgConnection) -> Result<RowCounts, sqlx::Error> {
 }
 
 /// The variables libpq reads for the server of `options`; `None` when the URL's password is not text.
-fn pg_env(options: &PgConnectOptions) -> Option<Vec<(&'static str, String)>> {
+pub(super) fn pg_env(options: &PgConnectOptions) -> Option<Vec<(&'static str, String)>> {
     let host = options.get_socket().map_or_else(
         || options.get_host().to_owned(),
         |socket| socket.display().to_string(),

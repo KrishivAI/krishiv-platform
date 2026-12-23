@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The `platformd` words (`serve`, `migrate`, `backup-worker`, `backup`, `init`, `probe`, `status`, `setup`,
-//! `upgrade-check`), run over the [`Extensions`](crate::ext::Extensions) an edition's binary links ([`run`]).
+//! The `platformd` words (`serve`, `migrate`, `backup-worker`, `backup`, `restore`, `init`, `probe`, `status`,
+//! `setup`, `upgrade-check`), run over the [`Extensions`](crate::ext::Extensions) an edition's binary links ([`run`]).
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -50,6 +50,7 @@ pub async fn run(ext: Extensions) -> ExitCode {
             }
         },
         Some(word @ ("backup-worker" | "backup")) => backup(word, rest).await,
+        Some("restore") => restore(rest).await,
         Some("init") => init_main(name, rest.to_vec()).await,
         Some("probe") => probe(rest).await,
         Some("status") => status(rest).await,
@@ -58,7 +59,7 @@ pub async fn run(ext: Extensions) -> ExitCode {
         Some(other) => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd: unknown command `{other}` (serve, migrate, backup-worker, backup now | init | kit | role-sql, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, --version)"
+                "platformd: unknown command `{other}` (serve, migrate, backup-worker, backup now | init | kit | role-sql, restore, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, --version)"
             );
             ExitCode::from(2)
         }
@@ -116,6 +117,96 @@ async fn backup_kit(var: impl Fn(&str) -> Option<String>) -> Result<(), crate::s
     )
     .map_err(|e| crate::serve::ServeError::Config(format!("the old kit: {e}")))?;
     print(&crate::backup::init::kit(var, &old).await?)
+}
+
+/// The `restore` commands, which `krishiv-host restore` runs. The kit is on standard input.
+async fn restore(rest: &[String]) -> ExitCode {
+    use crate::backup::files;
+    use crate::backup::restore::{self as work, Restorer, Wanted};
+    let var = |name: &str| std::env::var(name).ok();
+    let id = |text: &str| {
+        work::uuid_of::<krishiv_platform_types::BackupId>(text)
+            .ok_or_else(|| crate::serve::ServeError::Config(format!("`{text}` is no backup's id")))
+    };
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let ended = match rest.as_slice() {
+        ["prepare", database, backup, options @ ..]
+            if options
+                .iter()
+                .all(|option| matches!(*option, "--dry-run" | "--keep-tokens")) =>
+        {
+            let wanted = Wanted {
+                backup: (*backup).to_owned(),
+                database: (*database).to_owned(),
+                dry_run: options.contains(&"--dry-run"),
+                keep_tokens: options.contains(&"--keep-tokens"),
+            };
+            async {
+                let kit = read_kit()?;
+                let report = Restorer::from_vars(var)?.prepare(&wanted, kit).await?;
+                print(report.to_string().as_bytes())
+            }
+            .await
+        }
+        ["authority", backup] => {
+            id(backup).and_then(|backup| work::put_authority(var, backup, &read_kit()?))
+        }
+        ["authority", "--undo", backup] => {
+            id(backup).and_then(|backup| work::undo_authority(var, backup))
+        }
+        ["check-files"] => match files::check(var).await {
+            Ok(found) => print(found.to_string().as_bytes()),
+            Err(e) => Err(e),
+        },
+        ["accept", table] => match work::uuid_of::<krishiv_platform_types::TableId>(table) {
+            Some(table) => match files::accept(var, table).await {
+                Ok(waiting) => {
+                    print(format!("Accepted. {} tables still wait.\n", waiting.len()).as_bytes())
+                }
+                Err(e) => Err(e),
+            },
+            None => Err(crate::serve::ServeError::Config(format!(
+                "`{table}` is no table's id"
+            ))),
+        },
+        ["held"] => match work::held(var).await {
+            Ok(held) => print(if held { b"held\n" } else { b"released\n" }),
+            Err(e) => Err(e),
+        },
+        ["release"] => match work::release(var).await {
+            Ok(Some(_)) => {
+                print(b"The hold is released: schedules, expiry and clean-up run again.\n")
+            }
+            Ok(None) => print(b"The installation is not held.\n"),
+            Err(e) => Err(e),
+        },
+        _ => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] | authority [--undo] BACKUP | check-files | accept TABLE | held | release"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match ended {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd restore: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The kit on standard input. Its text holds private keys and is wiped.
+fn read_kit() -> Result<krishiv_platform_backup::Kit, crate::serve::ServeError> {
+    let mut text = zeroize::Zeroizing::new(Vec::new());
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(std::io::stdin().lock(), KIT_BYTES),
+        &mut text,
+    )
+    .map_err(|e| crate::serve::ServeError::Config(format!("the kit: {e}")))?;
+    krishiv_platform_backup::Kit::parse(&text)
+        .map_err(|e| crate::serve::ServeError::Config(e.to_string()))
 }
 
 /// The most a kit may be long: one is some kilobytes.

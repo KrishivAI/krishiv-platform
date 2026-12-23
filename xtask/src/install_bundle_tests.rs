@@ -128,7 +128,7 @@ fn compose_service<'a>(compose: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn only_the_one_off_migrate_service_holds_the_owners_url() {
+fn only_the_one_off_services_hold_the_owners_url() {
     let b = render_repo(&release(&digest('e')));
     let platformd = compose_service(&b.compose, "platformd");
     let migrate = compose_service(&b.compose, "migrate");
@@ -162,8 +162,8 @@ fn only_the_one_off_migrate_service_holds_the_owners_url() {
     );
     assert_eq!(
         b.compose.matches("database_owner_url").count(),
-        4,
-        "the variable, the service's secret, its definition and its file"
+        6,
+        "the variable and the secret of the two one-off services, its definition and its file"
     );
 }
 
@@ -386,6 +386,8 @@ const TOOLS: &[&str] = &[
     "tail",
     "dirname",
     "ls",
+    "cut",
+    "date",
     "sha256sum",
     "tar",
     "gzip",
@@ -444,6 +446,25 @@ case " $* " in
       exit 1
     }
     touch "$S/migrated" ;;
+  *" run --rm --no-deps -T restore restore "*)
+    a=${*#* restore restore }; echo "$a" >>"$S/restore.log"
+    case $a in prepare* | 'authority '[!-]*) cat >"$S/kit_seen" ;; esac
+    for f in $(cat "$S/restore_fails" 2>/dev/null); do
+      case $a in $f*) echo "platformd restore: $f refused" >&2; exit 1 ;; esac
+    done
+    case $a in held) cat "$S/held" 2>/dev/null || echo held ;; *) echo "did ${a%% *}" ;; esac ;;
+  *" exec -T postgres psql "*" -d postgres "*)
+    mkdir -p "$S/db"
+    while read -r line; do
+      echo "$line" >>"$S/restore.sql"
+      one=$(echo "$line" | tr -d '";' | cut -d' ' -f3); last=$(echo "$line" | tr -d '";'); last=${last##* }
+      case $line in
+        SELECT*) ls "$S/db" ;;
+        CREATE*) touch "$S/db/$one" ;;
+        DROP*) rm -f "$S/db/$last" ;;
+        ALTER*) [ -f "$S/rename_fails" ] && exit 1; mv "$S/db/$one" "$S/db/$last" ;;
+      esac
+    done ;;
   *" exec -T postgres psql "*)
     cat >"$S/psql.sql"
     [ -f "$S/psql_fails" ] && exit 1
@@ -1886,3 +1907,6 @@ fn only_the_backup_worker_holds_the_backup_roles_url() {
         );
     }
 }
+
+#[path = "install_bundle_restore_tests.rs"]
+mod restore;
