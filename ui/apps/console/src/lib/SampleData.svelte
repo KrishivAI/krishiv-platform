@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The sample-data button, on Home. The install's own operation says how it goes; a `409` without a class of its own means the sample is
+<!-- The sample-data button, on Home and on the agent setup page. The install's own operation says how it goes; a `409` without a class of its own means the sample is
      there already. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
