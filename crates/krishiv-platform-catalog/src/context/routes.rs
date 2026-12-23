@@ -414,7 +414,8 @@ async fn locked(tx: &mut TenantTx, id: Uuid, if_match: &IfMatch) -> Result<ItemR
     Ok(row)
 }
 
-async fn update_in(
+/// Replaces the item `id` in `tx` and records it, as `PUT /w/{ws}/context/{item}` does.
+pub(crate) async fn update_in(
     tx: &mut TenantTx,
     id: Uuid,
     new: &Checked,
@@ -455,7 +456,8 @@ async fn update_in(
     Ok(row)
 }
 
-async fn delete_in(
+/// Removes the item `id` in `tx` and records it, as `DELETE /w/{ws}/context/{item}` does.
+pub(crate) async fn delete_in(
     tx: &mut TenantTx,
     id: Uuid,
     if_match: &IfMatch,
