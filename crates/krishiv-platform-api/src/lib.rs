@@ -23,6 +23,7 @@ pub mod health;
 pub mod home;
 pub mod housekeeping;
 pub mod idempotency;
+pub mod lineage;
 pub mod member_step;
 pub mod operation;
 pub mod operation_routes;

@@ -660,6 +660,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ({org}, {ws}) '
          'ON CONFLICT (org_id, workspace_id) DO UPDATE SET began_at = now()',
          'began_at = now()', false, NULL, false, NULL),
+        -- Lineage (LI-1a): the events are relay-positioned, the edges and the view edges are not.
+        ('lineage_events', 'org_id', 'workspace',
+         'INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, source_node, '
+         'source_kind, target_node, target_kind, principal_id, principal_kind, is_copy) VALUES ({org}, {ws}, '
+         'gen_random_uuid(), now(), date_trunc(''day'', now(), ''UTC''), ''ingest'', ''ingest'', '
+         'gen_random_uuid()::text, ''path:a'', ''path'', ''path:b'', ''path'', ''p-1'', ''service'', false)',
+         'source_name = ''renamed''', false, NULL, true, 'source_name'),
+        ('lineage_edges', 'org_id', 'workspace',
+         'INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, target_kind, '
+         'first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id) VALUES ({org}, {ws}, '
+         '''path:'' || gen_random_uuid(), ''path:b'', ''ingest'', ''path'', ''path'', now(), now(), 1, '
+         'gen_random_uuid(), ''p-1'')',
+         'source_name = ''renamed''', false, NULL, false, NULL),
+        ('lineage_view_edges', 'org_id', 'workspace',
+         'INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), 1, ''path:a'', ''path'')',
+         'incomplete = true', false, NULL, false, NULL),
         -- An alert rule, its state and an event (OP-1 piece 5): not positioned.
         ('alert_rules', 'org_id', 'workspace',
          'INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) VALUES ({org}, {ws}, '
@@ -1195,6 +1212,19 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO query_diagnoses_first_pass (org_id, workspace_id)
     SELECT tap_tests.id(o), tap_tests.id(w) FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, source_node,
+                                source_kind, target_node, target_kind, principal_id, principal_kind, is_copy)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), now(), date_trunc('day', now(), 'UTC'), 'ingest',
+           'ingest', 'k', 'path:a', 'path', 'path:b', 'path', 'p-1', 'service', false
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, target_kind,
+                               first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'path:a', 'path:b', 'ingest', 'path', 'path', now(), now(), 1,
+           gen_random_uuid(), 'p-1'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 1, 'path:a', 'path'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long',
            '{"seconds": 600}', 'p-1'
