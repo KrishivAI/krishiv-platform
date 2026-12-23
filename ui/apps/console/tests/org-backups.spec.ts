@@ -3,10 +3,14 @@
 // The Backups page: the schedule saved with If-Match and what the server refuses of it, the backups made and why one
 // failed, "Back up now" with one key for one backup, and the commands that restore.
 import { expect, test, type Page } from "@playwright/test";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { BACKUP_ASKED, BACKUP_SCHEDULE, BACKUPS, NOW, runningClock, stubApi, type Overrides } from "./stubs";
 
 const SCHEDULE = "/api/v1/org/system/backup-schedule";
 const LIST = "/api/v1/org/system/backups";
+
+/** The page is the console's not-found page until the server and the host have what it needs (BKP-1). */
+const pageTest = BACKUPS_SERVED ? test : test.skip;
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -37,7 +41,22 @@ const saved = (page: Page) => page.getByRole("status").filter({ hasText: "Saved.
 const now = (page: Page) => page.getByRole("button", { name: "Back up now" });
 const row = (page: Page, id: string) => page.getByRole("row").filter({ hasText: id });
 
-test("System health leads to the page, which leads back", async ({ page }) => {
+test("while the release has no backups, System health does not lead to the page, which is not found", async ({
+  page,
+}) => {
+  test.skip(BACKUPS_SERVED, "backups are served");
+  const stubs = await stubApi(page);
+  await page.goto("/org/system");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("System health");
+  await expect(page.getByRole("region", { name: "Parts of this install" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Backups" })).toHaveCount(0);
+  await page.goto("/org/system/backups");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
+  await stubs.settled();
+  expect(stubs.sent.filter((s) => s.path.startsWith(SCHEDULE) || s.path.startsWith(LIST))).toEqual([]);
+});
+
+pageTest("System health leads to the page, which leads back", async ({ page }) => {
   await stubApi(page);
   await page.goto("/org/system");
   await page.getByRole("link", { name: "Backups" }).click();
@@ -46,7 +65,7 @@ test("System health leads to the page, which leads back", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("System health");
 });
 
-test("a schedule is saved with the version read, and the result takes the focus", async ({ page }) => {
+pageTest("a schedule is saved with the version read, and the result takes the focus", async ({ page }) => {
   const stubs = await open(page);
   await expect(form(page)).toContainText("Next backup:");
   await expect(form(page)).toContainText("not against losing this machine");
@@ -72,7 +91,7 @@ test("a schedule is saved with the version read, and the result takes the focus"
   expect(await put?.request.headerValue("If-Match")).toBe(`"${BACKUP_SCHEDULE.version}"`);
 });
 
-test("what cannot be a schedule is refused at its field, and nothing is sent", async ({ page }) => {
+pageTest("what cannot be a schedule is refused at its field, and nothing is sent", async ({ page }) => {
   const stubs = await open(page);
   await field(page, "Backups to keep").fill("91");
   await save(page).click();
@@ -86,7 +105,7 @@ test("what cannot be a schedule is refused at its field, and nothing is sent", a
   expect(sent(stubs, "PUT", SCHEDULE)).toEqual([]);
 });
 
-test("the server's refusal stands at the field it is about", async ({ page }) => {
+pageTest("the server's refusal stands at the field it is about", async ({ page }) => {
   await open(page, {
     [`PUT ${SCHEDULE}`]: [
       refusal(422, "unprocessable", "invalid_schedule", "Two backups are at least one hour apart.", "Change `cron`."),
@@ -103,25 +122,28 @@ test("the server's refusal stands at the field it is about", async ({ page }) =>
   await expect(field(page, "Where backups are kept")).toBeFocused();
 });
 
-test("a change by someone else is said, what was typed stays, and the next save replaces theirs", async ({ page }) => {
-  const theirs = { ...BACKUP_SCHEDULE, keep: 30, version: 9 };
-  const stubs = await open(page, {
-    [`GET ${SCHEDULE}`]: [{ json: BACKUP_SCHEDULE }, { json: theirs }],
-    [`PUT ${SCHEDULE}`]: [
-      refusal(412, "conflict", "conflict", "changed"),
-      { json: { ...theirs, cron: "0 5 * * *", version: 10 } },
-    ],
-  });
-  await field(page, "When, as a cron expression").fill("0 5 * * *");
-  await save(page).click();
-  await expect(form(page).getByRole("alert")).toContainText("“0 2 * * *” in UTC, 30 kept");
-  await expect(field(page, "When, as a cron expression")).toHaveValue("0 5 * * *");
-  await save(page).click();
-  await expect(saved(page)).toBeFocused();
-  expect(await sent(stubs, "PUT", SCHEDULE)[1]?.request.headerValue("If-Match")).toBe('"9"');
-});
+pageTest(
+  "a change by someone else is said, what was typed stays, and the next save replaces theirs",
+  async ({ page }) => {
+    const theirs = { ...BACKUP_SCHEDULE, keep: 30, version: 9 };
+    const stubs = await open(page, {
+      [`GET ${SCHEDULE}`]: [{ json: BACKUP_SCHEDULE }, { json: theirs }],
+      [`PUT ${SCHEDULE}`]: [
+        refusal(412, "conflict", "conflict", "changed"),
+        { json: { ...theirs, cron: "0 5 * * *", version: 10 } },
+      ],
+    });
+    await field(page, "When, as a cron expression").fill("0 5 * * *");
+    await save(page).click();
+    await expect(form(page).getByRole("alert")).toContainText("“0 2 * * *” in UTC, 30 kept");
+    await expect(field(page, "When, as a cron expression")).toHaveValue("0 5 * * *");
+    await save(page).click();
+    await expect(saved(page)).toBeFocused();
+    expect(await sent(stubs, "PUT", SCHEDULE)[1]?.request.headerValue("If-Match")).toBe('"9"');
+  },
+);
 
-test("turning the schedule on where backups were never set up says what to run", async ({ page }) => {
+pageTest("turning the schedule on where backups were never set up says what to run", async ({ page }) => {
   await open(page, {
     [`GET ${SCHEDULE}`]: { json: { ...BACKUP_SCHEDULE, enabled: false, next_at: null } },
     [`GET ${LIST}`]: { json: { items: [] } },
@@ -138,13 +160,13 @@ test("turning the schedule on where backups were never set up says what to run",
   await expect(field(page, "Make backups on a schedule")).toBeChecked();
 });
 
-test("a due time that has passed is not called the next backup", async ({ page }) => {
+pageTest("a due time that has passed is not called the next backup", async ({ page }) => {
   await open(page, { [`GET ${SCHEDULE}`]: { json: { ...BACKUP_SCHEDULE, next_at: "2026-11-28T02:00:00Z" } } });
   await expect(form(page)).toContainText("A backup was due at");
   await expect(form(page)).not.toContainText("Next backup:");
 });
 
-test("each backup has its state, why it failed, its size and how long it took", async ({ page }) => {
+pageTest("each backup has its state, why it failed, its size and how long it took", async ({ page }) => {
   await open(page);
   const [failed, done, tried] = BACKUPS.map((b) => row(page, b.id));
   await expect(failed!).toContainText("Failed");
@@ -157,7 +179,7 @@ test("each backup has its state, why it failed, its size and how long it took", 
   await expect(tried!).not.toContainText("Not tried");
 });
 
-test("older backups are read a page at a time", async ({ page }) => {
+pageTest("older backups are read a page at a time", async ({ page }) => {
   const stubs = await open(page, {
     [`GET ${LIST}`]: [
       { json: { items: BACKUPS.slice(0, 1), next_page_token: "p2" } },
@@ -171,7 +193,7 @@ test("older backups are read a page at a time", async ({ page }) => {
   expect(new URL(sent(stubs, "GET", LIST)[1]!.request.url()).searchParams.get("page_token")).toBe("p2");
 });
 
-test("Back up now asks once, and the list follows the backup until it ends", async ({ page }) => {
+pageTest("Back up now asks once, and the list follows the backup until it ends", async ({ page }) => {
   await runningClock(page);
   const at = (state: string, more = {}) => ({ json: { items: [{ ...BACKUP_ASKED, state, ...more }, ...BACKUPS] } });
   const stubs = await stubApi(page, {
@@ -192,7 +214,7 @@ test("Back up now asks once, and the list follows the backup until it ends", asy
   expect(sent(stubs, "POST", LIST)).toHaveLength(1);
 });
 
-test("a second try after no answer sends the same key, and the next backup another", async ({ page }) => {
+pageTest("a second try after no answer sends the same key, and the next backup another", async ({ page }) => {
   const unavailable = refusal(503, "unavailable", "unavailable", "Try again.");
   const accepted = { status: 202, json: BACKUP_ASKED };
   const stubs = await open(page, { [`POST ${LIST}`]: [unavailable, accepted, accepted] });
@@ -210,7 +232,7 @@ test("a second try after no answer sends the same key, and the next backup anoth
   expect(keys[2]).not.toBe(keys[0]);
 });
 
-test("Back up now says when one runs already, and when the host has to do something first", async ({ page }) => {
+pageTest("Back up now says when one runs already, and when the host has to do something first", async ({ page }) => {
   await open(page, {
     [`POST ${LIST}`]: [
       refusal(409, "conflict", "backup_running", "A backup is already waiting or running."),
@@ -224,7 +246,7 @@ test("Back up now says when one runs already, and when the host has to do someth
   await expect(page.getByRole("alert").locator("code")).toHaveText("krishiv-host backup init");
 });
 
-test("the restore command names the newest complete backup, and is copied, never run", async ({ page }) => {
+pageTest("the restore command names the newest complete backup, and is copied, never run", async ({ page }) => {
   await page.addInitScript(() => {
     const copied: string[] = [];
     Object.assign(window, { copied });

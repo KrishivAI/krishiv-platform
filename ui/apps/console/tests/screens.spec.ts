@@ -5,6 +5,7 @@
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -149,7 +150,7 @@ const PAGES: Screen[] = [
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
-  { name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW },
+  ...(BACKUPS_SERVED ? [{ name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW }] : []),
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
   {

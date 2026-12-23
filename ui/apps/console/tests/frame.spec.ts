@@ -4,6 +4,7 @@
 // drawer under 768 px, the theme saved with If-Match, sign-out, a 401 going to /login?next=, and a missing chunk
 // reloading the page once.
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
@@ -635,7 +636,7 @@ test("organization and /me reads the server does not serve say coming in a later
     "/org/flags",
     "/org/audit",
     "/org/system",
-    "/org/system/backups",
+    ...(BACKUPS_SERVED ? ["/org/system/backups"] : []),
     "/me",
   ]) {
     await page.goto(path);

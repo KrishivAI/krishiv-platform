@@ -11,6 +11,7 @@ import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { BACKUPS_SERVED } from "#lib/org/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -128,6 +129,11 @@ describe("the routes the console calls", () => {
 
   it("open Replay on a finished run exactly when the server answers it", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("lead to Backups only when the server answers all of it", () => {
+    // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
+    if (BACKUPS_SERVED) expect(WAITING["BKP-1 routes"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {

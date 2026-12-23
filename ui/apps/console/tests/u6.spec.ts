@@ -9,6 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -117,8 +118,8 @@ const PAGES: {
   { path: "/org/flags", ready: "Feature flags", controls: 25 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
   { path: "/org/audit", ready: "Audit", controls: 28 },
-  { path: "/org/system", ready: "System health", controls: 17 },
-  { path: "/org/system/backups", ready: "Backups", controls: 25 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 17 : 16 },
+  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 25 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
     path: "/org",

@@ -19,6 +19,7 @@
   import * as h from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import * as m from "#lib/i18n/gen/system.ts";
+  import { BACKUPS_SERVED } from "#lib/org/served.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -48,7 +49,9 @@
       <h1>{m.title()}</h1>
       <p class="sub">{m.intro()}</p>
     </div>
-    <a class="k-btn" href={resolve("/(app)/org/system/backups")}>{m.backups()}</a>
+    {#if BACKUPS_SERVED}
+      <a class="k-btn" href={resolve("/(app)/org/system/backups")}>{m.backups()}</a>
+    {/if}
   </div>
 
   {#if data}
