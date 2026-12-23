@@ -54,6 +54,7 @@ use krishiv_platform_identity::authority::{
 };
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_types::clock::SystemClock;
 use tonic::client::Grpc;
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tower::ServiceExt as _;
@@ -61,6 +62,7 @@ use uuid::Uuid;
 
 use krishiv_platform_records::serve::IngestService;
 
+use crate::access_check::SessionAccess;
 use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
@@ -531,8 +533,9 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
+        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
         let ingest = IngestService::new(db.store.clone(), Arc::default());
-        let router = router_over(state, &ingest, keys, FrameConfig::default(), None)?;
+        let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).

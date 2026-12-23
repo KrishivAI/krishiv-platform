@@ -3,8 +3,9 @@
 //! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
 //! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the Iceberg
 //! REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
-//! statement's owner (`crate::act_as`), and records ingest (`records:ingest`, a member's collector posting its
-//! query events: `krishiv_platform_records::serve`).
+//! statement's owner (`crate::act_as`), [`ACCESS_CHECK`], which says whether a session may open on the member, and
+//! records ingest (`records:ingest`, a member's collector posting its query events:
+//! `krishiv_platform_records::serve`).
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
 //! [`InternalAuth`] ([`BearerTokens`] over a [`VerifyToken`]); a missing or refused token is `401`
@@ -23,8 +24,8 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds `records:ingest` (`access:check` is another row's); the
-//! catalog is a protocol root, so the frame gives it the support id, the deadline and the body limit.
+//! The table holds [`ACCESS_CHECK`] and `records:ingest`; the catalog is a protocol root, so the frame gives it the
+//! support id, the deadline and the body limit.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -45,9 +46,12 @@ use krishiv_platform_records::ingest::ingest_entries;
 use krishiv_platform_records::serve::{IngestService, mount_ingest};
 use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::clock::SystemClock;
 use serde_json::Value;
 
+use crate::access_check::{ACCESS_CHECK, SessionAccess, check_access};
 use crate::act_as::iceberg_internal;
+use crate::install_authority::InstallAuthority;
 use crate::mounts::{NoCommits, iceberg_state};
 use crate::program_engine::Assertions;
 use crate::serve::ServeError;
@@ -70,7 +74,8 @@ impl VerifyToken for NoVerifier {
 /// The compute-internal router: the Iceberg catalog under [`ICEBERG_ROOT`], its callers proven by `verifier`,
 /// inside the frame of `frame` (`serve` gives the default; a test, a capturing error log). Its commits are
 /// refused (`crate::mounts::NoCommits`); `serve` builds it with `router_over` and the public listener's
-/// Iceberg state, so both listeners commit through the same managed folder.
+/// Iceberg state, so both listeners commit through the same managed folder. `authority` names the program whose
+/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may.
 ///
 /// # Errors
 /// [`ServeError`] when the router cannot be built (a bug: the table and the root are fixed).
@@ -78,9 +83,11 @@ pub fn router(
     store: &Store,
     verifier: impl VerifyToken,
     frame: FrameConfig,
+    authority: Option<Arc<InstallAuthority>>,
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
@@ -89,7 +96,7 @@ pub fn router(
 }
 
 /// [`router`] with the statement token exchange (`exchange`) mounted beside the catalog, as `serve` builds the
-/// listener.
+/// listener. No program's certificate may act for a principal in [`ACCESS_CHECK`] here.
 ///
 /// # Errors
 /// As [`router`].
@@ -101,6 +108,7 @@ pub fn router_with_exchange(
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), None),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
@@ -108,10 +116,12 @@ pub fn router_with_exchange(
     )
 }
 
-/// [`router`] over `state`: the Iceberg side (gate and commits) the public listener serves; with `exchange`, the
-/// statement token exchange under [`crate::statement_exchange::STATEMENT_ROOT`] too, outside the bearer check.
+/// [`router`] over `state` (the Iceberg side, gate and commits, the public listener serves), `access` and `ingest`;
+/// with `exchange`, the statement token exchange under [`crate::statement_exchange::STATEMENT_ROOT`] too, outside
+/// the bearer check.
 pub(crate) fn router_over(
     state: IcebergState,
+    access: SessionAccess,
     ingest: &IngestService,
     verifier: impl VerifyToken,
     frame: FrameConfig,
@@ -120,21 +130,25 @@ pub(crate) fn router_over(
     let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
     let catalog =
         iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
-    let table = RouteTable::new(ingest_entries().to_vec()).map_err(ServeError::Table)?;
+    let mut entries = ingest_entries();
+    entries.push(&ACCESS_CHECK);
+    let table = RouteTable::new(entries).map_err(ServeError::Table)?;
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(ICEBERG_BODY_LIMIT);
-    let router = ApiRouter::<()>::internal(table, Listener::ComputeInternal, auth)?;
+    let router = ApiRouter::internal(table, Listener::ComputeInternal, auth)?
+        .mount(&ACCESS_CHECK, check_access)?;
     let mut router = mount_ingest(router, ingest)?.protocol(protocol)?;
     if let Some(exchange) = exchange {
         router = router.protocol(statement_exchange::protocol(exchange))?;
     }
-    Ok(router.finish((), frame)?)
+    Ok(router.finish(access, frame)?)
 }
 
 /// What [`router_at`] makes the listener of.
 pub(crate) struct Parts<'a> {
     pub(crate) state: IcebergState,
+    pub(crate) access: SessionAccess,
     pub(crate) ingest: &'a IngestService,
     pub(crate) store: Store,
     pub(crate) keys: PlatformKeys,
@@ -157,7 +171,14 @@ pub(crate) fn router_at(bound: SocketAddr, parts: Parts<'_>) -> Result<Router, S
         metrics: parts.metrics,
     };
     let (state, config) = (parts.state, FrameConfig::default());
-    router_over(state, parts.ingest, parts.keys, config, Some(exchange))
+    router_over(
+        state,
+        parts.access,
+        parts.ingest,
+        parts.keys,
+        config,
+        Some(exchange),
+    )
 }
 
 /// The token check in front of the catalog: the caller into the request, or the refusal handed to the frame,
