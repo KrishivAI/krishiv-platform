@@ -5,15 +5,32 @@
 
 use serde_json::{Value, json};
 
-use super::{Area, Run, TestResult, stale, text, to, with};
+use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "jobs",
-    operations: 8,
+    operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, walk)
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 8] = [
+    "cancel_run",
+    "create_job",
+    "delete_job",
+    "pause_job",
+    "repair_run",
+    "resume_job",
+    "run_job",
+    "update_job",
+];
 
 /// No failing call here, and why.
 const WITHOUT_FAILED: [&str; 3] = [
@@ -26,8 +43,7 @@ const WITHOUT_FAILED: [&str; 3] = [
 ];
 
 /// The job and run operations. No scheduler runs, so a run stays queued until it is cancelled.
-pub(crate) async fn walk(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn walk(run: &mut Run<'_>) -> TestResult {
     let job = json!({"name": "nightly", "definition": {"tasks": [
         {"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]}});
     run.made("create_job", with("", job.clone())).await?;
