@@ -81,7 +81,7 @@ fn tenant(request: &StatementRequest) -> Option<(Uuid, Uuid)> {
 }
 
 /// The principal's row id, its kind as `principals.kind` stores it and its canonical public id; `None` for a kind
-/// that holds no MCP token (a team, an agent until G1) or an id that is not the kind's prefixed form. A bare UUID is
+/// that holds no MCP token (a team) or an id that is not the kind's prefixed form. A bare UUID is
 /// refused here, unlike the tenant's ids: the audit record and `first_query` compare the principal as `usr_…` /
 /// `sp_…` text, so one person must never be written in two forms.
 pub(crate) fn principal_row(
@@ -96,7 +96,12 @@ pub(crate) fn principal_row(
             let id = principal.id.parse::<ServicePrincipalId>().ok()?;
             Some((id.as_uuid(), "service", id.to_string(), AuditKind::Service))
         }
-        PrincipalKind::Team | PrincipalKind::Agent => None,
+        // An agent's id is a service principal's (`sp_…`); its row is of the kind `agent`, which is also its audit kind.
+        PrincipalKind::Agent => {
+            let id = principal.id.parse::<ServicePrincipalId>().ok()?;
+            Some((id.as_uuid(), "agent", id.to_string(), AuditKind::Agent))
+        }
+        PrincipalKind::Team => None,
     }
 }
 

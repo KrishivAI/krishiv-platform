@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_mcp::{
-    McpConfig, McpService, Read, ReadAnswer, ReadRequest, StatementRequest, StatementRoute,
-    StatementText, TokenRefused, TokenVerifier, VerifiedToken, Vocabulary, mcp_audience,
+    McpConfig, McpService, ProposeRequest, Read, ReadAnswer, ReadRequest, StatementRequest,
+    StatementRoute, StatementText, TokenRefused, TokenVerifier, VerifiedToken, Vocabulary,
+    mcp_audience,
 };
 use krishiv_platform_types::{ApiError, ErrorCode, PrincipalKind, PrincipalRef};
 use serde_json::{Value, json};
@@ -35,7 +36,11 @@ fn token(person: &str, workspace: &str, audience: String) -> VerifiedToken {
             "other".into()
         },
         principal: PrincipalRef {
-            kind: PrincipalKind::Person,
+            kind: if person.starts_with("agt_") {
+                PrincipalKind::Agent
+            } else {
+                PrincipalKind::Person
+            },
             id: person.into(),
             name: None,
         },
@@ -49,6 +54,7 @@ impl TokenVerifier for FakeVerifier {
     async fn verify(&self, bearer: &str) -> Result<VerifiedToken, TokenRefused> {
         match bearer {
             "alice" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_1"))),
+            "agent" => Ok(token("agt_1", "ws_1", mcp_audience("ws_1"))),
             "bob" => Ok(token("usr_bob", "ws_1", mcp_audience("ws_1"))),
             "other-ws" => Ok(token("usr_alice", "ws_2", mcp_audience("ws_2"))),
             "ws-aud" => Ok(token("usr_alice", "ws_1", "krishiv:ws:ws_1".into())),
@@ -64,6 +70,7 @@ impl TokenVerifier for FakeVerifier {
 struct FakeRoute {
     seen: Arc<Mutex<Vec<StatementRequest>>>,
     reads: Arc<Mutex<Vec<ReadRequest>>>,
+    proposed: Arc<Mutex<Vec<ProposeRequest>>>,
 }
 
 impl StatementRoute for FakeRoute {
@@ -89,6 +96,30 @@ impl StatementRoute for FakeRoute {
         }
         Ok(StatementText {
             text: "x\n-\n1\n(1 row)".into(),
+        })
+    }
+
+    async fn propose(&self, request: ProposeRequest) -> Result<ReadAnswer, ApiError> {
+        if request.arguments.get("summary").and_then(|v| v.as_str()) == Some("revoked") {
+            return Err(ApiError::not_found().with_class("KRISHIV_MCP_TOKEN_NOT_LIVE", None));
+        }
+        if request.principal.kind != PrincipalKind::Agent {
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Only an agent files a proposal; a person makes the change itself.",
+            ));
+        }
+        let result = json!({
+            "proposal": "prp_1",
+            "state": "open",
+            "url": "/workspaces/w/proposals/prp_1",
+            "expires_at": "2027-01-01T00:00:00Z",
+        });
+        if let Ok(mut proposed) = self.proposed.lock() {
+            proposed.push(request);
+        }
+        Ok(ReadAnswer {
+            result: result.as_object().cloned().unwrap_or_default(),
         })
     }
 
@@ -487,13 +518,14 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
             "get_table_context",
             "list_computes",
             "list_verified_queries",
+            "propose_change",
             "query_history",
             "run_query",
             "search_terms",
             "server_status"
         ]
     );
-    let run_query = &tools[5];
+    let run_query = &tools[6];
     let description = run_query["description"].as_str().unwrap_or_default();
     assert!(description.contains(FRAMING));
     assert!(description.contains("no statement is refused as heavy"));
@@ -576,7 +608,7 @@ async fn server_status_answers_rule_5() {
     let status = &answer.body["result"]["structuredContent"];
     assert_eq!(answer.body["result"]["isError"], false);
     assert_eq!(status["name"], "krishiv-platform-mcp");
-    assert_eq!(status["readOnly"], true);
+    assert_eq!(status["readOnly"], false);
     assert_eq!(status["vocabularyVersion"], "0.2");
     assert_eq!(status["dataToolsVersion"], "0.2");
     assert_eq!(
@@ -596,6 +628,7 @@ async fn server_status_answers_rule_5() {
             "get_table_context",
             "list_computes",
             "list_verified_queries",
+            "propose_change",
             "query_history",
             "search_terms"
         ]
@@ -1246,4 +1279,77 @@ async fn malformed_envelopes_are_refused() {
     )
     .await;
     assert_eq!(ping.status, StatusCode::OK, "params may be left out");
+}
+
+const PROPOSAL: &str = "/w/default/mcp";
+
+async fn propose_as(h: &Harness, bearer: &str, arguments: Value) -> Answer {
+    let session = open(&h.app, bearer, PROPOSAL).await;
+    send(
+        &h.app,
+        "POST",
+        PROPOSAL,
+        Some(bearer),
+        Some(&session),
+        call("propose_change", arguments),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_agent_files_a_proposal_from_its_token() {
+    let h = harness(true);
+    let answer = propose_as(
+        &h,
+        "agent",
+        json!({"kind": "api", "summary": "Add a context item", "operation": "context_item.create"}),
+    )
+    .await;
+    assert_eq!(answer.body["result"]["isError"], false, "{}", answer.raw);
+    assert_eq!(
+        answer.body["result"]["structuredContent"]["proposal"],
+        "prp_1"
+    );
+    let proposed = h
+        .route
+        .proposed
+        .lock()
+        .map(|p| p.clone())
+        .unwrap_or_default();
+    assert_eq!(proposed.len(), 1);
+    assert_eq!(proposed[0].principal.id, "agt_1");
+    assert_eq!(proposed[0].client_id, "cli_claude");
+}
+
+#[tokio::test]
+async fn a_person_is_refused_a_proposal() {
+    let h = harness(true);
+    let answer = propose_as(&h, "alice", json!({"kind": "api", "summary": "x"})).await;
+    assert_eq!(answer.body["result"]["isError"], true);
+}
+
+#[tokio::test]
+async fn a_proposal_with_an_unknown_argument_never_reaches_the_platform() {
+    let h = harness(true);
+    let answer = propose_as(
+        &h,
+        "agent",
+        json!({"kind": "api", "summary": "x", "org_id": "org_2"}),
+    )
+    .await;
+    assert_eq!(answer.body["result"]["isError"], true, "{}", answer.raw);
+    assert!(
+        h.route
+            .proposed
+            .lock()
+            .map(|p| p.is_empty())
+            .unwrap_or(false)
+    );
+}
+
+#[tokio::test]
+async fn a_proposal_with_a_revoked_token_is_401() {
+    let h = harness(true);
+    let answer = propose_as(&h, "agent", json!({"kind": "api", "summary": "revoked"})).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
 }
