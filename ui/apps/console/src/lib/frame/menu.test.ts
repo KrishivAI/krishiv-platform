@@ -63,6 +63,7 @@ describe("entries without a page in this build", () => {
       "queries",
       "monitoring",
       "access",
+      "approvals",
       "audit",
       "usage",
       "settings",
