@@ -1,0 +1,1 @@
+- Access: `CREATE FOREIGN CATALOG` can now be granted on a connection.
