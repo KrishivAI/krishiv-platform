@@ -58,6 +58,7 @@
     "/(app)/w/[ws]/projects": "home-or-list",
     "/(app)/w/[ws]/projects/[project]/targets/[target]": "home-or-list",
     "/(app)/w/[ws]/projects/[project]/targets/[target]/deployments/[deployment]": "home-or-list",
+    "/(app)/w/[ws]/projects/[project]/targets/[target]/drift": "home-or-list",
     "/(app)/w/[ws]/sql/[...file]": "editor",
     "/(app)/w/[ws]/notebooks/[file]": "editor",
     "/(app)/w/[ws]/alerts": "home-or-list",
