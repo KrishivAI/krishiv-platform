@@ -58,6 +58,7 @@
   import Icon from "#lib/ui/Icon.svelte";
 
   // This tab's code is loaded when it is opened: the page stays inside its size budget (U5).
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
 
   type Tab = DetailTab;
@@ -280,6 +281,11 @@
         {:else if action === "stop"}
           <button class="k-btn" disabled={lifecycle.isPending} onclick={() => (stopOpen = true)}>{m.stop()}</button>
         {/if}
+        <Lazy load={shareActions}>
+          {#snippet children(ShareActions)}
+            <ShareActions {ws} object={`compute/${c.id}`} name={c.name} />
+          {/snippet}
+        </Lazy>
       </div>
     </div>
     {#if c.start_refusal && (c.state === "stopped" || c.state === "failed")}
@@ -338,13 +344,13 @@
                   <dt>{m.queries()}</dt>
                   <dd>{m.queriesValue({ running: c.running_queries, queued: c.queued_queries ?? 0 })}</dd>
                 {/if}
-                <dt>{m.stopsWhenIdle()}</dt>
+                <dt>{shared.stopsWhenIdle()}</dt>
                 <dd>
                   {c.idle_timeout == null
-                    ? m.idleNeverLong()
+                    ? shared.idleNeverLong()
                     : c.state === "running" && c.idle_stop_at
                       ? idleCell(c, now)
-                      : m.idleAfterLong({ duration: minutesText(Math.round(c.idle_timeout / 60), true) })}
+                      : shared.idleAfterLong({ duration: minutesText(Math.round(c.idle_timeout / 60), true) })}
                 </dd>
                 <dt>{m.backend()}</dt>
                 <dd>
@@ -547,7 +553,7 @@
             <dl class="kv">
               <dt>{m.size()}</dt>
               <dd>{sizeLine(c.size, sizes.data?.items, locale())}</dd>
-              <dt>{m.stopsWhenIdle()}</dt>
+              <dt>{shared.stopsWhenIdle()}</dt>
               <dd>
                 {c.idle_timeout == null ? shared.idleNever() : minutesText(Math.round(c.idle_timeout / 60), true)}
               </dd>
