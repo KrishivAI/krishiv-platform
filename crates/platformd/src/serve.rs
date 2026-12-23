@@ -111,7 +111,7 @@ use krishiv_platform_catalog::iceberg::routes::{
 };
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
-use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
@@ -179,7 +179,9 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
+use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use sqlx::postgres::PgConnectOptions;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
@@ -193,9 +195,10 @@ use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
+use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
-use crate::program_engine::ProgramEngine;
+use crate::program_engine::{Assertions, ProgramEngine};
 use crate::settings_file::Settings;
 use crate::statement_access::DecisionStatements;
 use crate::system_health::{
@@ -925,7 +928,11 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
-    let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
+    // The `platform` signer, set by the compute loop, for compute tokens and for act-as assertions (their issuer: below).
+    let signer = TokenSignerSlot::default();
+    let assertions = Assertions::new(signer.clone());
+    let engine: Arc<dyn StatementEngine> =
+        Arc::new(ProgramEngine::new(authority.clone()).signing(assertions.clone()));
     // Without an install authority this process runs no members, so there are no sessions to end.
     let agent_sweep = authority.as_ref().map(|authority| {
         let sessions = MemberSessions::new(Arc::clone(authority), Arc::clone(&metrics));
@@ -975,8 +982,10 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
-    let signer = TokenSignerSlot::default();
     computes.metrics = Arc::clone(&metrics);
+    computes.engine = authority
+        .clone()
+        .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
     // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
         store.clone(),
@@ -1235,6 +1244,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         .protocol(iceberg)?
         .finish(public_state, frame.clone())?;
     let keys = PlatformKeys::new();
+    let exchange_metrics = Arc::clone(&metrics);
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
     let public_router = match mcp_mount::router(
         &config.console_url,
@@ -1268,26 +1278,26 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
 
     // One records ingest for the members that post over HTTP and the collectors this process runs.
     let ingest = IngestService::new(store.clone(), Arc::default());
-    let compute_internal_router = match config.compute_internal {
-        Some(_) => Some(compute_internal::router_over(
-            iceberg_state,
-            &ingest,
-            keys.clone(),
-            FrameConfig::default(),
-        )?),
-        None => None,
-    };
-
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
-    let compute_internal = match (config.compute_internal, compute_internal_router) {
-        (Some(addr), Some(router)) => {
+    let compute_internal = match config.compute_internal {
+        Some(addr) => {
             let listener = bind(addr).await?;
             let bound = listener.local_addr().unwrap_or(addr);
             log("compute_internal", &bound.to_string());
+            let parts = compute_internal::Parts {
+                state: iceberg_state,
+                ingest: &ingest,
+                store: store.clone(),
+                keys: keys.clone(),
+                signer: signer.clone(),
+                assertions: &assertions,
+                metrics: exchange_metrics,
+            };
+            let router = compute_internal::router_at(bound, parts)?;
             Some((listener, router))
         }
-        _ => None,
+        None => None,
     };
     let programs = match &config.programs_socket {
         Some(path) => {
@@ -1606,6 +1616,14 @@ impl Started {
                 &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
             ))
             .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
+            .chain([Arc::new(WorkspacePurge::new(
+                Kinds {
+                    rows_only: &ROWS_ONLY_KINDS,
+                    hard: &HARD_KINDS,
+                },
+                krishiv_platform_records::hours::KEPT,
+                Arc::new(|held| log("workspace_purge_held", held)),
+            )) as _])
             .chain(self.extra_work)
         {
             loop_.register(work)?;

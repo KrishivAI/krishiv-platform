@@ -8,6 +8,7 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
@@ -15,6 +16,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
@@ -81,7 +83,7 @@ const PAGES: {
     controls: 22,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 25 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
@@ -161,6 +163,16 @@ const PAGES: {
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/files", ready: "Files", controls: 19, part: ".fp-places ul", overrides: FILES_PAGE },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          controls: 27,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
   { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",
