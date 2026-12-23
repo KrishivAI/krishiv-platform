@@ -334,6 +334,31 @@ async fn a_lost_connection_is_unknown_only_under_the_put() {
     }
 }
 
+/// A task log's chunk is create-only, signed with the store's own key, and refused at any other place.
+#[tokio::test]
+async fn a_log_chunk_is_create_only_and_stays_in_its_volume() {
+    let chunk = Prefix::key("o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000").unwrap();
+    let script = script(vec![answer(200, &[], ""), answer(412, &[], "")]);
+    let logs = store(&script);
+    logs.put_log_chunk(&chunk, b"{}".to_vec()).await.unwrap();
+    let again = logs.put_log_chunk(&chunk, b"{}".to_vec()).await;
+    assert!(
+        matches!(again, Err(StorageError::AlreadyExists { .. })),
+        "{again:?}"
+    );
+    let elsewhere = logs.put_log_chunk(&file(), b"{}".to_vec()).await;
+    assert!(
+        matches!(elsewhere, Err(StorageError::WrongShape { .. })),
+        "{elsewhere:?}"
+    );
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].method, Method::Put);
+    assert!(sent[0].path.ends_with(chunk.as_str()), "{}", sent[0].path);
+    assert_eq!(sent[0].header("if-none-match"), Some("*"));
+    assert_eq!(sent[0].header("x-amz-security-token"), None);
+}
+
 /// The transport is told the bound, and its cut-off is the object's size, not a store failure.
 #[tokio::test]
 async fn a_read_limits_the_answer_the_transport_takes_in() {

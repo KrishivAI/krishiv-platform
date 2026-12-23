@@ -212,9 +212,10 @@ async fn s03_a_sql_job_with_a_cron_schedule_is_created_through_the_sdk() -> Step
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "JB-1: no route reads a run's log; the run and its history run with a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> Step {
     let install = Install::start_with_engine(21_530..=21_539).await?;
+    install.hidden_volumes().await?;
     let robot = Robot::new(&install).await?;
     let job = robot
         .create(&json!({ "tasks": [sql_task("load", "SELECT 40 + 2 AS answer", &[])] }))
@@ -245,6 +246,23 @@ async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> St
         Some(1),
         "{tasks}"
     );
+
+    let log = robot.get(&format!("/runs/{id}/logs?task=load")).await?;
+    assert_eq!(log["ended"], true, "{log}");
+    assert_eq!(log["attempt"], task["attempt"], "{log}: {tasks}");
+    let lines = items(&log)?
+        .iter()
+        .map(|item| serde_json::from_str::<Value>(item["line"].as_str().unwrap_or_default()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [started, finished, ..] = lines.as_slice() else {
+        return Err(format!("not a line for the statement's start and end: {log}").into());
+    };
+    assert_eq!(started["sql"], "SELECT 40 + 2 AS answer", "{log}");
+    assert_eq!(started["query_id"], task["query_ids"][0], "{log}");
+    assert_eq!(finished["message"], "the statement finished", "{log}");
+    let rest = format!("/runs/{id}/logs?task=load&after={}", log["next_after"]);
+    let rest = robot.get(&rest).await?;
+    assert!(items(&rest)?.is_empty(), "{rest}");
     install.stop().await
 }
 

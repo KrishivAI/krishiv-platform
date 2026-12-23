@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The logs of job task attempts ([`LogStore`]) in the install's volume store.
+//!
+//! An attempt's log is a folder of chunks in the workspace's hidden volume `__system_logs`:
+//! `<volume>/jobs/<run>/<task>/<repair pass>-<attempt>/<offset of the first byte, 20 digits>`. A chunk is only ever
+//! created, so two copies of `platformd` cannot overwrite each other's lines. A workspace whose hidden volumes are
+//! not made yet has no logs: its reads are empty and its writes fail, which never fails a task.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
+use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::storage::{ObjectEntry, Prefix, S3Store, StorageBackend, StorageError};
+use krishiv_platform_jobs::scheduler::Holder;
+use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
+use krishiv_platform_store::Store;
+
+use crate::log_text::log_error;
+use crate::s3_transport::StoreTransport;
+use crate::serve::log;
+use crate::volume_files::VolumeStore;
+
+/// The hidden volume the logs lie in.
+const SYSTEM_LOGS: &str = "__system_logs";
+/// The most bytes one chunk is read with; the writer's chunks are smaller.
+const READ_BYTES: u64 = 1 << 20;
+/// The digits of a chunk's name: every `u64`, so the names sort as the offsets do.
+const DIGITS: usize = 20;
+/// The volumes remembered before the memory starts anew.
+const REMEMBERED: usize = 10_000;
+
+/// Where the chunks lie.
+#[derive(Debug, Clone)]
+enum Files {
+    Bucket(Box<S3Store<StoreTransport>>),
+    Folder(FolderBackend),
+}
+
+/// The logs in the install's volume store.
+#[derive(Debug)]
+pub(crate) struct VolumeLogs {
+    store: Store,
+    files: Files,
+    /// The folder of each workspace's `__system_logs`; its id never changes while it lives.
+    folders: Mutex<HashMap<Holder, String>>,
+    /// A workspace without the volume was logged.
+    told: AtomicBool,
+}
+
+impl VolumeLogs {
+    /// The logs in `volumes`; `None` for an install with no store for its volumes.
+    pub(crate) fn new(store: &Store, volumes: Option<&VolumeStore>) -> Option<Arc<dyn LogStore>> {
+        let files = match volumes? {
+            VolumeStore::Bucket { store, .. } => Files::Bucket(store.clone()),
+            VolumeStore::Folder { backend, .. } => Files::Folder(backend.clone()),
+        };
+        Some(Arc::new(Self {
+            store: store.clone(),
+            files,
+            folders: Mutex::default(),
+            told: AtomicBool::new(false),
+        }))
+    }
+
+    /// The folder of the log `key`, ending in `/`; `None` when the workspace has no volume for it.
+    async fn folder(&self, key: &LogKey) -> Result<Option<String>, LogStoreError> {
+        let known = self
+            .folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key.holder)
+            .cloned();
+        let volume = match known {
+            Some(volume) => volume,
+            None => match self.volume(key.holder).await {
+                Ok(Some(volume)) => volume,
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(failed("task_log_volume", key, &e)),
+            },
+        };
+        let attempt = &key.attempt;
+        Ok(Some(format!(
+            "{volume}jobs/{}/{}/{}-{}/",
+            attempt.run_id, attempt.task_key, attempt.repair_pass, attempt.attempt
+        )))
+    }
+
+    async fn volume(
+        &self,
+        holder: Holder,
+    ) -> Result<Option<String>, krishiv_platform_store::StoreError> {
+        let mut tx = self
+            .store
+            .workspace(holder.org_id, holder.workspace_id)
+            .await?;
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT v.location FROM volumes v \
+             JOIN objects o ON (o.org_id, o.workspace_id, o.id) = (v.org_id, v.workspace_id, v.object_id) \
+             JOIN schemas s ON (s.org_id, s.workspace_id, s.id) = (o.org_id, o.workspace_id, o.schema_id) \
+             JOIN catalogs c ON (c.org_id, c.workspace_id, c.id) = (s.org_id, s.workspace_id, s.catalog_id) \
+             WHERE o.name = $1 AND o.kind = 'volume' AND o.deleted_at IS NULL \
+               AND s.name = $2 AND c.kind = 'system' AND c.deleted_at IS NULL",
+        )
+        .bind(SYSTEM_LOGS)
+        .bind(WORKSPACE_SCHEMA)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if let Some(folder) = &found {
+            let mut folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
+            if folders.len() >= REMEMBERED {
+                folders.clear();
+            }
+            folders.insert(holder, folder.clone());
+        }
+        Ok(found)
+    }
+
+    async fn list(&self, folder: &str) -> Result<Vec<ObjectEntry>, StorageError> {
+        let folder = Prefix::folder(folder)?;
+        match &self.files {
+            Files::Bucket(store) => store.list(&folder).await,
+            Files::Folder(backend) => backend.list(&folder).await,
+        }
+    }
+
+    async fn get(&self, path: &str) -> Result<Vec<u8>, StorageError> {
+        let path = Prefix::key(path)?;
+        match &self.files {
+            Files::Bucket(store) => store.read(&path, READ_BYTES).await,
+            Files::Folder(backend) => backend.read(&path, READ_BYTES).await,
+        }
+    }
+
+    async fn put(&self, path: &str, body: Vec<u8>) -> Result<(), StorageError> {
+        let path = Prefix::key(path)?;
+        match &self.files {
+            Files::Bucket(store) => store.put_log_chunk(&path, body).await,
+            Files::Folder(backend) => backend.put_log_chunk(&path, body).await,
+        }
+    }
+}
+
+impl LogStore for VolumeLogs {
+    fn chunks<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        Box::pin(async move {
+            let Some(folder) = self.folder(key).await? else {
+                return Ok(Vec::new());
+            };
+            let listed = self
+                .list(&folder)
+                .await
+                .map_err(|e| failed("task_log_list", key, &e))?;
+            let mut chunks: Vec<Chunk> = listed
+                .iter()
+                .filter_map(|entry| {
+                    Some(Chunk {
+                        start: start_of(entry.key.strip_prefix(&folder)?)?,
+                        size: entry.size,
+                    })
+                })
+                .collect();
+            chunks.sort_unstable_by_key(|c| c.start);
+            Ok(chunks)
+        })
+    }
+
+    fn read<'a>(&'a self, key: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            let Some(folder) = self.folder(key).await? else {
+                return Err(LogStoreError(no_volume()));
+            };
+            self.get(&chunk_path(&folder, start))
+                .await
+                .map_err(|e| failed("task_log_read", key, &e))
+        })
+    }
+
+    fn write<'a>(&'a self, key: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async move {
+            let Some(folder) = self.folder(key).await? else {
+                if !self.told.swap(true, Ordering::Relaxed) {
+                    log(
+                        "task_log_volume",
+                        &format!("workspace {}: {}", key.holder.workspace_id, no_volume()),
+                    );
+                }
+                return Err(LogStoreError(no_volume()));
+            };
+            match self.put(&chunk_path(&folder, start), body).await {
+                Ok(()) => Ok(Wrote::Written),
+                Err(StorageError::AlreadyExists { .. }) => Ok(Wrote::Exists),
+                Err(e) => Err(failed("task_log_write", key, &e)),
+            }
+        })
+    }
+}
+
+fn chunk_path(folder: &str, start: u64) -> String {
+    format!("{folder}{start:0DIGITS$}")
+}
+
+/// The offset a chunk's name says; `None` for a name the writer does not make.
+fn start_of(name: &str) -> Option<u64> {
+    (name.len() == DIGITS && name.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| name.parse().ok())
+        .flatten()
+}
+
+fn no_volume() -> String {
+    format!("the workspace has no {SYSTEM_LOGS} volume")
+}
+
+/// Logs what failed, with its run, and answers it without the store's details.
+fn failed(event: &str, key: &LogKey, error: &(dyn std::error::Error + 'static)) -> LogStoreError {
+    log_error(event, Some(&key.attempt.run_id.to_string()), error);
+    LogStoreError(event.to_owned())
+}
+
+#[cfg(test)]
+mod tests;

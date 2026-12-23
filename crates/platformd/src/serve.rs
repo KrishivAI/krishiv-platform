@@ -133,6 +133,7 @@ use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
@@ -209,6 +210,7 @@ use crate::statement_access::DecisionStatements;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
+use crate::task_logs::VolumeLogs;
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -806,6 +808,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The task logs' route, whose open streams end when the copy stops.
+    run_logs: RunLogs,
 }
 
 impl fmt::Debug for Started {
@@ -1092,6 +1096,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
+    let task_logs = VolumeLogs::new(&store, volumes.as_ref());
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     let job_loops = match (&config.computes, &authority) {
         (Some(_), Some(authority)) => Some(JobLoops {
@@ -1100,6 +1105,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             computes: computes.clone(),
             clock: Arc::clone(&clock),
             metrics: Arc::clone(&metrics),
+            logs: task_logs.clone(),
         }),
         _ => {
             log("job_loops", "not started: a run stays queued");
@@ -1111,7 +1117,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(&metrics),
     );
-    let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
+    let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
     let projects = Projects::new(
         store.clone(),
@@ -1339,6 +1346,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ingest,
         admission: config.admission,
         job_loops,
+        run_logs,
     })
 }
 
@@ -1833,6 +1841,8 @@ impl Started {
         self.ready.serving.store(false, Ordering::Release);
         // A send fails only when every receiver is gone: nothing is left to stop then.
         let _ = stage.send(1);
+        // The drain waits for every open answer, and a followed log stays open for up to an hour.
+        self.run_logs.stop();
         log("stopping", "draining the public listener");
         let public_ended = match public_ended {
             Some(ended) => ended,

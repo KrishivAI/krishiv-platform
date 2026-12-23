@@ -927,6 +927,17 @@ impl FolderBackend {
         self.write_once(key, body).await
     }
 
+    /// Writes one chunk of a task log at the new key `key`, create-only ([`StorageError::AlreadyExists`] when it is
+    /// there), as [`S3Store::put_log_chunk`](super::S3Store::put_log_chunk). Not on [`StorageBackend`], so no client
+    /// or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
+    pub async fn put_log_chunk(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        super::check_log_chunk(key)?;
+        self.write_once(key, body).await
+    }
+
     /// A create-only write of a key whose shape the caller has checked.
     async fn write_once(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
         within_write_timeout(key, async {
@@ -1370,6 +1381,43 @@ mod tests {
                 .next()
                 .is_none()
         );
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn put_log_chunk_writes_only_a_task_logs_chunk_once() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name); no security
+        // decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-log-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let key = Prefix::key("o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000")?;
+        store.put_log_chunk(&key, b"{}\n".to_vec()).await?;
+        assert!(matches!(
+            store.put_log_chunk(&key, b"x".to_vec()).await,
+            Err(StorageError::AlreadyExists { .. })
+        ));
+        assert_eq!(store.read(&key, 16).await?, b"{}\n");
+        for refused in [
+            "o/a/w/b/v/v1/jobs/r1/load/0000000000000000",
+            "o/a/w/b/v/v1/jobs/r1/load/0-1/x/0000000000000000",
+            "o/a/w/b/v/v1/files/r1/load/0-1/0000000000000000",
+            "o/a/w/b/c/c1/jobs/r1/load/0-1/0000000000000000",
+            "x/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000",
+        ] {
+            let k = Prefix::key(refused)?;
+            assert!(
+                matches!(
+                    store.put_log_chunk(&k, Vec::new()).await,
+                    Err(StorageError::WrongShape { .. })
+                ),
+                "{refused}"
+            );
+        }
         std::fs::remove_dir_all(&dir).map_err(io("root"))?;
         Ok(())
     }

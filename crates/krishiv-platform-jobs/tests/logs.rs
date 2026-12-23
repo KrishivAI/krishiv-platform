@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The log route on a real Postgres and a log store in memory: pages, the attempt a query names, the refusals, and the
+//! followed log (lines, a resumed stream, the last line without a newline, the end with the retry, the limits, a stop).
+
+use std::error::Error;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use axum::body::{Body, BodyDataStream};
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use axum::{Extension, Router};
+use futures_util::StreamExt as _;
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_jobs::logs::{
+    FollowLimits, KRISHIV_JOB_ATTEMPT_NOT_FOUND, KRISHIV_JOB_LOG_TASK_REQUIRED, RunLogs,
+    log_entries, mount_logs,
+};
+use krishiv_platform_jobs::scheduler::{AttemptKey, Holder};
+use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
+use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{PlatformId, RunId, WorkspaceId};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+#[expect(dead_code, reason = "the helpers of the loops' tests")]
+mod common;
+#[expect(dead_code, reason = "the helpers of the loops' tests")]
+#[path = "common/logs.rs"]
+mod memory;
+#[expect(dead_code, reason = "the helpers of the loops' tests")]
+#[path = "common/run.rs"]
+mod run;
+
+use common::{TestResult, Workspace, exec, texts};
+use memory::MemoryLogs;
+
+/// The longest a test waits for the next events; a look at the log comes every two seconds.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// [`MemoryLogs`] whose chunks past the first cannot be read while `broken`.
+#[derive(Debug, Default)]
+struct Logs {
+    memory: MemoryLogs,
+    broken: AtomicBool,
+}
+
+impl LogStore for Logs {
+    fn chunks<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        self.memory.chunks(key)
+    }
+
+    fn read<'a>(&'a self, key: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
+        if start > 0 && self.broken.load(Ordering::Relaxed) {
+            return Box::pin(async { Err(LogStoreError("broken".into())) });
+        }
+        self.memory.read(key, start)
+    }
+
+    fn write<'a>(&'a self, key: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        self.memory.write(key, start, body)
+    }
+}
+
+struct Allow;
+
+impl AccessCheck for Allow {
+    fn check<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Holds nothing: a caller reads the runs of its own jobs only.
+struct HoldsNothing;
+
+impl HoldsCheck for HoldsNothing {
+    fn holds<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// One run whose task `t` has a running first attempt.
+struct Fixture {
+    db: TestDb,
+    w: Workspace,
+    run: Uuid,
+    owner: Caller,
+    logs: Arc<Logs>,
+}
+
+async fn fixture() -> Result<Fixture, Box<dyn Error>> {
+    let (db, w) = run::run(json!([run::sql("t")])).await?;
+    let ids = texts(
+        &db,
+        w,
+        "SELECT concat_ws(' ', id, run_as_principal) FROM runs",
+    )
+    .await?;
+    let (run, who) = ids
+        .first()
+        .and_then(|row| row.split_once(' '))
+        .ok_or("no run")?;
+    let f = Fixture {
+        run: run.parse()?,
+        owner: Caller {
+            org_id: w.org,
+            principal_id: who.parse()?,
+        },
+        db,
+        w,
+        logs: Arc::default(),
+    };
+    f.set("running").await?;
+    Ok(f)
+}
+
+impl Fixture {
+    async fn set(&self, state: &str) -> TestResult {
+        exec(
+            &self.db,
+            self.w,
+            &format!("UPDATE task_attempts SET state = '{state}' WHERE attempt = 1"),
+        )
+        .await
+    }
+
+    /// Another attempt of `t`, as a retry or a repair makes it.
+    async fn attempt(&self, pass: u32, attempt: u32) -> TestResult {
+        exec(
+            &self.db,
+            self.w,
+            &format!(
+                "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                            task_kind, job_version_id) \
+                 SELECT org_id, workspace_id, run_id, task_key, {pass}, {attempt}, 'pending', task_kind, \
+                        job_version_id FROM task_attempts WHERE repair_pass = 0 AND attempt = 1"
+            ),
+        )
+        .await
+    }
+
+    async fn write(&self, pass: u32, attempt: u32, start: u64, text: &str) -> TestResult {
+        let key = LogKey {
+            holder: Holder {
+                org_id: self.w.org,
+                workspace_id: self.w.ws,
+            },
+            attempt: AttemptKey {
+                run_id: self.run,
+                task_key: "t".into(),
+                repair_pass: pass,
+                attempt,
+            },
+        };
+        let wrote = self
+            .logs
+            .write(&key, start, text.as_bytes().to_vec())
+            .await
+            .map_err(|e| e.0)?;
+        assert_eq!(wrote, Wrote::Written);
+        Ok(())
+    }
+
+    fn routes(
+        &self,
+        caller: &Caller,
+        store: Option<Arc<dyn LogStore>>,
+        limits: FollowLimits,
+    ) -> Result<(Router, RunLogs), Box<dyn Error>> {
+        let table = RouteTable::new(log_entries()).map_err(|p| format!("{p:?}"))?;
+        let router = ApiRouter::new(table, Listener::Public)
+            .access(Arc::new(Allow))
+            .authenticate(Extension(*caller))
+            .denials(Denials::new(self.db.store.clone(), Arc::new(SystemClock)));
+        let jobs = Jobs::new(
+            self.db.store.clone(),
+            Arc::new(HoldsNothing),
+            Arc::new(Metrics::new()),
+        );
+        let logs = RunLogs::new(jobs, store, limits);
+        let router = mount_logs(router, &logs)?;
+        Ok((router.finish((), FrameConfig::default())?, logs))
+    }
+
+    fn app(&self) -> Result<Router, Box<dyn Error>> {
+        let logs: Arc<dyn LogStore> = self.logs.clone();
+        Ok(self
+            .routes(&self.owner, Some(logs), FollowLimits::default())?
+            .0)
+    }
+
+    async fn get(
+        &self,
+        app: &Router,
+        query: &str,
+        resume: Option<&str>,
+    ) -> Result<Response, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.w.ws);
+        let run = RunId::from_uuid(self.run);
+        let mut request = Request::get(format!("/api/v1/w/{ws}/runs/{run}/logs{query}"));
+        if let Some(id) = resume {
+            request = request.header("last-event-id", id);
+        }
+        Ok(app.clone().oneshot(request.body(Body::empty())?).await?)
+    }
+
+    async fn page(&self, app: &Router, query: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let response = self.get(app, query, None).await?;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 24).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    async fn follow(
+        &self,
+        app: &Router,
+        query: &str,
+        resume: Option<&str>,
+    ) -> Result<Events, Box<dyn Error>> {
+        let response = self
+            .get(app, &format!("?task=t&follow=true{query}"), resume)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/event-stream"
+        );
+        Ok(Events(response.into_body().into_data_stream()))
+    }
+}
+
+struct Events(BodyDataStream);
+
+impl Events {
+    /// The next block of events; `None` at the end of the stream.
+    async fn next(&mut self) -> Result<Option<String>, Box<dyn Error>> {
+        match tokio::time::timeout(WAIT, self.0.next()).await? {
+            Some(block) => Ok(Some(String::from_utf8(block?.to_vec())?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The next block that is not a keep-alive.
+    async fn some(&mut self) -> Result<String, Box<dyn Error>> {
+        loop {
+            match self.next().await? {
+                Some(text) if text.starts_with(':') => {}
+                Some(text) => return Ok(text),
+                None => return Err("the stream ended".into()),
+            }
+        }
+    }
+}
+
+fn line(offset: u64, text: &str) -> String {
+    format!("event: line\nid: {offset}\ndata: {text}\n\n")
+}
+
+const END: &str = "event: end\ndata: {\"next\":null,\"reason\":\"final\"}\n\n";
+
+#[tokio::test]
+async fn a_page_gives_whole_lines_and_the_offset_to_go_on_from() -> TestResult {
+    let f = fixture().await?;
+    let app = f.app()?;
+    let (status, page) = f.page(&app, "?task=t").await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(
+        page,
+        json!({"items": [], "next_after": 0, "repair_pass": 0, "attempt": 1, "ended": false})
+    );
+
+    // A line may lie over two chunks; one without its newline waits while the attempt runs.
+    f.write(0, 1, 0, "one\ntw").await?;
+    f.write(0, 1, 6, "o\nthr").await?;
+    let (_, page) = f.page(&app, "?task=t").await?;
+    let lines = json!([{"offset": 4, "line": "one"}, {"offset": 8, "line": "two"}]);
+    assert_eq!(page["items"], lines);
+    assert_eq!(
+        (&page["next_after"], &page["ended"]),
+        (&json!(8), &json!(false))
+    );
+
+    f.set("succeeded").await?;
+    let (_, page) = f.page(&app, "?task=t&after=8").await?;
+    assert_eq!(page["items"], json!([{"offset": 11, "line": "thr"}]));
+    assert_eq!(
+        (&page["next_after"], &page["ended"]),
+        (&json!(11), &json!(true))
+    );
+    let (_, page) = f.page(&app, "?task=t&after=11").await?;
+    assert_eq!((&page["items"], &page["ended"]), (&json!([]), &json!(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_long_log_takes_more_than_one_page() -> TestResult {
+    let f = fixture().await?;
+    let app = f.app()?;
+    f.write(0, 1, 0, &"x\n".repeat(1500)).await?;
+    f.set("failed").await?;
+    let (_, first) = f.page(&app, "?task=t").await?;
+    assert_eq!(first["items"].as_array().map(Vec::len), Some(1000));
+    assert_eq!(
+        (&first["next_after"], &first["ended"]),
+        (&json!(2000), &json!(false))
+    );
+    let (_, second) = f.page(&app, "?task=t&after=2000").await?;
+    assert_eq!(second["items"].as_array().map(Vec::len), Some(500));
+    assert_eq!(
+        (&second["next_after"], &second["ended"]),
+        (&json!(3000), &json!(true))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_chunk_that_cannot_be_read_loses_no_line() -> TestResult {
+    let f = fixture().await?;
+    let app = f.app()?;
+    f.write(0, 1, 0, "one\ntw").await?;
+    f.write(0, 1, 6, "o\n").await?;
+    f.set("succeeded").await?;
+    f.logs.broken.store(true, Ordering::Relaxed);
+    let (status, page) = f.page(&app, "?task=t").await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"], json!([{"offset": 4, "line": "one"}]));
+    assert_eq!(
+        (&page["next_after"], &page["ended"]),
+        (&json!(4), &json!(false))
+    );
+
+    let mut events = f.follow(&app, "", None).await?;
+    assert_eq!(events.some().await?, line(4, "one"));
+    f.logs.broken.store(false, Ordering::Relaxed);
+    assert_eq!(events.some().await?, line(8, "two"));
+    assert_eq!(events.some().await?, END);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_chunk_is_passed_over() -> TestResult {
+    let f = fixture().await?;
+    let app = f.app()?;
+    f.write(0, 1, 0, "one\n").await?;
+    f.write(0, 1, 10, "four\n").await?;
+    f.set("succeeded").await?;
+    let (_, page) = f.page(&app, "?task=t").await?;
+    let lines = json!([{"offset": 4, "line": "one"}, {"offset": 15, "line": "four"}]);
+    assert_eq!((&page["items"], &page["ended"]), (&lines, &json!(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_newest_attempt_is_read_unless_the_query_names_one() -> TestResult {
+    let f = fixture().await?;
+    let app = f.app()?;
+    f.attempt(0, 2).await?;
+    f.attempt(1, 1).await?;
+    f.write(0, 1, 0, "first\n").await?;
+    f.write(0, 2, 0, "retry\n").await?;
+    f.write(1, 1, 0, "repair\n").await?;
+    for (query, pass, attempt, text) in [
+        ("", 1, 1, "repair"),
+        ("&repair_pass=0", 0, 2, "retry"),
+        ("&repair_pass=0&attempt=1", 0, 1, "first"),
+        ("&attempt=2", 0, 2, "retry"),
+    ] {
+        let (_, page) = f.page(&app, &format!("?task=t{query}")).await?;
+        assert_eq!(page["items"][0]["line"], text, "{query}");
+        assert_eq!(
+            (&page["repair_pass"], &page["attempt"]),
+            (&json!(pass), &json!(attempt)),
+            "{query}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_cannot_be_read_is_refused() -> TestResult {
+    let f = fixture().await?;
+    let app = f.app()?;
+    let (status, body) = f.page(&app, "").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.to_string().contains(KRISHIV_JOB_LOG_TASK_REQUIRED),
+        "{body}"
+    );
+    for query in [
+        "?task=other",
+        "?task=%00",
+        "?task=t&attempt=2",
+        "?task=t&repair_pass=4294967295",
+        "?task=t&attempt=2&follow=true",
+    ] {
+        let (status, body) = f.page(&app, query).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}: {body}");
+        assert!(
+            body.to_string().contains(KRISHIV_JOB_ATTEMPT_NOT_FOUND),
+            "{body}"
+        );
+    }
+    let bad = f.get(&app, "?task=t&follow=true", Some("x")).await?;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+    // Someone else's run is absent, with or without `follow`.
+    let other = Caller {
+        org_id: f.w.org,
+        principal_id: Uuid::new_v4(),
+    };
+    let logs: Arc<dyn LogStore> = f.logs.clone();
+    let (theirs, _) = f.routes(&other, Some(logs), FollowLimits::default())?;
+    // A deployment without a store has no logs to give.
+    let (without, _) = f.routes(&f.owner, None, FollowLimits::default())?;
+    for query in ["?task=t", "?task=t&follow=true"] {
+        let (status, body) = f.page(&theirs, query).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}: {body}");
+        assert!(
+            !body.to_string().contains(KRISHIV_JOB_ATTEMPT_NOT_FOUND),
+            "{body}"
+        );
+        let (status, body) = f.page(&without, query).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{query}: {body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_followed_log_goes_on_until_the_attempt_has_ended() -> TestResult {
+    let f = fixture().await?;
+    let app = f.app()?;
+    f.write(0, 1, 0, "one\n").await?;
+    let mut events = f.follow(&app, "", None).await?;
+    assert_eq!(events.some().await?, line(4, "one"));
+    f.write(0, 1, 4, "two\nla").await?;
+    assert_eq!(events.some().await?, line(8, "two"));
+    f.write(0, 1, 10, "st").await?;
+    f.attempt(0, 2).await?;
+    f.set("failed").await?;
+    assert_eq!(events.some().await?, line(12, "last"));
+    let end = events.some().await?;
+    let data = end
+        .strip_prefix("event: end\ndata: ")
+        .ok_or_else(|| end.clone())?;
+    assert_eq!(
+        serde_json::from_str::<Value>(data)?,
+        json!({"reason": "final", "next": {"repair_pass": 0, "attempt": 2}})
+    );
+    assert_eq!(events.next().await?, None);
+
+    // A browser that lost the stream goes on after the last line it has; the header wins over the URL's `after`.
+    let mut events = f.follow(&app, "&attempt=1&after=0", Some("8")).await?;
+    assert_eq!(events.some().await?, line(12, "last"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_open_streams_are_limited_and_end_when_the_copy_stops() -> TestResult {
+    let f = fixture().await?;
+    let logs: Arc<dyn LogStore> = f.logs.clone();
+    let limits = FollowLimits {
+        per_person: 1,
+        per_copy: 10,
+    };
+    let (app, state) = f.routes(&f.owner, Some(logs), limits)?;
+    let first = f.follow(&app, "", None).await?;
+    let refused = f.get(&app, "?task=t&follow=true", None).await?;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.headers()[header::RETRY_AFTER], "10");
+    // A page needs no place, and a closed stream frees its own.
+    assert_eq!(f.page(&app, "?task=t").await?.0, StatusCode::OK);
+    drop(first);
+    let mut second = f.follow(&app, "", None).await?;
+    state.stop();
+    assert_eq!(second.next().await?, None);
+    drop(second);
+    assert_eq!(f.follow(&app, "", None).await?.next().await?, None);
+    Ok(())
+}

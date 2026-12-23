@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! What every journey step shares: an install with an admin, a running `serve`, and requests to it.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
@@ -11,7 +12,11 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
-use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
+use krishiv_platform_catalog::iceberg::store::{
+    SchemaRow, Writer, create_managed_catalog, create_schema,
+};
+use krishiv_platform_catalog::volumes::create::create_workspace_volumes;
+use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_computes::local::LocalConfig;
@@ -26,6 +31,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
 use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
+use platformd::managed::StorageRoot;
 use platformd::object_store::ObjectStoreConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
 use serde_json::{Value, json};
@@ -279,6 +285,11 @@ impl Install {
             }
             None => (None, None),
         };
+        // The runs' logs lie in it.
+        let storage_root = files
+            .as_ref()
+            .map(|files| StorageRoot::parse(&format!("file://{}/volumes", files.0.display())))
+            .transpose()?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
         let started = start(&ServeConfig {
             app: db.options(Role::App),
@@ -295,7 +306,7 @@ impl Install {
             compute_internal: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
             computes,
-            storage_root: None,
+            storage_root,
             samples_dir: None,
             admission: Admission::default(),
             egress: Egress::default(),
@@ -406,6 +417,48 @@ impl Install {
             self.ws,
             VolumeId::from_uuid(volume)
         ))
+    }
+
+    /// Makes the workspace's hidden volumes, as rows (its creation does not make them yet): its runs' logs lie in one.
+    pub(crate) async fn hidden_volumes(&self) -> Step {
+        let writer = Writer {
+            org_id: self.org,
+            workspace_id: self.workspace,
+            principal: self.person,
+        };
+        let mut tx = self.db.store.workspace(self.org, self.workspace).await?;
+        let main = create_managed_catalog(&mut tx, writer, "main").await?;
+        let shown = create_schema(&mut tx, writer, &main, "raw", BTreeMap::new()).await?;
+        let catalog_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'system', 'system', 'system', 'system', $3, $3) RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.workspace)
+        .bind(self.person)
+        .fetch_one(&mut *tx)
+        .await?;
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $4, $5, $5) RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.workspace)
+        .bind(catalog_id)
+        .bind(WORKSPACE_SCHEMA)
+        .bind(self.person)
+        .fetch_one(&mut *tx)
+        .await?;
+        let hidden = SchemaRow {
+            id,
+            catalog_id,
+            name: WORKSPACE_SCHEMA.to_owned(),
+            name_key: WORKSPACE_SCHEMA.to_owned(),
+            ..shown
+        };
+        create_workspace_volumes(&mut tx, writer, &hidden).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Stops `serve`.
