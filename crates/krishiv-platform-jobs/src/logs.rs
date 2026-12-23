@@ -36,7 +36,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sqlx::Row;
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::api::{LogLine, LogPage};
@@ -52,12 +52,14 @@ pub const KRISHIV_JOB_ATTEMPT_NOT_FOUND: &str = "KRISHIV_JOB_ATTEMPT_NOT_FOUND";
 
 /// The time between two looks at a followed log.
 pub const LOOK_EVERY: Duration = Duration::from_secs(2);
-/// The longest a stream is silent.
+/// A stream with nothing to send says so after this long; a store that hangs can add [`STORE_WITHIN`] twice.
 pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// A stream without a new line ends after this long.
 pub const IDLE: Duration = Duration::from_mins(10);
 /// A stream ends after this long.
 pub const MAX_AGE: Duration = Duration::from_hours(1);
+/// The longest a look at a log, or the read of one chunk, takes; then it has failed.
+pub const STORE_WITHIN: Duration = Duration::from_secs(10);
 /// The most lines of one page.
 const PAGE_LINES: usize = 1000;
 /// A page or an event block takes no further line past this many bytes.
@@ -232,7 +234,9 @@ impl Place {
         let Some(chunk) = self.unread(chunks) else {
             return Ok(false);
         };
-        let mut body = store.read(key, chunk.start).await?;
+        let mut body = timeout(STORE_WITHIN, store.read(key, chunk.start))
+            .await
+            .map_err(|_| LogStoreError("the read of a chunk took too long".into()))??;
         self.held.drain(..self.used);
         self.used = 0;
         match self.end().checked_sub(chunk.start) {
@@ -328,6 +332,14 @@ fn attempt_not_found(task: &str) -> ApiError {
         .with_cause(Cause::new("no such attempt of the task ").length_of(task))
 }
 
+/// `look`, for [`STORE_WITHIN`] at most. The wait for another stream's look counts, so streams that share a log do not
+/// wait for one another's failures in turn.
+async fn look_within(look: impl Future<Output = Result<Look, ApiError>>) -> Result<Look, ApiError> {
+    timeout(STORE_WITHIN, look).await.unwrap_or_else(|_| {
+        Err(unavailable().with_cause(Cause::new("a look at a task's log took too long")))
+    })
+}
+
 /// `Last-Event-ID`, which a browser sends when it opens a dropped stream again.
 fn last_event_id(headers: &HeaderMap) -> Result<Option<u64>, ApiError> {
     let Some(value) = headers.get("last-event-id") else {
@@ -385,7 +397,7 @@ impl RunLogs {
         if query.follow {
             return self.follow(&caller, store, key, after).await;
         }
-        let look = self.0.look(store.as_ref(), &key).await?;
+        let look = look_within(self.0.look(store.as_ref(), &key)).await?;
         let mut place = Place::new(after);
         let items = place
             .lines(store.as_ref(), &key, &look, (PAGE_LINES, PAGE_BYTES))
@@ -471,7 +483,7 @@ impl RunLogs {
     ) -> Result<Response, ApiError> {
         let seat = self.seat(caller)?;
         let file = self.file(&key);
-        let look = self.0.shared_look(&file, store.as_ref(), &key).await?;
+        let look = look_within(self.0.shared_look(&file, store.as_ref(), &key)).await?;
         let now = Instant::now();
         let follow = Follow {
             stopped: self.0.stopped.subscribe(),
@@ -487,7 +499,13 @@ impl RunLogs {
             done: false,
         };
         let events = futures_util::stream::unfold(follow, |mut follow| async move {
-            let block = follow.block().await?;
+            // A stop ends the stream at once, also while the store hangs.
+            let mut stopped = follow.stopped.clone();
+            let block = tokio::select! {
+                biased;
+                _ = stopped.wait_for(|stopped| *stopped) => None,
+                block = follow.block() => block,
+            }?;
             Some((Ok::<_, Infallible>(Bytes::from(block)), follow))
         });
         let mut response = Response::new(Body::from_stream(events));
@@ -638,9 +656,6 @@ impl Follow {
             return None;
         }
         loop {
-            if *self.stopped.borrow() {
-                return None;
-            }
             let now = Instant::now();
             if now.duration_since(self.opened) >= MAX_AGE {
                 return Some(self.end("max_age", None));
@@ -672,17 +687,13 @@ impl Follow {
             let next = (self.look.at + LOOK_EVERY).max(now);
             let next = if next == now { now + LOOK_EVERY } else { next };
             let wake = next.min(self.last_sent + KEEP_ALIVE);
-            tokio::select! {
-                () = sleep_until(wake) => {}
-                _ = self.stopped.wait_for(|stopped| *stopped) => return None,
-            }
+            sleep_until(wake).await;
             // A look that fails leaves the last one.
-            if let Ok(look) = self
+            let look = self
                 .seat
                 .inner
-                .shared_look(&self.file, self.store.as_ref(), &self.key)
-                .await
-            {
+                .shared_look(&self.file, self.store.as_ref(), &self.key);
+            if let Ok(look) = look_within(look).await {
                 self.look = look;
             }
         }

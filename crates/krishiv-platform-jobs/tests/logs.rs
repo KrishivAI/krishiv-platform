@@ -19,7 +19,7 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{
     FollowLimits, KRISHIV_JOB_ATTEMPT_NOT_FOUND, KRISHIV_JOB_LOG_TASK_REQUIRED, RunLogs,
-    log_entries, mount_logs,
+    STORE_WITHIN, log_entries, mount_logs,
 };
 use krishiv_platform_jobs::scheduler::{AttemptKey, Holder};
 use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
@@ -28,6 +28,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{PlatformId, RunId, WorkspaceId};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -46,15 +47,23 @@ use memory::MemoryLogs;
 /// The longest a test waits for the next events; a look at the log comes every two seconds.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// [`MemoryLogs`] whose chunks past the first cannot be read while `broken`.
+/// [`MemoryLogs`] whose chunks past the first cannot be read while `broken`, and that answers no listing while
+/// `hanging`.
 #[derive(Debug, Default)]
 struct Logs {
     memory: MemoryLogs,
     broken: AtomicBool,
+    hanging: AtomicBool,
+    /// Told of each listing that hangs.
+    hung: Notify,
 }
 
 impl LogStore for Logs {
     fn chunks<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        if self.hanging.load(Ordering::Relaxed) {
+            self.hung.notify_one();
+            return Box::pin(std::future::pending());
+        }
         self.memory.chunks(key)
     }
 
@@ -216,7 +225,17 @@ impl Fixture {
         query: &str,
         resume: Option<&str>,
     ) -> Result<Response, Box<dyn Error>> {
-        let ws = WorkspaceId::from_uuid(self.w.ws);
+        self.get_in(app, self.w.ws, query, resume).await
+    }
+
+    async fn get_in(
+        &self,
+        app: &Router,
+        ws: Uuid,
+        query: &str,
+        resume: Option<&str>,
+    ) -> Result<Response, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(ws);
         let run = RunId::from_uuid(self.run);
         let mut request = Request::get(format!("/api/v1/w/{ws}/runs/{run}/logs{query}"));
         if let Some(id) = resume {
@@ -424,22 +443,39 @@ async fn what_cannot_be_read_is_refused() -> TestResult {
     let bad = f.get(&app, "?task=t&follow=true", Some("x")).await?;
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 
-    // Someone else's run is absent, with or without `follow`.
-    let other = Caller {
+    // A run is absent for someone else, for the same person in another organization, and in another workspace, with or
+    // without `follow`.
+    let person = Caller {
         org_id: f.w.org,
         principal_id: Uuid::new_v4(),
     };
-    let logs: Arc<dyn LogStore> = f.logs.clone();
-    let (theirs, _) = f.routes(&other, Some(logs), FollowLimits::default())?;
+    let organization = Caller {
+        org_id: Uuid::new_v4(),
+        principal_id: f.owner.principal_id,
+    };
+    let elsewhere = Workspace {
+        ws: Uuid::new_v4(),
+        ..f.w
+    };
+    let mut absent = Vec::new();
+    for (caller, w) in [(person, f.w), (organization, f.w), (f.owner, elsewhere)] {
+        let logs: Arc<dyn LogStore> = f.logs.clone();
+        absent.push((
+            f.routes(&caller, Some(logs), FollowLimits::default())?.0,
+            w.ws,
+        ));
+    }
     // A deployment without a store has no logs to give.
     let (without, _) = f.routes(&f.owner, None, FollowLimits::default())?;
     for query in ["?task=t", "?task=t&follow=true"] {
-        let (status, body) = f.page(&theirs, query).await?;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{query}: {body}");
-        assert!(
-            !body.to_string().contains(KRISHIV_JOB_ATTEMPT_NOT_FOUND),
-            "{body}"
-        );
+        for (app, ws) in &absent {
+            let response = f.get_in(app, *ws, query, None).await?;
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+            let body = String::from_utf8(body.to_vec())?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{query}: {body}");
+            assert!(!body.contains(KRISHIV_JOB_ATTEMPT_NOT_FOUND), "{body}");
+        }
         let (status, body) = f.page(&without, query).await?;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{query}: {body}");
     }
@@ -496,5 +532,35 @@ async fn the_open_streams_are_limited_and_end_when_the_copy_stops() -> TestResul
     assert_eq!(second.next().await?, None);
     drop(second);
     assert_eq!(f.follow(&app, "", None).await?.next().await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_that_hangs_fails_a_page_and_does_not_hold_up_a_stop() -> TestResult {
+    let f = fixture().await?;
+    let logs: Arc<dyn LogStore> = f.logs.clone();
+    let (app, state) = f.routes(&f.owner, Some(logs), FollowLimits::default())?;
+    f.write(0, 1, 0, "one\n").await?;
+    let mut events = f.follow(&app, "", None).await?;
+    assert_eq!(events.some().await?, line(4, "one"));
+
+    f.logs.hanging.store(true, Ordering::Relaxed);
+    let page = tokio::time::timeout(STORE_WITHIN * 2, f.page(&app, "?task=t"));
+    let (status, body) = page.await??;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+    // The stream's own look hangs now; the page's was told of above.
+    f.logs.hung.notified().await;
+    let stop = async {
+        tokio::time::timeout(WAIT, f.logs.hung.notified()).await?;
+        state.stop();
+        Ok::<_, Box<dyn Error>>(tokio::time::Instant::now())
+    };
+    let (ended, stopped) = tokio::join!(
+        async { (events.next().await, tokio::time::Instant::now()) },
+        stop
+    );
+    assert_eq!(ended.0?, None);
+    assert!(ended.1.duration_since(stopped?) < STORE_WITHIN / 2);
     Ok(())
 }

@@ -3,16 +3,22 @@
 //! The hourly work that deletes the logs of runs that ended longer ago than `[jobs] log_retention_days`.
 //!
 //! A run is taken once: `runs.logs_removed_at` says its logs are gone, and a repair clears it. The logs of an
-//! organization with a legal hold stay while the hold does. The run's row is locked while its folder is deleted, so a
-//! repair waits, and what it writes is never taken. A folder that cannot be deleted is logged and tried again an hour
-//! later; it holds up no other run.
+//! organization with a legal hold stay while the hold does: the hold is read again under its lock, so one that is placed
+//! while the work goes on is kept too. The run's row is locked while its folder is deleted, so a repair waits, and what
+//! it writes is never taken.
+//!
+//! A folder that cannot be deleted is logged and tried again an hour later; it holds up no other run. When the failure
+//! took [`SLOW`] or longer, the rest of its workspace waits for the next hour too, so that a store that hangs on one
+//! workspace does not take the time of the others.
 
-use std::sync::{Mutex, PoisonError};
+use std::collections::HashSet;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
+use krishiv_platform_store::records::settings::share_holds;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use uuid::Uuid;
 
@@ -27,10 +33,12 @@ const NAME: &str = "jobs.run_logs";
 const BUDGET: Duration = Duration::from_secs(5);
 /// The runs read at a time.
 const BATCH: i64 = 100;
+/// A failed delete that took this long ends its workspace's turn.
+const SLOW: Duration = Duration::from_secs(2);
 
 /// One run whose logs are due.
 #[derive(Debug, Clone, sqlx::FromRow)]
-struct Due {
+pub(super) struct Due {
     org_id: Uuid,
     workspace_id: Uuid,
     id: Uuid,
@@ -46,6 +54,9 @@ pub(crate) struct LogRetention {
     keep_days: u32,
     budget: Duration,
     batch: i64,
+    slow: Duration,
+    /// The workspaces whose turn ended early in this pass.
+    passed_over: Mutex<HashSet<Uuid>>,
     /// The last run a step took before its budget ended: the next step goes on after it.
     after: Mutex<Option<(String, Uuid)>>,
 }
@@ -67,6 +78,8 @@ impl LogRetention {
             keep_days,
             budget: BUDGET,
             batch: BATCH,
+            slow: SLOW,
+            passed_over: Mutex::default(),
             after: Mutex::new(None),
         }
     }
@@ -79,6 +92,19 @@ impl LogRetention {
         self
     }
 
+    /// Sets how long a failed delete takes that ends its workspace's turn.
+    #[cfg(test)]
+    pub(super) fn with_slow(mut self, slow: Duration) -> Self {
+        self.slow = slow;
+        self
+    }
+
+    fn passed_over(&self) -> MutexGuard<'_, HashSet<Uuid>> {
+        self.passed_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn cursor(&self, to: Option<(String, Uuid)>) -> Option<(String, Uuid)> {
         std::mem::replace(
             &mut *self.after.lock().unwrap_or_else(PoisonError::into_inner),
@@ -86,18 +112,20 @@ impl LogRetention {
         )
     }
 
-    async fn due(
+    pub(super) async fn due(
         &self,
         tx: &mut CrossOrgTx,
         now: Timestamp,
         after: Option<&(String, Uuid)>,
     ) -> Result<Vec<Due>, sqlx::Error> {
+        let passed_over: Vec<Uuid> = self.passed_over().iter().copied().collect();
         sqlx::query_as(
             "SELECT r.org_id, r.workspace_id, r.id, r.ended_at::text AS ended_at FROM runs r \
              WHERE r.logs_removed_at IS NULL \
                AND r.ended_at < to_timestamp($1::bigint / 1000000.0) - $2 * interval '1 day' \
                AND ($3::text IS NULL OR (r.ended_at, r.id) > ($3::timestamptz, $4::uuid)) \
                AND NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = r.org_id AND h.lifted_at IS NULL) \
+               AND r.workspace_id <> ALL($6) \
              ORDER BY r.ended_at, r.id LIMIT $5",
         )
         .bind(now.as_microsecond())
@@ -105,16 +133,20 @@ impl LogRetention {
         .bind(after.map(|(ended_at, _)| ended_at))
         .bind(after.map(|(_, id)| id))
         .bind(self.batch)
+        .bind(passed_over)
         .fetch_all(&mut **tx)
         .await
     }
 
-    /// Deletes the logs of `run` and marks it, unless a repair has it now.
-    async fn remove(&self, run: &Due) -> Result<(), StoreError> {
+    /// Deletes the logs of `run` and marks it, unless a repair has it now or its organization has a hold.
+    pub(super) async fn remove(&self, run: &Due) -> Result<(), StoreError> {
         let mut tx = self.store.workspace(run.org_id, run.workspace_id).await?;
+        // The lock first: the next statement then sees every hold that was placed before it.
+        share_holds(&mut tx, &run.org_id.to_string()).await?;
         let still: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
                AND ended_at = $4::timestamptz AND logs_removed_at IS NULL \
+               AND NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) \
              FOR NO KEY UPDATE SKIP LOCKED",
         )
         .bind(run.org_id)
@@ -143,8 +175,12 @@ impl LogRetention {
         .await?;
         for volume in volumes {
             let folder = format!("{volume}jobs/{}/", run.id);
+            let started = Instant::now();
             if let Err(e) = self.files.remove_run(&folder).await {
                 log_error("task_log_remove", Some(&run.id.to_string()), &e);
+                if started.elapsed() >= self.slow {
+                    self.passed_over().insert(run.workspace_id);
+                }
                 return Ok(());
             }
         }
@@ -172,6 +208,7 @@ impl Work for LogRetention {
 
     fn begin(&self) {
         self.cursor(None);
+        self.passed_over().clear();
     }
 
     fn run<'a>(
@@ -192,6 +229,11 @@ impl Work for LogRetention {
                 };
                 let read = due.len();
                 for run in due {
+                    // Its turn ended after this batch was read.
+                    if self.passed_over().contains(&run.workspace_id) {
+                        after = Some((run.ended_at, run.id));
+                        continue;
+                    }
                     if let Err(e) = self.remove(&run).await {
                         self.cursor(after);
                         return Err(e);

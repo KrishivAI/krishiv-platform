@@ -228,6 +228,19 @@ async fn marked(db: &TestDb, key: &LogKey) -> Result<bool, Box<dyn Error>> {
     )
 }
 
+/// Places a legal hold on the writer's organization.
+async fn hold(db: &TestDb, writer: Writer) -> TestResult {
+    let mut conn = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', $2)",
+    )
+    .bind(writer.org_id)
+    .bind(writer.principal.to_string())
+    .execute(&mut conn)
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_old_runs_logs_go_and_a_younger_runs_and_a_held_organizations_stay() -> TestResult {
     let db = TestDb::new().await?;
@@ -260,14 +273,8 @@ async fn an_old_runs_logs_go_and_a_younger_runs_and_a_held_organizations_stay() 
     for key in old.iter().chain(&kept) {
         logs.write(key, 0, b"a\n".to_vec()).await?;
     }
+    hold(&db, held).await?;
     let mut conn = db.connect_admin().await?;
-    sqlx::query(
-        "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', $2)",
-    )
-    .bind(held.org_id)
-    .bind(held.principal.to_string())
-    .execute(&mut conn)
-    .await?;
 
     // One run a step: the next step goes on where the last one stopped.
     let work = LogRetention::over(&db.store, files, 30).with_bounds(Duration::ZERO, 2);
@@ -317,5 +324,69 @@ async fn logs_that_cannot_be_deleted_hold_up_no_other_run_and_are_tried_again() 
     std::fs::remove_file(&in_the_way)?;
     removal(&db, &work).await?;
     assert!(marked(&db, &stuck).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_placed_after_the_run_was_read_keeps_its_logs() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let files = Files::Folder(FolderBackend::new(root.path()));
+    let writer = workspace(&db).await?;
+    let folder = hidden_volumes(&db, writer).await?;
+    let old = ended_run(&db, writer, 40).await?;
+    let stored = root
+        .path()
+        .join(format!("{folder}jobs/{}/load/0-1", old.attempt.run_id));
+    std::fs::create_dir_all(&stored)?;
+    std::fs::write(stored.join("00000000000000000000"), b"a\n")?;
+
+    let work = LogRetention::over(&db.store, files, 30);
+    let mut tx = db.store.cross_organization().await?;
+    let due = work.due(&mut tx, Timestamp::now(), None).await?;
+    tx.commit().await?;
+    let [run] = due.as_slice() else {
+        return Err(format!("{due:?}").into());
+    };
+    hold(&db, writer).await?;
+    work.remove(run).await?;
+    assert!(stored.join("00000000000000000000").exists());
+    assert!(!marked(&db, &old).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slow_failure_ends_the_turn_of_its_workspace_only() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let files = Files::Folder(FolderBackend::new(root.path()));
+    let (slow, other) = (workspace(&db).await?, workspace(&db).await?);
+    let folder = hidden_volumes(&db, slow).await?;
+    hidden_volumes(&db, other).await?;
+    let stuck = ended_run(&db, slow, 50).await?;
+    let same_batch = ended_run(&db, slow, 45).await?;
+    let others = ended_run(&db, other, 40).await?;
+    let later_batch = ended_run(&db, slow, 35).await?;
+    let jobs = root.path().join(format!("{folder}jobs"));
+    std::fs::create_dir_all(&jobs)?;
+    let in_the_way = jobs.join(stuck.attempt.run_id.to_string());
+    std::fs::write(&in_the_way, b"x")?;
+
+    // Every failure counts as a slow one.
+    let work = LogRetention::over(&db.store, files, 30)
+        .with_bounds(Duration::from_mins(1), 2)
+        .with_slow(Duration::ZERO);
+    removal(&db, &work).await?;
+    assert!(marked(&db, &others).await?);
+    for key in [&stuck, &same_batch, &later_batch] {
+        assert!(!marked(&db, key).await?);
+    }
+
+    // The next pass takes the workspace again.
+    std::fs::remove_file(&in_the_way)?;
+    removal(&db, &work).await?;
+    for key in [&stuck, &same_batch, &later_batch] {
+        assert!(marked(&db, key).await?);
+    }
     Ok(())
 }
