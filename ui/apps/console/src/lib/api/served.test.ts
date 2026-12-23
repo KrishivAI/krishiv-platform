@@ -12,6 +12,7 @@ import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -40,24 +41,19 @@ function sources(): { file: string; text: string }[] {
 const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
-  "ID1-l": ["GET /w/{}/principals"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   // Backfill: the same file keeps its button and its progress off the job page.
   "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
+  // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
+  "ACC-S": [
+    "GET /w/{}/access-requests",
+    "POST /w/{}/access-requests",
+    "POST /w/{}/access-requests/{}:approve",
+    "POST /w/{}/access-requests/{}:decline",
+  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
-  // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
-  "DB-1": [
-    "GET /w/{}/alerts",
-    "POST /w/{}/alerts",
-    "GET /w/{}/alerts/{}",
-    "PATCH /w/{}/alerts/{}",
-    "DELETE /w/{}/alerts/{}",
-    "GET /w/{}/alerts/{}/evaluations",
-    "POST /w/{}/alerts/{}:evaluate",
-    "POST /w/{}/dashboards/{}:run",
-  ],
   // Connections to outside databases and their foreign catalogs.
   "PG-1 piece 12": [
     "GET /w/{}/connections",
@@ -154,6 +150,10 @@ describe("the routes the console calls", () => {
 
   it("open Replay on a finished run exactly when the server answers it", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("link to the access requests exactly when the server answers all of them", () => {
+    expect(ACCESS_REQUESTS_SERVED).toBe(WAITING["ACC-S"]?.every((c) => served.has(c)) ?? true);
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {

@@ -88,6 +88,8 @@
     type StoreNote,
   } from "#lib/notebooks/sqlstore.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import { offerOf } from "#lib/requests/offer.ts";
+  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -781,6 +783,7 @@
     if (right === "read") return m.readOnlyRights();
     return undefined;
   });
+  const offer = $derived(offerOf(openError));
   const notFound = $derived(openError instanceof ApiError && openError.status === 404);
   const title = $derived(meta ? notebookName(meta.path) : m.title());
 </script>
@@ -793,6 +796,8 @@
   {#if loading && !nb}
     <h1 class="sr-only">{m.loading()}</h1>
     <Loading lines={6} />
+  {:else if offer}
+    <Refused {ws} {offer} />
   {:else if notFound}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" />
   {:else if openError !== undefined}

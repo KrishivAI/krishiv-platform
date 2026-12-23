@@ -1,0 +1,1 @@
+- Internal: the audit-records test of `platformd` is one test per area instead of one long run.
