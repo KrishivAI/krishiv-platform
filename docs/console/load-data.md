@@ -77,12 +77,12 @@ If some of the rows read do not fit a column's type, the console shows an exampl
 
 | Choice | What happens |
 |---|---|
-| **Keep the column *type*; those *n* become empty** | Values that do not fit become empty (`NULL`), in the whole file |
+| **Keep the column *type*; those *n* become empty** (for one value: **that one becomes empty**) | Values that do not fit become empty (`NULL`), in the whole file |
 | **Make the column text** | Every value is kept as it is written |
 | **Stop; I will fix the file** | Nothing is loaded. Upload the corrected file and read it again |
 
 The types are checked against the rows that were read, and the whole file only when it is loaded. If a value further
-down does not fit a column for which you did not choose **Keep the column**, the load stops.
+down does not fit a column whose type you did not choose to keep, the load stops.
 
 ### 3. Where the rows go
 
