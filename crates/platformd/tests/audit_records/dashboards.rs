@@ -5,20 +5,44 @@
 
 use serde_json::{Value, json};
 
-use super::{Area, Run, TestResult, stale, text, to, with};
+use super::{Area, Run, TestResult, computes, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "dashboards",
-    operations: 13,
+    operations: &OPERATIONS,
     // Needs an engine that answers a statement; the dashboards crate's tests have one.
     without_allowed: &["evaluate_alert"],
     without_failed: &[],
     elsewhere: &[],
 };
 
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        walk(run).await?;
+        alert(run).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 13] = [
+    "create_alert",
+    "create_dashboard",
+    "create_saved_query",
+    "delete_alert",
+    "delete_dashboard",
+    "delete_saved_query",
+    "evaluate_alert",
+    "restore_dashboard",
+    "restore_saved_query",
+    "run_dashboard",
+    "update_alert",
+    "update_dashboard",
+    "update_saved_query",
+];
+
 /// A saved query and a dashboard, the same calls for both.
-pub(crate) async fn walk(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn walk(run: &mut Run<'_>) -> TestResult {
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
     let board = |title: &str| json!({"version": 1, "title": title, "panels": []});
     for (operations, first, second) in [
@@ -67,10 +91,10 @@ pub(crate) async fn walk(run: &mut Run<'_>) -> TestResult {
     Ok(())
 }
 
-/// An alert on a saved query whose compute, `compute`, its user stopped: it does not start for a statement.
-pub(crate) async fn alert(run: &mut Run<'_>, compute: &str) -> TestResult {
-    run.area = AREA.name;
-    let document = json!({"version": 1, "title": "Sales", "sql": "SELECT 1", "compute": compute});
+/// An alert on a saved query whose compute its user stopped: it does not start for a statement.
+async fn alert(run: &mut Run<'_>) -> TestResult {
+    computes::stopped(run, "off").await?;
+    let document = json!({"version": 1, "title": "Sales", "sql": "SELECT 1", "compute": "off"});
     let body = json!({"name": "orders", "document": document});
     let orders = run.made("create_saved_query", with("", body)).await?;
     let document = json!({

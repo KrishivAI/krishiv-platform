@@ -35,6 +35,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_flags", [403, 403, 403, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
+    ("send_product_events", [202, 202, 202, 202]),
     ("set_flag_rule", [403, 403, 403, 404]),
     ("update_flag", [403, 403, 403, 404]),
     ("update_webhook", [403, 403, 404, 404]),
@@ -75,6 +76,7 @@ fn body(_: &World, operation: &str) -> Option<Value> {
         "update_webhook" => json!({"name": "renamed"}),
         "update_flag" => json!({"description": "changed"}),
         "set_flag_rule" => json!({"value": true}),
+        "send_product_events" => json!({"events": []}),
         _ => return None,
     })
 }
