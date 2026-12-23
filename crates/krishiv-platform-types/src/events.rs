@@ -135,6 +135,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/org/settings",
     "/org/sign-in",
     "/org/system",
+    "/org/system/backups",
     "/org/teams",
     "/org/teams/{team}",
     "/org/workspaces",

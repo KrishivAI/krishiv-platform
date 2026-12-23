@@ -16,6 +16,7 @@ import {
   FOREIGN_CATALOGS_SERVED,
   TABLE_LOADS_SERVED,
 } from "../src/lib/catalog/served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -121,12 +122,13 @@ const PAGES: {
   { path: "/org/sign-in", ready: "Sign-in", controls: 29 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 19 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 19 },
-  { path: "/org/settings", ready: "Settings", controls: 17 },
+  { path: "/org/settings", ready: "Settings", controls: 19 },
   { path: "/org/quotas", ready: "Quotas", controls: 17 },
   { path: "/org/flags", ready: "Feature flags", controls: 26 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 26 },
   { path: "/org/audit", ready: "Audit", controls: 29 },
-  { path: "/org/system", ready: "System health", controls: 17 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 18 : 17 },
+  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 26 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
     path: "/org",

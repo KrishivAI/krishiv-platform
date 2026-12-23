@@ -33,6 +33,8 @@ export interface CellOutput {
   items: OutputItem[];
   /** Messages the bridge's cap dropped before they were stored ("lost while you were away"). */
   lost: number;
+  /** The stored object says that messages were dropped, without how many. */
+  lostSome?: boolean;
   /** A `clear_output` with `wait`: the next output clears first. */
   clearNext?: boolean;
   /**
@@ -55,24 +57,22 @@ export interface CellOutput {
 
 export const emptyOutput = (): CellOutput => ({ seq: -1, fromStart: false, items: [], lost: 0, kept: [], readFor: [] });
 
-/** The stored object of a cell (the relay's outputs read, `#lib/notebooks/calls.ts`). */
+/** The stored object of a Python cell (the relay's outputs read, `#lib/notebooks/calls.ts`). */
 export interface StoredObject {
   execution: string;
   kernel_no: number;
   exec_no: number;
   seq: number;
   outputs: unknown[];
-  lost?: number;
-  /**
-   * **The console's proposal** for the relay (it keeps "the hash of the cell's source it ran" in the
-   * object): `sourceHash` of the source, lower-case hex.
-   */
+  /** The cap dropped messages before they were stored; left out when none were. */
+  lost?: boolean;
+  /** `sourceHash` of the source that ran. */
   source_hash?: string;
-  /** **Proposal**: the run passed a cap; the object keeps its numbers and no outputs. */
+  /** The run passed a cap; the object keeps its numbers and no outputs. */
   too_large?: boolean;
 }
 
-/** SHA-256 of the cell's source as UTF-8, lower-case hex: the hash a stored object carries (proposal). */
+/** SHA-256 of the cell's source as UTF-8, lower-case hex: the hash a stored object carries. */
 export async function sourceHash(source: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -225,6 +225,7 @@ export function applyMessage(
       items: [],
       // Past its start, the messages before this one were dropped by the cap.
       lost: n.seq > 1 ? n.seq - 1 : 0,
+      lostSome: false,
       clearNext: false,
       held: undefined,
       kept: out.kept.filter((k) => k.n.execution !== n.execution),
@@ -271,10 +272,12 @@ function readOver(out: CellOutput, obj: StoredObject | undefined, table?: CellTa
     return shownUnacked ? out : { ...emptyOutput(), readFor: out.readFor };
   }
   if (obj.execution !== out.execution && shownUnacked) return out;
-  const marks = { sourceHash: obj.source_hash, tooLarge: obj.too_large === true };
+  const marks = { sourceHash: obj.source_hash, tooLarge: obj.too_large === true, lostSome: obj.lost === true };
   if (obj.execution === out.execution && obj.seq <= out.seq && !out.items.some((i) => i.notStored)) {
     // Nothing new to show; the object's marks still count (the cap is known only once the relay stores).
-    return out.sourceHash === marks.sourceHash && (out.tooLarge ?? false) === marks.tooLarge
+    return out.sourceHash === marks.sourceHash &&
+      (out.tooLarge ?? false) === marks.tooLarge &&
+      (out.lostSome ?? false) === marks.lostSome
       ? out
       : { ...out, ...marks };
   }
@@ -303,7 +306,8 @@ function readOver(out: CellOutput, obj: StoredObject | undefined, table?: CellTa
     seq,
     fromStart: false,
     items: [...earlier, ...items],
-    lost: obj.lost ?? 0,
+    // The object says only that some were dropped: a count from this connection's replay stays.
+    lost: marks.lostSome && obj.execution === out.execution ? out.lost : 0,
     clearNext: false,
     kept: out.kept.filter((k) => k.n.execution !== obj.execution),
     ...marks,
