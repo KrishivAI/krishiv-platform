@@ -495,7 +495,7 @@ pub enum FileProposal {
 }
 
 /// A proposal as a list shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Proposal {
     /// `prp_...`.
     pub id: ProposalId,
@@ -517,8 +517,10 @@ pub struct Proposal {
     /// Where it stands.
     pub state: ProposalState,
     /// When it was filed.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
     /// When it stops waiting.
+    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
     /// Who decided.
     pub decided_by: Option<PrincipalRef>,
@@ -527,7 +529,7 @@ pub struct Proposal {
 }
 
 /// `GET /w/{ws}/proposals/{proposal}`: with everything the person decides on.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct ProposalDetail {
     /// The proposal.
     #[serde(flatten)]
@@ -537,7 +539,7 @@ pub struct ProposalDetail {
 }
 
 /// What a proposal would do. Never summarized: a page that cannot show it offers no "accept".
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "held", rename_all = "snake_case")]
 pub enum ProposalPayload {
     /// The operation's arguments, as they will be sent.

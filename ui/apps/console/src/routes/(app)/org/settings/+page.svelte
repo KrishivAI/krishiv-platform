@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The organization's settings, `/org/settings`: its name (a merge patch with `If-Match`). What is typed keeps the
-     version it was typed over, so a save after someone else's change is refused with `412` and says what they set. -->
+<!-- The organization's settings, `/org/settings`: its name (a merge patch with `If-Match`) and product analytics,
+     a form of its own (`org/Analytics.svelte`). What is typed keeps the version it was typed over, so a save after
+     someone else's change is refused with `412` and says what they set. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
@@ -10,6 +11,7 @@
   import { organizationQuery } from "#lib/frame/admin.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/orgsettings.ts";
+  import Analytics from "#lib/org/Analytics.svelte";
   import { organizationNameProblem } from "#lib/org/model.ts";
   import "#lib/settings/settings.css";
   import Empty from "#lib/states/Empty.svelte";
@@ -115,48 +117,51 @@
   {:else if !org.data}
     <ErrorState read error={org.error} onRetry={() => org.refetch()} />
   {:else}
-    <form class="stack s-form" aria-label={m.formLabel()} novalidate onsubmit={submit}>
-      {#if general}
-        <div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>
-      {/if}
-      <fieldset class="stack" disabled={save.isPending}>
-        <section class="k-panel" aria-labelledby="{id}-g">
-          <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
-          <div class="k-panel-body stack">
-            <div class="k-field" class:k-field--error={problem}>
-              <label for="{id}-name">{m.name()}</label>
-              <input
-                id="{id}-name"
-                class="k-input"
-                bind:this={nameInput}
-                value={shown}
-                oninput={(e) => type(e.currentTarget.value)}
-                autocomplete="off"
-                spellcheck="false"
-                aria-invalid={problem ? "true" : undefined}
-                aria-describedby={problem ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
-              />
-              <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-              {#if problem}<p class="k-field-msg" id="{id}-name-e">{problem}</p>{/if}
+    <div class="stack s-form">
+      <form class="stack" aria-label={m.formLabel()} novalidate onsubmit={submit}>
+        {#if general}
+          <div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>
+        {/if}
+        <fieldset class="stack" disabled={save.isPending}>
+          <section class="k-panel" aria-labelledby="{id}-g">
+            <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
+            <div class="k-panel-body stack">
+              <div class="k-field" class:k-field--error={problem}>
+                <label for="{id}-name">{m.name()}</label>
+                <input
+                  id="{id}-name"
+                  class="k-input"
+                  bind:this={nameInput}
+                  value={shown}
+                  oninput={(e) => type(e.currentTarget.value)}
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-invalid={problem ? "true" : undefined}
+                  aria-describedby={problem ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
+                />
+                <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
+                {#if problem}<p class="k-field-msg" id="{id}-name-e">{problem}</p>{/if}
+              </div>
             </div>
+          </section>
+        </fieldset>
+        {#if done}
+          <div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>
+            <Icon name="check" />{done}
           </div>
-        </section>
-      </fieldset>
-      {#if done}
-        <div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>
-          <Icon name="check" />{done}
+        {/if}
+        <div class="row">
+          {#if changed}<span class="muted">{m.unsaved()}</span>{/if}
+          <span class="spacer"></span>
+          <button type="button" class="k-btn" disabled={!changed || save.isPending} onclick={discard}>
+            {m.discard()}
+          </button>
+          <button class="k-btn k-btn--primary" disabled={!changed || save.isPending}>
+            {save.isPending ? m.saving() : m.save()}
+          </button>
         </div>
-      {/if}
-      <div class="row">
-        {#if changed}<span class="muted">{m.unsaved()}</span>{/if}
-        <span class="spacer"></span>
-        <button type="button" class="k-btn" disabled={!changed || save.isPending} onclick={discard}>
-          {m.discard()}
-        </button>
-        <button class="k-btn k-btn--primary" disabled={!changed || save.isPending}>
-          {save.isPending ? m.saving() : m.save()}
-        </button>
-      </div>
-    </form>
+      </form>
+      <Analytics />
+    </div>
   {/if}
 </div>
