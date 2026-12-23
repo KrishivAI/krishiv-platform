@@ -109,6 +109,34 @@ trust policy must admit that user. Without both, every upload and download answe
 Without `s3:ListMultipartUploadParts`, resuming an upload fails with `403`. The `aws` dialect has not been run against
 AWS.
 
+## Managed tables in an object store
+
+`KRISHIV_STORAGE_ROOT` names where managed tables are kept. It is a folder of the machine
+(`file:///var/lib/krishiv/lake/`, as this form sets it) or a place in the object store:
+
+```text
+KRISHIV_STORAGE_ROOT=s3://<bucket>/<prefix>/
+```
+
+- The bucket must be the one `KRISHIV_OBJECT_STORE_BUCKET` names, and the `KRISHIV_OBJECT_STORE_*` settings give its
+  address and keys. `platformd` does not start with another bucket, or without those settings.
+- The prefix may be left out. It is made of letters, digits, `.`, `_`, `-` and `/`, and cannot start with `o/`, where
+  the files of volumes are.
+- With `KRISHIV_OBJECT_STORE_KEY_MODE=sts`, each commit writes under a key cut for its one table. Commits are refused
+  until the store's STS has answered; the log word is `table_keys_not_ready`, and the system health shows storage as
+  failing. With `KRISHIV_OBJECT_STORE_STS_DIALECT=minio` such a key could also overwrite files of that table, because
+  MinIO's STS refuses the create-only condition; `platformd` itself never overwrites. The `aws` dialect has not been run
+  against AWS yet.
+- The key in `KRISHIV_OBJECT_STORE_CREDENTIALS_FILE` needs `s3:ListBucket` on the bucket as well. Without it S3 answers
+  `403` for a file that is not there, and the system health shows storage as failing.
+
+Two limits in this version. Computes that `platformd` starts get no catalog of the managed tables while the root is in
+an object store, so their SQL does not see those tables. And uploaded files cannot be loaded into tables there. Keep the
+folder if you need either.
+
+**Set the root before the first table is made.** Tables keep the place they were made in. `platformd` does not move
+them, and a table made under another root can no longer be read or changed through it.
+
 ## What this form does not do
 
 - **For production, use an external managed Postgres.** The `postgres` container is the publisher's official image as
