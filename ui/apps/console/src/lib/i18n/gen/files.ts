@@ -39,6 +39,8 @@ export const filesDownloadShort = (): string => msg("files", "filesDownloadShort
 export const filesDownloadFolderStore = (): string => msg("files", "filesDownloadFolderStore", "This volume's storage gives out no download links. Copy the file with krishiv fs cp.");
 export const filesDownloadFailed = (values: { reason: string | number }): string => msg("files", "filesDownloadFailed", "The download could not start. {reason}", values);
 export const filesDownloadBadUrl = (): string => msg("files", "filesDownloadBadUrl", "The server gave a download address the console does not open.");
+export const filesToTable = (): string => msg("files", "filesToTable", "Load into a table");
+export const filesToTableOf = (values: { name: string | number }): string => msg("files", "filesToTableOf", "Load {name} into a table", values);
 export const filesRename = (): string => msg("files", "filesRename", "Rename or move");
 export const filesRenameOf = (values: { name: string | number }): string => msg("files", "filesRenameOf", "Rename or move {name}", values);
 export const filesMoveTitle = (values: { name: string | number }): string => msg("files", "filesMoveTitle", "Rename or move {name}", values);

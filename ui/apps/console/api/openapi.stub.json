@@ -20428,6 +20428,116 @@
         }
       }
     },
+    "/api/v1/w/{ws}/table-loads": {
+      "post": {
+        "operationId": "load_table",
+        "summary": "Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableLoadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/table-loads/{operation}/preview": {
+      "get": {
+        "operationId": "get_table_load_preview",
+        "summary": "A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/notebook-sessions/{session}": {
       "delete": {
         "operationId": "delete_notebook_session",
@@ -32137,6 +32247,127 @@
           }
         },
         "type": "object"
+      },
+      "TableLoadFormat": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["csv"]
+              },
+              "header": {
+                "type": "boolean"
+              },
+              "separator": {
+                "type": "string"
+              },
+              "encoding": {
+                "type": "string",
+                "enum": ["utf8", "latin1", "utf16"]
+              },
+              "multi_line": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["json"]
+              },
+              "multi_line": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["parquet"]
+              }
+            }
+          }
+        ],
+        "description": "How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json."
+      },
+      "TableLoadColumn": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "string, bigint, int, double, boolean, date, timestamp or decimal(p,s)."
+          },
+          "misfit": {
+            "type": "string",
+            "enum": ["fail", "empty"]
+          }
+        }
+      },
+      "TableLoadRequest": {
+        "type": "object",
+        "required": ["compute", "source", "format", "mode"],
+        "properties": {
+          "compute": {
+            "type": "string",
+            "description": "The compute's name."
+          },
+          "source": {
+            "type": "object",
+            "required": ["volume", "path", "version"],
+            "properties": {
+              "volume": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            }
+          },
+          "format": {
+            "$ref": "#/components/schemas/TableLoadFormat"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["preview", "create", "append"]
+          },
+          "target": {
+            "type": "object",
+            "required": ["catalog", "schema", "table"],
+            "properties": {
+              "catalog": {
+                "type": "string"
+              },
+              "schema": {
+                "type": "string"
+              },
+              "table": {
+                "type": "string"
+              }
+            }
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableLoadColumn"
+            }
+          }
+        }
       },
       "GitCopyList": {
         "type": "object",

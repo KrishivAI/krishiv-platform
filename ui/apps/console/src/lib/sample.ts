@@ -24,12 +24,39 @@ export const operationQuery = (ws: string, started: Operation | undefined) => ({
     query.state.status === "error" || ENDED.has(query.state.data?.state ?? "") ? false : 2_000,
 });
 
-export type SampleInstallState = "absent" | "installing" | "installed" | "present" | "failed" | "unknown";
+/**
+ * Whether the sample data is loaded. The name is looked up only where a managed catalog `samples` is listed: without
+ * one the answer is known, and a lookup that ends in 404 would stand in the browser's console on every visit.
+ * `lineitem` is the last table an install makes.
+ */
+export const sampleLoadedQuery = (ws: string) => ({
+  queryKey: keys.sampleLoaded(ws),
+  queryFn: async (): Promise<boolean> => {
+    const path = { ws };
+    const list = body(await api.GET("/api/v1/w/{ws}/catalogs", { params: { path, query: { page_size: "100" } } }));
+    if (!list.next_page_token && !list.items.some((c) => c.name === "samples" && c.kind === "managed")) return false;
+    try {
+      const query = { name: "samples.tpch.lineitem", kind: "table" };
+      body(await api.GET("/api/v1/w/{ws}/lookup", { params: { path, query } }));
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return false;
+      throw e;
+    }
+  },
+  staleTime: 0,
+});
 
-/** Where an install of the sample is, from its request and its operation; `unknown` when that cannot be read. */
+export type SampleInstallState = "checking" | "absent" | "installing" | "installed" | "present" | "failed" | "unknown";
+
+/**
+ * Where an install of the sample is, from its request and its operation; `unknown` when that cannot be read. Before
+ * one is started, `loaded` says whether the data is there; when that cannot be read, the install is offered.
+ */
 export function sampleInstallState(
   install: { isPending: boolean; error: unknown; data?: Operation },
   operation: { isError: boolean; data?: Operation },
+  loaded: { isPending: boolean; data?: boolean },
 ): SampleInstallState {
   if (install.isPending) return "installing";
   if (install.error) {
@@ -39,7 +66,7 @@ export function sampleInstallState(
       ? "present"
       : "failed";
   }
-  if (!install.data) return "absent";
+  if (!install.data) return loaded.isPending ? "checking" : loaded.data ? "present" : "absent";
   const state = operation.data?.state ?? install.data.state;
   if (state === "succeeded") return "installed";
   if (ENDED.has(state)) return "failed";
