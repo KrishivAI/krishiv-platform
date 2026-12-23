@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, NOW, runningClock, stubApi, TAGS, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const [LEVEL, TEAM] = TAGS.items;
@@ -97,6 +98,7 @@ test("Edit sends only what was changed, and says when a value is still in use", 
   const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
   await expect(form.getByLabel("Allowed values")).toBeFocused();
   await expect(form.getByLabel("Key")).toHaveCount(0);
+  await fitsEverywhere(page, page.getByRole("main"));
   await form.getByLabel("Allowed values").fill("public\ninternal");
   await form.getByRole("button", { name: "Save tag" }).click();
   await expect(form.getByRole("alert")).toContainText("still on some data in a way the new values do not allow");
@@ -132,16 +134,17 @@ test("Delete asks for the key and says what goes with the tag", async ({ page })
   const path = `${W}/tags/${TEAM.id}`;
   const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };
   const stubs = await open(page, overrides);
-  const remove = async () => {
+  const remove = async (fits = false) => {
     await page.getByRole("button", { name: "Delete: reviewed" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete the tag reviewed?" });
     await expect(dialog).toContainText("comes off all data that has it");
+    if (fits) await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
     await dialog.getByLabel("Type reviewed to confirm").fill("reviewed");
     await dialog.getByRole("button", { name: "Delete" }).click();
     await expect(dialog).toBeHidden();
   };
-  await remove();
+  await remove(true);
   await expect(page.getByRole("alert")).toContainText("Only the owner of reviewed");
   await expect(row(page, "reviewed")).toBeVisible();
 

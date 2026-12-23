@@ -7,6 +7,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { NOW, SERVICE_PRINCIPALS, stubApi, TRUST_RULES, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const CI = SERVICE_PRINCIPALS.items[0]!.id;
 const RULES = `/api/v1/org/service-principals/${CI}/trust-rules`;
@@ -81,6 +82,7 @@ test("a GitLab rule says what accepting an unprotected branch or environment all
   await expect(
     page.getByRole("checkbox", { name: "Accept the environment when it is not protected" }),
   ).toHaveAccessibleDescription(/Anyone who can run a job in this environment can then sign in/);
+  await fitsEverywhere(page, page.getByRole("main"));
 });
 
 test("a private key is refused on the page and never sent; the public set is", async ({ page }) => {
@@ -129,6 +131,7 @@ test("Set up shows a rule's example; Delete asks once, names the rule and closes
   await page.getByRole("button", { name: `Delete the trust rule ${NAME}` }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("deactivating the service principal stops all of them");
+  await fitsEverywhere(page, dialog, { modal: true });
   const path = `${RULES}/${TRUST_RULES.items[0]!.id}`;
   expect(stubs.sent.filter((s) => s.method === "DELETE")).toEqual([]);
   await dialog.getByRole("button", { name: "Delete" }).click();

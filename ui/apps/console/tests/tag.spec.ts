@@ -160,14 +160,15 @@ test("Take off asks first, sends the column, and counts one already off as done"
   const path = `${W}/objects/view/tbl_people/tags/tag_level`;
   const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };
   const stubs = await open(page, overrides);
-  const remove = async () => {
+  const remove = async (fits = false) => {
     await page.getByRole("button", { name: "Take off: email in people" }).click();
     const dialog = page.getByRole("dialog", { name: "Take sensitivity off email in people?" });
     await expect(dialog).toContainText("stop covering this data");
+    if (fits) await fitsEverywhere(page, dialog, { modal: true });
     await dialog.getByRole("button", { name: "Take off" }).click();
     await expect(dialog).toBeHidden();
   };
-  await remove();
+  await remove(true);
   await expect(page.getByRole("main").getByRole("alert")).toContainText("the right to manage that data");
   await expect(row(page, "people")).toBeVisible();
 
