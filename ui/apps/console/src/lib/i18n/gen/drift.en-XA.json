@@ -1,0 +1,25 @@
+{
+  "title": "[Çháñgéš öütšîdé thé pröjéçt ·········]",
+  "intro": "[Whéré thé wörkšpáçé dîfférš fröm whát wáš lášt déplöýéd tö {project}, tárgét {target}. ·································]",
+  "checkAgain": "[Çhéçk ágáîñ ···]",
+  "checked": "[Çhéçkéd {time} ····]",
+  "against": "[Çürréñt déplöýméñt: {version} ··········]",
+  "notDeployed": "[Ñöthîñg îš déplöýéd héré ýét, šö théré îš ñöthîñg tö çömpáré wîth. ·························]",
+  "applying": "[Å déplöýméñt îš béîñg ápplîéd. Thîš págé çhéçkš ágáîñ üñtîl ît éñdš. ··························]",
+  "partial": "[Thé lášt déplöýméñt éñdéd pártlý ápplîéd. Éáçh öbjéçt îš çömpáréd wîth whát wáš lášt ápplîéd tö ît. ······································]",
+  "noneTitle": "[Ñö çháñgéš öütšîdé thé pröjéçt ··········]",
+  "noneBody": "[Évérýthîñg thîš tárgét déplöýéd îš áš thé déplöýméñt léft ît. ·······················]",
+  "tableLabel": "[Öbjéçtš çháñgéd öütšîdé thé pröjéçt ············]",
+  "summary": {
+    "one": "[{count} öbjéçt wáš çháñgéd öütšîdé thé pröjéçt. ·················]",
+    "other": "[{count} öbjéçtš wéré çháñgéd öütšîdé thé pröjéçt. ··················]"
+  },
+  "next": "[Thé ñéxt déplöýméñt šétš théšé öbjéçtš tö whát thé pröjéçt'š fîléš šáý, áñd mákéš á délétéd öñé ágáîñ îf thé fîléš štîll hávé ît. Tö kéép á çháñgé, püt ît îñ thé pröjéçt'š fîléš fîršt. ········································································]",
+  "colObject": "[Öbjéçt ·]",
+  "colField": "[Fîéld ·]",
+  "colDeployed": "[Åš déplöýéd ···]",
+  "colNow": "[Ñöw ·]",
+  "deleted": "[Délétéd ·]",
+  "notSet": "[Ñöt šét ·]",
+  "hidden": "[Ñöt šhöwñ ··]"
+}
