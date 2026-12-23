@@ -147,7 +147,8 @@ struct Read {
 }
 
 /// The counts, one row per organization (`$1`). An invitation is a pending person's unused one; a token counts
-/// while its holder is active, as sign-in with it does.
+/// while its holder is active, as sign-in with it does. Only active people's credentials are looked up, and the
+/// times are compared with the statement's one clock, so no invitation is in two counts or in none.
 const COUNTS: &str = concat!(
     methods_cte!(),
     "SELECT o.name, to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at, \
@@ -161,9 +162,9 @@ CROSS JOIN LATERAL ( \
            count(*) FILTER (WHERE kind = 'service' AND state = 'active') AS service_principals \
     FROM principals WHERE org_id = o.id) c \
 CROSS JOIN LATERAL ( \
-    SELECT count(*) FILTER (WHERE v.expires_at > clock_timestamp() \
-                              AND v.expires_at <= clock_timestamp() + interval '2 days') AS invitations_expiring, \
-           count(*) FILTER (WHERE v.expires_at <= clock_timestamp()) AS invitations_expired \
+    SELECT count(*) FILTER (WHERE v.expires_at > statement_timestamp() \
+                              AND v.expires_at <= statement_timestamp() + interval '2 days') AS invitations_expiring, \
+           count(*) FILTER (WHERE v.expires_at <= statement_timestamp()) AS invitations_expired \
     FROM invitations v JOIN principals p ON p.org_id = v.org_id AND p.id = v.principal_id \
     WHERE v.org_id = o.id AND v.kind = 'invite' AND v.used_at IS NULL AND p.state = 'pending') i \
 CROSS JOIN LATERAL ( \
@@ -171,12 +172,12 @@ CROSS JOIN LATERAL ( \
     needs_reset!(),
     ") AS needs_reset FROM principals p ",
     has_credentials!(),
-    "WHERE p.org_id = o.id AND p.kind = 'person') r \
+    "WHERE p.org_id = o.id AND p.kind = 'person' AND p.state = 'active') r \
 CROSS JOIN LATERAL ( \
     SELECT count(*) AS active_tokens \
     FROM api_tokens k JOIN principals p ON p.org_id = k.org_id AND p.id = k.principal_id \
     WHERE k.org_id = o.id AND p.state = 'active' \
-      AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())) t \
+      AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())) t \
 CROSS JOIN LATERAL ( \
     SELECT count(*) AS workspaces FROM workspaces WHERE org_id = o.id AND deleted_at IS NULL) w \
 CROSS JOIN LATERAL ( \
@@ -219,7 +220,7 @@ async fn read(conn: &mut PgConnection, org_id: Uuid) -> Result<Read, sqlx::Error
     .await?;
     let workspaces: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT id, name, state FROM workspaces WHERE org_id = $1 AND deleted_at IS NULL \
-         ORDER BY name_key, id LIMIT $2",
+         ORDER BY name COLLATE \"C\", id LIMIT $2",
     )
     .bind(org_id)
     .bind(LISTED)

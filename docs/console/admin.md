@@ -17,6 +17,7 @@ new value and save again.
 with only one admin, people who have no way to sign in, and invitations that have ended or end within two days. Each
 line links to the page where you put it right: **System health** for a part of the platform, **People** for the rest.
 The rest of the page counts people, teams, service principals, tokens and workspaces, and shows how people sign in.
+Tokens include command-line sign-ins. Workspaces, admins and identity providers are listed up to 20 each.
 
 Have at least two admins, so that one can help the other back in.
 

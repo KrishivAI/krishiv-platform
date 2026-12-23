@@ -886,7 +886,7 @@ async fn a_tag_on_a_table_opens_it_through_serve() -> TestResult {
         let (status, _, body) = call(public, "GET", &object, &own, "").await?;
         assert_eq!(status, if seen { 200 } else { 404 }, "{step}: {body}");
     }
-    Ok(())
+    running.stop().await
 }
 
 /// J-ADMIN steps 1 and 4: behind serve's own gate the setup admin reads the Overview with this server's version and
