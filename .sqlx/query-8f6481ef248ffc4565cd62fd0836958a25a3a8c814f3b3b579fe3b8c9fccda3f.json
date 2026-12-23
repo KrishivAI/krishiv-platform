@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name, m.address, coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\" FROM computes c LEFT JOIN compute_members m ON m.org_id = c.org_id AND m.workspace_id = c.workspace_id AND m.compute_id = c.id AND m.id = $4 AND m.state NOT IN ('stopped', 'failed') WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "address"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "act_as_statement!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "8f6481ef248ffc4565cd62fd0836958a25a3a8c814f3b3b579fe3b8c9fccda3f"
+}

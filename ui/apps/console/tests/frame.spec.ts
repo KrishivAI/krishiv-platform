@@ -67,6 +67,7 @@ test.describe("the Admin area", () => {
       "Audit",
       "System health",
       "Settings",
+      "Quotas",
       "Feature flags",
     ]);
     await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
@@ -123,6 +124,7 @@ test.describe("the Admin area", () => {
     "/org/sign-in",
     "/org/workspaces",
     "/org/settings",
+    "/org/quotas",
     "/org/flags",
     "/org/audit",
     "/org/system",
@@ -617,6 +619,7 @@ test("organization and /me reads the server does not serve say coming in a later
     "GET /api/v1/org/flags": NOT_SERVED,
     "GET /api/v1/org/audit": NOT_SERVED,
     "GET /api/v1/org/system/health": NOT_SERVED,
+    "GET /api/v1/org/quotas": NOT_SERVED,
     "GET /api/v1/org": NOT_SERVED,
     "GET /api/v1/me/credentials": NOT_SERVED,
     "GET /api/v1/me/sessions": NOT_SERVED,
@@ -630,6 +633,7 @@ test("organization and /me reads the server does not serve say coming in a later
     "/org/sign-in",
     "/org/workspaces",
     "/org/settings",
+    "/org/quotas",
     "/org/flags",
     "/org/audit",
     "/org/system",

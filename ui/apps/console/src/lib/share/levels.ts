@@ -8,7 +8,7 @@ export const LEVELS = ["use", "view", "run", "edit", "manage"] as const;
 export type Level = (typeof LEVELS)[number];
 
 /** The verbs each kind takes, `MANAGE` (every kind takes it) and `CREATE` (no level holds it) left out. */
-const VERBS_OF: Readonly<Record<string, readonly string[]>> = {
+export const VERBS_OF: Readonly<Record<string, readonly string[]>> = {
   workspace: ["USE"],
   catalog: ["USE"],
   foreign_catalog: ["USE"],
@@ -29,6 +29,9 @@ const VERBS_OF: Readonly<Record<string, readonly string[]>> = {
   job: ["READ", "RUN", "WRITE"],
   pipeline: ["READ", "RUN", "WRITE"],
   dashboard: ["READ", "WRITE"],
+  file: ["READ", "WRITE"],
+  notebook: ["READ", "RUN", "WRITE"],
+  saved_query: ["READ", "RUN", "WRITE"],
   alert: ["READ", "WRITE"],
   app: ["READ", "RUN"],
   deployment: ["READ"],
@@ -71,6 +74,20 @@ export function levelOf(kind: string, verbs: readonly string[]): Level | undefin
   if (verbs.includes("MANAGE")) return levels.includes("manage") ? "manage" : undefined;
   return levels.findLast((l) => verbsOf(kind, l).every((v) => verbs.includes(v)));
 }
+
+/** The levels a person may ask for. Managing is given by sharing, never asked for; a kind without reading (a compute, a schema) takes no request, and a secret never does. */
+export function requestLevels(object: string): Level[] {
+  const kind = kindOf(object);
+  const levels = levelsOf(kind);
+  return kind === "secret" || !levels.includes("view") ? [] : levels.filter((l) => l !== "manage");
+}
+
+/** The level whose verbs are exactly those asked for. `undefined` when none is, so that no other level stands for them. */
+export const askedLevel = (object: string, verbs: readonly string[]): Level | undefined =>
+  levelsOf(kindOf(object)).find((l) => {
+    const holds = verbsOf(kindOf(object), l);
+    return holds.every((v) => verbs.includes(v)) && verbs.every((v) => holds.includes(v));
+  });
 
 /**
  * What to grant and what to remove so that somebody who holds `held` holds `level`. The grant goes first, so a call
