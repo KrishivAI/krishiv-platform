@@ -200,16 +200,3 @@ export const grantsQuery = (ws: string, object: string, grantee: string) => ({
     ),
   enabled: object !== "",
 });
-
-/**
- * Whether the caller may grant and revoke on `object`: `access:explain` of `MANAGE` about the caller itself (no
- * principal, so it is read and not recorded). A refusal or a failure reads as no: the server decides each change anyway.
- */
-export const managesQuery = (ws: string, object: string) => ({
-  queryKey: keys.manages(ws, object),
-  queryFn: async () =>
-    body(
-      await api.POST("/api/v1/w/{ws}/access:explain", { params: { path: { ws } }, body: { verb: "MANAGE", object } }),
-    ).allowed,
-  enabled: object !== "",
-});

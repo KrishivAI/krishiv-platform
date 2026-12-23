@@ -67,6 +67,10 @@ use crate::start_queue::{self, Full};
 /// The suffix Flight SQL adds to the compute's label (reading RO1).
 pub const FLIGHT_SQL_SUFFIX: &str = "-f";
 
+/// The suffix the statement API over HTTPS adds to the compute's label (HQ14-1): browsers reach it by a name of
+/// its own, the engine serves it on the Spark Connect listener.
+pub const STATEMENTS_SUFFIX: &str = "-http";
+
 /// `POST /internal/v1/computes/{compute}:wake`.
 pub static WAKE: RouteEntry = RouteEntry::internal(
     Method::Post,
@@ -678,8 +682,8 @@ impl Work for WakeHousekeeping {
 }
 
 /// Whether `name` (a DNS name, as the client sent it) names the compute whose label is `compute_label` under
-/// `parent_label`: its first label is the compute's (Spark Connect) or the compute's with [`FLIGHT_SQL_SUFFIX`]
-/// (Flight SQL), and its second is `parent_label` (`<compute>.<workspace>.<region>.<domain>`; the
+/// `parent_label`: its first label is the compute's (Spark Connect), the compute's with [`FLIGHT_SQL_SUFFIX`]
+/// (Flight SQL) or the compute's with [`STATEMENTS_SUFFIX`] (the statement API), and its second is `parent_label` (`<compute>.<workspace>.<region>.<domain>`; the
 /// organization's host label in the cloud, `<compute>.<organization>.<cell domain>`). Labels compare without
 /// case; a trailing dot is allowed; an empty label never matches. The rest is the router's to match: it found
 /// the compute by it.
@@ -693,15 +697,18 @@ pub fn name_names(name: &str, compute_label: &str, parent_label: &str) -> bool {
     let (Some(first), Some(second), Some(_)) = (labels.next(), labels.next(), labels.next()) else {
         return false;
     };
-    let compute = first.eq_ignore_ascii_case(compute_label)
-        || first
+    let with = |wanted: &str| {
+        first
             .len()
-            .checked_sub(FLIGHT_SQL_SUFFIX.len())
+            .checked_sub(wanted.len())
             .and_then(|at| first.split_at_checked(at))
             .is_some_and(|(label, suffix)| {
-                label.eq_ignore_ascii_case(compute_label)
-                    && suffix.eq_ignore_ascii_case(FLIGHT_SQL_SUFFIX)
-            });
+                label.eq_ignore_ascii_case(compute_label) && suffix.eq_ignore_ascii_case(wanted)
+            })
+    };
+    let compute = first.eq_ignore_ascii_case(compute_label)
+        || with(FLIGHT_SQL_SUFFIX)
+        || with(STATEMENTS_SUFFIX);
     compute && second.eq_ignore_ascii_case(parent_label)
 }
 
@@ -728,6 +735,8 @@ mod tests {
             W
         ));
         assert!(name_names(&format!("{C}-F.{W}.eu-1.example.com"), C, W));
+        assert!(name_names(&format!("{C}-http.{W}.eu-1.example.com"), C, W));
+        assert!(name_names(&format!("{C}-HTTP.{W}.eu-1.example.com."), C, W));
     }
 
     #[test]
@@ -737,6 +746,22 @@ mod tests {
         assert!(!name_names(&format!("{C}.{other}.eu-1.example.com"), C, W));
         assert!(!name_names(&format!("{C}-g.{W}.eu-1.example.com"), C, W));
         assert!(!name_names(&format!("{C}-f-f.{W}.eu-1.example.com"), C, W));
+        assert!(!name_names(
+            &format!("{C}-http-http.{W}.eu-1.example.com"),
+            C,
+            W
+        ));
+        assert!(!name_names(
+            &format!("{C}-f-http.{W}.eu-1.example.com"),
+            C,
+            W
+        ));
+        assert!(!name_names(
+            &format!("{C}-http-f.{W}.eu-1.example.com"),
+            C,
+            W
+        ));
+        assert!(!name_names(&format!("{C}-htt.{W}.eu-1.example.com"), C, W));
         assert!(!name_names(&format!("{C}.{W}"), C, W));
         assert!(!name_names(&format!("x{C}.{W}.eu-1"), C, W));
         assert!(!name_names("", C, W));

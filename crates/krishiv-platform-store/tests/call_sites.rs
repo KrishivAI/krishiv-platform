@@ -204,6 +204,18 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
+    // The job computes not removed yet, of every organization: ids only, no content; each is then removed in its
+    // own workspace's transaction (computes.md section 6.4).
+    (
+        "crates/krishiv-platform-computes/src/compute_api/job.rs",
+        ".cross_organization()",
+    ),
+    // The query event collectors find a local member's organization and workspace from its id, install-wide, before
+    // they write its events under that holder (OP1-e).
+    (
+        "crates/platformd/src/event_collectors.rs",
+        ".cross_organization()",
+    ),
 ];
 
 // The three entry points take no argument, so the empty parentheses of the method form tell `store.position()` from
@@ -489,6 +501,8 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-computes/src/statement_api/run.rs",
             // The groups that go with the mode.
             "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // A job's SQL task: the grants of its run-as principal decide what it writes.
+            "crates/krishiv-platform-computes/src/statement_api/task_sessions.rs",
             // The mode of a stored row.
             "crates/krishiv-platform-computes/src/statements.rs",
         ],
@@ -711,23 +725,29 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
 }
 
 /// The functions of the platform's signer that make a token.
-const MINTS: [&str; 5] = [
+const MINTS: [&str; 6] = [
     "compute_internal_token",
     "compute_token",
     "git_sandbox_token",
     "notebook_ticket",
     "sandbox_token",
+    "statement_token",
 ];
 
 /// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
 /// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
-/// route after `RUN` on the compute, the notebook ticket route (through `TicketMint`) after reading the file, with
+/// route after `RUN` on the compute, the statement token route after `RUN` and the compute's surface, the notebook ticket route (through `TicketMint`) after reading the file, with
 /// write access for an edit ticket and the caller's own kernel for a run ticket. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
 /// too, that the sandbox's principal may still run there.
 const MINT_CALLERS: &[(&str, &str, usize)] = &[
     (
         "crates/krishiv-platform-identity/src/compute_token.rs",
         "compute_token",
+        1,
+    ),
+    (
+        "crates/krishiv-platform-identity/src/statement_token.rs",
+        "statement_token",
         1,
     ),
     (

@@ -4,8 +4,10 @@
 // sends; a value is in no page text, storage or second request, and leaves its field when it is sent or the form
 // closes; no idempotency key goes with a value; a 403, 409, 412 and a lost answer said in the page's words.
 import { expect, test, type Page } from "@playwright/test";
+import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, runningClock, NOW, SECRETS, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const PATH = "/w/acme/settings/secrets";
@@ -22,6 +24,10 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, name: string) => page.getByRole("region", { name: "Secrets" }).getByRole("row", { name });
+
+// The page's own tests run once its routes are served; until then its address is not found
+// (`secrets-unserved.spec.ts`).
+test.skip(!SECRETS_SERVED, "PG2-g: the secrets routes are not served yet");
 
 /** Opens New secret and fills it for `main.sales`. */
 async function fillNew(page: Page) {
@@ -63,16 +69,6 @@ test("the list shows what each secret is for, its owner and when its value was r
   await expect(row(page, "git_token")).toHaveCount(0);
   await page.getByRole("searchbox", { name: "Find a secret" }).fill("zzz");
   await expect(page.getByText("No secret matches")).toBeVisible();
-});
-
-test("the workspace's settings offer no way to the page while its routes are not served", async ({ page }) => {
-  // `SECRETS_SERVED` (src/lib/secrets/served.ts) is false until the handlers are mounted; then the link comes back.
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page);
-  await page.goto("/w/acme/settings");
-  await stubs.settled();
-  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
-  await expect(page.getByRole("main").getByRole("link", { name: "Secrets" })).toHaveCount(0);
 });
 
 test("New secret sends the value once, without a key, and keeps it nowhere", async ({ page }) => {
@@ -223,6 +219,7 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
   const remove = async () => {
     await page.getByRole("button", { name: "Delete: main.ops.pg_password" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete pg_password?" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("does not go to Recently deleted");
     await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
     await dialog.getByLabel("Type pg_password to confirm").fill("pg_password");

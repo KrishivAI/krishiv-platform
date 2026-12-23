@@ -542,6 +542,7 @@ async fn a_file_s_versions_and_the_files_deleted_at_its_path() -> TestResult {
         return Err(format!("{live:?}").into());
     };
     assert_eq!((only.version.as_str(), only.size), ("s1", Some(3)));
+    assert!(only.current);
     let writer = only.written_by.as_ref().ok_or("no writer")?;
     assert_eq!(writer.id, PersonId::from_uuid(v.person).to_string());
     assert_eq!(live.next_page_token, None);
@@ -569,6 +570,7 @@ async fn a_file_s_versions_and_the_files_deleted_at_its_path() -> TestResult {
     };
     assert_eq!((file.file_id, file.version), (gone.file_id, gone.version));
     assert_eq!((file.versions.len(), file.more_versions), (1, false));
+    assert!(file.versions.iter().all(|n| !n.current));
     let token = newest.next_page_token.ok_or("no token")?;
     let token = token.as_str();
     let (_, body) = get(&reads, v.ws, &vol, &format!("{page}&page_token={token}")).await?;
@@ -626,9 +628,9 @@ async fn the_versions_page_and_need_read_on_a_visible_file() -> TestResult {
         .versions
         .iter()
         .chain(&rest.versions)
-        .map(|n| (n.version.as_str(), n.size))
+        .map(|n| (n.version.as_str(), n.size, n.current))
         .collect();
-    assert_eq!(names, [("s2", Some(4)), ("s1", Some(3))]);
+    assert_eq!(names, [("s2", Some(4), true), ("s1", Some(3), false)]);
     assert_eq!(rest.next_page_token, None);
 
     for hidden in [

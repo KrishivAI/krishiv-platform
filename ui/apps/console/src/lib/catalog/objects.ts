@@ -37,10 +37,12 @@ export function addressName(segments: readonly string[]): string | undefined {
 
 /**
  * The name parts in a page's address, `/w/{ws}/catalog/{part}[/{part}…]`, each decoded on its own: a name may hold a
- * `/` (`%2F`), which the router's rest parameter decodes before anyone can split it.
+ * `/` (`%2F`), which the router's rest parameter decodes before anyone can split it. The Files page writes a volume's
+ * name the same way under `/files/`.
  */
-export function addressParts(pathname: string): string[] {
-  const rest = /\/w\/[^/]+\/catalog\/(.*)$/.exec(pathname)?.[1] ?? "";
+export function addressParts(pathname: string, under: "catalog" | "files" = "catalog"): string[] {
+  const [, at, rest = ""] = /\/w\/[^/]+\/(catalog|files)\/(.*)$/.exec(pathname) ?? [];
+  if (at !== under) return [""];
   try {
     return rest.split("/").map(decodeURIComponent);
   } catch {
@@ -329,6 +331,9 @@ export function detailRows(details: Record<string, unknown>, bytes: (n: number) 
 
 /** Whether a table can be branched: a managed one (Iceberg). One whose details do not say is left to the server. */
 export const branchable = (details: Record<string, unknown> | undefined): boolean => details?.managed !== false;
+
+/** Whether a volume keeps its files' versions. One whose details do not say is left to the server. */
+export const keepsVersions = (details: Record<string, unknown> | undefined): boolean => details?.versions !== false;
 
 /** Kinds whose page has Columns (`columns` in `GET /objects/{id}` for these only). */
 export const HAS_COLUMNS: readonly string[] = ["table", "view", "metric_view"];

@@ -323,6 +323,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), 'register', {p}, '{}', now() + interval '5 minutes'); \
     INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'github', 'https://token.actions.githubusercontent.com', '{}', {p}); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
     INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
@@ -349,6 +351,8 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ({org}, {ws}, {p}, {p}); \
     INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value) \
     VALUES ({org}, {ws}, {p}, 'onboarding.dismissed', 'true'); \
+    INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'person'); \
     INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute', {p}, {p}); \
     INSERT INTO grant_versions (org_id, workspace_id, object_type, object_id) VALUES ({org}, {ws}, 'workspace', 'x'); \
@@ -356,6 +360,10 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
     VALUES ({org}, {ws}, {p}, 'admin', {p}); \
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
+    WITH t AS (INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'pii', 'pii', {p}, {p}) RETURNING id) \
+    INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, 'catalog', 'x', {p} FROM t; \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
@@ -423,12 +431,17 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, gen_random_uuid(), id, 'shared', 'shared', {p}, {p} FROM c RETURNING id) \
     INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
     SELECT {org}, {ws}, gen_random_uuid(), s.id, k.kind, k.ns, k.kind, k.kind, {p}, {p} \
-    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume')) \
+    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume'), \
+                  ('metric_view', 'relation')) \
             AS k (kind, ns); \
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
     SELECT org_id, workspace_id, id, 'iceberg', 's3://x/t', true, {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
     SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
+    INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
+                              resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) \
+    SELECT org_id, workspace_id, id, 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}', '{\"dimensions\": [], \"measures\": []}', \
+           '{}', gen_random_uuid(), {p} FROM objects WHERE kind = 'metric_view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
@@ -610,6 +623,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("org_keys", "org_id", "wraps = 1"),
     ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
+    ("metric_views", "org_id", "yaml = 'renamed'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
     ("volume_files", "org_id", "keeper_made = true"),
@@ -657,6 +671,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
+    ("compute_policies", "org_id", "never_allowed = true"),
     ("credentials", "org_id", "name = 'renamed'"),
     ("oidc_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),
@@ -664,6 +679,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("sign_in_steps", "org_id", "tries = 1"),
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
+    ("trust_rules", "org_id", "token_minutes = 30"),
     ("device_requests", "org_id", "polled_at = now()"),
     ("flags", "org_id", "state = 'archived'"),
     ("flag_rules", "org_id", "version = 2"),
@@ -679,6 +695,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("invitations", "org_id", "expires_at = now()"),
     ("org_settings", "org_id", "value = 'renamed'"),
     ("workspace_settings", "org_id", "value = 'renamed'"),
+    ("tags", "org_id", "version = 2"),
+    ("tag_assignments", "org_id", "value = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),

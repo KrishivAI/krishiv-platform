@@ -414,6 +414,11 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s deploy/compose
+      - name: kernel bridge
+        # The bridge's ledger (deploy/kernel-bridge): executions, numbering, the unstored buffer. Standard library only.
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -I -m unittest discover -s deploy/kernel-bridge
       # Node (for npx) comes from the action, pinned to the console's version, not from the runner host: on
       # a self-hosted runner `npx` was not on PATH and this step failed on every PR and on main (run 47522249665).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -709,6 +714,8 @@ jobs:
         run: .github/scripts/third-party-scan-test.sh
       - name: compute image cases
         run: deploy/images/compute-image-test.sh
+      - name: egress proxy and sandbox probe image cases
+        run: deploy/images/program-image-test.sh
       - name: postgres image cases
         run: deploy/images/postgres-image-cases.sh
       - name: sample bundle check cases
@@ -729,6 +736,32 @@ jobs:
         run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"
       - name: migrations on the base branch are unchanged
         run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
+      - name: new migrations are later, unique and set a lock wait
+        run: .github/scripts/xtask.sh migrations --base "$BASE_SHA"
+
+  # `pr-policy` judged the pull request against the base of that run. The queue merges onto a later one, so the
+  # migration rules run again against it: otherwise a migration older than one that landed meanwhile reaches `main`.
+  migrations-queue:
+    if: github.event_name == 'merge_group'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    # 30: the xtask steps may wait for a build slot on a cache miss (xtask.sh).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: migrations on the base branch are unchanged
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
+      - name: new migrations are later, unique and set a lock wait
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: .github/scripts/xtask.sh migrations --base "$BASE_SHA"
 
   security-review:
     needs: changes
@@ -840,7 +873,7 @@ jobs:
       contents: read
 
   gates-ready:
-    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, security-review, ui]
+    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, migrations-queue, security-review, ui]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions: {}
@@ -858,7 +891,8 @@ jobs:
         # heavy set: `heavy=true` from `changes`, and the essential checks below passed. `changes` must pass and name
         # both outputs: a job skipped because it failed, or because a filter that printed nothing left its output
         # empty, is not a filtered job. The PR-only jobs (secrets, pr-policy, security-review) are skipped on a push
-        # to main and in the merge queue: they judged each PR's own head before it could enter the queue. The full
+        # to main and in the merge queue: they judged each PR's own head before it could enter the queue. That does not
+        # hold for a check against the base, so `migrations-queue` repeats the migration rules in the queue. The full
         # forms of `rust`, `private-terms` and `osv` must pass in the queue instead; a push to main
         # needs the light jobs alone. rust-docs (with `rust=true`) and the ui
         # e2e (when `ui` ran) must pass wherever `full` is true: a ready pull request, the queue and
@@ -896,6 +930,7 @@ jobs:
           else
             # The jobs a pull request leaves to the queue must run there.
             jobs="rust openapi generated semgrep private-terms osv machete"
+            [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue"
           fi
           full=$(echo "$NEEDS" | jq -r '.changes.outputs.full')
           if [ "$full" = true ]; then

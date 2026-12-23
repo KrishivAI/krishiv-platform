@@ -139,6 +139,10 @@ pub struct RepairRun {
     /// The job version the repaired tasks run.
     #[serde(default)]
     pub version: RepairVersion,
+    /// Repairs a task although the engine has not confirmed that its earlier statements ended: one of them may still
+    /// finish, next to the repaired task.
+    #[serde(default)]
+    pub accept_unfinished: bool,
 }
 
 /// The job version a repair runs.
@@ -175,6 +179,9 @@ pub struct Run {
     pub job_name: String,
     /// The job version's number; `None` once the job (and so its versions) is deleted.
     pub job_version: Option<u32>,
+    /// The number of the version it started with, which a repair with `original` runs; `job_version` is the version
+    /// of the last repair. `None` once the job is deleted.
+    pub first_job_version: Option<u32>,
     /// The state ([`crate::model::RunState`]).
     pub state: String,
     /// Why it waits, when it does ([`crate::model::WaitReason`]).
