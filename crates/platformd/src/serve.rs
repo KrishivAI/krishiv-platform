@@ -144,6 +144,9 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::rule_coverage::{
+    RuleCoverageReport, mount_rule_coverage, rule_coverage_entries,
+};
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -708,6 +711,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(alert_rule_entries());
+    entries.extend(rule_coverage_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
@@ -1375,6 +1379,8 @@ fn workspace_routes(
     let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
+    // How many of its failures the diagnosis rules explained, by week (FD-2).
+    let router = mount_rule_coverage(router, &RuleCoverageReport::new(store.clone()))?;
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
     let alert_rules = AlertRules::new(
         store.clone(),

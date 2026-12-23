@@ -137,6 +137,71 @@ export const HEALTH = {
   ],
 };
 
+/** `GET …/failure-causes`: the week still running with failures not diagnosed yet, two whole ones and a partly kept one. */
+export const FAILURE_CAUSES = {
+  checked_at: "2026-11-28T17:40:56Z",
+  kept_days: 21,
+  weeks: [
+    {
+      starts_at: "2026-11-23T00:00:00Z",
+      ends_at: "2026-11-30T00:00:00Z",
+      current: true,
+      partly_kept: false,
+      failures: 131,
+      explained: 118,
+      unexplained: 11,
+      undiagnosed: 2,
+      causes: [
+        { cause: "not_found", count: 61 },
+        { cause: "query_error", count: 38 },
+        { cause: "out_of_memory", count: 12 },
+        { cause: "time_limit", count: 5 },
+        { cause: "storage", count: 2 },
+      ],
+    },
+    {
+      starts_at: "2026-11-16T00:00:00Z",
+      ends_at: "2026-11-23T00:00:00Z",
+      current: false,
+      partly_kept: false,
+      failures: 1204,
+      explained: 1087,
+      unexplained: 117,
+      undiagnosed: 0,
+      causes: [
+        { cause: "query_error", count: 702 },
+        { cause: "not_found", count: 385 },
+      ],
+    },
+    {
+      starts_at: "2026-11-09T00:00:00Z",
+      ends_at: "2026-11-16T00:00:00Z",
+      current: false,
+      partly_kept: false,
+      failures: 0,
+      explained: 0,
+      unexplained: 0,
+      undiagnosed: 0,
+      causes: [],
+    },
+    {
+      starts_at: "2026-11-02T00:00:00Z",
+      ends_at: "2026-11-09T00:00:00Z",
+      current: false,
+      partly_kept: true,
+      failures: 9,
+      explained: 9,
+      unexplained: 0,
+      undiagnosed: 0,
+      causes: [{ cause: "compute_lost", count: 9 }],
+    },
+  ],
+  unexplained_classes: [
+    { error_class: "KRISHIV_SHUFFLE_FETCH_FAILED", count: 96 },
+    { error_class: "UNSUPPORTED_FEATURE.LATERAL_COLUMN_ALIAS_IN_AGGREGATE_FUNC", count: 32 },
+  ],
+};
+
 /** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
 export const SYSTEM_HEALTH = {
   state: "failing",
@@ -2174,6 +2239,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return OBJECT_ORDER;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
         return HEALTH;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/failure-causes":
+        return FAILURE_CAUSES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
         return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":

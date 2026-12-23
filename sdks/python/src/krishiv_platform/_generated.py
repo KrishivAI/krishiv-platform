@@ -411,6 +411,13 @@ class CatalogItem(TypedDict):
     version: Required[int]
 
 
+class CauseCount(TypedDict):
+    """How many failures had a cause."""
+
+    cause: Required[str]
+    count: Required[int]
+
+
 class ChainLink(TypedDict):
     """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
 
@@ -769,6 +776,20 @@ class CostTags(TypedDict):
     built_in: Required[list[str]]
     keys: Required[list["CostTagKey"]]
     version: Required[int]
+
+
+class CoverageWeek(TypedDict):
+    """One week's failures."""
+
+    causes: Required[list["CauseCount"]]
+    current: Required[bool]
+    ends_at: Required[str]
+    explained: Required[int]
+    failures: Required[int]
+    partly_kept: Required[bool]
+    starts_at: Required[str]
+    undiagnosed: Required[int]
+    unexplained: Required[int]
 
 
 class CreateAgent(TypedDict):
@@ -2349,6 +2370,15 @@ class Roles(TypedDict):
     roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
 
 
+class RuleCoverage(TypedDict):
+    """How many failures the rules explained, by week."""
+
+    checked_at: Required[str]
+    kept_days: NotRequired[Union[int, None]]
+    unexplained_classes: Required[list["FailureCount"]]
+    weeks: Required[list["CoverageWeek"]]
+
+
 class Run(TypedDict):
     """A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as
     `unknown`."""
@@ -3276,6 +3306,7 @@ __all__ = [
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
+    "CauseCount",
     "ChainLink",
     "Change",
     "ChangeAgent",
@@ -3317,6 +3348,7 @@ __all__ = [
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
+    "CoverageWeek",
     "CreateAgent",
     "CreateAlert",
     "CreateCredential",
@@ -3534,6 +3566,7 @@ __all__ = [
     "Role",
     "RoleBinding",
     "Roles",
+    "RuleCoverage",
     "Run",
     "RunBrief",
     "RunDashboard",
@@ -3743,6 +3776,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
+    "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
     "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),

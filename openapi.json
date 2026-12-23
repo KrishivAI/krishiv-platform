@@ -1912,6 +1912,25 @@
         ],
         "type": "object"
       },
+      "CauseCount": {
+        "description": "How many failures had a cause.",
+        "properties": {
+          "cause": {
+            "description": "The cause's fixed word (`query_error`, `time_limit`).",
+            "type": "string"
+          },
+          "count": {
+            "description": "The failures with it.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cause",
+          "count"
+        ],
+        "type": "object"
+      },
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
         "properties": {
@@ -3577,6 +3596,66 @@
           "keys",
           "built_in",
           "version"
+        ],
+        "type": "object"
+      },
+      "CoverageWeek": {
+        "description": "One week's failures.",
+        "properties": {
+          "causes": {
+            "description": "The causes of the explained failures, the most frequent first.",
+            "items": {
+              "$ref": "#/components/schemas/CauseCount"
+            },
+            "type": "array"
+          },
+          "current": {
+            "description": "Whether the week is still running.",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "description": "The next Monday, 00:00 UTC (RFC 3339).",
+            "type": "string"
+          },
+          "explained": {
+            "description": "Failures a rule explained, by the rules of the time each was diagnosed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failures": {
+            "description": "Every failure: `explained`, `unexplained` and `undiagnosed` together.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "partly_kept": {
+            "description": "Whether part of the week is older than the kept history, so its counts are too low.",
+            "type": "boolean"
+          },
+          "starts_at": {
+            "description": "The week's Monday, 00:00 UTC (RFC 3339).",
+            "type": "string"
+          },
+          "undiagnosed": {
+            "description": "Failures without a diagnosis yet.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unexplained": {
+            "description": "Failures no rule explained when they were diagnosed (their cause is `unknown`).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "current",
+          "partly_kept",
+          "failures",
+          "explained",
+          "unexplained",
+          "undiagnosed",
+          "causes"
         ],
         "type": "object"
       },
@@ -10402,6 +10481,43 @@
         },
         "required": [
           "roles"
+        ],
+        "type": "object"
+      },
+      "RuleCoverage": {
+        "description": "How many failures the rules explained, by week.",
+        "properties": {
+          "checked_at": {
+            "description": "When it was read (RFC 3339).",
+            "type": "string"
+          },
+          "kept_days": {
+            "description": "How many days of query history are certain to be here still (at most 30); absent when all of it is kept.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unexplained_classes": {
+            "description": "The most frequent error classes of the failures no rule explained, over all these weeks, the most frequent\nfirst.",
+            "items": {
+              "$ref": "#/components/schemas/FailureCount"
+            },
+            "type": "array"
+          },
+          "weeks": {
+            "description": "The weeks with kept history, the current one first.",
+            "items": {
+              "$ref": "#/components/schemas/CoverageWeek"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_at",
+          "weeks",
+          "unexplained_classes"
         ],
         "type": "object"
       },
@@ -29570,6 +29686,76 @@
           }
         },
         "summary": "Recently deleted: the soft-deleted securables the caller owns or dropped, all of them for a workspace admin, newest drop first, before their `purge_after`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/failure-causes": {
+      "get": {
+        "operationId": "get_failure_causes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many weeks to answer, the current one included: 1 to 12, 4 when absent.",
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCoverage"
+                }
+              }
+            },
+            "description": "The weeks with kept history, the current one first.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many of a workspace's failed queries the diagnosis rules explained, by week, with the causes and the most frequent error classes of the failures no rule explained.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
