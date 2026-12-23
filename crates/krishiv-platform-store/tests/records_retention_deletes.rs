@@ -310,6 +310,7 @@ async fn rows_past_the_period_or_exported_leave_and_the_rest_are_held_and_counte
         BTreeMap::from([
             ("audit_records", 0),
             ("org_audit_records", 0),
+            ("lineage_events", 0),
             ("query_history", 3)
         ])
     );
