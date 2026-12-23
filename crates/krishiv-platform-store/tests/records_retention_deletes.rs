@@ -310,6 +310,7 @@ async fn rows_past_the_period_or_exported_leave_and_the_rest_are_held_and_counte
         BTreeMap::from([
             ("audit_records", 0),
             ("org_audit_records", 0),
+            ("lineage_events", 0),
             ("query_history", 3)
         ])
     );
@@ -717,5 +718,70 @@ async fn a_new_claim_in_the_middle_of_a_run_starts_at_the_first_holder() -> Test
     // P's held row is counted once, not once per claim.
     assert_eq!(counts.held_unexported.get("query_history"), Some(&1));
     admin.close().await?;
+    Ok(())
+}
+
+/// Lineage events carry the start of their day, so a whole day ties: a full batch still ends at `batch` rows, and
+/// the rule for exported rows is the one of every other table (LI-1a).
+#[tokio::test]
+async fn lineage_events_of_one_day_leave_in_batches() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    organization(&mut admin, "open").await?;
+    old_partition(&mut admin, "lineage_events", 100).await?;
+    old_partition(&mut admin, "lineage_events", 40).await?;
+    // Five rows past every period; of the three past the plan's only, one is exported.
+    for (ago, position) in [
+        (100, 1),
+        (100, 2),
+        (100, 3),
+        (100, 4),
+        (100, 5),
+        (40, 10),
+        (40, 11),
+        (40, 12),
+    ] {
+        admin_sql(
+            &mut admin,
+            &format!(
+                "INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, \
+                     source_node, source_kind, source_text, target_node, target_kind, target_text, principal_id, \
+                     principal_kind, is_copy, position, positioned_at) \
+                 SELECT '{ORG}', '{WS_A}', gen_random_uuid(), d + interval '1 hour', d, 'ingest', 'ingest', \
+                     'k{position}', 'path:a', 'path', 'a', 'path:b', 'path', 'b', 'p', 'service', false, \
+                     {position}, now() \
+                 FROM (SELECT ((now() AT TIME ZONE 'UTC')::date - {ago})::timestamp AT TIME ZONE 'UTC') AS f (d)"
+            ),
+        )
+        .await?;
+    }
+    admin_sql(
+        &mut admin,
+        &format!(
+            "INSERT INTO system_exports (org_id, workspace_id, table_name, position) \
+             VALUES ('{ORG}', '{WS_A}', 'lineage_events', 10)"
+        ),
+    )
+    .await?;
+    let counters = Arc::new(RecordsCounters::default());
+    run(&db, &counters, 2).await?;
+    let left: Vec<i64> =
+        sqlx::query_scalar("SELECT position FROM lineage_events ORDER BY position")
+            .fetch_all(&mut admin)
+            .await?;
+    assert_eq!(left, [11, 12]);
+    assert_eq!(
+        counters.snapshot().held_unexported.get("lineage_events"),
+        Some(&2)
+    );
+    let records = apply_records(&mut admin, "audit_records").await?;
+    assert_eq!(
+        records,
+        [
+            r#"{"rows": {"lineage_events": 2}}"#,
+            r#"{"rows": {"lineage_events": 2}}"#,
+            r#"{"rows": {"lineage_events": 2}}"#
+        ]
+    );
     Ok(())
 }
