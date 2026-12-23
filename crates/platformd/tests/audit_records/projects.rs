@@ -3,7 +3,7 @@
 
 //! Projects: no route here has a call yet.
 
-use super::Area;
+use super::{Area, Run, TestResult, leaves_its_records};
 
 pub(crate) const AREA: Area = Area {
     name: "projects",
@@ -12,6 +12,11 @@ pub(crate) const AREA: Area = Area {
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |_: &mut Run<'_>| Ok(()))
+}
 
 /// The served operations of the area that record and need a caller, by name.
 const OPERATIONS: [&str; 2] = ["get_project_deployment_bundle", "plan_project_deployment"];

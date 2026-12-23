@@ -627,9 +627,21 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
         .to_owned())
 }
 
-/// No operation is in no area, in two, or in one after its route is gone. Needs no database.
+/// No operation is in no area, in two, or in one after its route is gone, and an area's lists name operations of its
+/// own only. Needs no database.
 #[test]
 fn the_areas_together_are_the_registry() {
+    for area in AREAS {
+        assert!(area.operations.is_sorted(), "{}: not sorted", area.name);
+        let lists = [area.without_allowed, area.without_failed];
+        for operation in lists.iter().chain(area.elsewhere).copied().flatten() {
+            assert!(
+                area.operations.contains(operation),
+                "{operation} is not of the area {}",
+                area.name
+            );
+        }
+    }
     let mut named: Vec<_> = AREAS.iter().flat_map(|a| a.operations).copied().collect();
     named.sort_unstable();
     assert_eq!(named, operations().into_keys().collect::<Vec<_>>());
@@ -684,6 +696,10 @@ async fn run_area(area: &Area, calls: impl AsyncFnOnce(&mut Run<'_>) -> TestResu
             area.operations.contains(operation),
             "{operation} is not of the area {}",
             area.name
+        );
+        assert!(
+            !area.elsewhere.iter().any(|all| all.contains(operation)),
+            "{operation} has a call here, so it is not elsewhere"
         );
     }
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
