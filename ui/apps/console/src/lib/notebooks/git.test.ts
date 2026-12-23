@@ -8,6 +8,8 @@ import {
   operationProblem,
   problemOf,
   problemText,
+  readSides,
+  SIDE_MAX_BYTES,
   sideText,
   type GitOperation,
   type GitProblem,
@@ -107,5 +109,27 @@ describe("a conflict's side", () => {
     expect(sideText(nb, "x.json")).toBe(nb);
     expect(sideText("<<<<<<< mine", "x.ipynb")).toBe("<<<<<<< mine");
     expect(sideText("{}", "x.ipynb")).toBe("{}");
+  });
+});
+
+describe("the two sides of a conflict", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("are held to the size limit where no size is said", async () => {
+    vi.spyOn(api, "POST").mockResolvedValue({ data: { ticket: "t" }, response: new Response() } as never);
+    vi.stubGlobal(
+      "fetch",
+      async (req: Request) => new Response(req.url.includes("mine") ? "x".repeat(SIDE_MAX_BYTES + 1) : "y"),
+    );
+    const side = (p: string) => ({ relay_path: p }) as never;
+    const read = await readSides("ws", "gco", {
+      path: "a.sql",
+      mine: side("http://relay.test/k/mine"),
+      theirs: side("http://relay.test/k/theirs"),
+    } as never);
+    expect(read).toEqual({ mine: { kind: "large" }, theirs: { kind: "text", text: "y" } });
   });
 });

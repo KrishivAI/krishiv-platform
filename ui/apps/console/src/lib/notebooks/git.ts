@@ -220,7 +220,10 @@ export async function readSides(
     if (s.absent || !s.relay_path) return { kind: "absent" };
     if ((s.size ?? 0) > SIDE_MAX_BYTES) return { kind: "large" };
     const res = await dataPlane(s.relay_path, answer.ticket, { method: "GET" }, { scheme: "Bearer" });
-    const text = await res.text();
+    // The size may not be said: the side read is held to the same limit.
+    const blob = await res.blob();
+    if (blob.size > SIDE_MAX_BYTES) return { kind: "large" };
+    const text = await blob.text();
     return text.includes("\0") ? { kind: "binary" } : { kind: "text", text: sideText(text, conflict.path) };
   };
   const [mine, theirs] = await Promise.all([read(conflict.mine), read(conflict.theirs)]);

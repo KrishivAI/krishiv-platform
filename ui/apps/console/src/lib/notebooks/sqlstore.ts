@@ -48,6 +48,11 @@ export class SqlStore {
     for (const c of cells) this.#versions.delete(c);
   }
 
+  /** Answers when the cells' writes asked for so far have ended, well or not. */
+  async settled(cells: string[]): Promise<void> {
+    await Promise.allSettled(cells.map((c) => this.#tail.get(c)));
+  }
+
   /** A run started: stores it as `running`, after the cell's earlier writes. */
   begin(cell: string, execution: string, source_hash: string): StoredRun {
     const running: SqlOutputWrite = { execution, source_hash, state: "running", outputs: [] };

@@ -159,7 +159,13 @@
     sqlStore.saw(cells);
     const next: Record<string, StoredCell> = {};
     for (const c of cells.filter(isSqlCell)) {
-      if (runs[c.cell_id]) continue;
+      const r = runs[c.cell_id];
+      if (r) {
+        // A follow of a stored run that failed (no counter) is tried again; a run of this page stays.
+        const retry = r.n === undefined && !r.busy && r.error !== undefined;
+        if (!retry || (c.state === "running" && r.note === "not-kept")) continue;
+        delete runs[c.cell_id];
+      }
       if (c.state === "running") void followStored(c);
       else next[c.cell_id] = c;
     }
@@ -256,6 +262,10 @@
     if (!nb) return;
     outputNote = undefined;
     const ids = cell === undefined ? nb.cells.map((c) => c.id) : [cell];
+    // A write still on its way would store again what is cleared here.
+    await sqlStore.settled(ids);
+    const running = () => ids.filter((id) => runs[id]?.busy);
+    const before = running();
     let refused: string[] = [];
     try {
       refused = await clearOutputs(file, ticket, cell);
@@ -265,6 +275,8 @@
       else outputNote = m.clearFailed();
       return;
     }
+    // A cell that runs here keeps its output too: the relay cannot refuse a run it has not stored yet.
+    refused = [...new Set([...refused, ...before, ...running()])];
     const done = ids.filter((id) => !refused.includes(id));
     py?.cleared(done);
     sqlStore.forget(done);

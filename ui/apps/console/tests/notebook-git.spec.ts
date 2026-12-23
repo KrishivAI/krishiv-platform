@@ -9,7 +9,8 @@ import { GIT_SERVED } from "../src/lib/notebooks/served";
 import { NB_FILE, NOTEBOOK, relayNotebook, stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
-test.skip(!GIT_SERVED, "the git-copies routes are not served yet");
+// playwright.git.config.ts runs these on a build with the panel on.
+test.skip(!GIT_SERVED && !process.env.KRISHIV_TEST_GIT_SERVED, "the git-copies routes are not served yet");
 
 type Json = Record<string, unknown>;
 const WS = "ws_01jde6x3rgf8xsrbaebxn7q37a";

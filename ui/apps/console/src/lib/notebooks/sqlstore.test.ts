@@ -43,6 +43,15 @@ describe("SqlStore", () => {
     ]);
   });
 
+  it("says when the writes asked for so far have ended", async () => {
+    const r = relay();
+    const store = new SqlStore(r.io);
+    void store.begin("c", "s1", "h");
+    expect(r.writes).toEqual([]);
+    await store.settled(["c", "another"]);
+    expect(states(r)).toEqual(["s1 running"]);
+  });
+
   it("goes over the object read at the open, and over one it did not know, once", async () => {
     const r = relay({ execution: "old", version: "o1" });
     const known = new SqlStore(r.io);
