@@ -2,7 +2,16 @@
 // Copyright 2026 Krishiv AI
 //! The module routes the public router mounts.
 
+use crate::ext::Extensions;
+use crate::flag_routes;
+use crate::webhook_routes;
+use krishiv_platform_api::frame_entries;
+use krishiv_platform_api::system_health::system_health_entries;
 use krishiv_platform_api::{ApiRouter, RouteEntry};
+use krishiv_platform_projects::routes::project_entries;
+use krishiv_platform_records::alert_routes::alert_rule_entries;
+use krishiv_platform_records::audit::audit_entries;
+use krishiv_platform_records::queries::query_entries;
 
 use super::ServeError;
 use crate::mounts;
@@ -41,5 +50,42 @@ pub(super) fn identity_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_identity::statement_token::entries());
+    entries
+}
+
+/// The public listener's entries: the frame's and every mounted module's. [`start`] leaves out the volumes' files
+/// when the install has no store for them ([`crate::volume_files`]).
+#[must_use]
+pub fn public_entries() -> Vec<&'static RouteEntry> {
+    public_entries_with(&Extensions::open())
+}
+
+/// [`public_entries`] over `ext`: the workspace lifecycle is `ext`'s.
+#[must_use]
+pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
+    let mut entries = frame_entries();
+    entries.extend(identity_entries());
+    entries.extend(krishiv_platform_access::entries());
+    entries.extend(ext.tenancy.entries());
+    entries.extend(krishiv_platform_computes::statement_api::entries());
+    entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::volumes::route::entries());
+    entries.extend(krishiv_platform_catalog::api::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::proposals::routes::entries());
+    entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(query_entries());
+    entries.extend(krishiv_platform_cost::entries());
+    entries.extend(krishiv_platform_dashboards::routes::entries());
+    entries.extend(krishiv_platform_dashboards::alert_api::entries());
+    entries.extend(alert_rule_entries());
+    entries.extend(audit_entries());
+    entries.extend(krishiv_platform_notebooks::routes::entries());
+    entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
+    // Self-hosted only: the open edition's binary is the one that mounts it.
+    entries.extend(system_health_entries());
+    entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(project_entries());
     entries
 }

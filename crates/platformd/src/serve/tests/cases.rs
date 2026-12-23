@@ -2,6 +2,13 @@
 // Copyright 2026 Krishiv AI
 //! Unit tests of `serve.rs`.
 
+use krishiv_platform_api::console::Console;
+use krishiv_platform_api::forwarded::Forwarded;
+use krishiv_platform_outbound::Egress;
+
+use super::super::config::{forwarded, published_on_loopback};
+use super::super::console::browser_origin;
+use super::super::sign_in::rp_id;
 use super::super::*;
 
 /// The document's reserved workspace names are the names the server refuses: the ones reserved for every
