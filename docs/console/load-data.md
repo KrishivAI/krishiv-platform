@@ -24,22 +24,30 @@ There are two ways to start:
 - **`READ`** on the volume. To upload the file from this page, `WRITE` on it too.
 - **`CREATE TABLE`** on the schema the table goes in.
 - **`USE`** on the catalogs and schemas of both.
-- **A compute that you may use.** It reads the file and writes the table.
+- **The workspace role `operator` or `admin`.** Everybody else only reads, whatever their grants are.
+- **A compute that you may use, and that can write.** Its engine is 0.4.0 or later, and it was restarted after the
+  platform was upgraded. A compute on the `docker` backend cannot load a table.
 
-The [access model](../reference/identity/access.md) explains verbs and grants.
+The [access model](../reference/identity/access.md#what-a-statement-may-do) explains roles, verbs and grants.
 
 ### 1. The file
 
 Type the volume's full name, for example `main.raw.landing`. Then do one of these:
 
-- **Upload a file.** It goes to the volume's root and can be up to 5 GB. The console must be open at its `https`
-  address.
+- **Upload a file.** It goes to the volume's root under its own name, and can be up to 5 GB. If the root already has a
+  file of that name, the upload is refused: rename your file, or use the one that is there. The console must be open at
+  its `https` address.
 - Type the **Path in the volume** of a file that is already there, for example `incoming/orders.csv`, and choose **Use
   this file**.
 
+The console then reads the file's first 1,000 rows at once, on the compute chosen at the top of the console. So choose
+the compute first. If it is stopped, the read starts it, and it is billed while it runs. **Load into a table** in a
+volume reads the file in the same way.
+
 ### 2. The columns
 
-The console guesses from the file's name how to read it. Change what is wrong:
+The console guesses from the file's name how to read it. Change what is wrong, then choose **Read again with these
+options**:
 
 | Format | Options |
 |---|---|
@@ -47,9 +55,7 @@ The console guesses from the file's name how to read it. Change what is wrong:
 | JSON | One object on each line, or **One JSON document over many lines** |
 | Parquet | None |
 
-Choose **Read the first 1,000 rows**. This runs on the compute chosen at the top of the console. If that compute is
-stopped, reading starts it, and it is billed while it runs. If you change an option afterwards, choose **Read again
-with these options**.
+If the read fails, the console shows why. Correct the cause and read the file again.
 
 The console shows up to 50 of the rows, with a type above each column that you can change. No table is written in this
 step.
@@ -71,7 +77,7 @@ If some of the rows read do not fit a column's type, the console shows an exampl
 
 | Choice | What happens |
 |---|---|
-| **Keep the column** as it is | Values that do not fit become empty (`NULL`), in the whole file |
+| **Keep the column *type*; those *n* become empty** | Values that do not fit become empty (`NULL`), in the whole file |
 | **Make the column text** | Every value is kept as it is written |
 | **Stop; I will fix the file** | Nothing is loaded. Upload the corrected file and read it again |
 
@@ -84,23 +90,26 @@ Check the catalog, schema and table, which the console fills in from the volume 
 table**, read **What will be loaded**, and choose **Create the table**. When the load is done, the console opens the new
 table.
 
+A table that has the name already is not replaced. Choose another name, or [add the rows to it](#appends).
+
 The load takes the file as it was when you read it. If someone changes the file in between, nothing is loaded. Choose
 **Read the file again** and check its columns.
 
 ### When a load does not finish
 
-- **The load failed.** The console shows the reason. Correct it, and load the file again.
+- **The load failed.** The console shows the reason. No new table is left behind. Correct the cause, and load the file
+  again.
 - **"It is not known whether the rows reached"** the table. The console lost the answer, and the load may have worked.
-  Open the table and look at its **History** before you do anything else, because a second load could add the rows
-  twice. If the rows are not there, choose **Start over**.
+  Open the table and look at its [**History**](catalog.md#browse) before you do anything else, because a second load
+  could add the rows twice. If the rows are not there, choose **Start over**.
 
 ## Appends
 
 > **Draft.** Adding a file's rows to a table is part of **Table from a file**, and waits for the same two things.
 
 To add a file's rows to a table that exists, go through the same steps. In the third step, name the table, choose **Add
-the rows to an existing table**, and then **Add the rows**. You need `WRITE` on the table, and not `CREATE TABLE` on
-its schema.
+the rows to an existing table**, and then **Add the rows**. You need `WRITE` on the table.
+`CREATE TABLE` on its schema is not needed.
 
 - **Columns are matched by name**, not by their order in the file.
 - **Rows are only added.** The rows in the table stay as they are. The page cannot replace a table's rows.
