@@ -300,8 +300,11 @@ async fn lock_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> 
     Ok(hold_lock!(tx, "pg_advisory_xact_lock", org)?)
 }
 
-/// A retention delete step's side of the [`HOLD_LOCK`]: shared, until the transaction ends.
-pub(crate) async fn share_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> {
+/// A retention delete step's side of the hold lock: shared, until the transaction ends.
+///
+/// # Errors
+/// The store.
+pub async fn share_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> {
     Ok(hold_lock!(tx, "pg_advisory_xact_lock_shared", org)?)
 }
 
