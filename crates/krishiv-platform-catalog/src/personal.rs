@@ -100,9 +100,11 @@ pub async fn ensure(
     if catalog.kind != "managed" {
         return Ok(false);
     }
+    // Locked, so that no schema is made for a person whose deactivation commits meanwhile; one that starts now
+    // waits, and so sees this schema among what they own.
     let Some(found) = sqlx::query(
         "SELECT name, email FROM principals \
-         WHERE org_id = $1 AND id = $2 AND kind = 'person' AND state <> 'deactivated'",
+         WHERE org_id = $1 AND id = $2 AND kind = 'person' AND state <> 'deactivated' FOR SHARE",
     )
     .bind(org)
     .bind(person)
@@ -133,12 +135,15 @@ pub async fn ensure(
     loop {
         // Live or in the trash, it is theirs; `files` is made with the schema alone, so one they dropped or renamed
         // stays so.
-        if has_schema(conn, catalog.id, person).await? {
+        if has_schema(conn, org, workspace, catalog.id, person).await? {
             return Ok(false);
         }
         let used: Vec<String> = sqlx::query_scalar(
-            "SELECT name_key FROM schemas WHERE catalog_id = $1 AND starts_with(name_key, $2)",
+            "SELECT name_key FROM schemas \
+             WHERE org_id = $1 AND workspace_id = $2 AND catalog_id = $3 AND starts_with(name_key, $4)",
         )
+        .bind(org)
+        .bind(workspace)
         .bind(catalog.id)
         .bind(stem)
         .fetch_all(&mut *conn)
@@ -174,12 +179,17 @@ pub async fn ensure(
 /// Whether the person has a schema in the catalog, live or in the trash.
 async fn has_schema(
     conn: &mut PgConnection,
+    org: Uuid,
+    workspace: Uuid,
     catalog: Uuid,
     person: Uuid,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM schemas WHERE catalog_id = $1 AND personal_of = $2)",
+        "SELECT EXISTS (SELECT 1 FROM schemas \
+         WHERE org_id = $1 AND workspace_id = $2 AND catalog_id = $3 AND personal_of = $4)",
     )
+    .bind(org)
+    .bind(workspace)
     .bind(catalog)
     .bind(person)
     .fetch_one(conn)

@@ -3,6 +3,7 @@
 //! Personal schemas on a real Postgres (`catalog.md` section 4.2): the member step and the backfill.
 
 use std::error::Error;
+use std::time::Duration;
 
 use krishiv_platform_api::member_step::MemberStep;
 use krishiv_platform_catalog::personal::{Backfill, PersonalSchemas};
@@ -197,6 +198,30 @@ async fn only_an_active_or_pending_person_gets_one() -> TestResult {
     for principal in [service, team, gone, Uuid::new_v4()] {
         w.joined(principal).await?;
     }
+    assert_eq!(w.schemas().await?, Vec::<Schema>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deactivation_under_way_is_waited_for() -> TestResult {
+    let w = Ws::new().await?;
+    w.users_catalog().await?;
+    let asha = w.principal("person", "Asha", "asha@example.com").await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("UPDATE principals SET state = 'deactivated' WHERE id = $1")
+        .bind(asha)
+        .execute(&mut *tx)
+        .await?;
+    let joining = w.joined(asha);
+    tokio::pin!(joining);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut joining)
+            .await
+            .is_err(),
+        "the member step did not wait for the deactivation"
+    );
+    tx.commit().await?;
+    joining.await?;
     assert_eq!(w.schemas().await?, Vec::<Schema>::new());
     Ok(())
 }
