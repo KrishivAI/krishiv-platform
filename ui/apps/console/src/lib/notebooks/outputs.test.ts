@@ -225,6 +225,11 @@ describe("stored object marks", () => {
     expect(applyRead(again, { ...obj, too_large: true, source_hash: "cd" })).toBe(again);
   });
 
+  it("takes the store's mark that the bridge lost a part, which names no count", () => {
+    expect(applyRead(emptyOutput(), { ...obj, lost: true })).toMatchObject({ lostSome: true, lost: 0 });
+    expect(applyRead(emptyOutput(), obj).lostSome).toBe(false);
+  });
+
   it("a new run forgets the marks of the one before", () => {
     const marked = applyRead(emptyOutput(), { ...obj, source_hash: "ab", too_large: true });
     const { o } = feed(marked, [[n("B", 0), start]]);

@@ -160,6 +160,7 @@ async function open(
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
     async (route: Route) => {
+      if (route.request().method() === "PUT") return route.fulfill({ json: { object_version: "o1" } });
       if (route.request().method() !== "DELETE") return route.fulfill({ json: s.outputs });
       const h = await route.request().allHeaders();
       s.clears.push({ cell: new URL(route.request().url()).searchParams.get("cell"), auth: h["authorization"] });
@@ -300,6 +301,7 @@ test("a reconnect mid-cell reads the stored outputs first and shows each message
         execution: req.header.msg_id,
         exec_no: 1,
         seq: 2,
+        object_version: "o1",
         outputs: [{ output_type: "stream", name: "stdout", text: "a\nb\n" }],
       },
     ],
@@ -512,6 +514,7 @@ test("opening shows my stored outputs, too large or from an earlier version; the
     execution: `ex-${cell_id}`,
     exec_no: 1,
     seq: 2,
+    object_version: `o-${cell_id}`,
     ...extra,
   });
   const embedded: string[] = [];
@@ -604,7 +607,13 @@ test("a notebook whose kernel runs is attached to at its open: its output goes o
     const at = { cell_id: "py1", execution: ran.header.msg_id, kernel_no: 1, exec_no: 1 };
     s.outputs = {
       cells: [
-        { ...at, kernel: KERNEL.id, seq: 1, outputs: [{ output_type: "stream", name: "stdout", text: "before\n" }] },
+        {
+          ...at,
+          kernel: KERNEL.id,
+          seq: 1,
+          object_version: "o1",
+          outputs: [{ output_type: "stream", name: "stdout", text: "before\n" }],
+        },
       ],
     };
     s.bridge.table = { cells: [{ ...at, acked_seq: 1 }], lost: [] };

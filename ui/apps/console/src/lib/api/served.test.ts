@@ -10,7 +10,9 @@ import { describe, expect, it } from "vitest";
 import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
+import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { BACKUPS_SERVED } from "#lib/org/served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
@@ -73,9 +75,31 @@ const WAITING: Record<string, readonly string[]> = {
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
   ],
+  // The Backups page waits for the backup worker's routes.
+  "BKP-1 routes": [
+    "GET /org/system/backup-schedule",
+    "PUT /org/system/backup-schedule",
+    "GET /org/system/backups",
+    "POST /org/system/backups",
+  ],
   // What changed outside a project: `projects/served.ts` keeps the page out of reach.
   "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
 };
+
+/** What the notebook page's Git panel calls; `notebooks/served.ts` keeps it out of reach (NB2-6). */
+const GIT_ROUTES: readonly string[] = [
+  "GET /w/{}/git-copies",
+  "GET /w/{}/git-copies/{}",
+  "GET /w/{}/git-copies/{}/operations/{}",
+  "POST /w/{}/git-copies/{}:abort-merge",
+  "POST /w/{}/git-copies/{}:checkout",
+  "POST /w/{}/git-copies/{}:commit",
+  "POST /w/{}/git-copies/{}:discard",
+  "POST /w/{}/git-copies/{}:pull",
+  "POST /w/{}/git-copies/{}:push",
+  "POST /w/{}/git-copies/{}:resolve",
+  "POST /w/{}/git-copies/{}:status",
+];
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
 const CLOSED_PAGES = ["jobs", "notebooks", "files"];
@@ -107,6 +131,7 @@ describe("the routes the console calls", () => {
   const waiting = new Set(Object.values(WAITING).flat());
   const parts = Object.entries(COMPUTE_PARTS) as [ServedPart, readonly string[]][];
   const closed = new Set(parts.filter(([part]) => !SERVED[part]).flatMap(([, routes]) => routes));
+  if (!GIT_SERVED) for (const c of GIT_ROUTES) closed.add(c);
 
   it("are served, or wait for the row that brings them", () => {
     const missing = [...called]
@@ -129,8 +154,18 @@ describe("the routes the console calls", () => {
     }
   });
 
+  it("open the Git panel exactly when the server answers all of it", () => {
+    expect(GIT_ROUTES.filter((c) => !called.has(c))).toEqual([]);
+    expect(GIT_SERVED).toBe(GIT_ROUTES.every((c) => served.has(c)));
+  });
+
   it("open Replay on a finished run exactly when the server answers it", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("lead to Backups only when the server answers all of it", () => {
+    // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
+    if (BACKUPS_SERVED) expect(WAITING["BKP-1 routes"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
   });
 
   it("link to the access requests exactly when the server answers all of them", () => {

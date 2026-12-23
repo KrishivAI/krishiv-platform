@@ -25,9 +25,8 @@
     type JobFormValues,
     type Problems,
     unclaimed,
-    zoneChoices,
-    zoneName,
   } from "#lib/jobs/form.ts";
+  import { zoneChoices, zoneName } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FirePreview from "./FirePreview.svelte";

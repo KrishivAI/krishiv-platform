@@ -21,6 +21,13 @@ export const partStorage = (): string => msg("system", "partStorage", "Storage")
 export const partSigningKey = (): string => msg("system", "partSigningKey", "Signing key");
 export const partCollector = (): string => msg("system", "partCollector", "Records collector");
 export const partDisk = (): string => msg("system", "partDisk", "Disk");
+export const partBackup = (): string => msg("system", "partBackup", "Backups");
+export const backups = (): string => msg("system", "backups", "Backups");
+export const reasonBackupNotConfigured = (): string => msg("system", "reasonBackupNotConfigured", "Backups are not set up.");
+export const reasonBackupNotRunning = (): string => msg("system", "reasonBackupNotRunning", "The backup worker is not running.");
+export const reasonBackupFailures = (): string => msg("system", "reasonBackupFailures", "The last backups failed.");
+export const reasonOverdue = (): string => msg("system", "reasonOverdue", "A backup is overdue.");
+export const reasonKitOutdated = (): string => msg("system", "reasonKitOutdated", "The recovery kit is out of date.");
 export const reasonSlow = (): string => msg("system", "reasonSlow", "The database answers slowly.");
 export const reasonPoolFull = (): string => msg("system", "reasonPoolFull", "Every database connection is in use, so requests wait for one.");
 export const reasonMigrationsBehind = (): string => msg("system", "reasonMigrationsBehind", "The database schema is older than this release needs.");
