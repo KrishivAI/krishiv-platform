@@ -539,6 +539,13 @@ async fn a_grant_on_a_foreign_path_stands_on_its_catalogs_row() -> TestResult {
         (Kind::View, format!("{catalog}/s/t")),
         (Kind::Schema, format!("{managed}/s")),
         (Kind::Table, format!("{managed}/s/t")),
+        // No canonical path, so nothing to lock.
+        (Kind::Schema, format!("{catalog}/")),
+        (Kind::Table, format!("{catalog}/a/b/c")),
+        (
+            Kind::Schema,
+            format!("{}/s", catalog.to_string().to_uppercase()),
+        ),
     ] {
         let mut wrong = tx(&w).await?;
         let refused = grant_write(&mut wrong, &call(&w, kind, &id, &adds(read), &[])).await;

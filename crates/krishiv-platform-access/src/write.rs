@@ -667,15 +667,18 @@ pub(crate) async fn lock_securable(
     let (sql, id) = match Uuid::parse_str(object_id) {
         Ok(id) => (sql, id),
         // A volume's paths are under a row that no drop of a foreign catalog touches.
-        Err(_) => match ForeignObject::parse(object_id).filter(|_| kind != Kind::Volume) {
-            Some(object) => match (kind, &object.table) {
-                (Kind::Schema, None) | (Kind::Table, Some(_)) => {
-                    (LOCK_FOREIGN_CATALOG, object.catalog)
-                }
-                // A path its kind cannot have is no object, and would be written without a lock.
-                _ => return Ok(Securable::Gone),
-            },
-            None => return Ok(Securable::NoTrash),
+        Err(_) if kind == Kind::Volume || !object_id.contains('/') => {
+            return Ok(Securable::NoTrash);
+        }
+        Err(_) => match (kind, ForeignObject::parse(object_id)) {
+            (Kind::Schema, Some(object)) if object.table.is_none() => {
+                (LOCK_FOREIGN_CATALOG, object.catalog)
+            }
+            (Kind::Table, Some(object)) if object.table.is_some() => {
+                (LOCK_FOREIGN_CATALOG, object.catalog)
+            }
+            // Any other path names no object, and its grant would be written without a lock.
+            _ => return Ok(Securable::Gone),
         },
     };
     let dropped: Option<bool> = sqlx::query_scalar(sql)
