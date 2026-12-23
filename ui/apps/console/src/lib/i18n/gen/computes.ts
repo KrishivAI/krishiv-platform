@@ -44,6 +44,8 @@ export const stopName = (values: { name: string | number }): string => msg("comp
 export const edit = (): string => msg("computes", "edit", "Edit");
 export const deleteAction = (): string => msg("computes", "deleteAction", "Delete");
 export const connect = (): string => msg("computes", "connect", "Connect");
+export const stoppedRunTitle = (values: { name: string | number }): string => msg("computes", "stoppedRunTitle", "The query did not run: {name} is stopped", values);
+export const startAndRun = (values: { name: string | number }): string => msg("computes", "startAndRun", "Start {name} and run again", values);
 export const startFailed = (values: { name: string | number; reason: string | number }): string => msg("computes", "startFailed", "{name} did not start: {reason}", values);
 export const stopFailed = (values: { name: string | number; reason: string | number }): string => msg("computes", "stopFailed", "{name} did not stop: {reason}", values);
 export const stopTitle = (values: { name: string | number }): string => msg("computes", "stopTitle", "Stop {name}?", values);
@@ -69,9 +71,6 @@ export const runningSince = (): string => msg("computes", "runningSince", "Runni
 export const runningSinceValue = (values: { time: string | number; duration: string | number }): string => msg("computes", "runningSinceValue", "{time}, {duration}", values);
 export const queries = (): string => msg("computes", "queries", "Queries");
 export const queriesValue = (values: { running: string | number; queued: string | number }): string => msg("computes", "queriesValue", "{running} running, {queued} queued", values);
-export const stopsWhenIdle = (): string => msg("computes", "stopsWhenIdle", "Stops when idle");
-export const idleAfterLong = (values: { duration: string | number }): string => msg("computes", "idleAfterLong", "after {duration} without a query", values);
-export const idleNeverLong = (): string => msg("computes", "idleNeverLong", "Never: it runs, and costs, until someone stops it");
 export const kind = (): string => msg("computes", "kind", "Kind");
 export const backend = (): string => msg("computes", "backend", "Runs as");
 export const backendLocal = (): string => msg("computes", "backendLocal", "A local process on this server");

@@ -1,0 +1,1 @@
+- Changed: a job sends each SQL statement once. When a statement was sent and its result is not known (a lost session, a timeout, an engine that stopped), the run fails, names the statement, and the task is not retried by itself, because the statement may have taken effect.

@@ -299,7 +299,7 @@ async fn change_password(
     let path = me::PASSWORD_CHANGE.path;
     if let Err(refused) = limits
         .peer(path, context.from.address)
-        .and_then(|()| limits.address(path, &principal))
+        .and_then(|_| limits.address(path, &principal))
     {
         return Ok(refused.into_response());
     }

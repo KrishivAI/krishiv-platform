@@ -79,8 +79,9 @@ Builds read the checked-in query data in `.sqlx/`. After you change a `query!`, 
 .github/scripts/sync-main.sh            # or: sync-main.sh <remote>/main
 ```
 
-It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock` and the others), writes them again
-and commits the merge with your sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
+It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock`, the schemas of the console and
+the TypeScript SDK and the others), writes them again (the schemas need `pnpm`) and commits the merge with your
+sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
 it and run the script again. Never resolve a generated file by hand.
 Main's `Cargo.lock` replaces yours: if your branch had bumped a dependency in the lock file only, run
 `cargo update -p <crate>` again.
@@ -153,6 +154,10 @@ yourself.
   private terms, PR policy) and its `gates-ready` stays red; the whole gate runs when you mark it ready for review
   and on every push after that.
 - Tests come with the change, and docs are updated in the same pull request.
+- A new migration (`crates/krishiv-platform-store/migrations/`) has a version later than the newest on `main`, a version no
+  other migration has, and starts with `SET lock_timeout = '5s';` (a `-- no-transaction` file for `CREATE INDEX
+  CONCURRENTLY` is the exception). `cargo xtask migrations --base origin/main` checks it; a migration already on `main`
+  never changes (`frozen-migrations`).
 - A change under `crates/` or `ui/` adds a changelog fragment ([`changelog.d/`](changelog.d/README.md)); do not edit
   `CHANGELOG.md`.
 - Fill in the pull request template: what and why, and the commands you ran with their results.

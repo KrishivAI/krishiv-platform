@@ -78,7 +78,7 @@ export const methodSso = (): string => msg("signin", "methodSso", "Single sign-o
 export const methodSsoHelp = (): string => msg("signin", "methodSsoHelp", "No password or passkey. Every organization admin must have signed in with a provider first.");
 export const limits = (): string => msg("signin", "limits", "Sessions and tokens");
 export const idle = (): string => msg("signin", "idle", "A console session ends after idle (minutes)");
-export const idleHelp = (): string => msg("signin", "idleHelp", "15 to 43,200 (30 days). 720 is 12 hours.");
+export const idleHelp = (): string => msg("signin", "idleHelp", "15 to 43,200 (30 days). 720 is 12 hours. A session ends after 7 days even in use.");
 export const token = (): string => msg("signin", "token", "Longest token lifetime (days)");
 export const tokenHelp = (): string => msg("signin", "tokenHelp", "1 to 365. For personal tokens and service principals.");
 export const numberInvalid = (values: { least: string | number; most: string | number }): string => msg("signin", "numberInvalid", "Enter a whole number from {least} to {most}.", values);

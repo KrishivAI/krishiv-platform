@@ -2,14 +2,14 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: failure
      first (the failed task, its attempt and error class), then the run's facts (state, why it waits, version, trigger,
-     times), Cancel while it moves, and the task attempts of each repair pass with each SQL task's queries linked to
-     the Query page. Both reads repeat while the run moves. Logs, the timeline, Repair and Replay come with their
-     routes. -->
+     times), Cancel while it moves, Repair and Replay once it is over, and the task attempts of each repair pass with
+     each SQL task's queries linked to the Query page. Both reads repeat while the run moves. Logs and the timeline
+     come with their routes. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -33,9 +33,14 @@
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
+  import { pairSearch } from "#lib/jobs/pair.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+
+  // Only a finished run needs it.
+  const rerun = () => import("#lib/jobs/Rerun.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const jobName = $derived(page.params.job ?? "");
@@ -75,13 +80,24 @@
     return Number.isFinite(ms) ? durationText(Math.max(0, ms), loc) : m.noValue();
   };
 
-  let asked = $state(false);
+  // What the last action on this run did, said in the status line; another run's page starts without one.
+  type Said = { run: string; what: "cancel" } | { run: string; what: "repair"; pass: number } | Replayed;
+  type Replayed = { run: string; what: "replay"; started: string };
+  let lastSaid = $state<Said>();
+  const said = $derived(lastSaid?.run === runId ? lastSaid : undefined);
+  let statusLine: HTMLElement | undefined = $state();
+  /** After a dialog whose button may be gone: the status line takes the focus. */
+  async function say(next: Said) {
+    lastSaid = next;
+    await tick();
+    statusLine?.focus();
+  }
   const cancel = createMutation(() => ({
     mutationFn: async () =>
       body(await api.POST("/api/v1/w/{ws}/runs/{run}:cancel", { params: { path: { ws, run: runId } } })),
-    onMutate: () => (asked = false),
+    onMutate: () => (lastSaid = undefined),
     onSuccess: (done: Run) => {
-      asked = true;
+      lastSaid = { run: done.id, what: "cancel" };
       client.setQueryData(jobKeys.run(ws, runId), done);
     },
     onSettled: () => {
@@ -136,10 +152,46 @@
             {m.cancelRun()}
           </button>
         {/if}
+        {#if r.job_version != null}
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+          <a
+            class="k-btn"
+            href={resolve("/(app)/w/[ws]/jobs/[job]/compare", { ws, job: jobName }) + pairSearch(undefined, r.id)}
+          >
+            {m.compareRun()}
+          </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+        {/if}
+        {#if !v.busy && r.job_version != null}
+          <Lazy load={rerun}>
+            {#snippet children(Rerun)}
+              {#key r.id}
+                <Rerun
+                  {ws}
+                  run={r}
+                  attempts={tasks.data}
+                  onrepaired={(done) => say({ run: done.id, what: "repair", pass: done.repair_pass })}
+                  onreplayed={(next) => say({ run: runId, what: "replay", started: next.id })}
+                />
+              {/key}
+            {/snippet}
+          </Lazy>
+        {/if}
       </div>
     </div>
-    <div role="status">
-      {#if asked}<p class="k-callout">{m.cancelAsked()}</p>{/if}
+    <div role="status" tabindex="-1" bind:this={statusLine}>
+      {#if said?.what === "cancel"}
+        <p class="k-callout">{m.cancelAsked()}</p>
+      {:else if said?.what === "repair"}
+        <p class="k-callout">{m.repairQueued({ n: said.pass })}</p>
+      {:else if said?.what === "replay"}
+        <p class="k-callout jb-said">
+          {m.replayQueued()}
+          <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: jobName, run: said.started })}>
+            {m.replayOpen({ run: said.started })}
+          </a>
+        </p>
+      {/if}
     </div>
     {#if cancel.isError}<ErrorState error={cancel.error} title={m.cancelFailed()} />{/if}
 
@@ -170,6 +222,14 @@
       {#if r.wait_reason && v.state === "waiting"}<li>
           {m.runWaiting({ reason: waitReasonText(r.wait_reason) })}
         </li>{/if}
+      {#if r.replay_of}
+        <li>
+          {m.replayOf()}
+          <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: jobName, run: r.replay_of })}>
+            {r.replay_of}
+          </a>
+        </li>
+      {/if}
       {#if r.actor}<li>{m.runActor({ who: principalText(r.actor) })}</li>{/if}
       {#if r.fire_time}<li>{m.runFireTime({ time: time(r.fire_time) })}</li>{/if}
       {#if r.started_at}<li>{m.runStarted({ time: time(r.started_at) })}</li>{/if}
@@ -219,7 +279,10 @@
                   <tr>
                     <td class="lead" data-label={m.colTask()}>{a.task_key}</td>
                     <td data-label={m.colAttempt()}>{a.attempt}</td>
-                    <td data-label={m.colState()}><span class={badgeClass(av.tone)}>{av.word}</span></td>
+                    <td data-label={m.colState()}>
+                      <span class={badgeClass(av.tone)}>{av.word}</span>
+                      {#if a.replayed}<div class="jb-quiet">{m.attemptReplayed()}</div>{/if}
+                    </td>
                     <td data-label={m.colTook()}>{span(a.started_at, a.ended_at)}</td>
                     <td data-label={m.colQueries()}>
                       {#each a.query_ids as q, i (q)}
