@@ -174,6 +174,7 @@ mod reports;
 mod routes;
 use routes::{identity_entries, identity_routes};
 
+use crate::access_check::SessionAccess;
 use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
 use crate::compute_internal;
@@ -1262,6 +1263,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             log("compute_internal", &bound.to_string());
             let parts = compute_internal::Parts {
                 state: iceberg_state,
+                access: SessionAccess::new(store.clone(), Arc::new(SystemClock), authority.clone()),
                 ingest: &ingest,
                 store: store.clone(),
                 keys: keys.clone(),
