@@ -397,7 +397,7 @@ async fn a_platform_token_with_run_is_allowed_and_any_other_proof_is_not() -> Te
         );
     }
 
-    for state in ["suspended", "deactivated"] {
+    for state in ["pending", "deactivated"] {
         let mut tx = w.db.store.organization(w.org).await?;
         sqlx::query("UPDATE principals SET state = $2 WHERE id = $1")
             .bind(w.asha)
