@@ -147,14 +147,14 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
-use krishiv_platform_records::serve::IngestService;
+use krishiv_platform_records::serve::{IngestCounters, IngestService, IngestTotals};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
-use krishiv_platform_telemetry::metrics::StartQueue;
+use krishiv_platform_telemetry::metrics::{RecordsIngest, StartQueue};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use reports::{log_diagnoses_failure, memory_of_size};
 
@@ -280,6 +280,24 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
 /// hang the start without a message).
 pub const START_STEP_TIMEOUT: Duration = Duration::from_secs(30);
+/// The ingest's totals under the names the metrics show.
+fn records_totals(t: IngestTotals) -> RecordsIngest {
+    RecordsIngest {
+        taken: t.batches,
+        refused: t.refused,
+        applied: t.applied,
+        duplicate: t.duplicates,
+        stale: t.stale,
+        late: t.late,
+        rejected: t.rejected,
+        partial: t.partial,
+        invalid: t.invalid,
+        unknown_state: t.unknown_state,
+        too_old: t.too_old,
+        clock_ahead: t.clock_ahead,
+    }
+}
+
 /// The limit on `/readyz`'s read of the compatibility row and on `/metrics`' of the queue of starts.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The server-side limit (`lock_timeout` and `statement_timeout`) on each statement of that read, under
@@ -634,6 +652,8 @@ struct Ready {
     store: Store,
     /// The answers the public and ops listeners' frames counted.
     metrics: Arc<Metrics>,
+    /// What this process's records ingest counted.
+    records: Arc<IngestCounters>,
 }
 
 impl OpsProbe for Ready {
@@ -674,6 +694,8 @@ impl OpsProbe for Ready {
                     None
                 }
             };
+            self.metrics
+                .records_ingest(records_totals(self.records.snapshot()));
             self.metrics.render_with(queue)
         })
     }
@@ -932,10 +954,12 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::new(SuspendedSessions::new(Arc::new(sessions))) as Arc<dyn Work>
     });
 
+    let records = Arc::new(IngestCounters::default());
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
         store: store.clone(),
         metrics: Arc::clone(&metrics),
+        records: Arc::clone(&records),
     });
     let ops_table = RouteTable::new(ops_entries()).map_err(ServeError::Table)?;
     let ops_router = ops_router(
@@ -1267,7 +1291,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     };
 
     // One records ingest for the members that post over HTTP and the collectors this process runs.
-    let ingest = IngestService::new(store.clone(), Arc::default());
+    let ingest = IngestService::new(store.clone(), records);
     let compute_internal_router = match config.compute_internal {
         Some(_) => Some(compute_internal::router_over(
             iceberg_state,

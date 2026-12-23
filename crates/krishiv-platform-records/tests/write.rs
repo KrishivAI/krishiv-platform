@@ -568,7 +568,7 @@ async fn a_late_submitted_fills_the_ended_rows_once() -> TestResult {
 }
 
 #[tokio::test]
-async fn the_final_batch_sets_final_at_once_and_a_refusal_writes_nothing() -> TestResult {
+async fn the_final_batch_sets_final_at_once_and_a_refusal_writes_no_record() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;
     ingest(
@@ -1166,13 +1166,13 @@ async fn a_loss_without_a_record_stays_open_until_the_next_one() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_refused_batch_stores_neither_its_read_nor_its_loss() -> TestResult {
+async fn a_refused_batch_leaves_the_rest_of_the_member_unread() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;
     let mut admin = f.db.connect_admin().await?;
     send(&f, empty(1, 1, Some(us(t - 8000)), None)).await?;
     let other = submitted(1, t - 3000).replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
-    let refused = send(&f, after_loss(3, &[other], Some(us(t - 1000)))).await;
+    let refused = send(&f, after_loss(3, std::slice::from_ref(&other), Some(us(t - 1000)))).await;
     assert!(
         matches!(
             refused,
@@ -1180,8 +1180,17 @@ async fn a_refused_batch_stores_neither_its_read_nor_its_loss() -> TestResult {
         ),
         "{refused:?}"
     );
+    // Neither the batch's read nor its loss is stored; what follows the earlier read is marked unread.
     assert_eq!(read_through(&mut admin).await?, Some(us(t - 8000)));
-    assert!(gaps(&mut admin).await?.is_empty());
+    assert_eq!(gaps(&mut admin).await?, [(3, Some(us(t - 8000)), None)]);
+    // Before the member's first batch: the position row is made, and no line counts as read.
+    sqlx::query("DELETE FROM ingest_positions WHERE member_id = 'm1'")
+        .execute(&mut admin)
+        .await?;
+    send(&f, after_loss(3, &[other], None)).await.err().ok_or("taken")?;
+    assert_eq!(gaps(&mut admin).await?, [(3, None, None)]);
+    let taken = send(&f, batch(1, &[submitted(1, t)], false)).await?;
+    assert_eq!(taken.counts.duplicates, 0, "{taken:?}");
     admin.close().await?;
     Ok(())
 }

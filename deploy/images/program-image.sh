@@ -8,13 +8,14 @@
 # sandbox-probe /opt/krishiv/{krishiv-sandboxd,krishiv-sandbox-files} (KRISHIV_SANDBOXES_DOCKER_PROBE_IMAGE; the two
 #               paths are KRISHIV_SANDBOXES_DOCKER_AGENT and _HELPER)
 # dataplane     /usr/local/bin/krishiv-dataplane (run it with --config <file>)
+# collector     /usr/local/bin/krishiv-collector (a member pod's collector sidecar; configured by KRISHIV_COLLECTOR_*)
 # layer 0 the Debian security updates the base does not have yet (base-fixes.sh)
 # layer 1 the programs (0755) and the license files in /usr/share/doc/krishiv-platform, owned by root
 # config user 65532:65532, workdir /, entrypoint the first program, OCI labels. The backend sets the user, the
 # entrypoint and the arguments itself (a probe runs as root, inside its container).
 # Each architecture's image is pushed as `<repo>:<version>-<arch>` first; the index is `<repo>:<version>`.
 # Usage: CRANE=<crane> SOURCE_DATE_EPOCH=<seconds> program-image.sh IMAGE REPO VERSION REVISION BIN_DIR
-# IMAGE is egress-proxy, sandbox-probe or dataplane. BIN_DIR holds <arch>/<program> for amd64 and arm64; the license files come
+# IMAGE is egress-proxy, sandbox-probe, dataplane or collector. BIN_DIR holds <arch>/<program> for amd64 and arm64; the license files come
 # from the working folder (the repository root). crane must already be logged in to the registry.
 set -euo pipefail
 
@@ -37,7 +38,10 @@ case "$name" in
   dataplane)
     folder=/usr/local/bin programs=(krishiv-dataplane) docs=(LICENSE LICENSE-APACHE NOTICE)
     license=AGPL-3.0-only description="Krishiv data plane" ;;
-  *) echo "program-image.sh: no image '$name' (egress-proxy, sandbox-probe or dataplane)" >&2; exit 2 ;;
+  collector)
+    folder=/usr/local/bin programs=(krishiv-collector) docs=(LICENSE LICENSE-APACHE NOTICE)
+    license=AGPL-3.0-only description="Krishiv compute records collector" ;;
+  *) echo "program-image.sh: no image '$name' (egress-proxy, sandbox-probe, dataplane or collector)" >&2; exit 2 ;;
 esac
 program="$folder/${programs[0]}"
 

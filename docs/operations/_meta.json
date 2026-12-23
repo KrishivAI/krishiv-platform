@@ -1,3 +1,4 @@
 {
-  "grafana": "Grafana"
+  "grafana": "Grafana",
+  "records-collector": "Records collector"
 }

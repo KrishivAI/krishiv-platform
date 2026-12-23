@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # Cases for program-image.sh against a local registry (crane registry serve): the pinned base is replaced by a small
-# two-architecture stand-in and base-fixes.sh by a script that writes a one-file layer. What must pass, for both
-# images: an index of both architectures whose image runs the first program as 65532 and holds that architecture's
+# two-architecture stand-in and base-fixes.sh by a script that writes a one-file layer. What must pass, for every
+# image: an index of both architectures whose image runs the first program as 65532 and holds that architecture's
 # programs. What must fail: an unknown image, a missing program, a failing base-fixes.sh, a config other than the one
 # set, a printed index other than the checked images. CI runs it in the policy job. CRANE names crane (default:
 # ci-tool.sh's).
@@ -76,7 +76,7 @@ done
 echo "$reg/base@$("$crane" digest "$reg/base:1")" > "$dir/base"
 
 # The programs and the files the script takes from the working folder.
-programs=(krishiv-egress-proxy krishiv-sandboxd krishiv-sandbox-files krishiv-dataplane)
+programs=(krishiv-egress-proxy krishiv-sandboxd krishiv-sandbox-files krishiv-dataplane krishiv-collector)
 for arch in amd64 arm64; do
   mkdir -p "$dir/in/$arch"
   for p in "${programs[@]}"; do echo "$p for $arch" > "$dir/in/$arch/$p"; done
@@ -131,6 +131,7 @@ images() { # IMAGE FOLDER LICENSE PROGRAM...
 images egress-proxy /usr/local/bin AGPL-3.0-only krishiv-egress-proxy
 images sandbox-probe /opt/krishiv Apache-2.0 krishiv-sandboxd krishiv-sandbox-files
 images dataplane /usr/local/bin AGPL-3.0-only krishiv-dataplane
+images collector /usr/local/bin AGPL-3.0-only krishiv-collector
 
 run "an unknown image" 1 sandbox "$dir/in"
 run "an architecture is missing" 1 egress-proxy "$dir/half"

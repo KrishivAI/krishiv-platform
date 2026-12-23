@@ -316,6 +316,61 @@ pub static JOBS_LEASES_TAKEN_OVER: MetricDef = MetricDef {
     help: "Task attempts this copy took over after their lease lapsed, those a stopped copy gave back among them.",
 };
 
+/// Batches of records ingest took or refused.
+pub static RECORDS_BATCHES: MetricDef = MetricDef {
+    name: "krishiv_platform_records_ingest_batches_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Record batches this copy's ingest answered, by `result`: `taken`, or `refused` whole.",
+};
+
+/// Records of the batches ingest took.
+pub static RECORDS_INGESTED: MetricDef = MetricDef {
+    name: "krishiv_platform_records_ingest_records_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Records of the batches taken, by `result`: `applied`, `duplicate` (at or below the stored position), \
+           `stale`, `late`, `rejected` (the database refused the values), `partial` (a major ingest does not know), \
+           `invalid` (not an engine event), `unknown_state`.",
+};
+
+/// Records outside the kept window.
+pub static RECORDS_OUT_OF_WINDOW: MetricDef = MetricDef {
+    name: "krishiv_platform_records_out_of_window_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Records not stored for their time, by `reason`: `records_too_old` or `records_clock_ahead`.",
+};
+
+/// What a copy's records ingest counted since it started, for `/metrics`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RecordsIngest {
+    /// Batches taken.
+    pub taken: u64,
+    /// Batches refused whole.
+    pub refused: u64,
+    /// Records that changed a row.
+    pub applied: u64,
+    /// Records already stored.
+    pub duplicate: u64,
+    /// Records the order rules refused.
+    pub stale: u64,
+    /// Records that came too late for their row.
+    pub late: u64,
+    /// Records the database refused.
+    pub rejected: u64,
+    /// Events of a major ingest does not know.
+    pub partial: u64,
+    /// Lines that are not engine events.
+    pub invalid: u64,
+    /// End records with a state the history does not hold.
+    pub unknown_state: u64,
+    /// Records of a dropped day.
+    pub too_old: u64,
+    /// Records past the window.
+    pub clock_ahead: u64,
+}
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -325,6 +380,9 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &AGENT_SESSIONS_ENDED,
     &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
+    &RECORDS_BATCHES,
+    &RECORDS_INGESTED,
+    &RECORDS_OUT_OF_WINDOW,
     &START_SLOTS,
     &STARTS_QUEUED,
     &START_WAIT,
@@ -439,6 +497,7 @@ pub struct Metrics {
     starts: Mutex<Starts>,
     jobs: Mutex<JobSeries>,
     auto: Mutex<AutoCounts>,
+    records: Mutex<RecordsIngest>,
 }
 
 /// What Auto's loop counted.
@@ -586,6 +645,11 @@ impl Metrics {
         self.jobs().leases_taken_over += u64::try_from(n).unwrap_or(u64::MAX);
     }
 
+    /// Takes the records ingest's totals as they are now; the next render shows them.
+    pub fn records_ingest(&self, totals: RecordsIngest) {
+        *self.records.lock().unwrap_or_else(PoisonError::into_inner) = totals;
+    }
+
     /// The Prometheus text of every metric that has a series.
     #[must_use]
     pub fn render(&self) -> String {
@@ -635,6 +699,9 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {unreadable}", def.name);
         }
+
+        let records = *self.records.lock().unwrap_or_else(PoisonError::into_inner);
+        render_records(&mut out, &records);
 
         let starts = self.starts().clone();
         if !starts.waits.is_empty() {
@@ -693,6 +760,45 @@ impl Metrics {
             line(out, HTTP_REQUESTS.name, &labels, &series.count.to_string());
         }
         histogram(out, &HTTP_REQUEST_DURATION, series_of());
+    }
+}
+
+/// The series of the records ingest that have counted something.
+fn render_records(out: &mut String, r: &RecordsIngest) {
+    let families: [(&MetricDef, &[(&str, u64)]); 3] = [
+        (
+            &RECORDS_BATCHES,
+            &[("taken", r.taken), ("refused", r.refused)],
+        ),
+        (
+            &RECORDS_INGESTED,
+            &[
+                ("applied", r.applied),
+                ("duplicate", r.duplicate),
+                ("stale", r.stale),
+                ("late", r.late),
+                ("rejected", r.rejected),
+                ("partial", r.partial),
+                ("invalid", r.invalid),
+                ("unknown_state", r.unknown_state),
+            ],
+        ),
+        (
+            &RECORDS_OUT_OF_WINDOW,
+            &[
+                ("records_too_old", r.too_old),
+                ("records_clock_ahead", r.clock_ahead),
+            ],
+        ),
+    ];
+    for (def, series) in families {
+        if series.iter().all(|(_, count)| *count == 0) {
+            continue;
+        }
+        header(out, def);
+        for (value, count) in series.iter().filter(|(_, count)| *count > 0) {
+            number(out, def.name, &label_text(def.labels, &[value]), *count);
+        }
     }
 }
 
@@ -867,6 +973,27 @@ mod tests {
                 def.name
             );
         }
+    }
+
+    #[test]
+    fn the_records_ingest_series_render_once_counted() {
+        let metrics = Metrics::new();
+        assert!(!metrics.render().contains("krishiv_platform_records_"));
+        metrics.records_ingest(RecordsIngest {
+            taken: 2,
+            applied: 5,
+            too_old: 1,
+            ..RecordsIngest::default()
+        });
+        let text = metrics.render();
+        for line in [
+            "krishiv_platform_records_ingest_batches_total{result=\"taken\"} 2",
+            "krishiv_platform_records_ingest_records_total{result=\"applied\"} 5",
+            "krishiv_platform_records_out_of_window_total{reason=\"records_too_old\"} 1",
+        ] {
+            assert!(text.contains(line), "{line} in:\n{text}");
+        }
+        assert!(!text.contains("result=\"refused\""));
     }
 
     #[test]

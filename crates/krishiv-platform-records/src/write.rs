@@ -42,6 +42,10 @@
 //! one. A loss sent again changes nothing. One loss can have two rows (an empty batch names it, then its first line
 //! comes in a later segment): the same record closes both.
 //!
+//! **A refused batch.** A batch refused whole is refused for good, so its collector reads no further. The refusal
+//! writes an open `ingest_gaps` row from the stored `read_through` (and the member's position row, before its first
+//! batch): the stretch counts as not read, not as idle.
+//!
 //! **`query.state`** (the note's item 2): each record that changes the live row's state raises
 //! `query_live.state_seq` by one under the row's lock and appends one event in the same transaction
 //! ([`outbox::append_holder`]), its `seq` that counter, so a query's events are 1, 2, 3 with no hole. An insert
@@ -133,7 +137,7 @@ impl From<sqlx::Error> for IngestError {
 /// Checks and writes one batch of `member`'s, in one transaction.
 ///
 /// # Errors
-/// [`IngestError::Refused`] when the batch is refused whole (nothing written); the database otherwise.
+/// [`IngestError::Refused`] when the batch is refused whole (only its gap is written); the database otherwise.
 pub async fn ingest(
     store: &Store,
     member: &Member,
@@ -145,10 +149,12 @@ pub async fn ingest(
     let stored = stored_position(&mut tx, member).await?;
     let (position, read_before) =
         stored.map_or((None, None), |s| (Some(s.position), s.read_through));
+    let through = batch.through.generation;
     let prepared = match prepare(batch, position, &member.compute_id, window) {
         Ok(p) => p,
         Err(refusal) => {
-            tx.rollback().await?;
+            mark_refused(&mut tx, member, through, read_before).await?;
+            tx.commit().await?;
             return Err(refusal.into());
         }
     };
@@ -297,6 +303,28 @@ async fn put_position(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Marks that nothing of the member is read from here on: an open gap, after the member's position row (the start of
+/// the file before its first batch, which no line is at or below).
+async fn mark_refused(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    generation: u64,
+    read_before: Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(json!({"generation": 0, "line": 0}))
+    .execute(&mut **tx)
+    .await?;
+    open_gap(tx, member, generation, read_before).await
 }
 
 /// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
