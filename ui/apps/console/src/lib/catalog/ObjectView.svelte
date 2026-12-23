@@ -16,6 +16,7 @@
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { withoutDefinition } from "./metricview.ts";
@@ -128,6 +129,13 @@
   const details = $derived(
     detailRows((isMetricView ? withoutDefinition(o?.details) : o?.details) ?? {}, (n) => dataBytes(n, locale())),
   );
+
+  // Loaded when first shown.
+  const filesView = () => import("./FilesView.svelte");
+  const metricView = () => import("./MetricView.svelte");
+  const historyView = () => import("./HistoryView.svelte");
+  const branchesView = () => import("./BranchesView.svelte");
+  const grantsView = () => import("./GrantsView.svelte");
 </script>
 
 {#if object.isPending}
@@ -183,17 +191,17 @@
 
   <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="o-panel">
     {#if tab === "files"}
-      {#await import("./FilesView.svelte")}
-        <Loading />
-      {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} versioned={keepsVersions(o.details)} />
-      {/await}
+      <Lazy load={filesView} loading={Loading}>
+        {#snippet children(FilesView)}
+          <FilesView {ws} vol={o.id} name={o.name} versioned={keepsVersions(o.details)} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "definition"}
-      {#await import("./MetricView.svelte")}
-        <Loading />
-      {:then { default: MetricView }}
-        <MetricView {ws} details={o.details} columns={o.columns} />
-      {/await}
+      <Lazy load={metricView} loading={Loading}>
+        {#snippet children(MetricView)}
+          <MetricView {ws} details={o.details} columns={o.columns} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "columns"}
       {#if (o.columns ?? []).length === 0}
         <Empty title={m.columnsNone()} body="" icon="db" />
@@ -228,25 +236,25 @@
         </dl>
       {/if}
     {:else if tab === "history"}
-      {#await import("./HistoryView.svelte")}
-        <Loading />
-      {:then { default: HistoryView }}
-        <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
-      {/await}
+      <Lazy load={historyView} loading={Loading}>
+        {#snippet children(HistoryView)}
+          <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "branches"}
-      {#await import("./BranchesView.svelte")}
-        <Loading />
-      {:then { default: BranchesView }}
-        <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
-      {/await}
+      <Lazy load={branchesView} loading={Loading}>
+        {#snippet children(BranchesView)}
+          <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "sample"}
       <SampleView {ws} parts={nameParts(o.full_name)} />
     {:else}
-      {#await import("./GrantsView.svelte")}
-        <Loading />
-      {:then { default: GrantsView }}
-        <GrantsView {ws} object="{o.kind}/{o.id}" />
-      {/await}
+      <Lazy load={grantsView} loading={Loading}>
+        {#snippet children(GrantsView)}
+          <GrantsView {ws} object="{o.kind}/{o.id}" />
+        {/snippet}
+      </Lazy>
     {/if}
   </div>
 {/if}
