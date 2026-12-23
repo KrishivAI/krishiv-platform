@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
--- Access requests (ACC-S, `design/platform-0.3-access-requests.md`): a person asks for verbs on an object they see
--- and may not use; whoever holds `MANAGE` on it approves or declines. A new table only.
+-- Access requests: a person asks for verbs on an object they see and may not use; whoever holds `MANAGE`
+-- on it approves or declines. A new table only.
 SET lock_timeout = '5s';
 
 -- A request. `object_type` and `object_id` name the object as `grants` does. `verbs` are the wire words asked for;

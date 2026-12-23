@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Access requests (ACC-S, design `platform-0.3-access-requests.md`): the route table and the types. A person who sees
-//! an object and may not use it asks for verbs on it; whoever holds `MANAGE` on the object approves, which grants the
-//! verbs, or declines. The routes are handled in [`crate::access_request_routes`].
+//! Access requests: the route table and the types. A person who sees an object and may not use it asks for verbs on
+//! it; whoever holds `MANAGE` on the object approves, which grants the verbs, or declines. The routes are handled in
+//! [`crate::access_request_routes`].
 //!
 //! The route table asks only `USE` on the workspace; each handler decides on the object. Approving and declining
 //! record their own `403`s, which name the object and `MANAGE`.
