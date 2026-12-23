@@ -320,14 +320,16 @@ pub async fn name_operation(
     tx: &mut PgConnection,
     key: &SandboxKey,
     id: OperationId,
+    gone: Option<OperationId>,
 ) -> Result<(), StoreError> {
     let written = sqlx::query!(
         "UPDATE sandboxes SET operation_id = $4
-         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND operation_id IS NULL",
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND (operation_id IS NULL OR operation_id = $5)",
         key.org.as_uuid(),
         key.workspace.as_uuid(),
         key.id.as_uuid(),
         id.as_uuid(),
+        gone.map(|gone| gone.as_uuid()),
     )
     .execute(tx)
     .await?

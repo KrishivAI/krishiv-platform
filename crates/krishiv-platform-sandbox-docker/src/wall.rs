@@ -186,9 +186,12 @@ fn read(ports: &[u16], said: &str) -> Found {
     let words = ports::words(ports, said).ok_or_else(|| {
         Open::because("the check of the machine's firewall gave an unclear answer")
     })?;
+    // A port that answered says more than one that could not be dialled.
     let open = words
-        .into_iter()
-        .find(|(_, word)| !matches!(word, Word::Timeout | Word::Unreachable));
+        .iter()
+        .find(|(_, word)| matches!(word, Word::Connected | Word::Refused))
+        .or_else(|| words.iter().find(|(_, word)| *word == Word::Error))
+        .copied();
     match open {
         None => Ok(()),
         Some((port, Word::Error)) => Err(Open::because(
@@ -221,6 +224,7 @@ mod tests {
             ("80=timeout 5432=refused", "port 5432"),
             ("80=connected 5432=refused", "port 80"),
             ("80=error 5432=timeout", "could not dial port 80"),
+            ("80=error 5432=refused", "port 5432"),
             ("80=timeout", "unclear"),
             ("", "unclear"),
             ("5432=timeout 80=timeout", "unclear"),

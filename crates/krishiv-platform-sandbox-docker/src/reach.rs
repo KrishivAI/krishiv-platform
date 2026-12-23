@@ -94,7 +94,6 @@ impl From<EngineError> for Outcome {
 
 #[derive(Debug)]
 struct Check {
-    started: Instant,
     ended: Instant,
     outcome: Outcome,
 }
@@ -185,7 +184,7 @@ impl Keeper {
             && last.ended.elapsed() < SHARED_FOR
         {
             // Those who waited for the same check share its answer, so they do not wait for one another's.
-            if last.started >= came {
+            if last.ended >= came {
                 return answer(&last.outcome);
             }
             if let Some(Err(closed)) = self.found() {
@@ -214,7 +213,6 @@ impl Keeper {
         config: &DockerConfig,
         runtime: Option<&str>,
     ) -> Outcome {
-        let started = Instant::now();
         let name = format!("{}{}", crate::PROBE_PREFIX, Uuid::now_v7().simple());
         let learns = format!("{name}-host");
         let probe = async {
@@ -244,7 +242,6 @@ impl Keeper {
         self.keep(&outcome);
         if !matches!(outcome, Outcome::NoNetwork(_)) {
             turn.last = Some(Check {
-                started,
                 ended: Instant::now(),
                 outcome: outcome.clone(),
             });

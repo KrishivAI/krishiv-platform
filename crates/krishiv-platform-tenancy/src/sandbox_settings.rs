@@ -79,8 +79,10 @@ pub async fn sandbox_settings(
 ) -> Result<SandboxSettings, SandboxSettingsError> {
     let mut tx = store.workspace(org, workspace).await?;
     let rows = sqlx::query!(
-        "SELECT key, value FROM workspace_settings WHERE key IN \
+        "SELECT key, value FROM workspace_settings WHERE org_id = $1 AND workspace_id = $2 AND key IN \
          ('kernel_internet', 'kernel_internet.hosts', 'sandbox.min_isolation', 'sandbox.idle_limits')",
+        org,
+        workspace,
     )
     .fetch_all(&mut *tx)
     .await?;

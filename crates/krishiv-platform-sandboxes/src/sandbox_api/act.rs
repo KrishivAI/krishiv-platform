@@ -114,7 +114,8 @@ async fn ask_in(
             record_operation_end(tx, scope, &ended, &outcome, None).await?;
             ended
         } else {
-            store::name_operation(tx, key, made.id)
+            // One it named before is no longer kept: an operation is removed some days after it has ended.
+            store::name_operation(tx, key, made.id, row.operation)
                 .await
                 .map_err(server)?;
             operation::start(tx, scope, made.id).await?

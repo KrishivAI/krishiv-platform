@@ -437,9 +437,14 @@ mod tests {
         let mut tx = db.store.cross_organization().await?;
         init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
         tx.commit().await?;
+        // Nothing of this test is looked for where an install has its programs.
+        settings.agent = base.join("agent");
+        settings.helper = base.join("helper");
+        settings.log_writer = base.join("log-writer");
+        settings.root = base.join("sbx");
         let refused = start(&deps, &settings).await.err().unwrap_or_default();
         assert!(
-            refused.contains("/opt/krishiv/"),
+            refused.contains(&*base.join("agent").to_string_lossy()),
             "a program that is not there is named: {refused}"
         );
 
@@ -448,7 +453,6 @@ mod tests {
         settings.agent = program.clone();
         settings.helper = program.clone();
         settings.log_writer = program;
-        settings.root = base.join("sbx");
         assert!(start(&deps, &settings).await?.is_some());
         std::fs::remove_dir_all(&base)?;
         Ok(())

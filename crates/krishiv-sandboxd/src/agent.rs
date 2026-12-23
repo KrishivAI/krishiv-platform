@@ -360,10 +360,11 @@ impl Agent {
         let first = self.state.borrow().phase == Phase::Waiting;
         let put = with_store(&self.store, put, first)?;
         let endpoints = endpoints_of(&put)?;
-        files::write_identity(self, put).await?;
+        let written = files::write_identity(self, put).await;
         if let Some(endpoints) = endpoints {
-            *lock(&self.endpoints) = endpoints;
+            *lock(&self.endpoints) = after_write(endpoints, written.is_ok());
         }
+        written?;
         if first { self.start() } else { Ok(()) }
     }
 
@@ -661,6 +662,16 @@ fn with_store(store: &str, mut put: PutIdentity, first: bool) -> Result<PutIdent
     Ok(put)
 }
 
+/// The endpoints after a write that would leave `asked`. A write that failed may have changed the file or not: then no
+/// service has an address, which is better than an old one.
+fn after_write(asked: Option<Endpoints>, written: bool) -> Option<Endpoints> {
+    if written {
+        asked
+    } else {
+        Some(Endpoints::default())
+    }
+}
+
 /// What `put` makes of the endpoints: `None` when it leaves them, `Some(None)` when it removes the file.
 fn endpoints_of(put: &PutIdentity) -> Result<Option<Option<Endpoints>>, Refusal> {
     // The last one: the files are written in order.
@@ -711,6 +722,12 @@ mod tests {
         let untouched = put(&[("token", "t")], &[]);
         assert_eq!(with_store("S", untouched.clone(), false), Ok(untouched));
         assert!(with_store("S", put(&[("token", "t")], &["token"]), false).is_err());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_address() {
+        assert_eq!(after_write(None, false), Some(Endpoints::default()));
+        assert_eq!(after_write(None, true), None);
     }
 
     #[test]

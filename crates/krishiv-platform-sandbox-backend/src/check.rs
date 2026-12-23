@@ -108,12 +108,12 @@ fn without_paths(text: &str) -> String {
             let end = rest
                 .find(|c: char| c.is_whitespace() || "'\"`,;:)".contains(c))
                 .unwrap_or(rest.len());
-            let (path, after) = rest.split_at(end);
-            out.push_str(if path == "/" || system(path) {
-                path
-            } else {
-                "(a path)"
-            });
+            let shown = rest
+                .get(..end)
+                .is_some_and(|path| path == "/" || system(path));
+            let tail = rest.get(end..).filter(|_| !shown).map_or(0, spaced_tail);
+            let (path, after) = rest.split_at(end + tail);
+            out.push_str(if shown { path } else { "(a path)" });
             before = path.chars().next_back();
             rest = after;
         } else {
@@ -123,6 +123,25 @@ fn without_paths(text: &str) -> String {
         }
     }
     out
+}
+
+/// How much of `after`, the text behind a path, still belongs to it: a name in it may have spaces. It goes as far as the
+/// last word that a `/` leads on from, before a path of its own. Hiding a word too many is better than showing a name.
+fn spaced_tail(after: &str) -> usize {
+    if !after.starts_with(' ') {
+        return 0;
+    }
+    let end = after
+        .find(|c: char| "'\"`,;:)\n".contains(c))
+        .unwrap_or(after.len());
+    let segment = after.get(..end).unwrap_or_default();
+    let own = segment.find(" /").unwrap_or(segment.len());
+    let segment = segment.get(..own).unwrap_or_default();
+    segment.rfind('/').map_or(0, |slash| {
+        let rest = segment.get(slash..).unwrap_or_default();
+        rest.find(char::is_whitespace)
+            .map_or(segment.len(), |space| slash + space)
+    })
 }
 
 /// Whether `path` is in one of the system's folders, and stays there.
@@ -160,6 +179,8 @@ mod tests {
             ),
             ("the folder /", "the folder /"),
             ("Überall /home/é", "Überall (a path)"),
+            ("no /srv/Team Ada/agent here", "no (a path) here"),
+            ("/srv/a /etc/hosts", "(a path) /etc/hosts"),
         ] {
             assert_eq!(without_paths(text), shown, "{text}");
         }

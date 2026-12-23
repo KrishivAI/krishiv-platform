@@ -75,11 +75,11 @@ struct Answer {
 
 impl Answer {
     fn ids(&self) -> Vec<&str> {
-        let items = self.body["items"].as_array();
+        assert_eq!(self.status, StatusCode::OK, "{}", self.body);
+        let items = self.body["items"].as_array().expect("a list of items");
         items
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item["id"].as_str())
+            .iter()
+            .map(|item| item["id"].as_str().expect("an id"))
             .collect()
     }
 }

@@ -55,7 +55,15 @@ pub(crate) async fn check<E: Engine>(
     };
     let name = format!("{}{}", crate::PROBE_PREFIX, Uuid::now_v7().simple());
     let asked = async {
-        let Some(image) = engine.image(&image.reference, &image.digest).await? else {
+        // Only what the engine says of the volume speaks of its limit: whatever keeps the image from being looked at
+        // does not.
+        let found = engine
+            .image(&image.reference, &image.digest)
+            .await
+            .map_err(|e| {
+                EngineError::Unavailable(format!("the image could not be looked at: {e}"))
+            })?;
+        let Some(image) = found else {
             return Err(EngineError::NotFound(format!(
                 "the image of the check: {}",
                 image.reference
@@ -95,9 +103,13 @@ pub(crate) async fn check<E: Engine>(
     // What cannot be removed now, or not in time, is removed by the sweep of a later start.
     let _ = tokio::time::timeout(PROBE_LIMIT, engine.remove_container(&name)).await;
     match asked {
-        Err(e) => Disk::open(
+        Err(e @ EngineError::Refused(_)) => Disk::open(
             format!("the engine does not limit the size of a volume: {e}"),
-            !matches!(e, EngineError::Refused(_)),
+            false,
+        ),
+        Err(e) => Disk::open(
+            format!("the engine's disk limit could not be checked: {e}"),
+            true,
         ),
         // The owner of a file may move it to another project, and with that out of the quota. gVisor does not pass
         // that call on.

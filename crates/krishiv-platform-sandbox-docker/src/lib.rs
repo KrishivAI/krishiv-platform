@@ -482,6 +482,9 @@ impl<E: Engine> Inner<E> {
         match self.make(spec).await {
             // The last free network may have been a check's, which gives it back.
             Err(SandboxError::LimitReached { .. }) if reach.ended_since(checks).await => {
+                reach
+                    .pass(&self.engine, &self.config, self.runtime.name.as_deref())
+                    .await?;
                 self.make(spec).await
             }
             made => made,

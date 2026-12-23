@@ -6,7 +6,8 @@ use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::SandboxKey;
 use krishiv_platform_store::StoreError;
 use krishiv_platform_types::{
-    ComputeId, OrgId, PersonId, PlatformId, SandboxId, ServicePrincipalId, WorkspaceId,
+    ComputeId, NotebookSessionId, OrgId, PersonId, PlatformId, SandboxId, ServicePrincipalId,
+    WorkspaceId,
 };
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -132,13 +133,14 @@ fn text(us: i64) -> Result<String, StoreError> {
 }
 
 fn principal(id: Uuid, kind: Option<&str>, name: Option<String>) -> SandboxPrincipal {
-    let (kind, id) = if kind == Some("service") {
+    // A removed person keeps its row and a service principal does not, so an owner without one was a service principal.
+    let (kind, id) = if kind == Some("person") {
+        ("person", PersonId::from_uuid(id).to_string())
+    } else {
         (
             "service_principal",
             ServicePrincipalId::from_uuid(id).to_string(),
         )
-    } else {
-        ("person", PersonId::from_uuid(id).to_string())
     };
     SandboxPrincipal {
         kind: kind.to_owned(),
@@ -153,7 +155,10 @@ fn made_for(stored: &Value) -> SandboxFor {
     let number = |key: &str| stored.get(key).and_then(Value::as_i64);
     SandboxFor {
         kind: word("kind").unwrap_or_default(),
-        session_id: word("session"),
+        session_id: word("session").map(|id| {
+            id.parse::<Uuid>()
+                .map_or(id, |id| NotebookSessionId::from_uuid(id).to_string())
+        }),
         job_id: word("job"),
         run_id: word("run"),
         task: word("task"),
@@ -176,13 +181,24 @@ mod tests {
     }
 
     #[test]
+    fn a_notebook_session_is_named_as_other_routes_take_it() {
+        let session = Uuid::from_u128(9);
+        let shown = made_for(&serde_json::json!({"kind": "notebook", "session": session}));
+        assert_eq!(
+            shown.session_id,
+            Some(NotebookSessionId::from_uuid(session).to_string())
+        );
+    }
+
+    #[test]
     fn an_owner_is_named_by_its_kind() {
         let id = Uuid::from_u128(7);
         let service = principal(id, Some("service"), Some("etl".to_owned()));
         assert_eq!(service.kind, "service_principal");
         assert!(service.id.starts_with("sp_"));
         let removed = principal(id, None, None);
-        assert_eq!(removed.kind, "person");
+        assert_eq!(removed.kind, "service_principal");
+        assert_eq!(principal(id, Some("person"), None).kind, "person");
         assert!(removed.id.starts_with("usr_"));
     }
 }

@@ -413,7 +413,7 @@ impl Store {
             .await?;
         // Read as the cross-organization role, as in `record_install_renewal`.
         let same: Option<bool> = sqlx::query_scalar(
-            "SELECT details = (SELECT coalesce(jsonb_object_agg(k, v), '{}') \
+            "SELECT coalesce(details, '{}') = (SELECT coalesce(jsonb_object_agg(k, v), '{}') \
                                FROM unnest($4::text[], $5::text[]) AS d (k, v)) \
              FROM install_audit_records WHERE action = $1 AND object_kind = $2 AND object_id = $3 \
              ORDER BY at DESC, id DESC LIMIT 1",

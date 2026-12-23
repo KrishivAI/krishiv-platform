@@ -29,6 +29,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -564,6 +565,17 @@ fn usable(config: &LocalConfig) -> Result<(), SandboxError> {
             config.root.display()
         )));
     }
+    match std::fs::metadata(&config.root) {
+        Ok(found) if found.is_dir() => {}
+        // It is made when the backend opens.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        _ => {
+            return Err(invalid(format!(
+                "{} cannot be used as a directory",
+                config.root.display()
+            )));
+        }
+    }
     let socket = Place::new(&config.root, Uuid::nil()).socket();
     let length = socket.as_os_str().len();
     if length > SOCKET_PATH_MAX {
@@ -574,7 +586,9 @@ fn usable(config: &LocalConfig) -> Result<(), SandboxError> {
         )));
     }
     for program in [&config.agent, &config.helper, &config.log_writer] {
-        if !(program.is_absolute() && program.is_file()) {
+        let runs = std::fs::metadata(program)
+            .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0);
+        if !(program.is_absolute() && runs) {
             return Err(invalid(format!(
                 "{} is not the absolute path of a program",
                 program.display()

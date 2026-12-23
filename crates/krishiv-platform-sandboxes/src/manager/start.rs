@@ -99,10 +99,11 @@ impl Inner {
             return self.release(fenced).await;
         }
         fenced.take(Event::Accepted).await?;
-        let row = fenced.commit().await?;
+        // The files are built from this row: a renewal is recorded with what it says, not with a later change.
+        let built_from = fenced.commit().await?;
 
         let epoch = self.renewals.epoch();
-        let given = self.give_identity(&row, &sandbox, &work).await;
+        let given = self.give_identity(&built_from, &sandbox, &work).await;
         let Some(mut fenced) = self.fence(claim).await? else {
             return Ok(());
         };
@@ -116,7 +117,7 @@ impl Inner {
                 let look_at = after(self.now(), LOOK_EVERY);
                 let row = fenced.finish(look_at).await?;
                 self.count_start(&row);
-                self.renewals.put(&row, renew_at, epoch);
+                self.renewals.put(&built_from, renew_at, epoch);
                 Ok(())
             }
             Err(NoIdentity::Refused) => {

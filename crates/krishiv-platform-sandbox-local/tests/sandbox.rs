@@ -485,5 +485,22 @@ async fn the_checks_for_doctor_say_what_this_machine_lacks_and_change_nothing() 
     .map(|(name, state)| (name.to_owned(), state));
     assert_eq!(doctor(&config, InstallKind::SinglePerson).await, want);
     assert!(LocalSandboxes::open(config).is_err());
+
+    // A program that no one may run, and a file where the directory is to be.
+    let plain = local.root.path().join("plain");
+    std::fs::write(&plain, b"")?;
+    let setup = ("setup".to_owned(), CheckState::Failure);
+    for broken in [
+        |config: &mut LocalConfig, plain: PathBuf| config.agent = plain,
+        |config: &mut LocalConfig, plain: PathBuf| config.root = plain,
+    ] {
+        let mut config = local.config()?;
+        broken(&mut config, plain.clone());
+        assert!(
+            doctor(&config, InstallKind::SinglePerson)
+                .await
+                .contains(&setup)
+        );
+    }
     Ok(())
 }

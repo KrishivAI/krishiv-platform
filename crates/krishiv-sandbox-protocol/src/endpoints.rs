@@ -97,7 +97,9 @@ impl Endpoints {
     /// A service twice, or an address that is none.
     pub fn new(list: Vec<ServiceEndpoint>) -> Result<Self, EndpointsError> {
         let mut seen = Vec::new();
-        for endpoint in &list {
+        // A service that is not known here is left out, whatever its address.
+        let known = |e: &ServiceEndpoint| e.kind != ServiceKind::Unknown;
+        for endpoint in list.iter().filter(|e| known(e)) {
             if endpoint.url.is_empty()
                 || endpoint
                     .url
@@ -105,14 +107,11 @@ impl Endpoints {
             {
                 return Err(EndpointsError::Address);
             }
-            if endpoint.kind != ServiceKind::Unknown {
-                if seen.contains(&endpoint.kind) {
-                    return Err(EndpointsError::Twice);
-                }
-                seen.push(endpoint.kind);
+            if seen.contains(&endpoint.kind) {
+                return Err(EndpointsError::Twice);
             }
+            seen.push(endpoint.kind);
         }
-        let known = |e: &ServiceEndpoint| e.kind != ServiceKind::Unknown;
         Ok(Self(list.into_iter().filter(known).collect()))
     }
 
@@ -199,7 +198,7 @@ mod tests {
 
     #[test]
     fn what_a_newer_manager_adds_is_left_out() {
-        let text = r#"{"version":1,"more":1,"endpoints":[{"kind":"lake","url":"a","x":2},{"kind":"lake","url":"b"},
+        let text = r#"{"version":1,"more":1,"endpoints":[{"kind":"lake","url":"a","x":2},{"kind":"lake","url":""},
             {"kind":"apps","url":"https://apps:9"}]}"#;
         let known = Endpoints::new(vec![at(ServiceKind::Apps, "https://apps:9")]);
         assert_eq!(Endpoints::decode(text), known);

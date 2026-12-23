@@ -42,11 +42,13 @@ pub enum Revocation {
 
 impl Revocation {
     /// The kinds of event [`of_event`](Self::of_event) answers for: what a reader of the outbox asks for.
-    pub const KINDS: [&'static str; 6] = [
+    pub const KINDS: [&'static str; 8] = [
         "principal.state_changed",
         "membership.ended",
         "grant.revoked",
         "role.changed",
+        "tag.assignment_changed",
+        "tag.deleted",
         "workspace.deleted",
         "team.member_removed",
     ];
@@ -177,6 +179,9 @@ mod tests {
     fn every_listed_kind_is_answered() {
         for kind in Revocation::KINDS {
             assert!(of(kind, Some(WS), "{}").is_some(), "{kind}");
+        }
+        for kind in ["tag.assignment_changed", "tag.deleted"] {
+            assert!(Revocation::KINDS.contains(&kind), "{kind}");
         }
     }
 
