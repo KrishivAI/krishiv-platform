@@ -37,12 +37,14 @@ Type the volume's full name, for example `main.raw.landing`. Then do one of thes
 - **Upload a file.** It goes to the volume's root under its own name, and can be up to 5 GB. If the root already has a
   file of that name, the upload is refused: rename your file, or use the one that is there. The console must be open at
   its `https` address.
-- Type the **Path in the volume** of a file that is already there, for example `incoming/orders.csv`, and choose **Use
-  this file**.
+- Under **Or a file already in the volume**, type the path of a file, for example `incoming/orders.csv`, and choose
+  **Use this file**.
 
 The console then reads the file's first 1,000 rows at once, on the compute chosen at the top of the console. So choose
-the compute first. If it is stopped, the read starts it, and it is billed while it runs. **Load into a table** in a
-volume reads the file in the same way.
+the compute first. If it is stopped, the read starts it, and it is billed while it runs.
+
+**Load into a table** in a volume opens the second step with that file. Nothing is read until you choose **Read the
+first 1,000 rows**.
 
 ### 2. The columns
 

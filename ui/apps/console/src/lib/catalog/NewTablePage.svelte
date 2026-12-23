@@ -75,10 +75,17 @@
 
   /** The file an address names is checked as step 1 checks a typed one, before anything reads it. */
   let checked: Promise<boolean> = Promise.resolve(true);
+  /** Grows when the person goes back for another file: what still runs for the file before it changes nothing more. */
+  let turn = 0;
   async function checkOpened(): Promise<boolean> {
     if (usablePath(path)) {
-      volId = await volumeId(volume).catch(refused);
-      if (volId !== undefined) return true;
+      const id = await volumeId(volume).catch(refused);
+      if (turn > 0) {
+        fileError = undefined;
+        return false;
+      }
+      volId = id;
+      if (id !== undefined) return true;
     }
     pathInput = path;
     step = 1;
@@ -181,6 +188,13 @@
   if (opened.volume !== "" && opened.path !== "") checked = checkOpened();
 
   function another() {
+    turn++;
+    starting = false;
+    version = undefined;
+    readAs = undefined;
+    runError = undefined;
+    noVersion = false;
+    changed = false;
     path = "";
     remember();
     step = 1;
@@ -250,22 +264,32 @@
     plans = [];
     noVersion = false;
     const format = loadFormat(options);
+    const mine = turn;
+    const on = compute.name;
     try {
-      if (!(await checked) || volId === undefined) return;
-      version = await currentVersion(ws, volId, path);
-      if (version === undefined) {
+      if (!(await checked) || mine !== turn || volId === undefined) return;
+      const found = await currentVersion(ws, volId, path);
+      if (mine !== turn) return;
+      version = found;
+      if (found === undefined) {
         noVersion = true;
         return;
       }
-      const source = { volume: volId, path, version };
-      const load: LoadRequest = { compute: compute.name, source, format, mode: "preview" };
-      readId = (await startLoad(ws, load, crypto.randomUUID())).id;
+      const load: LoadRequest = {
+        compute: on,
+        source: { volume: volId, path, version: found },
+        format,
+        mode: "preview",
+      };
+      const { id } = await startLoad(ws, load, crypto.randomUUID());
+      if (mine !== turn) return;
+      readId = id;
       readAs = JSON.stringify(format);
       changed = false;
     } catch (e) {
-      runError = e;
+      if (mine === turn) runError = e;
     } finally {
-      starting = false;
+      if (mine === turn) starting = false;
     }
   }
 

@@ -2090,6 +2090,40 @@ test.describe("Table from a file", () => {
     expect(tokens).toEqual([null, "p2", "p2"]);
   });
 
+  test("another file chosen while the first one's reading starts is read itself, and the first is dropped", async ({
+    page,
+  }) => {
+    const { runs } = await openPage(page, {
+      [`GET ${W}/volumes/vol_landing/files/other.csv/versions`]: version("v9"),
+    });
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    let asked = false;
+    await page.route(
+      (u) => u.pathname.endsWith("/files/incoming%2Forders.csv/versions"),
+      async (route) => {
+        asked = true;
+        await held;
+        await route.fulfill(version("v7"));
+      },
+    );
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect.poll(() => asked).toBe(true);
+    await page.getByRole("button", { name: "Choose another file" }).click();
+    await page.getByLabel("Or a file already in the volume").fill("other.csv");
+    await page.getByRole("button", { name: "Use this file" }).click();
+    await expect(typeOf(page, "order_id")).toBeVisible();
+    const late = page.waitForResponse((r) => r.url().endsWith("orders.csv/versions?page_size=1"));
+    release();
+    await late;
+    await page.waitForTimeout(300);
+    expect(runs.map((r) => (r.postDataJSON() as { source: unknown }).source)).toEqual([
+      { volume: "vol_landing", path: "other.csv", version: "v9" },
+    ]);
+    await expect(typeOf(page, "order_id")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
   test("1,000 rows are enough for the columns although the result goes on", async ({ page }) => {
     await openPage(page);
     const rows = Array.from({ length: 1000 }, (_, i) => [String(i)]);
