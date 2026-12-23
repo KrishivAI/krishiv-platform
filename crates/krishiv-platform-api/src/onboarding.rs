@@ -14,6 +14,7 @@
 //! is, a page re-reads the route.
 
 use axum::Extension;
+use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use jiff::Timestamp;
@@ -29,7 +30,7 @@ use crate::db::store_error;
 use crate::extract::ApiJson;
 use crate::home::rfc3339_or_null;
 use crate::openapi::{Answer, Doc, schema};
-use crate::operation_routes::{signed_in, workspace_of};
+use crate::operation_routes::{no_fields, signed_in, workspace_of};
 use crate::respond::HttpError;
 use crate::route::{Audit, Credential, Method, RouteEntry};
 use crate::router::{ApiRouter, MountError};
@@ -308,9 +309,10 @@ where
         )?
         .mount(
             &DISMISS_ONBOARDING,
-            move |caller: Option<Extension<Caller>>, Path(ws): Path<String>| async move {
+            move |caller: Option<Extension<Caller>>, Path(ws): Path<String>, body: Bytes| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
+                no_fields(&body).map_err(HttpError)?;
                 dismiss(&hides, &caller, ws)
                     .await
                     .map(|()| StatusCode::NO_CONTENT)
@@ -319,9 +321,10 @@ where
         )?
         .mount(
             &RESTORE_ONBOARDING,
-            move |caller: Option<Extension<Caller>>, Path(ws): Path<String>| async move {
+            move |caller: Option<Extension<Caller>>, Path(ws): Path<String>, body: Bytes| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
+                no_fields(&body).map_err(HttpError)?;
                 restore(&shows, &caller, ws)
                     .await
                     .map(|()| StatusCode::NO_CONTENT)
