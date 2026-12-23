@@ -16,6 +16,8 @@
 //!   address's count. Anyone can spend a person's tries and keep them from signing in with a password for the
 //!   window: the price of the limit, accepted (a passkey sign-in is the way round it once it is built).
 //!
+//! The device page ([`DeviceLimits`]) and the search of principals ([`PickerLimits`]) have limits of their own here.
+//!
 //! The counts are this process's, in memory: a restart forgets them, and `n` `platformd` processes behind one
 //! address allow `n` times the limit (the open edition runs one). At most [`MAX_KEYS`] keys a limit are kept; a
 //! full table first drops the keys with no try left in the window, then the one whose newest try is the oldest.
@@ -82,6 +84,9 @@ pub enum Reason {
     /// Too many statement tokens by one principal, all computes together (its wire value is `principal`, as
     /// [`Self::Principal`]'s; only the sentence differs).
     StatementPrincipal,
+    /// Too many searches of principals by one principal (its wire value is `principal`, as [`Self::Principal`]'s;
+    /// only the sentence differs).
+    PickerPrincipal,
 }
 
 impl Reason {
@@ -91,7 +96,10 @@ impl Reason {
         match self {
             Self::PeerAddress | Self::DevicePeerAddress => "peer_address",
             Self::AddressTried => "address_tried",
-            Self::Principal | Self::Exchanged | Self::StatementPrincipal => "principal",
+            Self::Principal
+            | Self::Exchanged
+            | Self::StatementPrincipal
+            | Self::PickerPrincipal => "principal",
             Self::StatementCompute => "compute",
         }
     }
@@ -149,6 +157,7 @@ impl Refused {
                 let unit = if seconds == 1 { "second" } else { "seconds" };
                 format!("Too many statement tokens. Wait {seconds} {unit}, then try again.")
             }
+            Reason::PickerPrincipal => "Too many searches. Wait, then try again.".to_owned(),
         }
     }
 }
@@ -588,6 +597,12 @@ pub const STATEMENT_PER_PRINCIPAL: Limit = Limit {
     window: Duration::from_secs(60),
 };
 
+/// The default of the principal search: 120 searches in a minute *(mine)*, more than a person typing sends.
+pub const PICKER_PER_PRINCIPAL: Limit = Limit {
+    tries: 120,
+    window: Duration::from_secs(60),
+};
+
 /// The statement token's mint limits (`POST .../computes/{compute}/statement-tokens`): tokens per principal and
 /// compute, and per principal. Every mint that passes the token's scope check is counted, before the compute is
 /// looked up, so a refused or hidden compute costs a try as a minted token does. In memory, per process, as
@@ -652,6 +667,49 @@ impl StatementLimits {
             });
         }
         Ok(())
+    }
+}
+
+/// The limit of `GET /w/{ws}/principals`: searches per principal, over all of its workspaces and tokens. The route
+/// answers any member with at most a few names a request, so without a limit a member could read every name of a
+/// large workspace by walking the prefixes. In memory, per process, as [`SignInLimits`].
+#[derive(Debug)]
+pub struct PickerLimits {
+    principals: Mutex<Table<uuid::Uuid>>,
+}
+
+impl Default for PickerLimits {
+    fn default() -> Self {
+        Self::new(PICKER_PER_PRINCIPAL)
+    }
+}
+
+impl PickerLimits {
+    /// A limit of `per_principal` searches.
+    #[must_use]
+    pub fn new(per_principal: Limit) -> Self {
+        Self {
+            principals: Mutex::new(Table::new(per_principal)),
+        }
+    }
+
+    /// Counts a search by `principal`.
+    ///
+    /// # Errors
+    /// [`Refused`] ([`Reason::PickerPrincipal`]) when the window is full; nothing is counted then.
+    pub fn search(&self, principal: uuid::Uuid) -> Result<(), Refused> {
+        self.search_at(principal, Instant::now())
+    }
+
+    pub(crate) fn search_at(&self, principal: uuid::Uuid, now: Instant) -> Result<(), Refused> {
+        self.principals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(principal, now)
+            .map_err(|retry_after| Refused {
+                reason: Reason::PickerPrincipal,
+                retry_after,
+            })
     }
 }
 
@@ -1081,5 +1139,33 @@ mod tests {
         );
         assert_eq!(refused.reason.as_str(), "compute");
         assert_eq!(Reason::StatementPrincipal.as_str(), "principal");
+    }
+
+    #[test]
+    fn searches_count_per_principal() {
+        let limits = PickerLimits::new(Limit {
+            tries: 2,
+            window: MINUTE,
+        });
+        let (me, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let now = Instant::now();
+        assert_eq!(limits.search_at(me, now), Ok(()));
+        assert_eq!(limits.search_at(me, now), Ok(()));
+        let refused = Refused {
+            reason: Reason::PickerPrincipal,
+            retry_after: MINUTE,
+        };
+        assert_eq!(limits.search_at(me, now), Err(refused));
+        assert_eq!(refused.reason.as_str(), "principal");
+        assert_eq!(
+            refused.message(),
+            "Too many searches. Wait, then try again."
+        );
+        assert_eq!(limits.search_at(other, now), Ok(()), "another principal");
+        assert_eq!(
+            limits.search_at(me, now + MINUTE),
+            Ok(()),
+            "the window passed"
+        );
     }
 }

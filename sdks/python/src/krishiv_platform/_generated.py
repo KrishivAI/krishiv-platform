@@ -263,6 +263,20 @@ class AutoDecisionList(TypedDict):
     next_page_token: NotRequired[Union[str, None]]
 
 
+class BeaconBatch(TypedDict):
+    """The console's events."""
+
+    events: Required[list["BeaconEvent"]]
+
+
+class BeaconEvent(TypedDict):
+    """One event of the console."""
+
+    event: Required[str]
+    props: NotRequired[dict[str, str]]
+    route: Required[str]
+
+
 class BranchCreate(TypedDict):
     """`POST /branches` body."""
 
@@ -2089,6 +2103,21 @@ class PlanRequest(TypedDict):
     run_as: NotRequired[Union[str, None]]
 
 
+class PrincipalChoice(TypedDict):
+    """One principal the Share picker offers: nothing else of it (no state, credentials or bindings)."""
+
+    email: NotRequired[str]
+    id: Required[str]
+    kind: Required["PrincipalKind"]
+    name: Required[str]
+
+
+class PrincipalChoices(TypedDict):
+    """The picker's answer: at most 20, no page token."""
+
+    items: Required[list["PrincipalChoice"]]
+
+
 class PrincipalRef(TypedDict):
     """A principal by kind and id."""
 
@@ -2703,6 +2732,7 @@ class Tag(TypedDict):
     key: Required[str]
     owner: Required["PrincipalRef"]
     updated_at: Required[str]
+    version: Required[int]
 
 
 class TagAssignment(TypedDict):
@@ -3287,6 +3317,8 @@ __all__ = [
     "AutoBounds",
     "AutoDecision",
     "AutoDecisionList",
+    "BeaconBatch",
+    "BeaconEvent",
     "BranchCreate",
     "BranchItem",
     "BranchScopeWord",
@@ -3530,6 +3562,8 @@ __all__ = [
     "PlanDrift",
     "PlanIdentity",
     "PlanRequest",
+    "PrincipalChoice",
+    "PrincipalChoices",
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
@@ -3761,6 +3795,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "find_principals": ("GET", "/api/v1/w/{ws}/principals"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
@@ -3928,6 +3963,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
+    "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),

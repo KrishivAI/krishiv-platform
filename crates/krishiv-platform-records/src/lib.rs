@@ -26,6 +26,8 @@
 //! OP-1 piece 5 so far: [`alerts`], the alert rules a workspace admin writes.
 //!
 //! FD-2: [`rule_coverage`], how many failures a week the diagnosis rules explained.
+//!
+//! LI-1a: [`lineage`], the sink that stores what a run read and wrote, and what a workspace's lineage covers.
 
 pub mod alert_routes;
 pub mod alerts;
@@ -41,6 +43,7 @@ pub mod hours;
 pub mod ingest;
 mod job;
 pub mod late;
+pub mod lineage;
 pub mod queries;
 pub mod rule_coverage;
 pub mod serve;
