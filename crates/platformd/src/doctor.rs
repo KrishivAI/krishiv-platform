@@ -17,7 +17,7 @@ use krishiv_platform_types::doctor::{Check, CheckFuture, CheckStatus, Finding};
 use serde::Serialize;
 
 use crate::compute_loop::Computes;
-use crate::serve::{RELEASE, ServeError};
+use crate::serve::{AUTHORITY_DIR, RELEASE, ServeError};
 use crate::status::TELEMETRY;
 
 /// How long one check may take.
@@ -121,18 +121,49 @@ pub async fn collect(checks: &[&dyn Check], limit: Duration) -> Report {
     for check in checks {
         let finding = tokio::time::timeout(limit, check.run())
             .await
-            .unwrap_or_else(|_| {
-                Finding::failure(
-                    "the check did not answer in time",
-                    "look at what it asks: a database or a daemon may hang",
-                )
-            });
+            .unwrap_or_else(|_| no_answer());
         lines.push(Line {
             name: check.name(),
             finding,
         });
     }
     Report(lines)
+}
+
+fn no_answer() -> Finding {
+    Finding::failure(
+        "the check did not answer in time",
+        "look at what it asks: a database or a daemon may hang",
+    )
+}
+
+/// [`Definition::from_environment`] on a thread of its own, under [`CHECK_TIMEOUT`]: a kubeconfig's credential
+/// plugin may block, and a thread left behind does not hold the process open. `None`: it did not answer.
+async fn definition_from_environment(namespace: String) -> Option<Definition> {
+    let runtime = tokio::runtime::Handle::current();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let definition = runtime.block_on(Definition::from_environment(&namespace));
+        // The receiver is gone once the time is up.
+        let _ = send.send(definition);
+    });
+    tokio::time::timeout(CHECK_TIMEOUT, receive)
+        .await
+        .ok()?
+        .ok()
+}
+
+/// The cluster's client could not be made in time.
+struct NoCluster;
+
+impl Check for NoCluster {
+    fn name(&self) -> &'static str {
+        "compute-definition"
+    }
+
+    fn run(&self) -> CheckFuture<'_> {
+        Box::pin(async { no_answer() })
+    }
 }
 
 /// The database settings could not be read, so no database check can run.
@@ -157,13 +188,18 @@ impl Check for NoDatabaseSettings {
 struct ComputeSettings(Finding);
 
 impl ComputeSettings {
-    fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Self {
+    async fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Self {
         Self(match Computes::from_vars(var) {
             Err(_) => Finding::failure(
                 "a compute setting is missing or malformed, or two backends are set",
                 "run it with the environment `platformd serve` has; `serve` names the variable",
             ),
             Ok(None) => Finding::ok("no compute backend is configured"),
+            // `serve` refuses to start a backend without the authority its members are to trust.
+            Ok(Some(_)) if var(AUTHORITY_DIR).is_none_or(|dir| dir.is_empty()) => Finding::failure(
+                "a compute backend is set but KRISHIV_AUTHORITY_DIR is not: serve would not start",
+                "set KRISHIV_AUTHORITY_DIR as for `platformd serve`",
+            ),
             Ok(Some(Computes::Kubernetes(_))) => {
                 Finding::ok("the kubernetes settings are complete")
             }
@@ -172,7 +208,9 @@ impl ComputeSettings {
                     "no delegated cgroup: members' memory and CPU limits are not enforced",
                     "set KRISHIV_COMPUTES_LOCAL_CGROUP to a cgroup delegated to platformd (`Delegate=yes`)",
                 ),
-                Some(root) => delegated(inspect_subtree(&root)),
+                Some(root) => tokio::task::spawn_blocking(move || inspect_subtree(&root))
+                    .await
+                    .map_or_else(|_| no_answer(), delegated),
             },
         })
     }
@@ -225,10 +263,10 @@ impl Check for Telemetry {
 /// This installation's checks, run. `store` is [`crate::status::store`]'s answer; `var` reads the environment
 /// `serve` would have.
 pub async fn run(store: Result<Store, ServeError>, var: impl Fn(&str) -> Option<String>) -> Report {
-    let computes = ComputeSettings::from_vars(&var);
+    let computes = ComputeSettings::from_vars(&var).await;
     let definition = match Computes::from_vars(&var) {
         Ok(Some(Computes::Kubernetes(k))) => {
-            Some(Definition::from_environment(&k.kubernetes.namespace).await)
+            Some(definition_from_environment(k.kubernetes.namespace.clone()).await)
         }
         _ => None,
     };
@@ -247,8 +285,10 @@ pub async fn run(store: Result<Store, ServeError>, var: impl Fn(&str) -> Option<
         Err(_) => checks.push(&NoDatabaseSettings),
     }
     checks.push(&computes);
-    if let Some(definition) = &definition {
-        checks.push(definition);
+    match &definition {
+        Some(Some(definition)) => checks.push(definition),
+        Some(None) => checks.push(&NoCluster),
+        None => {}
     }
     checks.push(&Telemetry);
     collect(&checks, CHECK_TIMEOUT).await

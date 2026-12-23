@@ -17,7 +17,8 @@ use platformd::compute_loop::{
 };
 use platformd::doctor::{Line, Report, collect, run};
 use platformd::serve::{
-    APP_URL_FILE, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeError, XORG_URL_FILE,
+    APP_URL_FILE, AUTHORITY_DIR, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeError,
+    XORG_URL_FILE,
 };
 use serde_json::{Value, json};
 
@@ -114,6 +115,7 @@ async fn computes(cgroup: Option<&str>) -> Result<Finding, Box<dyn Error>> {
         n if n == LOCAL_PORTS => Some("20000-20001".to_owned()),
         n if n == LOCAL_ROOT => Some("/srv/someone/computes".to_owned()),
         n if n == LOCAL_CGROUP => cgroup.map(str::to_owned),
+        n if n == AUTHORITY_DIR => Some("/srv/someone/authority".to_owned()),
         _ => None,
     };
     let report = run(Err(ServeError::Config(String::new())), var).await;
@@ -144,8 +146,21 @@ async fn the_computes_check_reads_the_backend_and_its_cgroup() -> TestResult {
     assert_eq!(statuses(&report)[1], ("computes", CheckStatus::Failure));
 
     assert_eq!(computes(None).await?.status, CheckStatus::Warning);
+    // A complete backend with no authority folder: `serve` would not start.
+    let report = run(Err(ServeError::Config(String::new())), |name| match name {
+        n if n == LOCAL_ENGINE => Some("/srv/someone/engine".to_owned()),
+        n if n == LOCAL_ENGINE_VERSION => Some("1".to_owned()),
+        n if n == LOCAL_ENGINE_MEMBER_ID => Some("true".to_owned()),
+        n if n == LOCAL_PORTS => Some("20000-20001".to_owned()),
+        n if n == LOCAL_ROOT => Some("/srv/someone/computes".to_owned()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(statuses(&report)[1], ("computes", CheckStatus::Failure));
     // Not a cgroup: a directory that does not exist.
-    let finding = computes(Some("/srv/someone/no-cgroup")).await?;
+    let dir = tempfile::tempdir()?;
+    let missing = dir.path().join("no-cgroup");
+    let finding = computes(missing.to_str()).await?;
     assert_eq!(finding.status, CheckStatus::Failure);
     Ok(())
 }

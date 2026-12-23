@@ -107,7 +107,10 @@ async fn doctor(words: &[String]) -> ExitCode {
     } else {
         report.to_text()
     };
-    if std::io::stdout().lock().write_all(text.as_bytes()).is_err() {
+    // A blocked reader of stdout must not stall a runtime thread.
+    let written =
+        tokio::task::spawn_blocking(move || std::io::stdout().lock().write_all(text.as_bytes()));
+    if !matches!(written.await, Ok(Ok(()))) {
         return ExitCode::FAILURE;
     }
     ExitCode::from(report.exit_code())
