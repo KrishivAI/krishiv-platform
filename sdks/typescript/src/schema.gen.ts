@@ -3459,7 +3459,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One governed tag; needs `USE` on it. */
+        /** One governed tag; needs `USE` on it. `ETag` is the `version`. */
         get: operations["get_tag"];
         put?: never;
         post?: never;
@@ -3467,7 +3467,7 @@ export interface paths {
         delete: operations["delete_tag"];
         options?: never;
         head?: never;
-        /** Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. */
+        /** Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on. */
         patch: operations["update_tag"];
         trace?: never;
     };
@@ -8297,6 +8297,11 @@ export interface components {
              * @description When it last changed.
              */
             updated_at: string;
+            /**
+             * Format: int64
+             * @description Its version, which each change raises: the `ETag`, for `If-Match`.
+             */
+            version: number;
         };
         /** @description A tag on an object or one of its columns. */
         TagAssignment: {
@@ -21593,6 +21598,8 @@ export interface operations {
             /** @description The tag. */
             200: {
                 headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -21657,6 +21664,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -21677,6 +21686,8 @@ export interface operations {
             /** @description The tag. */
             200: {
                 headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -21684,6 +21695,15 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Tag"];
                 };
+            };
+            /** @description The tag changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

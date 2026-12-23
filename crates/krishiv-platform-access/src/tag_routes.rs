@@ -19,6 +19,8 @@
 //! A `PATCH` locks the tag row first, so it and an assignment (which takes the row `FOR SHARE`, [`crate::tag_assignment_routes`]) are
 //! ordered: removing a value that an assignment names, or giving the first values to a tag that is assigned without
 //! one, is `409 KRISHIV_TAG_VALUE_IN_USE`, with the count. A `PATCH` that changes nothing writes nothing more.
+//! `If-Match` is checked against the locked row, before the values are: a stale one is `412` and changes nothing, so
+//! of two people who save the values they read at the same moment the second is told.
 //!
 //! A `DELETE` takes the tag's assignments (the foreign key cascades) and its grants ([`purge_grants`]) with its
 //! row, in one transaction. No `grant.*` record or event is written. What carried the tag may have been read through
@@ -42,7 +44,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, RouteEntry, page,
+    ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError, RouteEntry, page,
 };
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable,
@@ -92,11 +94,11 @@ macro_rules! columns {
     () => {
         "id, key, allowed_values, description, owner_id, created_by, \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
-         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), version"
     };
 }
 
-/// A tag row: id, key, allowed values, description, owner, maker, made, changed.
+/// A tag row: id, key, allowed values, description, owner, maker, made, changed, version.
 type Row = (
     Uuid,
     String,
@@ -106,6 +108,7 @@ type Row = (
     Uuid,
     String,
     String,
+    i64,
 );
 
 /// A listed row: the key's comparison form (the page token's first part), then the [`Row`] columns.
@@ -119,6 +122,7 @@ type ListedRow = (
     Uuid,
     String,
     String,
+    i64,
 );
 
 /// The routes' state: the store and the clock denials are counted by.
@@ -441,7 +445,7 @@ impl TagRoutes {
             .pop()
             .ok_or_else(ApiError::not_found)?;
         tx.commit().await.map_err(|e| failure(&e))?;
-        Ok((StatusCode::OK, axum::Json(answer)).into_response())
+        Ok(tag_answer(answer))
     }
 
     /// `POST …/tags`.
@@ -576,7 +580,7 @@ impl TagRoutes {
         caller: Caller,
         recorder: &Recorder,
         (workspace, wire): (Uuid, &str),
-        body: TagPatch,
+        (if_match, body): (&IfMatch, TagPatch),
     ) -> Result<Response, ApiError> {
         let values = body
             .allowed_values
@@ -596,7 +600,11 @@ impl TagRoutes {
         let new_values = values.unwrap_or_else(|| row.2.clone());
         let new_description = description.unwrap_or_else(|| row.3.clone());
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
-        let made = update_tag(attempt.tx(), &row, &new_values, new_description.as_deref()).await;
+        let current = version_of(row.8).and_then(|v| if_match.check(v).map_err(|e| e.0));
+        let made = match current {
+            Ok(()) => update_tag(attempt.tx(), &row, &new_values, new_description.as_deref()).await,
+            Err(error) => Err(error),
+        };
         let mut changed = Vec::new();
         if new_values != row.2 {
             changed.push("allowed_values");
@@ -618,11 +626,11 @@ impl TagRoutes {
             compute_id: None,
         };
         let made = match made {
-            Ok(tag) if changed.is_empty() => Ok((StatusCode::OK, axum::Json(tag)).into_response()),
+            Ok(tag) if changed.is_empty() => Ok(tag_answer(tag)),
             Ok(tag) => recorder
                 .record(attempt.tx(), &tags::TAG_UPDATE, &on)
                 .await
-                .map(|()| (StatusCode::OK, axum::Json(tag)).into_response()),
+                .map(|()| tag_answer(tag)),
             Err(error) => Err(HttpError(error)),
         };
         attempt
@@ -684,6 +692,11 @@ impl TagRoutes {
     }
 }
 
+/// `200` with `tag` and its `ETag`.
+fn tag_answer(tag: Tag) -> Response {
+    (StatusCode::OK, ETag(tag.version), axum::Json(tag)).into_response()
+}
+
 /// The next `limit` tags after `after` by `(key_norm, id)`, each with its compare key.
 async fn next_rows(
     tx: &mut TenantTx,
@@ -705,8 +718,21 @@ async fn next_rows(
     Ok(read
         .into_iter()
         .map(
-            |(norm, id, key, values, description, owner, by, at, updated)| {
-                (norm, (id, key, values, description, owner, by, at, updated))
+            |(norm, id, key, values, description, owner, by, at, updated, version)| {
+                (
+                    norm,
+                    (
+                        id,
+                        key,
+                        values,
+                        description,
+                        owner,
+                        by,
+                        at,
+                        updated,
+                        version,
+                    ),
+                )
             },
         )
         .collect())
@@ -723,6 +749,15 @@ async fn read_row(tx: &mut TenantTx, id: Uuid, lock: bool) -> Result<Option<Row>
         .map_err(db)
 }
 
+/// A row's `version` as the answer and the `ETag` hold it.
+fn version_of(version: i64) -> Result<u64, ApiError> {
+    u64::try_from(version).map_err(|_| {
+        failure(&StoreError::Schema(
+            "a tag's version is negative".to_owned(),
+        ))
+    })
+}
+
 /// The answers of `rows`, in their order, each principal named.
 async fn answers(tx: &mut TenantTx, rows: Vec<Row>) -> Result<Vec<Tag>, ApiError> {
     let ids: BTreeSet<Uuid> = rows.iter().flat_map(|row| [row.4, row.5]).collect();
@@ -735,21 +770,23 @@ async fn answers(tx: &mut TenantTx, rows: Vec<Row>) -> Result<Vec<Tag>, ApiError
             name: None,
         })
     };
-    Ok(rows
-        .into_iter()
+    rows.into_iter()
         .map(
-            |(id, key, allowed_values, description, owner, by, created_at, updated_at)| Tag {
-                id: TagId::from_uuid(id).to_string(),
-                key,
-                allowed_values,
-                description,
-                owner: named(owner),
-                created_by: named(by),
-                created_at,
-                updated_at,
+            |(id, key, allowed_values, description, owner, by, created_at, updated_at, version)| {
+                Ok(Tag {
+                    id: TagId::from_uuid(id).to_string(),
+                    key,
+                    allowed_values,
+                    description,
+                    owner: named(owner),
+                    created_by: named(by),
+                    created_at,
+                    updated_at,
+                    version: version_of(version)?,
+                })
             },
         )
-        .collect())
+        .collect()
 }
 
 /// A tag to insert.
@@ -1088,10 +1125,11 @@ where
             move |caller: Option<Extension<Caller>>,
                   recorder: Recorder,
                   Path((ws, tag)): Path<(String, String)>,
+                  if_match: IfMatch,
                   ApiJson(body): ApiJson<TagPatch>| async move {
                 let caller = signed_in(caller)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
-                d.update(caller, &recorder, (ws, &tag), body)
+                d.update(caller, &recorder, (ws, &tag), (&if_match, body))
                     .await
                     .map_err(HttpError)
             },
