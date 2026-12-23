@@ -11,6 +11,7 @@ import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
@@ -72,6 +73,8 @@ const WAITING: Record<string, readonly string[]> = {
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
   ],
+  // What changed outside a project: `projects/served.ts` keeps the page out of reach.
+  "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
@@ -139,6 +142,10 @@ describe("the routes the console calls", () => {
     // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
     const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
     if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
+  });
+
+  it("open the changes outside a project exactly when the server answers them", () => {
+    expect(DRIFT_SERVED).toBe(served.has("GET /w/{}/projects/{}/targets/{}/drift"));
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {
