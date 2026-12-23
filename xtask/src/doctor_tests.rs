@@ -232,7 +232,8 @@ fn the_repository_holds_every_pin() {
 
 #[test]
 fn a_pin_that_moved_is_an_error_and_so_is_an_argument() {
-    let dir = std::env::temp_dir().join(format!("doctor-{}", std::process::id()));
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
     for (rel, text) in [
         (
             ".github/workflows/ci.yml",
@@ -249,16 +250,15 @@ fn a_pin_that_moved_is_an_error_and_so_is_an_argument() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let e = read_pins(&dir).unwrap_err();
-    std::fs::remove_dir_all(&dir).unwrap();
+    let e = read_pins(dir).unwrap_err();
     assert!(e[0].contains("no pinned version of cargo-nextest"), "{e:?}");
-    assert!(command(&dir, &["x".to_owned()]).is_err());
+    assert!(command(dir, &["x".to_owned()]).is_err());
 }
 
 #[test]
 fn this_machine_can_be_asked() {
     let m = Real {
-        root: std::env::temp_dir(),
+        root: Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf(),
     };
     assert!(
         m.run("git", &["--version"])
