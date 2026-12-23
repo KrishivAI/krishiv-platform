@@ -232,13 +232,18 @@ impl ConnectSessions {
         }
     }
 
-    /// The newest member that takes sessions. `Ended`: the compute is gone or is not asked to run.
+    /// The newest member that takes sessions. `Ended`: the compute is gone or is not asked to run. A start that waits
+    /// for its slot is asked, though `desired_state` stays `stopped` until it gets one ([`crate::start`]).
     async fn serving(&self, session: &TaskSession) -> Result<(Uuid, Place), StoreError> {
         let key = key(session);
         let mut tx = self.store.workspace(key.org_id, key.workspace_id).await?;
-        let wanted: Option<bool> = sqlx::query_scalar(
-            "SELECT deleted_at IS NULL AND desired_state = 'running' FROM computes \
-             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        let asked: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT desired_state = 'running', EXISTS ( \
+                 SELECT 1 FROM compute_claims c \
+                 WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 \
+                   AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) \
+             FROM computes \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
         )
         .bind(key.org_id)
         .bind(key.workspace_id)
@@ -247,9 +252,10 @@ impl ConnectSessions {
         .await?;
         let member = serving_member(&mut tx, &key).await?;
         tx.commit().await?;
-        Ok(match (wanted, member) {
-            (Some(true), Some(member)) => (member.member_id, Place::At(member.address)),
-            (Some(true), None) => (Uuid::nil(), Place::Unknown),
+        Ok(match (asked, member) {
+            (Some((true, _)), Some(member)) => (member.member_id, Place::At(member.address)),
+            // A member seen while the start still waits is one of the last run, on its way out.
+            (Some((true, _)), None) | (Some((false, true)), _) => (Uuid::nil(), Place::Unknown),
             _ => (Uuid::nil(), Place::Ended),
         })
     }
