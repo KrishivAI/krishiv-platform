@@ -52,7 +52,7 @@
   const notStoredAt = $derived(out?.items.findIndex((i) => i.notStored) ?? -1);
 </script>
 
-{#if runText || (out && (out.items.length > 0 || out.lost > 0 || out.tooLarge))}
+{#if runText || (out && (out.items.length > 0 || out.lost > 0 || out.lostSome || out.tooLarge))}
   <div class="nb-out" class:is-earlier={earlier} aria-live="polite" aria-label={label} role="region">
     {#if runText}
       <p class="nb-status" class:is-err={run?.state === "error"}>{runText}</p>
@@ -62,6 +62,8 @@
     {#if out?.tooLarge}<p class="k-callout k-callout--warn nb-lost">{m.outputTooLarge()}</p>{/if}
     {#if out && out.lost > 0}
       <p class="k-callout k-callout--warn nb-lost">{m.outputLost({ n: out.lost.toLocaleString(locale()) })}</p>
+    {:else if out?.lostSome}
+      <p class="k-callout k-callout--warn nb-lost">{m.outputLostSome()}</p>
     {/if}
     {#each out?.items ?? [] as item, i (i)}
       {#if i === notStoredAt}<p class="nb-quiet nb-notstored">{m.notStored()}</p>{/if}

@@ -1,0 +1,2 @@
+- Changed: Dropping an old record partition and placing or lifting a legal hold now take turns.
+- Upgrade: A migration replaces `records_partition_drop()`; no action is needed.
