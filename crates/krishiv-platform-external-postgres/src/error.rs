@@ -33,7 +33,7 @@ impl fmt::Display for Asked {
     }
 }
 
-/// Why [`crate::connect()`] gave no connection.
+/// Why [`crate::connect()`] gave no connection, or why its [`crate::Driver`] ended.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConnectError {
     /// The server asked for a sign-in other than SCRAM-SHA-256; nothing was sent to it.
@@ -44,6 +44,9 @@ pub enum ConnectError {
     /// The server answered with an error; this is its SQLSTATE.
     #[error("the database refused the connection (SQLSTATE {0})")]
     Server(String),
+    /// The server ended the session with an error; this is its SQLSTATE.
+    #[error("the database ended the connection (SQLSTATE {0})")]
+    Ended(String),
     /// The server, or the sign-in it led, did not follow the protocol. The SCRAM signature that shows the server
     /// knows the password is part of it.
     #[error("the database did not complete the sign-in")]
@@ -58,7 +61,7 @@ pub enum ConnectError {
         /// The limit they passed.
         limit: u64,
     },
-    /// A message after the sign-in had a length that no message has.
+    /// A message after the sign-in had a length that no message has, or did not belong there.
     #[error("the database sent a broken message")]
     BrokenMessage,
     /// A message was longer than the limit.
@@ -115,10 +118,22 @@ impl ConnectError {
         }
     }
 
+    /// What the driver's error means once the session is up.
+    pub(crate) fn from_session(error: &tokio_postgres::Error) -> Self {
+        match Self::from_driver(error) {
+            Self::Server(state) => Self::Ended(state),
+            Self::SignIn => Self::BrokenMessage,
+            other => other,
+        }
+    }
+
     fn from_io(error: &io::Error) -> Self {
         let inner = error.get_ref();
         if let Some(ours) = inner.and_then(|inner| inner.downcast_ref::<Self>()) {
             return ours.clone();
+        }
+        if inner.is_some_and(|inner| inner.is::<rustls::Error>()) {
+            return Self::Tls;
         }
         match error.kind() {
             // The driver's words for a SCRAM message, or any other, that is wrong.

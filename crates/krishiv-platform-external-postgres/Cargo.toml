@@ -19,9 +19,11 @@ tokio-postgres = { workspace = true }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
 webpki-roots = { workspace = true }
 x509-cert = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
+log = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 
 [lints]

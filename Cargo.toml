@@ -51,6 +51,7 @@ http-body-util = { version = "0.1.5", default-features = false }
 # webpki roots; all were in the lock through axum, sqlx and tonic.
 hyper = { version = "1.13", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
+log = { version = "0.4", default-features = false }
 tokio-rustls = { version = "0.26.6", default-features = false }
 webpki-roots = { version = "1.0.12", default-features = false }
 # The names in a certificate that rustls has already checked; the version rustls itself uses.

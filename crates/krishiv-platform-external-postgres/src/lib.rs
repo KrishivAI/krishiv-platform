@@ -21,3 +21,4 @@ pub use connect::{Driver, Login, Transport, connect};
 pub use error::{Asked, ConnectError};
 pub use tls::{Roots, ServerTls, Verify};
 pub use tokio_postgres::{Client, Error, Row, types};
+pub use zeroize::Zeroizing;

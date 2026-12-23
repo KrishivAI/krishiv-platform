@@ -8,7 +8,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use krishiv_platform_external_postgres::{
-    ConnectError, Login, Roots, ServerTls, Transport, Verify, connect,
+    ConnectError, Login, Roots, ServerTls, Transport, Verify, Zeroizing, connect,
 };
 use tokio::net::TcpStream;
 
@@ -24,7 +24,7 @@ async fn signs_in_over_tls_and_is_refused_with_a_wrong_password() -> TestResult 
         let port: u16 = port.parse()?;
         let mut login = Login {
             user: "reader".to_owned(),
-            password: password.clone(),
+            password: Zeroizing::new(password.clone()),
             database: "postgres".to_owned(),
             application_name: "krishiv:test".to_owned(),
         };

@@ -6,14 +6,15 @@
 
 use std::error::Error;
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aws_lc_rs::{digest, hmac, pbkdf2};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use krishiv_platform_external_postgres::{
-    Asked, Client, ConnectError, Driver, Login, Roots, ServerTls, Transport, Verify, connect,
+    Asked, Client, ConnectError, Driver, Login, Roots, ServerTls, Transport, Verify, Zeroizing,
+    connect,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -41,7 +42,7 @@ const MIB: usize = 1 << 20;
 fn login() -> Login {
     Login {
         user: "reader".to_owned(),
-        password: password(),
+        password: Zeroizing::new(password()),
         database: "sales".to_owned(),
         application_name: "krishiv:test".to_owned(),
     }
@@ -307,6 +308,8 @@ struct Script {
     rounds: Option<u32>,
     /// Sends this authentication message, code and text, in place of its first SCRAM answer, and then must get nothing.
     instead: Option<(u32, &'static str)>,
+    /// Once signed in, sends a notice and ends the session with an error, unasked.
+    farewell: bool,
 }
 
 /// Signs the client in as Postgres does, then answers one query. Gives the mechanism and the channel-binding flag
@@ -415,6 +418,14 @@ async fn scram_server<S: AsyncRead + AsyncWrite + Unpin>(
     );
     // A client that refused has left.
     let _ = writes.send(&mut stream, &ready).await;
+    if script.farewell {
+        let notice = b"SNOTICE\0VNOTICE\0C00000\0Msecret words of the server\0\0";
+        let bytes = [message(b'N', notice), error_message("57P01")].concat();
+        writes.send(&mut stream, &bytes).await?;
+        // Until the client leaves.
+        let _ = read_message(&mut stream).await;
+        return Ok((mechanism, flag));
+    }
     if let Ok((b'Q', _)) = read_message(&mut stream).await {
         let answer = match script.row_length {
             Some(length) => [&b"D"[..], &length.to_be_bytes()].concat(),
@@ -645,9 +656,68 @@ async fn a_message_over_the_limit_ends_the_session() -> TestResult {
         let driver = tokio::spawn(driver);
         assert!(client.batch_execute("SELECT 1").await.is_err());
         let ended = driver.await?.err().ok_or("the session goes on")?;
-        let cause = ended.source().map(ToString::to_string).unwrap_or_default();
-        assert!(cause.contains(words), "{cause}");
+        assert!(ended.to_string().contains(words), "{ended}");
     }
+    Ok(())
+}
+
+/// Every line logged by anything in this test binary.
+struct Logged(Mutex<Vec<String>>);
+
+impl log::Log for Logged {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if let Ok(mut lines) = self.0.lock() {
+            lines.push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static LOGGED: Logged = Logged(Mutex::new(Vec::new()));
+
+#[tokio::test]
+async fn what_the_server_says_after_the_sign_in_reaches_no_log_and_no_error() -> TestResult {
+    log::set_logger(&LOGGED).map_err(|e| e.to_string())?;
+    log::set_max_level(log::LevelFilter::Trace);
+    let script = Script {
+        farewell: true,
+        ..Script::default()
+    };
+    let (socket, server) = plain_scram(script).await?;
+    let (client, driver) = attempt(socket, Transport::Loopback).await?;
+    let ended = refusal(driver.await)?;
+    assert_eq!(ended, ConnectError::Ended("57P01".to_owned()));
+    drop(client);
+    server.await??;
+    let lines = LOGGED.0.lock().map_err(|e| e.to_string())?;
+    // The driver logs through here, so an empty list would show nothing.
+    assert!(!lines.is_empty());
+    assert!(
+        !lines.iter().any(|line| line.contains("secret words")),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn bytes_that_are_not_tls_are_a_tls_failure() -> TestResult {
+    let (listener, socket) = plain_server().await?;
+    let server = tokio::spawn(async move {
+        let mut stream = accept_tls(listener, CERT, rustls::ALL_VERSIONS).await?;
+        read_startup(&mut stream).await?;
+        stream.get_mut().0.write_all(b"not a TLS record").await?;
+        let mut got = Vec::new();
+        let _ = stream.read_to_end(&mut got).await;
+        Ok::<_, AnyError>(())
+    });
+    let error = refusal(attempt(socket, tls("db.test", CA, Verify::Full)?).await)?;
+    assert_eq!(error, ConnectError::Tls);
+    server.await??;
     Ok(())
 }
 
