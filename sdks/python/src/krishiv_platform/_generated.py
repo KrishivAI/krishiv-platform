@@ -67,6 +67,54 @@ class AgentOwner(TypedDict):
     kind: Required["AgentOwnerKind"]
 
 
+class Alert(TypedDict):
+    """An alert definition."""
+
+    condition: Required["Condition"]
+    destinations: NotRequired[list[str]]
+    every_minutes: Required[int]
+    for_seconds: NotRequired[int]
+    on_no_data: NotRequired["OnNoData"]
+    panel: NotRequired[Union["PanelRef", None]]
+    parameters: NotRequired[dict[str, str]]
+    saved_query: Required[str]
+    title: Required[str]
+    version: Required[int]
+
+
+class AlertEvaluation(TypedDict):
+    """One evaluation of an alert."""
+
+    alert_version: Required[int]
+    ended_at: Required[str]
+    error_class: NotRequired[Union[str, None]]
+    id: Required[str]
+    observed: NotRequired[Union[float, None]]
+    started_at: Required[str]
+    state: Required[str]
+    statement_id: NotRequired[Union[str, None]]
+
+
+class AlertObject(TypedDict):
+    """An alert with its current document and state."""
+
+    created_at: Required[str]
+    created_by: Required["ObjectAuthor"]
+    document: Required[dict[str, Any]]
+    enabled: Required[bool]
+    id: Required[str]
+    last_evaluated_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
+    query_changed: Required[bool]
+    run_as: Required["ObjectAuthor"]
+    saved_query_version: Required[int]
+    state: Required[str]
+    state_since: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
 class AlertRule(TypedDict):
     """An alert rule as the API answers it."""
 
@@ -720,6 +768,22 @@ class ComputeToken(TypedDict):
     token: Required["Secret"]
 
 
+class ConditionAnyRows(TypedDict):
+    """The query returned at least one row."""
+
+    type: Required[Literal["any_rows"]]
+
+
+class ConditionThreshold(TypedDict):
+    """One number made of a column compares so with a threshold."""
+
+    column: Required[str]
+    operator: Required["Operator"]
+    reduce: Required["Reduce"]
+    threshold: Required[float]
+    type: Required[Literal["threshold"]]
+
+
 class ContextItem(TypedDict):
     """One item of the workspace's context."""
 
@@ -760,6 +824,15 @@ class CreateAgent(TypedDict):
     owner: Required["AgentOwner"]
     purpose: Required[str]
     software: NotRequired[str]
+
+
+class CreateAlert(TypedDict):
+    """`POST /alerts`."""
+
+    document: Required["Alert"]
+    name: Required[str]
+    note: NotRequired[Union[str, None]]
+    saved_query_version: Required[int]
 
 
 class CreateCredential(TypedDict):
@@ -871,7 +944,15 @@ class DashboardObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
+    version: Required[int]
+
+
+class DashboardRun(TypedDict):
+    """The answer of a run: what each panel reads its rows from."""
+
+    panels: Required[list["PanelRun"]]
     version: Required[int]
 
 
@@ -1700,6 +1781,7 @@ class ObjectAuthor(TypedDict):
 
     id: Required[str]
     kind: Required[str]
+    name: Required[str]
 
 
 ObjectDiff = TypedDict(
@@ -1755,6 +1837,7 @@ class ObjectSummary(TypedDict):
     created_by: Required["ObjectAuthor"]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     title: Required[str]
     updated_at: Required[str]
     version: Required[int]
@@ -1877,6 +1960,22 @@ class Panel(TypedDict):
     source: Required["PanelSource"]
     title: Required[str]
     viz: Required["Viz"]
+
+
+class PanelRef(TypedDict):
+    """A panel of a dashboard."""
+
+    dashboard: Required[str]
+    panel: Required[str]
+
+
+class PanelRun(TypedDict):
+    """One panel of a run. A panel that could not start leaves the others alone."""
+
+    error_class: NotRequired[Union[str, None]]
+    error_message: NotRequired[Union[str, None]]
+    panel: Required[str]
+    statement_id: NotRequired[Union[str, None]]
 
 
 class PanelSourceNone(TypedDict):
@@ -2325,6 +2424,14 @@ class RunBrief(TypedDict):
     state: Required[str]
 
 
+class RunDashboard(TypedDict):
+    """`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller."""
+
+    panels: NotRequired[Union[list[str], None]]
+    time_range: NotRequired[Union[str, None]]
+    variables: NotRequired[dict[str, str]]
+
+
 class RunEvent(TypedDict):
     """One move in `GET /runs/{run}/events`, the run's timeline."""
 
@@ -2370,6 +2477,7 @@ class SavedQueryObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
     version: Required[int]
 
@@ -2741,6 +2849,15 @@ class UndropRequest(TypedDict):
     as_name: NotRequired[Union[str, None]]
 
 
+class UpdateAlert(TypedDict):
+    """`PATCH /alerts/{alert}`."""
+
+    document: NotRequired[Union["Alert", None]]
+    enabled: NotRequired[Union[bool, None]]
+    note: NotRequired[Union[str, None]]
+    saved_query_version: NotRequired[Union[int, None]]
+
+
 class UpdateDashboard(TypedDict):
     document: Required["Dashboard"]
     note: NotRequired[Union[str, None]]
@@ -3004,6 +3121,8 @@ ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
 
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
 
+Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
+
 ContextDocument: TypeAlias = dict[str, Any]
 
 ContextItemId: TypeAlias = str
@@ -3056,11 +3175,17 @@ LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
 McpClientId: TypeAlias = str
 
+ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
+
 OidcProviderId: TypeAlias = str
+
+OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
 OperationId: TypeAlias = str
 
 OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
+
+Operator: TypeAlias = Literal["gt", "gte", "lt", "lte", "eq", "ne"]
 
 OrgId: TypeAlias = str
 
@@ -3085,6 +3210,8 @@ Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
+
+Reduce: TypeAlias = Literal["first", "min", "max", "sum", "avg"]
 
 Refresh: TypeAlias = Literal["off", "one_minute", "five_minutes", "fifteen_minutes", "one_hour"]
 
@@ -3167,7 +3294,10 @@ __all__ = [
     "AgentOwner",
     "AgentOwnerKind",
     "AgentState",
+    "Alert",
+    "AlertEvaluation",
     "AlertKind",
+    "AlertObject",
     "AlertRule",
     "AlertRuleChange",
     "Attempt",
@@ -3240,6 +3370,9 @@ __all__ = [
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "Condition",
+    "ConditionAnyRows",
+    "ConditionThreshold",
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
@@ -3247,6 +3380,7 @@ __all__ = [
     "CostTagKeys",
     "CostTags",
     "CreateAgent",
+    "CreateAlert",
     "CreateCredential",
     "CreateDashboard",
     "CreateJob",
@@ -3262,6 +3396,7 @@ __all__ = [
     "Credentials",
     "Dashboard",
     "DashboardObject",
+    "DashboardRun",
     "DashboardVersion",
     "Deactivate",
     "DeleteAnswer",
@@ -3379,6 +3514,7 @@ __all__ = [
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
+    "ObjectPrivilege",
     "ObjectSummary",
     "ObjectVersion",
     "OidcBegin",
@@ -3386,10 +3522,12 @@ __all__ = [
     "OidcProvider",
     "OidcProviderId",
     "OidcProviderPatch",
+    "OnNoData",
     "OneUseCode",
     "Operation",
     "OperationId",
     "OperationState",
+    "Operator",
     "OrgId",
     "OrgNamed",
     "OrgQuotaValues",
@@ -3398,6 +3536,8 @@ __all__ = [
     "OwnedObject",
     "PageToken",
     "Panel",
+    "PanelRef",
+    "PanelRun",
     "PanelSource",
     "PanelSourceNone",
     "PanelSourceSavedQuery",
@@ -3440,6 +3580,7 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "Reduce",
     "Refresh",
     "RegisteredClient",
     "RenameRequest",
@@ -3457,6 +3598,7 @@ __all__ = [
     "Roles",
     "Run",
     "RunBrief",
+    "RunDashboard",
     "RunEvent",
     "RunJob",
     "RunRequest",
@@ -3522,6 +3664,7 @@ __all__ = [
     "TrustRuleId",
     "UndropAnswer",
     "UndropRequest",
+    "UpdateAlert",
     "UpdateDashboard",
     "UpdateSavedQuery",
     "UploadAnswer",
@@ -3582,6 +3725,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
+    "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
     "create_backup": ("POST", "/api/v1/org/system/backups"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
@@ -3613,6 +3757,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "declare_cost_tags": ("PUT", "/api/v1/org/cost-tags"),
     "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
     "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
+    "delete_alert": ("DELETE", "/api/v1/w/{ws}/alerts/{alert}"),
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
@@ -3644,8 +3789,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
+    "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
+    "get_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_backup_schedule": ("GET", "/api/v1/org/system/backup-schedule"),
@@ -3708,7 +3855,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
+    "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
+    "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_backups": ("GET", "/api/v1/org/system/backups"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
@@ -3805,6 +3954,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
+    "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
@@ -3837,6 +3987,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
     "unmute_table_stats": ("DELETE", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
+    "update_alert": ("PATCH", "/api/v1/w/{ws}/alerts/{alert}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_backup_schedule": ("PUT", "/api/v1/org/system/backup-schedule"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
