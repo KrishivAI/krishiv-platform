@@ -11821,6 +11821,12 @@
             "description": "When it last changed.",
             "format": "date-time",
             "type": "string"
+          },
+          "version": {
+            "description": "Its version, which each change raises: the `ETag`, for `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -11830,7 +11836,8 @@
           "owner",
           "created_by",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "version"
         ],
         "type": "object"
       },
@@ -38500,6 +38507,12 @@
             },
             "description": "The tag.",
             "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "description": "The request's support id.",
                 "schema": {
@@ -38529,7 +38542,7 @@
             }
           }
         },
-        "summary": "One governed tag; needs `USE` on it.",
+        "summary": "One governed tag; needs `USE` on it. `ETag` is the `version`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -38553,6 +38566,16 @@
             "name": "tag",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
               "type": "string"
             }
           },
@@ -38587,6 +38610,24 @@
             },
             "description": "The tag.",
             "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The tag changed since the version in `If-Match`.",
+            "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
                 "schema": {
@@ -38616,7 +38657,7 @@
             }
           }
         },
-        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`.",
+        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
