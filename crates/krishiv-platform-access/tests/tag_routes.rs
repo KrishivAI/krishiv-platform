@@ -1317,13 +1317,13 @@ async fn read_on_a_value_reads_the_tables_with_that_value_and_keeps_the_value() 
 #[tokio::test]
 async fn a_grant_on_a_value_finds_it_composed() -> TestResult {
     let w = world().await?;
-    let tag = w.made("place", &["caf\u{e9}"]).await?;
+    let tag = w.made("place", &["z\u{fc}rich"]).await?;
     let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
     let (status, answer) = w
-        .put(w.admin, 0, &tag, json!({"value": "caf\u{e9}"}))
+        .put(w.admin, 0, &tag, json!({"value": "z\u{fc}rich"}))
         .await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    let decomposed = format!("tag/{tag}=cafe\u{301}");
+    let decomposed = format!("tag/{tag}=zu\u{308}rich");
     w.grant_on(&decomposed, &sp, &["READ"]).await?;
     assert!(w.reads(0).await?);
     let (status, answer) = w.try_grant("DELETE", &decomposed, &sp, &["READ"]).await?;
