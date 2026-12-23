@@ -14,24 +14,24 @@ use krishiv_platform_types::ErrorCode;
 use uuid::Uuid;
 
 /// One refusal.
-pub(super) struct Refusal<'a> {
-    pub(super) org: Uuid,
-    pub(super) workspace: Uuid,
+pub(crate) struct Refusal<'a> {
+    pub(crate) org: Uuid,
+    pub(crate) workspace: Uuid,
     /// The audit action that was refused.
-    pub(super) action: &'static str,
-    /// The right the caller lacks.
-    pub(super) privilege: &'static str,
+    pub(crate) action: &'static str,
+    /// The right the caller lacks; `None` when no single right would let it through.
+    pub(crate) privilege: Option<&'static str>,
     /// The caller's wire id and kind.
-    pub(super) party: &'a (String, PrincipalKind),
+    pub(crate) party: &'a (String, PrincipalKind),
     /// What it was refused on: its kind as the record writes it, and its id.
-    pub(super) kind: &'static str,
-    pub(super) id: &'a str,
-    pub(super) recorder: &'a Recorder,
+    pub(crate) kind: &'static str,
+    pub(crate) id: &'a str,
+    pub(crate) recorder: &'a Recorder,
 }
 
 impl Refusal<'_> {
     /// Writes it in a transaction of its own (the refused one is rolled back); repeats within a minute are counted.
-    pub(super) async fn record(&self, store: &Store, now: Timestamp) -> Result<(), StoreError> {
+    pub(crate) async fn record(&self, store: &Store, now: Timestamp) -> Result<(), StoreError> {
         let mut tx = store.workspace(self.org, self.workspace).await?;
         let reason = ErrorCode::PermissionDenied.as_str();
         let mut record = AuditRecord::new(
@@ -53,7 +53,7 @@ impl Refusal<'_> {
             id: Some(self.id),
             name: None,
         });
-        record.privilege = Some(self.privilege);
+        record.privilege = self.privilege;
         self.recorder.fill(&mut record);
         let denial = Denial::Data {
             principal_id: &self.party.0,

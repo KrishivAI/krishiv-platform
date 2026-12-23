@@ -86,6 +86,8 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_identity::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
+    entries.extend(krishiv_platform_computes::statement_api::load_entries());
+    entries.extend(krishiv_platform_catalog::table_loads::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());

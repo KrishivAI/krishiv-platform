@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
-use krishiv_platform_api::openapi::{Answer, Doc, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, request_schema, schema};
 use krishiv_platform_api::operation::{self, Operation, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::workspace_of;
 use krishiv_platform_api::{
@@ -30,9 +30,11 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::api::refusal::Refusal;
 use crate::iceberg::cap::Cap;
 use crate::iceberg::gate::Verb;
 use crate::iceberg::routes::{Caught, IcebergState, caller as caught_caller};
+use crate::iceberg::trace;
 use crate::table_loads::request::{Load, TableLoadRequest, Work, checked};
 use crate::table_loads::run::{Job, Loads};
 use crate::table_loads::runner::{LoadRunner, LoadSeat, SourceFiles};
@@ -59,7 +61,7 @@ pub static LOAD: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "load_table",
     summary: "Previews a CSV, JSON or Parquet file of a volume, creates a managed table from it, or appends it to a table.",
-    request: Some(schema::<TableLoadRequest>),
+    request: Some(request_schema::<TableLoadRequest>),
     answers: &[
         Answer::json(202, "The load's operation.", schema::<Operation>),
         Answer::empty(409, "The schema already has a table of that name."),
@@ -156,7 +158,15 @@ impl TableLoads {
             load: &load,
             support_id: &support_id,
         };
-        let allowed = self.allowed(&asked, recorder).await;
+        let allowed = match self.allowed(&asked, recorder).await {
+            Ok(allowed) => Ok(allowed),
+            Err(stop) => {
+                if stop.error.0.code() == ErrorCode::PermissionDenied {
+                    self.refused(&asked, stop.privilege, recorder).await?;
+                }
+                Err(stop.error)
+            }
+        };
         let tx = self
             .loads
             .state
@@ -195,15 +205,12 @@ impl TableLoads {
         &self,
         asked: &Asked<'_>,
         recorder: &Recorder,
-    ) -> Result<(Box<dyn LoadSeat>, Option<Uuid>), HttpError> {
+    ) -> Result<(Box<dyn LoadSeat>, Option<Uuid>), Stop> {
         let (caller, workspace_id) = (asked.caller, asked.workspace_id);
         // A load starts a compute and keeps a copy, so a token that may only read or run cannot ask for one.
         if !asked.cap.covers(Verb::Write) {
             let message = "This token cannot load files: its scope must include write.";
-            return Err(HttpError(ApiError::permission_denied(
-                message,
-                serde_json::json!([]),
-            )));
+            return Err(ApiError::permission_denied(message, serde_json::json!([])).into());
         }
         let params = [
             (
@@ -218,7 +225,10 @@ impl TableLoads {
         self.access
             .check(&caller, "read", "volume", &LOAD, &params)
             .await
-            .map_err(HttpError)?;
+            .map_err(|e| Stop {
+                privilege: Some("READ VOLUME"),
+                ..e.into()
+            })?;
         let seat = self
             .runner
             .admit(&caller, recorder, workspace_id, &asked.load.compute)
@@ -226,27 +236,74 @@ impl TableLoads {
         let state = &self.loads.state;
         if asked.load.work.destination().is_some() && !seat.may_write() {
             let message = "This compute runs only statements that read.";
-            return Err(HttpError(ApiError::permission_denied(
-                message,
-                serde_json::json!([]),
-            )));
+            return Err(ApiError::permission_denied(message, serde_json::json!([])).into());
         }
         let target = match &asked.load.work {
             Work::Preview => None,
             Work::Create(to) => {
                 table::may_create(state, caller, asked.cap, workspace_id, to, asked.support_id)
                     .await
-                    .map_err(|e| HttpError(api_error(e)))?;
+                    .map_err(api_error)?;
                 None
             }
             Work::Append(to) => Some(
                 table::may_append(state, caller, asked.cap, workspace_id, to, asked.support_id)
                     .await
-                    .map_err(|e| HttpError(api_error(e)))?
+                    .map_err(api_error)?
                     .id,
             ),
         };
         Ok((seat, target))
+    }
+
+    /// Records a refused load, on the volume it would have read.
+    async fn refused(
+        &self,
+        asked: &Asked<'_>,
+        privilege: Option<&'static str>,
+        recorder: &Recorder,
+    ) -> Result<(), HttpError> {
+        let state = &self.loads.state;
+        let (caller, workspace) = (asked.caller, asked.workspace_id);
+        let recorded = async {
+            let mut tx = state.store.workspace(caller.org_id, workspace).await?;
+            let (kind, id) = trace::party(&mut tx, caller.principal_id).await?;
+            tx.rollback().await?;
+            Refusal {
+                org: caller.org_id,
+                workspace,
+                action: "table.load",
+                privilege,
+                party: &(id, kind),
+                kind: VolumeId::KIND.name,
+                id: &VolumeId::from_uuid(asked.load.volume).to_string(),
+                recorder,
+            }
+            .record(&state.store, state.clock.now())
+            .await
+        };
+        recorded.await.map_err(|e| HttpError(api_error(e.into())))
+    }
+}
+
+/// Why a load was not accepted, and the right whose lack stopped it when it is one right.
+struct Stop {
+    error: HttpError,
+    privilege: Option<&'static str>,
+}
+
+impl From<HttpError> for Stop {
+    fn from(error: HttpError) -> Self {
+        Self {
+            error,
+            privilege: None,
+        }
+    }
+}
+
+impl From<ApiError> for Stop {
+    fn from(error: ApiError) -> Self {
+        HttpError(error).into()
     }
 }
 

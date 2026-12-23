@@ -22,6 +22,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".cross_organization()",
     ),
+    // At the start, the table loads a stopped process left open are found in every organization; each is then ended in
+    // its own workspace.
+    (
+        "crates/krishiv-platform-catalog/src/table_loads/recover.rs",
+        ".cross_organization()",
+    ),
     (
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".position()",

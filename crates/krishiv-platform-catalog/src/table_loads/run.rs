@@ -470,6 +470,8 @@ fn prefixed(words: &str, error: &ApiError) -> ApiError {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "tests")]
+
     use super::*;
 
     fn ends() -> [(&'static str, EngineEnd); 4] {

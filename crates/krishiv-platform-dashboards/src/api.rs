@@ -2,35 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! The bodies the saved query and dashboard routes share. Each kind's own bodies are in [`crate::routes`].
 
-use krishiv_platform_api::openapi::Schemas;
 use serde::{Deserialize, Serialize};
-use utoipa::openapi::schema::AdditionalProperties;
-use utoipa::openapi::{Ref, RefOr, Schema};
 
 use crate::diff::Change;
-
-/// The schema of a request's body `T`, with the forms of a tagged enum closed (`additionalProperties: false`), as
-/// serde reads them: a derived schema leaves them open.
-///
-/// A document is typed in requests only. An answer describes it as an object, because a later release may add a
-/// kind of panel or condition, and a client must not fail on one it does not know.
-pub(crate) fn request<T: utoipa::ToSchema>(schemas: &mut Schemas) -> RefOr<Schema> {
-    let mut all = Vec::new();
-    T::schemas(&mut all);
-    all.push((T::name().into_owned(), T::schema()));
-    for (name, mut schema) in all {
-        if let RefOr::T(Schema::OneOf(forms)) = &mut schema {
-            for form in &mut forms.items {
-                if let RefOr::T(Schema::Object(object)) = form {
-                    object.additional_properties =
-                        Some(Box::new(AdditionalProperties::FreeForm(false)));
-                }
-            }
-        }
-        schemas.add(name, schema);
-    }
-    RefOr::Ref(Ref::from_schema_name(T::name()))
-}
 
 /// Who made an object or saved a version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]

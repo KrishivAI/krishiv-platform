@@ -463,7 +463,7 @@ impl BranchRoutes {
                     org: from.caller.org_id,
                     workspace: from.workspace,
                     action: denied.action,
-                    privilege: denied.privilege,
+                    privilege: Some(denied.privilege),
                     party: &denied.party,
                     kind: denied.kind,
                     id: &denied.id,

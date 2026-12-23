@@ -82,6 +82,18 @@ impl AccessCheck for Open {
 /// The compute's member as the compute loop records it once its engine answers.
 async fn member_runs(lab: &Lab) -> TestResult {
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
+    // As a started compute: wanted running, and claimed by the loop.
+    sqlx::query("UPDATE computes SET desired_state = 'running' WHERE name_key = 'c1'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO compute_claims (org_id, workspace_id, compute_id) \
+         SELECT $1, $2, id FROM computes WHERE name_key = 'c1'",
+    )
+    .bind(lab.org)
+    .bind(lab.ws)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new, \
                                       address) \

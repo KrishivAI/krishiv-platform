@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 use utoipa::openapi::RefOr;
-use utoipa::openapi::schema::Schema;
+use utoipa::openapi::schema::{AdditionalProperties, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::respond::{CSRF_HEADER, REQUEST_ID};
@@ -82,6 +82,29 @@ pub fn schema<T: ToSchema>(schemas: &mut Schemas) -> RefOr<Schema> {
         schemas.add(name, schema);
     }
     schemas.add(T::name().into_owned(), T::schema());
+    RefOr::Ref(utoipa::openapi::Ref::from_schema_name(T::name()))
+}
+
+/// A [`SchemaFn`] of a request's body `T`, with the forms of a tagged enum closed (`additionalProperties: false`),
+/// as serde reads them under `deny_unknown_fields`: a derived schema leaves them open.
+///
+/// For requests only. An answer keeps [`schema`], because a later release may add a form, and a client must not fail
+/// on one it does not know.
+pub fn request_schema<T: ToSchema>(schemas: &mut Schemas) -> RefOr<Schema> {
+    let mut all = Vec::new();
+    T::schemas(&mut all);
+    all.push((T::name().into_owned(), T::schema()));
+    for (name, mut schema) in all {
+        if let RefOr::T(Schema::OneOf(forms)) = &mut schema {
+            for form in &mut forms.items {
+                if let RefOr::T(Schema::Object(object)) = form {
+                    object.additional_properties =
+                        Some(Box::new(AdditionalProperties::FreeForm(false)));
+                }
+            }
+        }
+        schemas.add(name, schema);
+    }
     RefOr::Ref(utoipa::openapi::Ref::from_schema_name(T::name()))
 }
 
@@ -761,6 +784,41 @@ mod tests {
                 }},
             }},
         })
+    }
+
+    #[derive(utoipa::ToSchema)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    #[expect(dead_code, reason = "only its schema is read")]
+    enum Form {
+        One { a: String },
+        Two {},
+    }
+
+    #[derive(utoipa::ToSchema)]
+    #[expect(dead_code, reason = "only its schema is read")]
+    struct Body {
+        form: Form,
+    }
+
+    #[test]
+    fn a_request_closes_each_form_of_a_tagged_enum_and_an_answer_does_not() {
+        for (closed, write) in [
+            (Some(false), request_schema::<Body> as SchemaFn),
+            (None, schema::<Body>),
+        ] {
+            let mut schemas = Schemas::default();
+            write(&mut schemas);
+            let form = serde_json::to_value(&schemas.by_name["Form"]).expect("a schema");
+            let forms = form["oneOf"].as_array().expect("two forms");
+            assert_eq!(forms.len(), 2, "{form}");
+            for one in forms {
+                assert_eq!(
+                    one.get("additionalProperties").and_then(Value::as_bool),
+                    closed,
+                    "{one}"
+                );
+            }
+        }
     }
 
     #[test]

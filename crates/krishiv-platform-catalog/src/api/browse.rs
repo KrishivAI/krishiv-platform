@@ -865,7 +865,7 @@ impl BrowseRoutes {
                     org: caller.org_id,
                     workspace,
                     action,
-                    privilege,
+                    privilege: Some(privilege),
                     party: &party,
                     kind,
                     id: &id.to_string(),

@@ -429,11 +429,12 @@ fn destination(
     let name = |level, field: &str, text: &str| {
         Name::new(level, text).map_err(|error| refused(REFUSED, field, &error.to_string()))
     };
+    let looked_up = |text: &str| Name::lookup(text).filter(|_| !text.is_empty());
     Ok(Destination {
         // The catalog and the schema are looked up and not made: a reserved name such as `workspace` is one to look up.
-        catalog: Name::lookup(&target.catalog)
+        catalog: looked_up(&target.catalog)
             .ok_or_else(|| refused(REFUSED, "target.catalog", "is not a catalog's name"))?,
-        schema: Name::lookup(&target.schema)
+        schema: looked_up(&target.schema)
             .ok_or_else(|| refused(REFUSED, "target.schema", "is not a schema's name"))?,
         table: name(NameLevel::Object, "target.table", &target.table)?,
         columns: checked_columns(columns)?,
@@ -493,6 +494,8 @@ fn checked_columns(columns: Vec<LoadColumn>) -> Result<Vec<Column>, ApiError> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, reason = "tests")]
+
     use serde_json::{Value, json};
 
     use super::*;

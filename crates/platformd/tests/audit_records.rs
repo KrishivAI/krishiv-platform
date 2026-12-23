@@ -582,7 +582,7 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 16] = [
+const WITHOUT_ALLOWED: [&str; 17] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
@@ -596,6 +596,8 @@ const WITHOUT_ALLOWED: [&str; 16] = [
     "delete_my_credential",
     // Needs a deployment, which no route makes yet; the projects crate's `route/reads.rs` holds its record.
     "get_project_deployment_bundle",
+    // Needs a volume folder, a file in it and an engine; the catalog crate's `tests/table_loads.rs` holds its records.
+    "load_table",
     // Needs an uploaded tar, which these calls do not send; the projects crate's `route/plan.rs` holds its records.
     "plan_project_deployment",
     "regenerate_my_recovery_codes",

@@ -567,13 +567,43 @@ pub(crate) async fn read_for_work(
     let mut tx = state.store.workspace(org_id, workspace_id).await?;
     let found = store::committable(&mut tx, table_id).await?;
     tx.rollback().await?;
-    let Some((table, _)) = found else {
+    match found {
+        Some((table, _)) => read_metadata(state, org_id, name, &table, at, within).await,
+        None => Ok(None),
+    }
+}
+
+/// What a table's metadata says now, also when its workspace, catalog or schema is in the trash: only to learn whether
+/// a commit landed before that. `None` when the table itself is gone or has no file. Never a base to commit on.
+pub(crate) async fn read_history(
+    state: &IcebergState,
+    (org_id, workspace_id): (Uuid, Uuid),
+    name: &'static str,
+    table_id: Uuid,
+    within: Duration,
+) -> Result<Option<Result<TableMetadata, String>>, IcebergError> {
+    let mut tx = state.store.workspace(org_id, workspace_id).await?;
+    let found = store::table_by_id(&mut tx, table_id).await?;
+    tx.rollback().await?;
+    let Some(table) = found else {
         return Ok(None);
     };
+    let read = read_metadata(state, org_id, name, &table, None, within).await?;
+    Ok(read.map(|(_, metadata)| metadata))
+}
+
+async fn read_metadata(
+    state: &IcebergState,
+    org_id: Uuid,
+    name: &'static str,
+    table: &TableRow,
+    at: Option<&str>,
+    within: Duration,
+) -> Result<Option<(String, Result<TableMetadata, String>)>, IcebergError> {
     let Some(at) = at.or(table.metadata_location.as_deref()) else {
         return Ok(None);
     };
-    let files = state.commits.files(org_id, &Committer::Work(name), &table);
+    let files = state.commits.files(org_id, &Committer::Work(name), table);
     let metadata = tokio::time::timeout(within, parse_stored(&*files, at))
         .await
         .map_err(|_| {

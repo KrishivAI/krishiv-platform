@@ -180,6 +180,7 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use self::host::{rp_id, sign_in_host};
 use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
@@ -1336,28 +1337,6 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     })
 }
 
-/// The sign-in routes' host: the console's origin without its scheme (the console is served by the public
-/// listener, so its host and port are the install's).
-fn sign_in_host(console_url: &str) -> String {
-    console_url
-        .strip_prefix("https://")
-        .or_else(|| console_url.strip_prefix("http://"))
-        .unwrap_or(console_url)
-        .to_owned()
-}
-
-/// The console's host name without its port, in lower case: the passkey relying party's id. `Url::parse` lowers
-/// the origin's host, so an id with capitals would never be "under" it and passkeys would go off.
-fn rp_id(console_url: &str) -> String {
-    let host = sign_in_host(console_url);
-    let host = host.split('/').next().unwrap_or_default();
-    let name = match host.rsplit_once(':') {
-        Some((name, port)) if !name.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
-        _ => host,
-    };
-    name.to_ascii_lowercase()
-}
-
 /// Mounts the identity module's routes.
 fn identity_routes(
     router: ApiRouter<mounts::PublicState>,
@@ -1997,6 +1976,8 @@ fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
         ),
     }
 }
+
+mod host;
 
 #[cfg(test)]
 mod tests {

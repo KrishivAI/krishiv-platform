@@ -90,10 +90,12 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_project_deployment", [404, 404, 404, 200]),
     ("get_project_deployment_bundle", [404, 404, 404, 200]),
     ("get_project_target", [404, 404, 404, 200]),
+    ("get_table_load_preview", [404, 404, 404, 404]),
     ("list_compute_policies", [403, 403, 404, 200]),
     ("list_compute_policy_compliance", [403, 403, 404, 200]),
     ("list_project_deployments", [404, 404, 404, 200]),
     ("list_project_targets", [200, 200, 404, 200]),
+    ("load_table", [404, 404, 404, 404]),
     ("make_project_suffix", [200, 200, 404, 200]),
     ("plan_project_deployment", [410, 410, 404, 200]),
     ("put_project_bundle", [404, 404, 404, 400]),
@@ -740,6 +742,11 @@ impl World {
             )
             .await?;
         self.name("op", OperationId::from_uuid(operation));
+        // Not a load, so there is no preview of it.
+        self.name(
+            "get_table_load_preview.operation",
+            OperationId::from_uuid(operation),
+        );
         let made = self
             .make(
                 boss,

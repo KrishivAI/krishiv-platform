@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::iceberg::address::CatalogRef;
 use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::create::{self, NewTable};
-use crate::iceberg::commit::route::{prepare, read_for_work, run, staged_row};
+use crate::iceberg::commit::route::{prepare, read_for_work, read_history, run, staged_row};
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::create_table::unstage;
 use crate::iceberg::error::IcebergError;
@@ -391,8 +391,9 @@ pub(super) async fn look(
     key: Uuid,
     after: Option<i64>,
 ) -> Look {
-    match read_for_work(state, of, WORK, table, None, READ_TIME).await {
-        Ok(Some((_, Ok(metadata)))) => history(metadata.as_map(), &key.to_string(), after),
+    // A deleted workspace's table is read too: the load may have been committed before the delete.
+    match read_history(state, of, WORK, table, READ_TIME).await {
+        Ok(Some(Ok(metadata))) => history(metadata.as_map(), &key.to_string(), after),
         _ => Look::Unsure,
     }
 }

@@ -7,12 +7,12 @@
 
 use std::collections::BTreeMap;
 
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, request_schema, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::alert::Alert;
-use crate::api::{ObjectAuthor, request};
+use crate::api::ObjectAuthor;
 use crate::routes::WORKSPACE_USE;
 
 /// `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.
@@ -159,7 +159,7 @@ pub static RUN_DASHBOARD: RouteEntry = RouteEntry::new(
     operation_id: "run_dashboard",
     summary: "Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The rows \
               are read by each statement's id.",
-    request: Some(request::<RunDashboard>),
+    request: Some(request_schema::<RunDashboard>),
     answers: &[Answer::json(
         200,
         "What each panel reads its rows from.",
@@ -199,7 +199,7 @@ pub static CREATE_ALERT: RouteEntry = RouteEntry::new(
     operation_id: "create_alert",
     summary: "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the \
               query the body names (another is current: `409`).",
-    request: Some(request::<CreateAlert>),
+    request: Some(request_schema::<CreateAlert>),
     answers: &[Answer::json(201, "The alert.", schema::<AlertObject>)],
 });
 
@@ -233,7 +233,7 @@ pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
     summary: "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. \
               `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is \
               current: `409`).",
-    request: Some(request::<UpdateAlert>),
+    request: Some(request_schema::<UpdateAlert>),
     answers: &[Answer::json(200, "The alert.", schema::<AlertObject>)],
 });
 

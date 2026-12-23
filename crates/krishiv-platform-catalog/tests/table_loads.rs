@@ -12,6 +12,7 @@ use axum::http::{Method, Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{
     ApiRouter, Caller, CapScope, FrameConfig, HttpError, Listener, RouteEntry, RouteTable, TokenCap,
@@ -523,6 +524,7 @@ impl Bench {
         let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
         let mut router = ApiRouter::new(table, Listener::Public)
             .access(Arc::new(Reads(setup.reads)))
+            .denials(Denials::new(at.store.clone(), Arc::new(SystemClock)))
             .idempotency(Idempotency::new(at.store.clone(), Arc::new(SystemClock)));
         router = match setup.cap {
             Some(cap) => router.authenticate(tower::layer::util::Stack::new(
@@ -712,6 +714,7 @@ async fn with_table(setup: Setup) -> Result<Bench, Box<dyn Error>> {
     let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Reads(true)))
+        .denials(Denials::new(bench.at.store.clone(), Arc::new(SystemClock)))
         .idempotency(Idempotency::new(
             bench.at.store.clone(),
             Arc::new(SystemClock),
@@ -736,7 +739,8 @@ async fn a_create_makes_the_table_and_names_it() -> TestResult {
             .map_err(|e| e.to_string())?
             .is_some()
     );
-    assert_eq!(b.audited().await?, ["allowed"]);
+    // The accept, then the end.
+    assert_eq!(b.audited().await?, ["allowed", "allowed"]);
     let asked = b.engine.asked.lock().map_err(|e| e.to_string())?.clone();
     let [load] = asked.as_slice() else {
         return Err("one load".into());
