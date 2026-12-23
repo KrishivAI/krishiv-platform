@@ -28,6 +28,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
@@ -173,6 +174,14 @@ const PAGES: Screen[] = [
     at: NOW,
     part: ".db-plot svg",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
+  },
+  {
+    name: "catalog-table-health",
+    path: "/w/acme/catalog/main/sales/order?tab=health",
+    ready: "main.sales.order",
+    at: NOW,
+    part: "table[aria-labelledby=h-reasons]",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
   },
   {
     name: "catalog-metric-view",

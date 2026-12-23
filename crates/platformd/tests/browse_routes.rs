@@ -20,6 +20,7 @@ use krishiv_platform_catalog::iceberg::commit::route::{
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_catalog::samples::manifest_out::manifest_list;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -32,12 +33,30 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn Error>>;
 type Answer = (u16, Option<String>, Value);
 
-/// One metadata file at `s3://b/orders/metadata/2.json`, and no other file.
+/// Under `s3://b/orders/metadata`: the metadata files `2.json` (a snapshot, but no head), `3.json` (the head 30) and
+/// `4.json` (no snapshot), and `list.avro`, the manifest list of the head 30. No other file.
 struct OneFile;
 
 impl Files for OneFile {
     fn read<'a>(&'a self, path: &'a str, _: u64) -> ReadFuture<'a> {
         Box::pin(async move {
+            if path == "s3://b/orders/metadata/3.json" {
+                let metadata = json!({
+                    "current-snapshot-id": 30,
+                    "snapshots": [
+                        {"snapshot-id": 20, "manifests": ["s3://b/orders/metadata/a.avro"]},
+                        {"snapshot-id": 30, "manifest-list": "s3://b/orders/metadata/list.avro"},
+                    ],
+                });
+                return Ok(metadata.to_string().into_bytes());
+            }
+            if path == "s3://b/orders/metadata/4.json" {
+                return Ok(json!({"snapshots": []}).to_string().into_bytes());
+            }
+            if path == "s3://b/orders/metadata/list.avro" {
+                let manifest = "s3://b/orders/metadata/a.avro";
+                return Ok(manifest_list(manifest, 9, 30, &[], [7; 16]));
+            }
             if path != "s3://b/orders/metadata/2.json" {
                 return Err(ReadError::Missing);
             }
@@ -867,6 +886,113 @@ async fn the_stats_trend_comes_newest_first_to_who_may_read_the_table_and_shows_
     let at = muted["muted_at"].clone();
     assert!(at.is_string());
     assert_eq!(w.ok(w.boss, &path).await?["muted_at"], at);
+    Ok(())
+}
+
+/// Three commits of `table`; the last, of the snapshot 30, left 100 data files and 20 delete files.
+const COMMITS: &str = "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, \
+                                                       format_version, operation, total_bytes, total_data_files, \
+                                                       total_delete_files) \
+                       SELECT $1, $2, $3, n, n * 10, 2, 'append', n * 1000, 97 + n, 17 + n \
+                       FROM generate_series(1, 3) n";
+
+#[tokio::test]
+async fn the_health_is_of_the_head_and_shown_to_who_may_read_the_table() -> TestResult {
+    let w = world().await?;
+    let table = w.table("3.json").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    let path = format!("tables/{table}/health");
+
+    // No commit on record: unknown, not healthy.
+    let health = w.ok(w.boss, &path).await?;
+    assert_eq!(health["score"], Value::Null);
+    assert_eq!(health["grade"], Value::Null);
+    assert_eq!(
+        health["checks"][0],
+        json!({"check": "small_files", "level": "unknown", "cause": "not_recorded"})
+    );
+
+    w.run(COMMITS, table).await?;
+    let health = w.ok(w.boss, &path).await?;
+    assert!(health["committed_at"].is_string(), "{health}");
+    let check = |name: &str, level: &str, cause: Value| json!({"check": name, "level": level, "cause": cause});
+    assert_eq!(
+        health,
+        json!({
+            "score": 92, "grade": "A", "snapshot_id": "30", "committed_at": health["committed_at"],
+            "data_files": 100, "delete_files": 20, "total_bytes": 3000, "snapshots": 2, "manifests": 1,
+            "checks": [
+                check("small_files", "ok", Value::Null),
+                check("many_files", "ok", Value::Null),
+                check("delete_files", "warning", Value::Null),
+                check("snapshots", "ok", Value::Null),
+                check("manifests", "ok", Value::Null),
+                check("orphan_files", "unknown", json!("not_measured")),
+            ],
+        })
+    );
+    let trend = w.ok(w.boss, &format!("tables/{table}/stats")).await?;
+    assert_eq!(trend["items"][0]["total_data_files"], json!(100));
+    assert_eq!(trend["items"][0]["total_delete_files"], json!(20));
+    assert_eq!(
+        w.get(w.boss, &format!("tables/{view}/health")).await?.0,
+        404
+    );
+
+    w.enter().await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 404);
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 403);
+    assert_eq!(w.traces().await?, ["table.read denied"]);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rows_without_a_data_file_are_a_contradiction_not_an_empty_table() -> TestResult {
+    let w = world().await?;
+    let table = w.table("3.json").await?;
+    w.run(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, operation, \
+                                         total_bytes, total_records, total_data_files, total_delete_files) \
+         VALUES ($1, $2, $3, 1, 30, 2, 'append', 0, 5, 0, 0)",
+        table,
+    )
+    .await?;
+    let health = w.ok(w.boss, &format!("tables/{table}/health")).await?;
+    assert_eq!(health["score"], Value::Null);
+    assert_eq!(health["data_files"], Value::Null);
+    assert_eq!(health["checks"][0]["cause"], json!("inconsistent"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreadable_metadata_file_leaves_the_recorded_numbers() -> TestResult {
+    let w = world().await?;
+    let table = w.table("9.json").await?;
+    w.run(COMMITS, table).await?;
+    let health = w.ok(w.boss, &format!("tables/{table}/health")).await?;
+    assert_eq!(health["score"], Value::Null);
+    assert_eq!(health["data_files"], json!(100));
+    assert_eq!(health["snapshot_id"], json!("30"));
+    assert_eq!(health["snapshots"], Value::Null);
+    assert_eq!(health["manifests"], Value::Null);
+    for n in [3, 4] {
+        assert_eq!(health["checks"][n]["cause"], json!("unreadable"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_without_a_snapshot_is_healthy() -> TestResult {
+    let w = world().await?;
+    let table = w.table("4.json").await?;
+    let health = w.ok(w.boss, &format!("tables/{table}/health")).await?;
+    assert_eq!(health["score"], json!(100));
+    assert_eq!(health["snapshot_id"], Value::Null);
+    assert_eq!(health["data_files"], json!(0));
+    assert_eq!(health["manifests"], json!(0));
     Ok(())
 }
 

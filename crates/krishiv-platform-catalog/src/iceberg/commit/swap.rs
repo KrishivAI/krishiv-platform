@@ -564,7 +564,8 @@ async fn record_stats(
     sqlx::query(
         "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, moved, format_version, \
          operation, total_records, added_records, deleted_records, total_position_deletes, total_equality_deletes, \
-         total_bytes, inconsistent) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+         total_bytes, inconsistent, total_data_files, total_delete_files) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(commit.org_id)
     .bind(commit.workspace_id)
@@ -581,6 +582,8 @@ async fn record_stats(
     .bind(stats.total_equality_deletes)
     .bind(stats.total_bytes)
     .bind(stats.inconsistent)
+    .bind(stats.total_data_files)
+    .bind(stats.total_delete_files)
     .execute(&mut **tx)
     .await?;
     Ok(())

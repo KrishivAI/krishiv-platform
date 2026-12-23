@@ -2310,6 +2310,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/tables/{id}/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last commit and metadata. Needs `READ` on the table, as its statistics do. */
+    get: operations["get_table_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/tables/{id}/commits": {
     parameters: {
       query?: never;
@@ -4153,6 +4170,16 @@ export interface components {
        * @description Rows in the table after the commit.
        */
       total_records?: number | null;
+      /**
+       * Format: int64
+       * @description Data files after the commit; `null` too for a commit from before the platform kept this count.
+       */
+      total_data_files?: number | null;
+      /**
+       * Format: int64
+       * @description Delete files after the commit; `null` as `total_data_files` is.
+       */
+      total_delete_files?: number | null;
     };
     /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
     CommitItem: {
@@ -8063,6 +8090,81 @@ export interface components {
       next_page_token?: components["schemas"]["PageToken"];
       /** @description True when the scan stopped before the end: there is more than the pages hold. */
       truncated?: boolean;
+    };
+    /**
+     * @description The grade of a [`TableHealth`].
+     * @enum {string}
+     */
+    HealthGrade: "A" | "B" | "C" | "D" | "F";
+    /**
+     * @description What a [`HealthCheck`] looks at.
+     * @enum {string}
+     */
+    HealthCheckKind: "small_files" | "many_files" | "delete_files" | "snapshots" | "manifests" | "orphan_files";
+    /**
+     * @description The level of a [`HealthCheck`].
+     * @enum {string}
+     */
+    HealthLevel: "ok" | "warning" | "critical" | "unknown";
+    /**
+     * @description Why a [`HealthCheck`] is `unknown`.
+     * @enum {string}
+     */
+    HealthUnknown: "not_recorded" | "inconsistent" | "unreadable" | "not_measured";
+    /** @description One check of a [`TableHealth`]. */
+    HealthCheck: {
+      /** @description What is checked. */
+      check: components["schemas"]["HealthCheckKind"];
+      /** @description How it is. */
+      level: components["schemas"]["HealthLevel"];
+      /** @description Why it is `unknown`; `null` for any other level. */
+      cause?: null | components["schemas"]["HealthUnknown"];
+    };
+    /** @description `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read. */
+    TableHealth: {
+      /**
+       * Format: int64
+       * @description 100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is
+       *     `unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best
+       *     the table can have.
+       */
+      score?: number | null;
+      /** @description The score's grade; `null` without a score. */
+      grade?: null | components["schemas"]["HealthGrade"];
+      /**
+       * @description The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and
+       *     when it is not known.
+       */
+      snapshot_id?: string | null;
+      /** @description When the commit that moved the head there was made; `null` when it is not known. */
+      committed_at?: string | null;
+      /**
+       * Format: int64
+       * @description Data files.
+       */
+      data_files?: number | null;
+      /**
+       * Format: int64
+       * @description Delete files.
+       */
+      delete_files?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes of the data files and delete files.
+       */
+      total_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Snapshots the table keeps.
+       */
+      snapshots?: number | null;
+      /**
+       * Format: int64
+       * @description Manifests of the head's snapshot.
+       */
+      manifests?: number | null;
+      /** @description Every check, always all of them and in the same order. */
+      checks: components["schemas"]["HealthCheck"][];
     };
   };
   responses: never;
@@ -15076,6 +15178,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TableStats"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_table_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The table's health. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TableHealth"];
         };
       };
       /** @description The error object (TA4.6). */

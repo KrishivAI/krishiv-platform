@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- An object's page under the lookup: read by id, its comment changed on
-     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Definition (metric views; MetricView, its own chunk), Columns, Details, History and Branches (tables; a chunk each).
+     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Definition (metric views; MetricView, its own chunk), Columns, Details, History, Health and Branches (tables; a chunk each).
      Sample (SampleView) runs on the person's compute; Grants (GrantsView, its own chunk) lists and changes the object's
      grants. The tab is kept in the address (`?tab=`). -->
 <script lang="ts">
@@ -31,8 +31,18 @@
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
 
-  type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "branches" | "grants";
-  const ALL: readonly Tab[] = ["files", "definition", "columns", "sample", "details", "history", "branches", "grants"];
+  type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "health" | "branches" | "grants";
+  const ALL: readonly Tab[] = [
+    "files",
+    "definition",
+    "columns",
+    "sample",
+    "details",
+    "history",
+    "health",
+    "branches",
+    "grants",
+  ];
   const TABS = $derived(
     ALL.filter((t) =>
       t === "files"
@@ -45,7 +55,7 @@
               ? SAMPLED.includes(o?.kind ?? "")
               : t === "branches"
                 ? isTable && branchable(o?.details)
-                : t !== "history" || isTable,
+                : (t !== "history" && t !== "health") || isTable,
     ),
   );
   const fromUrl = page.url.searchParams.get("tab") as Tab | null;
@@ -58,6 +68,7 @@
     sample: m.tabSample,
     details: m.tabDetails,
     history: m.tabHistory,
+    health: m.tabHealth,
     branches: m.tabBranches,
     grants: m.tabGrants,
   };
@@ -134,6 +145,7 @@
   const filesView = () => import("./FilesView.svelte");
   const metricView = () => import("./MetricView.svelte");
   const historyView = () => import("./HistoryView.svelte");
+  const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const grantsView = () => import("./GrantsView.svelte");
 </script>
@@ -241,6 +253,12 @@
           <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
         {/snippet}
       </Lazy>
+    {:else if tab === "health"}
+      <Lazy load={healthView} loading={Loading}>
+        {#snippet children(HealthView)}
+          <HealthView {ws} id={o.id} {dateText} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "branches"}
       <Lazy load={branchesView} loading={Loading}>
         {#snippet children(BranchesView)}
@@ -278,16 +296,23 @@
     display: flex;
     gap: var(--space-2);
   }
-  /* Six tabs fit one row of a 360 px phone with smaller words and less padding. Longer words (another language) still
-     wrap rather than scroll out of sight. */
+  /* A table's seven tabs fit in one row of a 360 px phone with smaller words, less padding and, on the narrowest phones,
+     part of the page's side space. Longer words (another language) wrap rather than scroll out of sight. */
   @media (max-width: 767px) {
     .o-tabs {
       flex-wrap: wrap;
       gap: 0;
     }
     .o-tabs .k-tab {
-      padding: 0 4px;
+      flex: 1 0 auto;
+      justify-content: center;
+      padding: 0 2px;
       font-size: 12px;
+    }
+  }
+  @media (max-width: 389px) {
+    .o-tabs {
+      margin-inline: calc(-1 * var(--space-3));
     }
   }
   .o-panel {

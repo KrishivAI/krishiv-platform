@@ -10,11 +10,14 @@
 //! identity of `platformd`'s own. Decoding a manifest list or a manifest runs on the blocking pool: one file may
 //! take long, and an async worker must not wait for it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 use serde_json::{Map, Value};
+use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
+use uuid::Uuid;
 
 use crate::iceberg::commit::hooks::CommitBytes;
 use crate::iceberg::commit::location::{PathOutsideTable, TableLocation};
@@ -284,6 +287,92 @@ fn list_path(snapshot: &Map<String, Value>) -> Result<&str, CheckError> {
         .get("manifest-list")
         .and_then(Value::as_str)
         .ok_or_else(|| malformed(format!("the snapshot {id} has no `manifest-list`")))
+}
+
+/// A manifest list above this size is not counted ([`manifest_count`]).
+const MAX_COUNTED: u64 = 32 << 20;
+/// The manifest lists read and counted at once: each may take [`MAX_COUNTED`], and more once decoded.
+const COUNTED: usize = 8;
+/// Those of one organisation, so its slow store does not hold up the others.
+const COUNTED_OF_ORG: usize = 2;
+static COUNTING: LazyLock<Turns> = LazyLock::new(Turns::new);
+
+/// Who may count now.
+struct Turns {
+    all: Arc<Semaphore>,
+    /// The organisations with a count that runs or waits. A semaphore lives as long as such a count does.
+    orgs: Mutex<HashMap<Uuid, Weak<Semaphore>>>,
+}
+
+impl Turns {
+    fn new() -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(COUNTED)),
+            orgs: Mutex::default(),
+        }
+    }
+
+    /// Waits for a turn. The organisation's own part first: who waits for it takes nothing of the rest.
+    async fn take(&self, org: Uuid) -> Result<[OwnedSemaphorePermit; 2], AcquireError> {
+        let own = self.of(org).acquire_owned().await?;
+        let all = Arc::clone(&self.all).acquire_owned().await?;
+        Ok([all, own])
+    }
+
+    fn of(&self, org: Uuid) -> Arc<Semaphore> {
+        let mut orgs = self.orgs.lock().unwrap_or_else(PoisonError::into_inner);
+        orgs.retain(|_, part| part.strong_count() > 0);
+        if let Some(part) = orgs.get(&org).and_then(Weak::upgrade) {
+            return part;
+        }
+        let part = Arc::new(Semaphore::new(COUNTED_OF_ORG));
+        orgs.insert(org, Arc::downgrade(&part));
+        part
+    }
+}
+
+/// The manifests of the stored snapshot `id`: those its manifest list names, or its inline ones (format version 1).
+/// A turn of the organisation `org` is held until the decoding ends, also when the caller stops waiting for it.
+///
+/// # Errors
+/// [`CheckError`] when the metadata has no such snapshot, or its list lies outside the table or cannot be read.
+pub async fn manifest_count(
+    org: Uuid,
+    files: &dyn Files,
+    location: &TableLocation,
+    meta: &TableMetadata,
+    id: i64,
+) -> Result<usize, CheckError> {
+    let snapshot = snapshots(meta)?
+        .into_iter()
+        .find(|s| snapshot_id(s) == Some(id))
+        .ok_or_else(|| malformed(format!("the snapshot {id} is not in the metadata")))?;
+    if let Some(inline) = snapshot.get("manifests").and_then(Value::as_array) {
+        return Ok(inline.len());
+    }
+    let path = list_path(snapshot)?;
+    location.check(path)?;
+    let turn = COUNTING
+        .take(org)
+        .await
+        .map_err(|_| CheckError::Stopped(path.to_owned()))?;
+    let file = files
+        .read(path, MAX_COUNTED)
+        .await
+        .map_err(|source| CheckError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        manifest::manifest_list(&file).map(|rows| rows.len())
+    })
+    .await
+    .map_err(|_| CheckError::Stopped(path.to_owned()))?
+    .map_err(|source| CheckError::Manifest {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 /// The reads of one commit's check, and the bytes it may still read.
@@ -803,5 +892,57 @@ mod tests {
         files.put("m1", b"not avro".to_vec());
         let got = run(&files, None, &new).await;
         assert!(matches!(&got, Err(CheckError::Manifest { path, .. }) if *path == under("m1")));
+    }
+
+    #[tokio::test]
+    async fn the_manifests_of_a_stored_snapshot_are_counted() {
+        let location = TableLocation::parse("s3://b/t").expect("location");
+        let mut files = Mem::default();
+        files.list("l1", &["m1", "m2", "m3"]);
+        let count = async |meta: &TableMetadata, id| {
+            manifest_count(Uuid::nil(), &files, &location, meta, id).await
+        };
+
+        let stored = meta(1, &[snapshot(1, None, "l1"), snapshot(2, None, "gone")]);
+        assert_eq!(count(&stored, 1).await, Ok(3));
+        assert!(matches!(
+            count(&stored, 2).await,
+            Err(CheckError::Read {
+                source: ReadError::Missing,
+                ..
+            })
+        ));
+        assert!(matches!(
+            count(&stored, 9).await,
+            Err(CheckError::Malformed(_))
+        ));
+        let inline = json!({"snapshot-id": 1, "manifests": ["s3://b/t/m1", "s3://b/t/m2"]});
+        assert_eq!(count(&meta(1, &[inline]), 1).await, Ok(2));
+        files.reads();
+        let away = "s3://other/list";
+        let elsewhere = meta(1, &[snapshot(1, None, away)]);
+        assert_eq!(count(&elsewhere, 1).await, Err(outside(away)));
+        assert_eq!(files.reads(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn one_organisation_leaves_turns_for_the_others() {
+        let turns = Turns::new();
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let now = async |org| {
+            let wait = std::time::Duration::from_millis(20);
+            tokio::time::timeout(wait, turns.take(org)).await.ok()
+        };
+        let first = now(a).await;
+        let second = now(a).await;
+        assert!(first.is_some() && second.is_some());
+        assert!(now(a).await.is_none(), "a third turn of one organisation");
+        assert!(now(b).await.is_some(), "another one waits for it");
+        drop(first);
+        assert!(now(a).await.is_some());
+        drop(second);
+        assert!(now(b).await.is_some());
+        assert_eq!(turns.all.available_permits(), COUNTED);
+        assert_eq!(turns.orgs.lock().map(|o| o.len()).ok(), Some(1));
     }
 }

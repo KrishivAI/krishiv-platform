@@ -35,6 +35,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
@@ -261,6 +262,15 @@ const PAGES: {
       },
       ...TABLE_HISTORY,
     },
+  },
+  // A table's Health tab: the grade and the reasons.
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=health",
+    ready: "main.sales.order",
+    longReady: "main.sales.order",
+    controls: 18,
+    part: "#h-reasons",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
   },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {

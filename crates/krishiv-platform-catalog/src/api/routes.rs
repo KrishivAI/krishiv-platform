@@ -25,7 +25,7 @@ use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, Ve
 use super::wire::{
     BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList,
     LookupAnswer, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate,
-    SchemaItem, TableStats, UndropAnswer, UndropRequest,
+    SchemaItem, TableHealth, TableStats, UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -386,6 +386,26 @@ pub static TABLE_STATS: RouteEntry = RouteEntry::new(
     request: None,
     answers: &[
         Answer::json(200, "A page of statistics.", schema::<TableStats>),
+        NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/tables/{id}/health`.
+pub static TABLE_HEALTH: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tables/{id}/health",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_table_health",
+    summary: "The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last \
+              commit and metadata. Needs `READ` on the table, as its statistics do.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's health.", schema::<TableHealth>),
         NO_READ,
         NOT_VISIBLE,
     ],

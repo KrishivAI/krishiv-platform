@@ -38,6 +38,8 @@ struct StatsRow {
     total_position_deletes: Option<i64>,
     total_equality_deletes: Option<i64>,
     total_bytes: Option<i64>,
+    total_data_files: Option<i64>,
+    total_delete_files: Option<i64>,
     inconsistent: bool,
 }
 
@@ -55,6 +57,8 @@ impl StatsRow {
             total_position_deletes: self.total_position_deletes,
             total_equality_deletes: self.total_equality_deletes,
             total_bytes: self.total_bytes,
+            total_data_files: self.total_data_files,
+            total_delete_files: self.total_delete_files,
             inconsistent: self.inconsistent,
         })
     }
@@ -102,7 +106,7 @@ impl BrowseRoutes {
         let mut rows: Vec<StatsRow> = sqlx::query_as(
             "SELECT seq, (extract(epoch FROM at) * 1000000)::bigint AS at, snapshot_id, moved, operation, \
              total_records, added_records, deleted_records, total_position_deletes, total_equality_deletes, \
-             total_bytes, inconsistent FROM table_commit_stats \
+             total_bytes, total_data_files, total_delete_files, inconsistent FROM table_commit_stats \
              WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3 AND ($4::bigint IS NULL OR seq < $4) \
              ORDER BY seq DESC LIMIT $5",
         )

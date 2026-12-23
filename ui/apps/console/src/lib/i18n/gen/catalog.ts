@@ -14,6 +14,7 @@ export const tabColumns = (): string => msg("catalog", "tabColumns", "Columns");
 export const tabSample = (): string => msg("catalog", "tabSample", "Sample");
 export const tabDetails = (): string => msg("catalog", "tabDetails", "Details");
 export const tabHistory = (): string => msg("catalog", "tabHistory", "History");
+export const tabHealth = (): string => msg("catalog", "tabHealth", "Health");
 export const tabBranches = (): string => msg("catalog", "tabBranches", "Branches");
 export const tabGrants = (): string => msg("catalog", "tabGrants", "Grants");
 export const grantsManageFailed = (): string => msg("catalog", "grantsManageFailed", "Whether you can change these grants is not known: the check failed. The grants are shown read-only.");

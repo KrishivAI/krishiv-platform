@@ -328,8 +328,113 @@ pub struct StatsItem {
     pub total_equality_deletes: Option<i64>,
     /// Bytes of the data files after the commit.
     pub total_bytes: Option<i64>,
+    /// Data files after the commit; `null` too for a commit from before the platform kept this count.
+    pub total_data_files: Option<i64>,
+    /// Delete files after the commit; `null` as `total_data_files` is.
+    pub total_delete_files: Option<i64>,
     /// `true` when the summary's numbers contradict each other, so they are not to be trusted.
     pub inconsistent: bool,
+}
+
+/// `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata
+/// file and its manifest list. No data file is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TableHealth {
+    /// 100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is
+    /// `unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best
+    /// the table can have.
+    pub score: Option<i64>,
+    /// The score's grade; `null` without a score.
+    pub grade: Option<HealthGrade>,
+    /// The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and
+    /// when it is not known.
+    pub snapshot_id: Option<String>,
+    /// When the commit that moved the head there was made; `null` when it is not known.
+    pub committed_at: Option<String>,
+    /// Data files.
+    pub data_files: Option<i64>,
+    /// Delete files.
+    pub delete_files: Option<i64>,
+    /// Bytes of the data files and delete files.
+    pub total_bytes: Option<i64>,
+    /// Snapshots the table keeps.
+    pub snapshots: Option<i64>,
+    /// Manifests of the head's snapshot.
+    pub manifests: Option<i64>,
+    /// Every check, always all of them and in the same order.
+    pub checks: Vec<HealthCheck>,
+}
+
+/// The grade of a [`TableHealth`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum HealthGrade {
+    /// From 90.
+    A,
+    /// From 75.
+    B,
+    /// From 60.
+    C,
+    /// From 40.
+    D,
+    /// Below 40.
+    F,
+}
+
+/// One check of a [`TableHealth`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HealthCheck {
+    /// What is checked.
+    pub check: HealthCheckKind,
+    /// How it is.
+    pub level: HealthLevel,
+    /// Why it is `unknown`; `null` for any other level.
+    pub cause: Option<HealthUnknown>,
+}
+
+/// What a [`HealthCheck`] looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthCheckKind {
+    /// Files of under 16 MiB on average: a warning over 1,000 files, critical over 10,000.
+    SmallFiles,
+    /// Data files: a warning over 500,000, critical over 1,000,000.
+    ManyFiles,
+    /// Delete files as a share of the data files: a warning over 10%, critical over 30%.
+    DeleteFiles,
+    /// Snapshots kept: a warning over 1,000, critical over 10,000.
+    Snapshots,
+    /// Manifests: a warning over 1,000, critical over 10,000.
+    Manifests,
+    /// Files no snapshot names, as a share of the table's bytes: a warning over 5%, critical over 20%.
+    OrphanFiles,
+}
+
+/// The level of a [`HealthCheck`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthLevel {
+    /// Nothing to do.
+    Ok,
+    /// 8 off the score.
+    Warning,
+    /// 20 off the score.
+    Critical,
+    /// The number is not known; `cause` says why. Not the same as `ok`.
+    Unknown,
+}
+
+/// Why a [`HealthCheck`] is `unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthUnknown {
+    /// The table's last commit has no such number on record. The next commit whose writer says it brings it.
+    NotRecorded,
+    /// The numbers of the last commit contradict each other.
+    Inconsistent,
+    /// The table's metadata file or manifest list could not be read, or is too large to read here.
+    Unreadable,
+    /// The platform has not measured it.
+    NotMeasured,
 }
 
 /// `PUT` and `DELETE /tables/{id}/stats/mute` answer: the table's mute after the call.

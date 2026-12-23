@@ -51,6 +51,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
     ("/api/v1/w/{ws}/context", Class::Workspace),
     ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
+    ("/api/v1/w/{ws}/tables/{id}/health", Class::Securable),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
 ];
@@ -206,7 +207,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
         .map(|e| e.path)
         .filter(|p| classes().any(|(q, c)| p == q && *c == Class::Securable))
         .collect();
-    assert_eq!(paths.len(), 9, "the securables' GETs served");
+    assert_eq!(paths.len(), 10, "the securables' GETs served");
     let uri = |path: &str, ws: &str, [catalog, schema, table, branch]: [Uuid; 4]| {
         let uri = path
             .replace("{ws}", ws)

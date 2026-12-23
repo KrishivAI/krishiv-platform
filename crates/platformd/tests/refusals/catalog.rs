@@ -34,6 +34,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_object", [404, 404, 404, 200]),
     ("get_schema", [404, 404, 404, 200]),
+    ("get_table_health", [404, 404, 404, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_branches", [200, 200, 404, 200]),

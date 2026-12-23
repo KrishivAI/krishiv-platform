@@ -11215,7 +11215,7 @@
             }
           },
           {
-            "description": "Runs of one job (`job_\u2026`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
+            "description": "Runs of one job (`job_…`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -11306,7 +11306,7 @@
             }
           }
         },
-        "summary": "The runs the caller may read, newest first; filters `job` (a `job_\u2026` id), `state`, `trigger`.",
+        "summary": "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -12773,6 +12773,54 @@
           }
         },
         "summary": "The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, and its `muted_at`. Needs `READ` on the table, as its commits do."
+      }
+    },
+    "/api/v1/w/{ws}/tables/{id}/health": {
+      "get": {
+        "operationId": "get_table_health",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableHealth"
+                }
+              }
+            },
+            "description": "The table's health."
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last commit and metadata. Needs `READ` on the table, as its statistics do."
       }
     },
     "/api/v1/w/{ws}/tables/{id}/commits": {
@@ -21102,6 +21150,16 @@
             "description": "Rows in the table after the commit.",
             "format": "int64",
             "type": ["integer", "null"]
+          },
+          "total_data_files": {
+            "description": "Data files after the commit; `null` too for a commit from before the platform kept this count.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_delete_files": {
+            "description": "Delete files after the commit; `null` as `total_data_files` is.",
+            "format": "int64",
+            "type": ["integer", "null"]
           }
         },
         "required": ["id", "committed_at", "snapshot_id", "inconsistent"],
@@ -25124,11 +25182,11 @@
             "type": ["integer", "null"]
           },
           "id": {
-            "description": "`run_\u2026`.",
+            "description": "`run_…`.",
             "type": "string"
           },
           "job_id": {
-            "description": "`job_\u2026`; the job may since be deleted.",
+            "description": "`job_…`; the job may since be deleted.",
             "type": "string"
           },
           "job_name": {
@@ -25178,7 +25236,7 @@
             "type": ["string", "null"]
           },
           "replay_of": {
-            "description": "The run this one replays (`run_\u2026`), which may since be removed; `None` for a run that is no replay.",
+            "description": "The run this one replays (`run_…`), which may since be removed; `None` for a run that is no replay.",
             "type": ["string", "null"]
           }
         },
@@ -29140,6 +29198,115 @@
           }
         },
         "required": ["items"],
+        "type": "object"
+      },
+      "HealthGrade": {
+        "description": "The grade of a [`TableHealth`].",
+        "enum": ["A", "B", "C", "D", "F"],
+        "type": "string"
+      },
+      "HealthCheckKind": {
+        "description": "What a [`HealthCheck`] looks at.",
+        "enum": ["small_files", "many_files", "delete_files", "snapshots", "manifests", "orphan_files"],
+        "type": "string"
+      },
+      "HealthLevel": {
+        "description": "The level of a [`HealthCheck`].",
+        "enum": ["ok", "warning", "critical", "unknown"],
+        "type": "string"
+      },
+      "HealthUnknown": {
+        "description": "Why a [`HealthCheck`] is `unknown`.",
+        "enum": ["not_recorded", "inconsistent", "unreadable", "not_measured"],
+        "type": "string"
+      },
+      "HealthCheck": {
+        "description": "One check of a [`TableHealth`].",
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/HealthCheckKind",
+            "description": "What is checked."
+          },
+          "level": {
+            "$ref": "#/components/schemas/HealthLevel",
+            "description": "How it is."
+          },
+          "cause": {
+            "description": "Why it is `unknown`; `null` for any other level.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HealthUnknown"
+              }
+            ]
+          }
+        },
+        "required": ["check", "level"],
+        "type": "object"
+      },
+      "TableHealth": {
+        "description": "`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read.",
+        "properties": {
+          "score": {
+            "description": "100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is\n`unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best\nthe table can have.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "grade": {
+            "description": "The score's grade; `null` without a score.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HealthGrade"
+              }
+            ]
+          },
+          "snapshot_id": {
+            "description": "The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and\nwhen it is not known.",
+            "type": ["string", "null"]
+          },
+          "committed_at": {
+            "description": "When the commit that moved the head there was made; `null` when it is not known.",
+            "type": ["string", "null"]
+          },
+          "data_files": {
+            "description": "Data files.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "delete_files": {
+            "description": "Delete files.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_bytes": {
+            "description": "Bytes of the data files and delete files.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "snapshots": {
+            "description": "Snapshots the table keeps.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "manifests": {
+            "description": "Manifests of the head's snapshot.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "checks": {
+            "description": "Every check, always all of them and in the same order.",
+            "items": {
+              "$ref": "#/components/schemas/HealthCheck"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["checks"],
         "type": "object"
       }
     }

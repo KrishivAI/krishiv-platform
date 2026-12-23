@@ -23,6 +23,7 @@ An object opens on these tabs. Each kind of object has only the tabs that apply 
 | Sample | tables, views | A few rows. The sample runs on a compute you may use; if that compute is stopped, sampling starts it, and it is billed while it runs |
 | Details | every object | What is recorded about the object |
 | History | tables | Each commit, newest first: what was done, by whom, and the snapshot |
+| Health | tables | A grade for the state of the table's files, and the reasons for it, see [Table health](#table-health) |
 | Branches | managed Iceberg tables | The branches of this table, see [Branches](#branches) |
 | Grants | every object | Who has access, see [Give access](#give-access) |
 
@@ -47,6 +48,32 @@ measures there are. To query the metric view, you also need access to read its s
 
 On **History**, choose **Restore…** next to a commit. The console gives you the statement to run in the SQL editor;
 it does not run it. A restore is a new commit, so you can undo it the same way.
+
+### Table health
+
+A table that is written often collects small files, delete files and old snapshots, and reads get slower. The
+**Health** tab shows how far that has gone:
+
+- **Grade** and **Score**: A (very good) to F (very poor), from a score of 0 to 100. Each check with a warning takes 8
+  off the score, and each critical one takes 20 off.
+- **Figures from**: when the commit was made that the figures come from.
+- **Reasons**: each check that is over its limit, worst first, with what was measured, the limit and what to do.
+
+| Check | Warning | Critical |
+|---|---|---|
+| Small files: under 16 MiB on average | over 1,000 files | over 10,000 files |
+| Many files: data files | over 500,000 | over 1,000,000 |
+| Delete files, compared with the data files | over 10% | over 30% |
+| Snapshots | over 1,000 | over 10,000 |
+| Manifests | over 1,000 | over 10,000 |
+| Orphan files, as a share of the table's bytes | over 5% | over 20% |
+
+A check marked "Not known" could not be made, and the row says why. The table then has no grade, and the tab shows the
+numbers that are known. This happens when the last commit has no file counts on record (the next commit brings them),
+when its numbers contradict each other, and when the table's metadata or manifest list cannot be read or is too large.
+Orphan files are not measured yet: they take nothing off, so the score is the best the table can have.
+
+The tab only reports: it changes nothing in the table. You need `READ` on the table to see it.
 
 ## Give access
 

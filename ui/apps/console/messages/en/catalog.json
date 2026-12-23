@@ -7,6 +7,7 @@
   "tabSample": "Sample",
   "tabDetails": "Details",
   "tabHistory": "History",
+  "tabHealth": "Health",
   "tabBranches": "Branches",
   "tabGrants": "Grants",
   "grantsManageFailed": "Whether you can change these grants is not known: the check failed. The grants are shown read-only.",
