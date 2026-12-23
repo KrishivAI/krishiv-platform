@@ -81,7 +81,11 @@ fn every_path_parameter_is_an_object_a_denied_record_may_name_or_a_secret() {
                 .skip(1)
                 .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
                 .filter(|name| {
-                    OBJECT_PARAMS.iter().any(|(param, _)| param == name)
+                    OBJECT_PARAMS
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .any(|(param, _)| param == name)
                         == SECRET_PARAMS.contains(name)
                 })
                 .map(move |name| format!("{name}\t{} {}", e.method, e.path))

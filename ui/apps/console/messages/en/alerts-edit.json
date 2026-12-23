@@ -60,5 +60,8 @@
   "create": "Create alert",
   "cancel": "Cancel",
   "staleBody": "Somebody saved version {version} of this alert while you were here. Your changes are still in the form; save again to replace theirs.",
-  "otherProblem": "The server refused the alert: {problem}"
+  "otherProblem": "The server refused the alert: {problem}",
+  "readerTitle": "You cannot change this alert",
+  "readerBody": "You can read it. To change it, ask its owner or a workspace admin for the right to edit.",
+  "read": "Open the alert"
 }
