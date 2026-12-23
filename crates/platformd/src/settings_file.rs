@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `platformd.toml`: the admin's settings that are not addresses, paths or secrets (those are variables). Read once,
-//! at start. It has one section today, `[admission]`.
+//! at start. Its sections are `[admission]` and `[backup]`.
 
 use krishiv_platform_computes::admission::Admission;
 use serde::Deserialize;
 
+use crate::backup::targets::BackupSettings;
 use crate::serve::ServeError;
 
 /// The file's path; optional (unset or empty: every setting has its default). A file that is named must read and hold
@@ -13,11 +14,13 @@ use crate::serve::ServeError;
 pub const SETTINGS_FILE: &str = "KRISHIV_PLATFORMD_CONFIG";
 
 /// What the file holds. A section or key it does not know is refused.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// The queue of compute starts.
     pub admission: Admission,
+    /// Where backups may go.
+    pub backup: BackupSettings,
 }
 
 impl Settings {
@@ -37,6 +40,10 @@ impl Settings {
             .admission
             .check()
             .map_err(|e| wrong(format!("[admission] {e}")))?;
+        settings
+            .backup
+            .check()
+            .map_err(|e| wrong(format!("[backup] {e}")))?;
         Ok(settings)
     }
 }
@@ -84,6 +91,12 @@ mod tests {
             ("[admission]\nretry_cap = 3", "retry_cap"),
             ("[admission]\nqueue_max = 0", "[admission] queue_max is 0"),
             ("[admission", "TOML parse error"),
+            ("[backup]\nkeep = 3", "keep"),
+            (
+                "[backup.targets.install]\nurl = \"https://s3.example.com\"\nbucket = \"copies\"\n\
+                 credentials_file = \"/k\"\nsame_machine = false",
+                "[backup] target `install`",
+            ),
         ] {
             let refused = read(text)?.err().unwrap_or_default();
             assert!(refused.contains(SETTINGS_FILE), "{refused}");

@@ -156,6 +156,7 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 
 use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
+use crate::backup::{health::BackupPart, routes, targets::BackupSettings};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
@@ -269,7 +270,7 @@ const APP_CONNECTIONS: u32 = 16;
 /// each for the life of the process.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
 /// hang the start without a message).
 pub const START_STEP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -434,6 +435,8 @@ pub struct ServeConfig {
     pub samples_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
+    /// `[backup]` of the settings file: where backups may go.
+    pub backup: BackupSettings,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
     /// private hosts); empty: globally routable addresses only.
     pub egress: Egress,
@@ -458,6 +461,7 @@ impl fmt::Debug for ServeConfig {
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
             .field("admission", &self.admission)
+            .field("backup", &self.backup)
             .finish_non_exhaustive()
     }
 }
@@ -494,6 +498,7 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let settings = Settings::from_vars(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
@@ -525,7 +530,8 @@ impl ServeConfig {
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
-            admission: Settings::from_vars(&var)?.admission,
+            admission: settings.admission,
+            backup: settings.backup,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
         })
@@ -713,6 +719,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
+    entries.extend(routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(project_entries());
     entries
@@ -1155,8 +1162,12 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         .part(Arc::new(StoragePart::new(kept_root.clone())))
         .part(Arc::new(SigningKeyPart::new(authority.clone())))
         .part(Arc::new(CollectorPart))
-        .part(Arc::new(DiskPart::new(disk_folders)));
+        .part(Arc::new(DiskPart::new(disk_folders)))
+        .part(Arc::new(BackupPart::new(store.clone())));
     let router = mount_system_health(router, &system_health)?;
+    let has_store = config.object_store.is_some();
+    let backups = routes::Backups::new(store.clone(), &config.backup, has_store);
+    let router = routes::mount(router, &backups)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
     let (router, copies) = match volumes {

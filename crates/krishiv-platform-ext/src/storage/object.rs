@@ -393,6 +393,17 @@ impl<T: S3Transport> S3Store<T> {
         }))
     }
 
+    /// Writes `body` to the new key `key`, signed with the store's own key: for the platform's own files (a backup's
+    /// parts), which no vended key reaches. No time limit but the transport's.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a folder; [`StorageError::AlreadyExists`]; [`StorageError::WriteUnknown`] when
+    /// the object may or may not have been written; [`StorageError::Refused`] or [`StorageError::Io`].
+    pub async fn put_if_absent(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        exact(key)?;
+        self.put_new(self.key(), key, body).await
+    }
+
     /// Writes `body` to the new key `key`, signed with `vended`: one `PutObject` with `If-None-Match: *`, which
     /// MinIO's `PutObject` keeps too, whatever the key's policy allows there.
     pub(super) async fn put_new(

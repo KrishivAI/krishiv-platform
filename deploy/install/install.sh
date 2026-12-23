@@ -307,7 +307,7 @@ if [ "$mode" = replace ]; then
   fi
   if have docker; then
     if [ -f "$dir/compose.yml" ]; then
-      dc down -v --remove-orphans >/dev/null 2>&1 || true
+      dc --profile backup down -v --remove-orphans >/dev/null 2>&1 || true
     else
       (cd / && docker compose -p "$PROJECT" down -v --remove-orphans) >/dev/null 2>&1 || true
     fi
@@ -540,6 +540,11 @@ KRISHIV_ROLES_SQL_EOF
   fi
   say 'database: migrated'
   dc up -d --wait --quiet-pull >/dev/null 2>&1 || fail "start failed: docker compose up (see: $dir/krishiv status --json)"
+  # Backups that were set up go on; an install without its worker is still up, so this is told and is no failure.
+  if [ -e "$dir/secrets/backup_worker_key" ]; then
+    dc --profile backup up -d --no-deps --quiet-pull backup-worker >/dev/null 2>&1 \
+      || say 'backup worker: did not start, so no backups are made'
+  fi
 else
   "$dir/krishiv" start >/dev/null 2>&1 || fail "start failed: $dir/krishiv start"
   i=0

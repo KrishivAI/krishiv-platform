@@ -10,7 +10,8 @@
 # /metrics), 8473 the object store, which browsers on this machine send a volume's files to and read them from (each
 # URL is signed for one object and for minutes; platformd passes no file's content on). The compute-internal listener (8472) and the
 # computes' own ports stay on the platformd container's loopback (TA4.19). Every service has a
-# healthcheck, so `docker compose up --wait` returns once all are healthy.
+# healthcheck, so `docker compose up --wait` returns once all are healthy; the one-off `migrate` and the
+# `backup-worker` have none and are in profiles, outside of that command.
 #
 # Behind a reverse proxy, set KRISHIV_PUBLIC_TRUSTED_PROXIES, KRISHIV_PUBLIC_TRUSTED_NETWORKS and KRISHIV_CONSOLE_URL on
 # platformd. Without the first two all callers share one address, and one caller's requests can lock sign-in for
@@ -111,6 +112,32 @@ services:
     secrets:
       - database_owner_url
 
+  # Makes the backups. It runs only after `krishiv-host backup init`, which writes its two files below. It alone
+  # holds the URL of the role that reads every organization's rows, so it has no port and answers nobody: it takes
+  # its requests from the database. It has the key that seals a backup, never the one that opens it.
+  backup-worker:
+    image: "@@IMAGE_PLATFORMD@@"
+    command: ["backup-worker"]
+    profiles: ["backup"]
+    environment:
+      KRISHIV_DATABASE_BACKUP_URL_FILE: /run/secrets/database_backup_url
+      KRISHIV_DATABASE_XORG_URL_FILE: /run/secrets/database_xorg_url
+      KRISHIV_BACKUP_KEY_FILE: /run/secrets/backup_worker_key
+      KRISHIV_OBJECT_STORE_URL: http://minio:9000
+      KRISHIV_OBJECT_STORE_BUCKET: krishiv
+      KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
+    secrets:
+      - database_backup_url
+      - database_xorg_url
+      - backup_worker_key
+      - object_store
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: unless-stopped
+
   postgres:
     image: "@@IMAGE_POSTGRES@@"
     environment:
@@ -170,6 +197,11 @@ secrets:
     file: ./secrets/database_housekeeping_url
   database_owner_url:
     file: ./secrets/database_owner_url
+  # These two are there once backups are set up.
+  database_backup_url:
+    file: ./secrets/database_backup_url
+  backup_worker_key:
+    file: ./secrets/backup_worker_key
   object_store:
     file: ./secrets/object_store
   postgres_password:

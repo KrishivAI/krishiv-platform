@@ -108,6 +108,7 @@ fn config(
         compute_internal: None,
         authority_dir: Some(base.join("authority")),
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {
                 artifact: EngineArtifact::Binary(engine.into()),

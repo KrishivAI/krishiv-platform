@@ -12,7 +12,8 @@ description: "What a one-machine install starts, where its computes run, and wha
 | `postgres` | The platform's own database |
 | `minio` | An object store on `127.0.0.1:8473`. It holds the files of volumes; tables are not in it |
 
-A fourth, `migrate`, runs once before each start and ends.
+A fourth, `migrate`, runs once before each start and ends. After `./krishiv backup init` one more, `backup-worker`, runs
+as well (see [Backups](#backups)).
 
 ## Secrets
 
@@ -90,6 +91,60 @@ organization and of the workspace `default`.
 **The old account stays, and 0.1 cannot remove it.** Someone who has its passkey can still sign in, without the
 password. If the passkey was stolen and not just lost, stop the install (`./krishiv stop`).
 
+## Backups
+
+A backup holds the platform's own database: accounts, organizations, permissions, saved queries, notebooks, jobs, the
+catalog. It does not hold the files of tables and volumes, nor the install's authority folder. Set backups up once:
+
+```sh
+./krishiv backup init /path/to/krishiv-backup-kit
+```
+
+It gives the database role `krishiv_platform_backup` a password, makes the keys, writes the **kit** to the file you name
+(which must not exist) and starts the container `backup-worker`, which makes the backups. From then on a backup is made
+every day at 02:00 UTC, and the newest seven are kept. An organization's admin changes that with
+`PUT /api/v1/org/system/backup-schedule`, asks for a backup now with `POST /api/v1/org/system/backups` and lists them
+with `GET /api/v1/org/system/backups`. The system health page says when backups are not set up, fail or are overdue.
+
+**Move the kit off this machine, and keep it.** Backups are encrypted, and only the kit opens them: nobody, Krishiv
+included, can open a backup whose kit is lost. Whoever holds the kit and a backup can read everything in it, and the
+kit also holds the install's authority folder. `backup init` cannot check that you moved it.
+
+| Command | What it does |
+|---|---|
+| `./krishiv backup init <kit>` | Sets backups up. Refuses when they are |
+| `./krishiv backup init --replace <kit>` | Makes new keys for the backups from now on. Keep the old kit for the older ones |
+| `./krishiv backup kit <old kit> <new kit>` | Writes a kit with the same keys and the authority folder as it is now |
+
+**The first store protects against a mistake or a bad upgrade, not against losing this machine**, since the backups are
+in the install's own object store, `minio`. To send them elsewhere, name a store in the settings file (`platformd.toml`,
+see [Computes](#computes) for how it is mounted):
+
+```toml
+[backup]
+install_is_same_machine = true      # false when the install's object store is on another machine
+
+[backup.targets.offsite]            # the name to choose; lower-case letters, digits and `-`
+url = "https://s3.eu-central-1.amazonaws.com"
+bucket = "my-krishiv-backups"       # it must exist
+region = "eu-central-1"
+credentials_file = "/run/secrets/offsite"   # {"access_key_id": "…", "secret_access_key": "…"}
+same_machine = false                # whether losing this machine loses the store as well
+```
+
+Mount the file into both the `platformd` and the `backup-worker` container and set `KRISHIV_PLATFORMD_CONFIG` in both.
+Mount the credentials file into `backup-worker` alone. Backups lie under `_krishiv_backups/` in the bucket.
+
+An upgrade and a backup exclude each other: `platformd migrate` stops with a message that names a backup that runs.
+
+`backup init` also adds the database role `krishiv_platform_backup` to an install that was made before backups. When you
+run your own Postgres, a database admin runs what `platformd backup role-sql` prints, and gives the role `LOGIN` and a
+password.
+
+The role `krishiv_platform_backup` can read every organization's rows and write none. It is a member of Postgres's
+`pg_read_all_data`, which covers every database of the server and the password hashes of its roles, so do not put other
+data on the platform's Postgres server. Two installs on one server share the role, and its password.
+
 ## What this form does not do
 
 - **For production, use an external managed Postgres.** The `postgres` container is the publisher's official image as
@@ -98,11 +153,8 @@ password. If the passkey was stolen and not just lost, stop the install (`./kris
   for trials, not for data you cannot lose. Each release's notes list the known issues in the third-party images it
   names.
 
-- **There is no backup command yet.** A new install has a database role for it, `krishiv_platform_backup`, that cannot
-  log in; an install made earlier does not have the role and does not need it. The role can read every organization's
-  rows and write none. It is a member of Postgres's `pg_read_all_data`, which covers every database of the server and
-  the password hashes of its roles, so do not put other data on the platform's Postgres server. Two installs on one
-  server share the role.
+- **Backups are off until you set them up**, and at first they go to the install's own object store, on the same
+  machine: see [Backups](#backups).
 
 - **Computes are not separated from the platform.** They run as the same operating system user as `platformd`, in the
   same container. A process of that user can read `platformd`'s keys and the files of every other compute. Run only

@@ -1,0 +1,9 @@
+- Added: backups of the platform's database on a one-machine install. `./krishiv backup init <kit file>` makes the keys
+  and starts the backup worker. Backups are encrypted and signed; only the kit opens them, so move it off the machine.
+  Restoring is not in this change.
+- Added: API routes for an organization's admin: read and change the backup schedule
+  (`/api/v1/org/system/backup-schedule`), list the backups and ask for one now (`/api/v1/org/system/backups`). System
+  health has a part `backup`, which says when backups are not set up, fail, are overdue, or need a new kit.
+- Added: `[backup]` in `platformd.toml` names other stores for backups.
+- Changed: the platformd image holds `pg_dump` 16 (about 5 MB compressed).
+- Upgrade: a migration lets the backup worker write its own records to the install's audit log.

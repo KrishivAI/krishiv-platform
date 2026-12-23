@@ -16,6 +16,12 @@
 #   krishiv admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>]
 #                              platformd init in its container: a new setup link (ux K1b; same flags)
 #   krishiv start | stop
+#   krishiv backup init [--replace] <kit file>
+#                              set backups up: the database role, the keys and the worker. The kit file opens the
+#                              backups; it is written once and must leave this machine. --replace makes new keys
+#                              for later backups (the old kit still opens the old ones)
+#   krishiv backup kit <kit file> <new kit file>
+#                              the same keys with the install's present authority, when `kit_outdated` asks for it
 set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
@@ -24,8 +30,11 @@ dc() { docker compose --project-directory "$here" -p "$PROJECT" -f "$here/compos
 # platformd inside its container; stdin from /dev/null so nothing here ever waits on a terminal.
 pd() { dc exec -T platformd platformd "$@" </dev/null; }
 
+# The same with the backup worker, whose service is in a profile: an install without backups has no files for it.
+dcb() { dc --profile backup "$@"; }
+
 usage() {
-  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | start | stop' >&2
+  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file>' >&2
   exit 64
 }
 
@@ -134,6 +143,116 @@ setup_open() {
   return 0
 }
 
+say_err() { printf '%s\n' "$*" >&2; }
+
+# Makes the file, for this user only, and refuses one that is there: a kit is never written over.
+new_kit_file() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    say_err "backup: $1 exists; name a new file"
+    return 1
+  fi
+  (umask 077; set -C; : >"$1") 2>/dev/null || { say_err "backup: cannot make $1"; return 1; }
+}
+
+worker_start() { dcb up -d --no-deps --quiet-pull "$@" backup-worker >/dev/null 2>&1; }
+
+# The backup role's password, from its URL file; a file that is missing or cut short gets a new one.
+backup_password() {
+  f=$here/secrets/database_backup_url
+  pw=$(sed -n 's|^postgres://krishiv_platform_backup:\([0-9a-f]*\)@.*|\1|p' "$f" 2>/dev/null) || pw=
+  if [ "${#pw}" -ne 48 ]; then
+    pw=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#pw}" -eq 48 ] || return 1
+    # Like the other secrets: the container's user reads it, and the folder's mode keeps the machine's users out.
+    printf '%s' "postgres://krishiv_platform_backup:$pw@postgres:5432/krishiv" >"$f" && chmod 644 "$f" || return 1
+  fi
+  printf '%s' "$pw"
+}
+
+# An install made before backups has no backup role, and a new one has it without a login. The SQL goes over stdin,
+# so the password is in no process listing, and this session logs no statement text (see install.sh).
+backup_role() {
+  sql=$(pd backup role-sql) && [ -n "$sql" ] || return 1
+  password=$(backup_password) || return 1
+  {
+    printf "SET log_statement = 'none';\nSET log_min_duration_statement = -1;\nSET log_min_error_statement = 'panic';\n"
+    printf 'SET log_min_duration_sample = -1;\nSET log_transaction_sample_rate = 0;\n'
+    printf '%s\n' "$sql"
+    printf "ALTER ROLE krishiv_platform_backup LOGIN PASSWORD '%s';\n" "$password"
+  } | dc exec -T postgres psql -q -1 -v ON_ERROR_STOP=1 -U krishiv -d krishiv >/dev/null 2>&1
+}
+
+backup_init() {
+  replace=$1 kit=$2 key=$here/secrets/backup_worker_key
+  if [ -z "$replace" ] && [ -e "$key" ]; then
+    say_err 'backup init: backups are set up; --replace makes new keys for later backups'
+    return 1
+  fi
+  new_kit_file "$kit" || return 1
+  # Nothing below may leave an empty file that looks like a kit.
+  trap 'rm -f "$kit" "$key.new"; exit 1' INT TERM HUP
+  if ! backup_role; then
+    rm -f "$kit"
+    say_err 'backup init: the backup role could not be made (is the install running?)'
+    return 1
+  fi
+  # An old worker must not seal a backup with keys that are being replaced.
+  [ -z "$replace" ] || dcb stop backup-worker >/dev/null 2>&1
+  # exec, not run: a container's own output is kept in Docker's log files, that of an exec is not. platformd's
+  # refusals are on stderr, for the person to read. The first line is the worker's key, the rest is the kit.
+  keys=$(pd backup init ${replace:+--replace}) || keys=
+  worker_key=$(printf '%s\n' "$keys" | sed -n 1p)
+  kit_text=$(printf '%s\n' "$keys" | sed 1d)
+  unset keys
+  if [ -z "$worker_key" ] || [ -z "$kit_text" ]; then
+    rm -f "$kit"
+    [ ! -e "$key" ] || worker_start
+    say_err 'backup init: no keys were made'
+    return 1
+  fi
+  # The kit first: a worker must not seal a backup that no kit on disk opens.
+  if ! printf '%s\n' "$kit_text" >"$kit" || ! { printf '%s' "$worker_key" >"$key.new" && chmod 644 "$key.new" && mv -f "$key.new" "$key"; }; then
+    rm -f "$kit" "$key.new"
+    say_err "backup init: the kit or the worker's key could not be written; run it again with --replace"
+    return 1
+  fi
+  unset kit_text worker_key
+  trap - INT TERM HUP
+  echo "kit written: $kit"
+  if ! worker_start --force-recreate; then
+    say_err "backup init: the backup worker did not start (see: docker logs krishiv-backup-worker-1); then: krishiv start"
+    return 1
+  fi
+  echo 'backup worker started'
+  kit_leaves
+}
+
+# The kit is of use only somewhere else. This script cannot see whether it went there, and says so.
+kit_leaves() {
+  echo 'Move this file off this machine now, to a safe place such as a password manager. Without it nobody can open'
+  echo 'the backups, and whoever has it and a backup can read everything. This command cannot check that you moved it.'
+  [ -t 0 ] || return 0
+  printf 'Have you moved it? [yes/no] '
+  read -r answer || answer=
+  case $answer in
+    yes) echo 'noted' ;;
+    *) echo "not moved yet: $kit" ;;
+  esac
+}
+
+backup_kit() {
+  old=$1 kit=$2
+  [ -r "$old" ] || { say_err "backup kit: cannot read $old"; return 1; }
+  new_kit_file "$kit" || return 1
+  if ! dc exec -T platformd platformd backup kit <"$old" >"$kit" || [ ! -s "$kit" ]; then
+    rm -f "$kit"
+    say_err 'backup kit: no kit was made'
+    return 1
+  fi
+  echo "kit written: $kit"
+  kit_leaves
+}
+
 [ $# -ge 1 ] || usage
 case $1 in
   status)
@@ -153,7 +272,20 @@ case $1 in
     [ "${2:-}" = init ] || usage
     pd "$@"
     ;;
-  start) dc up -d --wait --quiet-pull >/dev/null && echo started ;;
-  stop) dc stop >/dev/null && echo stopped ;;
+  start)
+    dc up -d --wait --quiet-pull >/dev/null || exit 1
+    # The install is up without its worker, so a worker that does not start is told and is no failure.
+    [ ! -e "$here/secrets/backup_worker_key" ] || worker_start || say_err 'the backup worker did not start: no backups are made'
+    echo started
+    ;;
+  stop) dcb stop >/dev/null && echo stopped ;;
+  backup)
+    case ${2:-}:$# in
+      init:3) case $3 in -*) usage ;; esac; backup_init '' "$3" ;;
+      init:4) [ "$3" = --replace ] || usage; backup_init yes "$4" ;;
+      kit:4) backup_kit "$3" "$4" ;;
+      *) usage ;;
+    esac
+    ;;
   *) usage ;;
 esac

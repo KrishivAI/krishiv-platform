@@ -793,6 +793,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

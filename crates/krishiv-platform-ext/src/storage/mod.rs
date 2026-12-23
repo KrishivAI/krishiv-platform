@@ -34,7 +34,7 @@ use std::time::Duration;
 pub use error::StorageError;
 pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
-pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
+pub use prefix::{BACKUPS_FOLDER, MAX_PREFIX_BYTES, Place, Prefix, Reserved};
 pub use read_url::{ReadUrl, check_read_url};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
@@ -472,9 +472,11 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
 /// the backend's**: [`Caller::Client`] does not tell `platformd` from a person (ST-T15g brings the callers that
 /// do). A volume root's own key carries the denies (`policy.rs`).
 ///
+/// No client key of any mode reaches the installation's backups ([`Place::Backups`]).
+///
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
-/// client key above volume roots or inside a volume's reserved folders.
+/// client key above volume roots, inside a volume's reserved folders or in the backups' folder.
 pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
     if !request.mode.allowed_from(request.caller) {
         return Err(StorageError::ModeRefused {
@@ -486,7 +488,7 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
         return Ok(());
     }
     let refused = match request.prefix.place() {
-        Place::AboveVolumes => true,
+        Place::AboveVolumes | Place::Backups => true,
         Place::VolumeReserved(folder) => {
             request.prefix.is_folder()
                 || !match request.mode {

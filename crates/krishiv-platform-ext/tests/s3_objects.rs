@@ -880,3 +880,51 @@ async fn a_listing_of_parts_that_cannot_be_read_is_refused() {
         "{got:?}"
     );
 }
+
+/// The platform's own new file: one conditional `PutObject` with the store's key; a taken key, a refusal and a lost
+/// answer are told apart, and a folder is refused before any call.
+#[tokio::test]
+async fn a_file_of_the_platforms_own_is_put_only_on_a_new_key() {
+    let part = Prefix::key("_krishiv_backups/i/b/part-00001").unwrap();
+    let s = script(vec![
+        answer(200, &[("ETag", "\"e\"")], ""),
+        answer(412, &[], ""),
+        answer(403, &[], ""),
+        answer(503, &[], ""),
+    ]);
+    let to = store(&s);
+    to.put_if_absent(&part, b"part".to_vec()).await.unwrap();
+    let taken = to.put_if_absent(&part, vec![1]).await;
+    assert!(
+        matches!(taken, Err(StorageError::AlreadyExists { .. })),
+        "{taken:?}"
+    );
+    let refused = to.put_if_absent(&part, vec![1]).await;
+    assert!(
+        matches!(refused, Err(StorageError::Refused { status: 403, .. })),
+        "{refused:?}"
+    );
+    let unknown = to.put_if_absent(&part, vec![1]).await;
+    assert!(
+        matches!(unknown, Err(StorageError::WriteUnknown { .. })),
+        "{unknown:?}"
+    );
+    let folder = Prefix::folder("_krishiv_backups/i").unwrap();
+    let shape = to.put_if_absent(&folder, vec![1]).await;
+    assert!(
+        matches!(shape, Err(StorageError::WrongShape { .. })),
+        "{shape:?}"
+    );
+    let sent = s.sent();
+    assert_eq!(sent.len(), 4);
+    let put = sent.first().unwrap();
+    assert_eq!(put.method, Method::Put);
+    assert_eq!(put.body, b"part");
+    assert!(
+        put.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("if-none-match") && v == "*"),
+        "{:?}",
+        put.headers
+    );
+}

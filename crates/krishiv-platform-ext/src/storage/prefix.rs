@@ -123,6 +123,8 @@ pub enum Place {
     VolumeRoot,
     /// Inside a volume's `.staging/` or `.versions/` folder (the folder itself, a folder in it, or a key in it).
     VolumeReserved(Reserved),
+    /// [`BACKUPS_FOLDER`] itself or anything in it: only the backup worker reads and writes there.
+    Backups,
     /// Anywhere else: tables (`c/<catalog>/t/<id>/`, `users/<principal>/t/<id>/`), folders and files inside a
     /// volume (a user folder named `v/` or `.staging/` deeper in a volume included), paths outside the layout.
     Other,
@@ -136,6 +138,10 @@ pub enum Reserved {
     /// `.versions/`: kept versions, written only by the copy worker and the keeper.
     Versions,
 }
+
+/// The first folder of every backup of the installation, beside the volume layout's `o/`. Whoever can write there can
+/// replace a backup's files and whoever can read there can copy them, so no client key reaches it.
+pub const BACKUPS_FOLDER: &str = "_krishiv_backups";
 
 /// The three volume shapes, component by component; `None` is an id.
 const VOLUME_LAYOUTS: [&[Option<&str>]; 3] = [
@@ -168,6 +174,9 @@ impl Prefix {
     pub fn place(&self) -> Place {
         let parts: Vec<&str> = self.0.trim_end_matches('/').split('/').collect();
         let n = parts.len();
+        if parts.first() == Some(&BACKUPS_FOLDER) {
+            return Place::Backups;
+        }
         let fits = |layout: &[Option<&str>], upto: usize| {
             parts
                 .iter()
@@ -230,6 +239,26 @@ mod tests {
 
     use super::{MAX_PREFIX_BYTES, Prefix};
     use crate::storage::StorageError;
+
+    #[test]
+    fn the_backups_folder_is_a_place_of_its_own() {
+        use super::Place;
+        for (path, want) in [
+            ("_krishiv_backups/", Place::Backups),
+            ("_krishiv_backups/i/b/", Place::Backups),
+            ("_krishiv_backups2/", Place::Other),
+            ("o/a/w/b/v/vol/_krishiv_backups/", Place::Other),
+        ] {
+            assert_eq!(Prefix::folder(path).unwrap().place(), want, "{path}");
+        }
+        for (key, want) in [
+            ("_krishiv_backups/i/b/manifest.json", Place::Backups),
+            ("_krishiv_backups", Place::Backups),
+            ("o/a/w/b/v/vol/_krishiv_backups/x", Place::Other),
+        ] {
+            assert_eq!(Prefix::key(key).unwrap().place(), want, "{key}");
+        }
+    }
 
     #[test]
     fn the_volume_layout_is_read_by_position() {

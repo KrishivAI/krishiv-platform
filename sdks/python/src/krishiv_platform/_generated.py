@@ -215,6 +215,52 @@ class AutoDecisionList(TypedDict):
     next_page_token: NotRequired[Union[str, None]]
 
 
+class Backup(TypedDict):
+    """One backup of the install."""
+
+    finished_at: NotRequired[Union[str, None]]
+    id: Required["BackupId"]
+    platform_version: NotRequired[Union[str, None]]
+    reason: NotRequired[Union["BackupReason", None]]
+    requested_at: Required[str]
+    size_bytes: NotRequired[Union[int, None]]
+    started_at: NotRequired[Union[str, None]]
+    state: Required["BackupState"]
+    target: Required[str]
+    trigger: Required["BackupTrigger"]
+    verified_at: NotRequired[Union[str, None]]
+
+
+class BackupSchedule(TypedDict):
+    """When backups are taken, how many are kept and where they go."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    next_at: NotRequired[Union[str, None]]
+    target: Required[str]
+    targets: Required[list["BackupTarget"]]
+    timezone: Required[str]
+    version: Required[int]
+
+
+class BackupScheduleUpdate(TypedDict):
+    """The new schedule, whole."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    target: Required[str]
+    timezone: Required[str]
+
+
+class BackupTarget(TypedDict):
+    """Where backups can go, by the name the host's settings give it."""
+
+    name: Required[str]
+    same_machine: Required[bool]
+
+
 class BranchCreate(TypedDict):
     """`POST /branches` body."""
 
@@ -2191,7 +2237,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2932,6 +2978,14 @@ AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
 
 AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
 
+BackupId: TypeAlias = str
+
+BackupReason: TypeAlias = Union[Literal["target_unreachable", "target_refused", "dump_failed", "disk_full", "interrupted", "timeout"], str]
+
+BackupState: TypeAlias = Union[Literal["queued", "running", "complete", "failed"], str]
+
+BackupTrigger: TypeAlias = Union[Literal["schedule", "manual", "upgrade"], str]
+
 BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
 
 BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
@@ -3016,7 +3070,7 @@ PanelSource: TypeAlias = Union["PanelSourceSavedQuery", "PanelSourceSql", "Panel
 
 ParameterType: TypeAlias = Literal["string", "long", "double", "boolean", "date", "timestamp"]
 
-PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low"], str]
+PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low", "overdue", "kit_outdated"], str]
 
 PersonId: TypeAlias = str
 
@@ -3127,6 +3181,14 @@ __all__ = [
     "AutoBounds",
     "AutoDecision",
     "AutoDecisionList",
+    "Backup",
+    "BackupId",
+    "BackupReason",
+    "BackupSchedule",
+    "BackupScheduleUpdate",
+    "BackupState",
+    "BackupTarget",
+    "BackupTrigger",
     "BranchCreate",
     "BranchItem",
     "BranchScopeWord",
@@ -3521,6 +3583,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
+    "create_backup": ("POST", "/api/v1/org/system/backups"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
@@ -3585,6 +3648,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
+    "get_backup_schedule": ("GET", "/api/v1/org/system/backup-schedule"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_budget": ("GET", "/api/v1/w/{ws}/budgets/{budget}"),
     "get_budget_status": ("GET", "/api/v1/w/{ws}/budgets/{budget}/status"),
@@ -3646,6 +3710,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
+    "list_backups": ("GET", "/api/v1/org/system/backups"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
@@ -3773,6 +3838,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "unmute_table_stats": ("DELETE", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "update_backup_schedule": ("PUT", "/api/v1/org/system/backup-schedule"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_compute_policy": ("PATCH", "/api/v1/w/{ws}/compute-policies/{policy}"),

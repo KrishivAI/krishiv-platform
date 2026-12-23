@@ -149,6 +149,7 @@ impl Install {
             storage_root: None,
             samples_dir: None,
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings::default(),
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
         })

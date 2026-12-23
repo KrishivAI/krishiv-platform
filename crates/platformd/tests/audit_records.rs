@@ -94,6 +94,17 @@ struct World {
     calls: u32,
 }
 
+/// A store for backups besides the install's own; `serve` only shows its name.
+fn nas() -> platformd::backup::targets::Target {
+    platformd::backup::targets::Target {
+        url: "https://nas.invalid".to_owned(),
+        bucket: "backups".to_owned(),
+        region: "us-east-1".to_owned(),
+        credentials_file: "/run/secrets/nas".to_owned(),
+        same_machine: false,
+    }
+}
+
 impl World {
     /// A served platform whose first person, the admin of the organization and of its workspace, redeemed the setup
     /// link.
@@ -142,6 +153,10 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings {
+                targets: [("nas".to_owned(), nas())].into(),
+                ..Default::default()
+            },
         };
         let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;
@@ -395,7 +410,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 159;
+const OPERATIONS: usize = 161;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -1020,6 +1035,26 @@ async fn every_operation_leaves_records() -> TestResult {
         stale("", json!({"compute_vcpus": 8})),
     )
     .await?;
+    let nightly = || json!({"enabled": false, "cron": "0 2 * * *", "timezone": "UTC", "keep": 7, "target": "nas"});
+    let as_read = Call {
+        extra: "If-Match: \"1\"\r\n",
+        ..with("", nightly())
+    };
+    run.made("update_backup_schedule", as_read).await?;
+    run.fails("update_backup_schedule", stale("", nightly()))
+        .await?;
+    run.fails("create_backup", Call::default()).await?;
+    // As the host's `backup init` and the running worker leave the database.
+    let mut admin = run.w.db.connect_admin().await?;
+    sqlx::query("INSERT INTO install_settings (key, value) VALUES ($1, 'f')")
+        .bind(platformd::backup::db::KEYS_FINGERPRINT_KEY)
+        .execute(&mut admin)
+        .await?;
+    let mut worker =
+        platformd::backup::db::Ledger::connect(&run.w.db.options(Role::CrossOrg)).await?;
+    assert!(worker.lock().await?);
+    run.made("create_backup", Call::default()).await?;
+    drop(worker);
     // Nothing answers at a name under `.invalid`, so the test's checks do not pass.
     let idp = || {
         json!({"name": "Okta", "issuer": "https://idp.invalid", "client_id": "krishiv",

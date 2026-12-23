@@ -3,7 +3,7 @@
 # Copyright 2026 Krishiv AI
 # Builds and pushes the platformd image of the compose form (platform 0.1 checklist R1) and prints its reference by
 # digest: `ghcr.io/krishivai/platformd@sha256:<index digest>`, a multi-arch index of linux/amd64 and linux/arm64.
-# release.yml's `images` job runs it. It compiles nothing and needs no Docker daemon: crane appends three layers to the
+# release.yml's `images` job runs it. It compiles nothing and needs no Docker daemon: crane appends its layers to the
 # pinned base, so the image runs the same bytes as the release archives (glibc 2.36 floor, the console compiled in).
 # base distroless cc-debian12 (glibc, libgcc, no shell), pinned by the digest the engine image uses (krishiv-engine
 # docker/Dockerfile), so the platform and compute images move together layer 0 the Debian security updates the base
@@ -26,6 +26,8 @@
 # entrypoint /usr/local/bin/platformd, OCI labels, the engine's version as KRISHIV_COMPUTES_LOCAL_ENGINE_VERSION (set
 # here and not in compose.yml, so the version always names the binary beside it) and its image as the label
 # io.krishiv.engine.image. The compose healthcheck is the exec form `platformd probe --ready`, which needs no shell.
+# Between layers 0 and 1 lies pg_dump for the backup worker (pg-dump-layer.sh, from pg-dump-packages.txt): the program,
+# its libraries and their licenses from the pinned official postgres image; KRISHIV_PG_DUMP in the config names it.
 # Each architecture's image is pushed as `<repo>:<version>-<arch>` first; the index is `<repo>:<version>`. Layers are
 # byte-stable for one commit (sorted names, numeric owners, mtime SOURCE_DATE_EPOCH). Usage: CRANE=<crane>
 # SOURCE_DATE_EPOCH=<seconds> platformd-image.sh REPO VERSION REVISION BIN_DIR SAMPLES_DIR \ ENGINE_DIR ENGINE_VERSION
@@ -102,14 +104,18 @@ for arch in amd64 arm64; do
 
   "$(dirname "$0")/base-fixes.sh" "$base" "$arch" "$work/$arch/fixes.tar"
 
+  pg_dump=$("$(dirname "$0")/pg-dump-layer.sh" "$base" "$arch" "$work/$arch/pg-dump.tar")
+
   ref="$repo:$version-$arch"
-  appended=$("$crane" append --platform "linux/$arch" -b "$base" -f "$work/$arch/fixes.tar" -f "$work/$arch/files.tar" \
+  appended=$("$crane" append --platform "linux/$arch" -b "$base" -f "$work/$arch/fixes.tar" \
+    -f "$work/$arch/pg-dump.tar" -f "$work/$arch/files.tar" \
     -f "$work/$arch/engine.tar" -f "$work/$arch/state.tar" \
     -t "$ref")
   pushed "$appended"
   image=$("$crane" mutate "$appended" -t "$ref" --entrypoint /usr/local/bin/platformd --user 65532:65532 \
     --workdir /var/lib/krishiv \
     --env "KRISHIV_COMPUTES_LOCAL_ENGINE_VERSION=$engine_version" \
+    --env "KRISHIV_PG_DUMP=$pg_dump" \
     -l "io.krishiv.engine.image=$engine_image" \
     -l org.opencontainers.image.title=platformd \
     -l "org.opencontainers.image.description=Krishiv platform daemon" \
@@ -128,6 +134,8 @@ for arch in amd64 arm64; do
     || { echo "platformd-image.sh: $ref has the wrong entrypoint, user or workdir" >&2; exit 1; }
   jq -e --arg v "KRISHIV_COMPUTES_LOCAL_ENGINE_VERSION=$engine_version" '.config.Env | index($v)' <<<"$config" > /dev/null \
     || { echo "platformd-image.sh: $ref does not name its engine's version" >&2; exit 1; }
+  jq -e --arg v "KRISHIV_PG_DUMP=$pg_dump" '.config.Env | index($v)' <<<"$config" > /dev/null \
+    || die "$ref does not name its pg_dump"
   manifests+=(-m "$image")
   want+=("$digest linux/$arch")
 done

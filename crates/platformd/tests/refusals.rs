@@ -82,6 +82,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
     ("create_alert_rule", [403, 403, 404, 201]),
+    ("create_backup", [403, 403, 403, 409]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
     ("create_compute_policy", [403, 403, 404, 201]),
@@ -160,6 +161,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_agent", [404, 404, 404, 200]),
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
+    ("get_backup_schedule", [403, 403, 403, 200]),
     ("get_branch", [200, 200, 404, 200]),
     ("get_budget", [404, 404, 404, 200]),
     ("get_budget_status", [404, 404, 404, 200]),
@@ -209,6 +211,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_agent_credentials", [404, 404, 404, 200]),
     ("list_agents", [200, 200, 200, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),
+    ("list_backups", [403, 403, 403, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
@@ -320,6 +323,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("unmute_table_stats", [404, 404, 404, 200]),
     ("update_agent", [404, 404, 404, 412]),
     ("update_alert_rule", [403, 403, 404, 404]),
+    ("update_backup_schedule", [403, 403, 403, 412]),
     ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
     ("update_context_item", [403, 403, 404, 404]),
@@ -379,6 +383,17 @@ struct World {
     named: BTreeMap<String, String>,
 }
 
+/// A store for backups besides the install's own; `serve` only shows its name.
+fn nas() -> platformd::backup::targets::Target {
+    platformd::backup::targets::Target {
+        url: "https://nas.invalid".to_owned(),
+        bucket: "backups".to_owned(),
+        region: "us-east-1".to_owned(),
+        credentials_file: "/run/secrets/nas".to_owned(),
+        same_machine: false,
+    }
+}
+
 impl World {
     async fn new() -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
@@ -419,6 +434,10 @@ impl World {
             authority_dir: None,
             computes: None,
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings {
+                targets: [("nas".to_owned(), nas())].into(),
+                ..Default::default()
+            },
             storage_root: None,
             samples_dir: None,
             egress: Egress::default(),
@@ -1056,6 +1075,9 @@ impl World {
             }),
             "update_oidc_provider" => json!({"name": "Renamed"}),
             "set_organization_quotas" => json!({"compute_vcpus": 64}),
+            "update_backup_schedule" => json!({
+                "enabled": false, "cron": "0 2 * * *", "timezone": "UTC", "keep": 7, "target": "nas",
+            }),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
             "create_trust_rule" => trust_rule(),

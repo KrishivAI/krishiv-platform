@@ -10,6 +10,7 @@
 //! ([`krishiv_platform_store::migrate::migrate`]).
 
 use krishiv_platform_store::migrate::{Release, migrate};
+use sqlx::ConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 
 use crate::serve::{ServeError, database_url};
@@ -58,8 +59,26 @@ pub async fn run(owner: &PgConnectOptions) -> Result<(), ServeError> {
             "release {release} names no release it upgrades from"
         ))
     })?;
-    migrate(owner, release, previous).await?;
-    Ok(())
+    match migrate(owner, release, previous).await {
+        Ok(()) => Ok(()),
+        Err(e) => Err(match running_backup(owner).await {
+            // A dump holds a read lock on every table, so a migration that waits for one gives up.
+            Some(id) => ServeError::Config(format!(
+                "the backup {id} is running, and a migration cannot change tables it reads: wait for its end or \
+                 stop the backup worker, then run it again ({e})"
+            )),
+            None => e.into(),
+        }),
+    }
+}
+
+/// The backup that runs now. `None` as well when the database cannot tell: the migration's own error is shown then.
+async fn running_backup(owner: &PgConnectOptions) -> Option<uuid::Uuid> {
+    let mut conn = owner.connect().await.ok()?;
+    sqlx::query_scalar("SELECT id FROM backups WHERE state = 'running'")
+        .fetch_optional(&mut conn)
+        .await
+        .ok()?
 }
 
 /// `platformd migrate`: the owner's URL from [`OWNER_URL_FILE`], then [`run`].
