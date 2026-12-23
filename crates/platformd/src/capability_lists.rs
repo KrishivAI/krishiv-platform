@@ -60,8 +60,17 @@ pub(crate) const PAGES: &[Page] = &[
 ];
 
 /// The kinds created directly in a workspace.
-pub(crate) const CREATES: &[Create] =
-    &[("compute", &krishiv_platform_computes::compute_api::CREATE)];
+pub(crate) const CREATES: &[Create] = &[
+    ("compute", &krishiv_platform_computes::compute_api::CREATE),
+    (
+        "dashboard",
+        &krishiv_platform_dashboards::routes::dashboards::CREATE,
+    ),
+    (
+        "alert",
+        &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
+    ),
+];
 
 #[cfg(test)]
 mod tests {

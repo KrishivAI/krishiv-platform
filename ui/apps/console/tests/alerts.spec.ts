@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ALERTS, alertPages, DOCUMENT, held, LATE, LATE_PAGE, QUERY, query, text, WS } from "./alerts-stubs";
 import { MEERA } from "./dashboards-stubs";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/alerts/${LATE}`;
@@ -47,6 +47,28 @@ test("the list says each alert's state, its last evaluation and its owner", asyn
   await expect(page.getByText("6 alerts shown")).toBeVisible();
   await page.getByRole("link", { name: "Late orders" }).click();
   await expect(page).toHaveURL(LATE_PAGE);
+});
+
+test("a person who may create alerts is offered one", async ({ page }) => {
+  const offered = page.getByRole("link", { name: "New alert" });
+  await open(page, "/w/acme/alerts");
+  await expect(offered).toBeVisible();
+  await page.goto("/w/acme/alerts/new");
+  await expect(create(page)).toBeVisible();
+});
+
+test("a person who may not create alerts is offered none, and the form's page says why", async ({ page }) => {
+  await open(page, "/w/acme/alerts", {
+    ...alertPages(),
+    [`GET ${WS}/me/capabilities`]: {
+      json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, alert: [] }, pages: [...CAPABILITIES.pages, "alerts"] },
+    },
+  });
+  await expect(page.getByText("6 alerts shown")).toBeVisible();
+  await expect(page.getByRole("link", { name: "New alert" })).toHaveCount(0);
+  await page.goto("/w/acme/alerts/new");
+  await expect(page.getByText("You cannot create alerts in this workspace.")).toBeVisible();
+  await expect(create(page)).toHaveCount(0);
 });
 
 test("every alert page says that alerts are not checked on a schedule yet", async ({ page }) => {
