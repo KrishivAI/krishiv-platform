@@ -5,7 +5,7 @@
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -213,7 +213,9 @@ const PAGES: Screen[] = [
     at: NOW,
     overrides: DROPPED_PAGE,
   },
-  { name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW },
+  ...(TABLE_LOADS_SERVED
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    : []),
   {
     name: "catalog-connect",
     path: "/w/acme/catalog/__connect?connection=con_crm",

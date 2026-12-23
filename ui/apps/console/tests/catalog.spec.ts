@@ -6,6 +6,7 @@
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import {
   COMPUTES,
@@ -1369,6 +1370,7 @@ test.describe("data in", () => {
   });
 
   test("a CSV file's row does not lead to Table from a file yet: the server cannot load a file", async ({ page }) => {
+    test.skip(TABLE_LOADS_SERVED, "the table load routes are served");
     await openVolume(page);
     await page.getByRole("button", { name: "incoming/" }).click();
     await expect(page.getByRole("button", { name: "Download a.csv" })).toBeVisible();
@@ -1923,7 +1925,17 @@ test.describe("cost control", () => {
   test.fixme("admin H2 secrets, H3 compute policies (a size refused), H4 notifications, H6 system health", () => {});
 });
 
+test("while the server cannot load a file, Table from a file is not found and asks nothing", async ({ page }) => {
+  test.skip(TABLE_LOADS_SERVED, "the table load routes are served");
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv");
+  await expect(page.getByRole("heading", { name: "Not found", level: 1 })).toBeVisible();
+  await stubs.settled();
+  expect(stubs.sent.filter((s) => /\/(table-loads|lookup|volumes)/.test(s.path))).toEqual([]);
+});
+
 test.describe("Table from a file", () => {
+  test.skip(!TABLE_LOADS_SERVED, "WR1-e2: the table load routes are not served yet");
   const PAGE = "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv";
   // 50 rows: placed_on is text to the engine, 2 of its values are not dates (rows 4 and 9); amount has cents.
   const ROWS = Array.from({ length: 50 }, (_, i) => [

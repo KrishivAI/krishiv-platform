@@ -9,7 +9,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
+import {
+  CONNECTION_SESSIONS_SERVED,
+  CONNECTION_TEST_SERVED,
+  FOREIGN_CATALOGS_SERVED,
+  TABLE_LOADS_SERVED,
+} from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -169,17 +174,21 @@ const PAGES: {
     overrides: FILES_PAGE,
   },
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
-  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
-  {
-    path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
-    ready: "Table from a file",
-    controls: 22,
-    overrides: {
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
-        json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
-      },
-    },
-  },
+  ...(TABLE_LOADS_SERVED
+    ? [
+        { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
+        {
+          path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
+          ready: "Table from a file",
+          controls: 22,
+          overrides: {
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+              json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+            },
+          },
+        },
+      ]
+    : []),
   // The workspace's branches: the form and a row with Discard.
   {
     path: "/w/acme/catalog/__branches",
