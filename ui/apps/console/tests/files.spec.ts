@@ -102,6 +102,22 @@ test("a file dropped on the list is uploaded into the open folder", async ({ pag
     .toMatchObject({ path: "incoming/abc.txt", size: 3 });
 });
 
+test("a narrowed window never scrolls sideways, even before the page hears of the new width", async ({ page }) => {
+  // The browser lays the page out at the new width before it tells scripts about it. Holding that back makes the
+  // moment last, so this does not depend on how fast the machine is.
+  await page.addInitScript(() => {
+    MediaQueryList.prototype.addEventListener = () => {};
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, LANDING);
+  const list = await places(page).boundingBox();
+  const files = await page.getByRole("region", { name: "main.raw.landing" }).boundingBox();
+  expect(files?.x, "the files are beside the volumes").toBeGreaterThanOrEqual((list?.x ?? 0) + (list?.width ?? 0));
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page.getByRole("heading", { name: "main.raw.landing" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
 test("text dragged over the list is left alone", async ({ page }) => {
   await open(page, LANDING);
   const data = await page.evaluateHandle(() => {
