@@ -28,6 +28,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -164,6 +165,14 @@ const PAGES: Screen[] = [
     ready: "main.sales.order",
     at: NOW,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-table-history",
+    path: "/w/acme/catalog/main/sales/order?tab=history",
+    ready: "main.sales.order",
+    at: NOW,
+    part: ".db-plot svg",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
     name: "catalog-metric-view",

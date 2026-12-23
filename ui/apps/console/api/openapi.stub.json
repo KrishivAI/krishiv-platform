@@ -12871,6 +12871,74 @@
         }
       }
     },
+    "/api/v1/w/{ws}/tables/{id}/stats": {
+      "get": {
+        "operationId": "get_table_stats",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableStats"
+                }
+              }
+            },
+            "description": "A page of statistics."
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, and its `muted_at`. Needs `READ` on the table, as its commits do."
+      }
+    },
     "/api/v1/w/{ws}/tables/{id}/commits": {
       "get": {
         "operationId": "list_table_commits",
@@ -21119,6 +21187,90 @@
           }
         }
       },
+      "TableStats": {
+        "description": "`GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted.",
+        "properties": {
+          "items": {
+            "description": "The commits that moved the head of `main`, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/StatsItem"
+            },
+            "type": "array"
+          },
+          "muted_at": {
+            "description": "When the table was muted (RFC 3339), `null` for a table that is not.",
+            "type": ["string", "null"]
+          },
+          "next_page_token": {
+            "type": ["string", "null"],
+            "description": "The token of the next page, null on the last."
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "StatsItem": {
+        "description": "One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none.",
+        "properties": {
+          "added_records": {
+            "description": "Rows the commit added.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "committed_at": {
+            "description": "When.",
+            "type": "string"
+          },
+          "deleted_records": {
+            "description": "Rows the commit deleted.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "id": {
+            "description": "The commit's sequence number on the table (`commit_log.seq`): the list's order.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "inconsistent": {
+            "description": "`true` when the summary's numbers contradict each other, so they are not to be trusted.",
+            "type": "boolean"
+          },
+          "moved": {
+            "description": "`forward` or `rollback` for a commit that only moved the head to a snapshot the table had; `null` for a new\nsnapshot.",
+            "type": ["string", "null"]
+          },
+          "operation": {
+            "description": "The Iceberg operation of the snapshot (`append`, `overwrite`, `delete`, `replace`).",
+            "type": ["string", "null"]
+          },
+          "snapshot_id": {
+            "description": "The snapshot the head of `main` points at (its decimal id as a string).",
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "Bytes of the data files after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_equality_deletes": {
+            "description": "Equality-delete rows after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_position_deletes": {
+            "description": "Position-delete rows after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_records": {
+            "description": "Rows in the table after the commit.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["id", "committed_at", "snapshot_id", "inconsistent"],
+        "type": "object"
+      },
       "CommitItem": {
         "type": "object",
         "description": "GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json.",
@@ -27507,6 +27659,13 @@
             "description": "The name.",
             "type": "string"
           },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
           "query_changed": {
             "description": "Whether the saved query changed or was deleted since: the alert still runs the statement its run-as\nprincipal saved it with.",
             "type": "boolean"
@@ -27553,7 +27712,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },
