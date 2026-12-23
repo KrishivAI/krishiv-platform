@@ -3240,6 +3240,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/runs/{run}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The log of one task attempt, as a page of lines. With `follow=true` it is a stream of server-sent events: `line` (its id is the line's offset, and `Last-Event-ID` resumes there) and a last `end` with the reason `final`, `idle` or `max_age` and, after `final`, the retry that follows. */
+        get: operations["get_run_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/runs/{run}/tasks": {
         parameters: {
             query?: never;
@@ -6563,6 +6580,38 @@ export interface components {
             person: components["schemas"]["NotebookPerson"];
             /** @description Its session. */
             session_id: string;
+        };
+        /** @description One line of a log. */
+        LogLine: {
+            /** @description The line as it was stored, a JSON object as text. */
+            line: string;
+            /**
+             * Format: int64
+             * @description The offset after it: where the next line starts.
+             */
+            offset: number;
+        };
+        /** @description `GET /runs/{run}/logs` without `follow`. */
+        LogPage: {
+            /**
+             * Format: int32
+             * @description The attempt in the pass.
+             */
+            attempt: number;
+            /** @description The attempt has ended and no line follows. */
+            ended: boolean;
+            /** @description The lines, in the order of the log. */
+            items: components["schemas"]["LogLine"][];
+            /**
+             * Format: int64
+             * @description The `after` of the next page.
+             */
+            next_after: number;
+            /**
+             * Format: int32
+             * @description The repair pass of the attempt whose log it is.
+             */
+            repair_pass: number;
         };
         /**
          * @description `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
@@ -20903,6 +20952,55 @@ export interface operations {
                         /** @description The token for the next page; absent on the last. */
                         next_page_token?: components["schemas"]["PageToken"];
                     };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_run_logs: {
+        parameters: {
+            query?: {
+                /** @description The task's key. Needed: a run has one log for each attempt. */
+                task?: string;
+                /** @description The repair pass; the newest that fits without it. */
+                repair_pass?: string;
+                /** @description The attempt in the pass; the newest that fits without it. */
+                attempt?: string;
+                /** @description The offset to read from: `0`, a line's `offset` or a page's `next_after`. */
+                after?: string;
+                /** @description `true` answers `text/event-stream` and goes on until the attempt has ended. */
+                follow?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lines of the log. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPage"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
