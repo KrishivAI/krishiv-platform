@@ -26,7 +26,7 @@ export const toAnswerNoneBody = (): string => msg("requests", "toAnswerNoneBody"
 export const sent = (): string => msg("requests", "sent", "Sent");
 export const sentNone = (): string => msg("requests", "sentNone", "You have not asked for access");
 export const sentNoneBody = (): string => msg("requests", "sentNoneBody", "When a link leads to something you cannot open, you can ask for access there.");
-export const soFar = (): string => msg("requests", "soFar", "None found so far. There is more to look through.");
+export const soFar = (): string => msg("requests", "soFar", "None found so far. There may be more.");
 export const colName = (): string => msg("requests", "colName", "Name");
 export const colWho = (): string => msg("requests", "colWho", "Who");
 export const colAsked = (): string => msg("requests", "colAsked", "Asked for");
@@ -47,4 +47,5 @@ export const stateApproved = (): string => msg("requests", "stateApproved", "App
 export const stateDeclined = (): string => msg("requests", "stateDeclined", "Declined");
 export const stateWithdrawn = (): string => msg("requests", "stateWithdrawn", "Withdrawn");
 export const decidedBy = (values: { who: string | number }): string => msg("requests", "decidedBy", "by {who}", values);
+export const truncated = (): string => msg("requests", "truncated", "There may be more requests: the server stopped looking before the end.");
 export const more = (): string => msg("requests", "more", "Show more");

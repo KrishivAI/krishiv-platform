@@ -19,7 +19,7 @@
   "sent": "Sent",
   "sentNone": "You have not asked for access",
   "sentNoneBody": "When a link leads to something you cannot open, you can ask for access there.",
-  "soFar": "None found so far. There is more to look through.",
+  "soFar": "None found so far. There may be more.",
   "colName": "Name",
   "colWho": "Who",
   "colAsked": "Asked for",
@@ -40,5 +40,6 @@
   "stateDeclined": "Declined",
   "stateWithdrawn": "Withdrawn",
   "decidedBy": "by {who}",
+  "truncated": "There may be more requests: the server stopped looking before the end.",
   "more": "Show more"
 }

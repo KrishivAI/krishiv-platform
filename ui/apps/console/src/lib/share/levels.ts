@@ -77,8 +77,9 @@ export function levelOf(kind: string, verbs: readonly string[]): Level | undefin
 
 const ASKED: readonly Level[] = ["view", "run", "edit"];
 
-/** The levels a person may ask for. Managing is given by sharing, never asked for; a kind without reading (a compute, a schema) takes no request. */
-export const requestLevels = (object: string): Level[] => levelsOf(kindOf(object)).filter((l) => ASKED.includes(l));
+/** The levels a person may ask for. Managing is given by sharing, never asked for; a kind without reading (a compute, a schema) takes no request, and a secret never does. */
+export const requestLevels = (object: string): Level[] =>
+  kindOf(object) === "secret" ? [] : levelsOf(kindOf(object)).filter((l) => ASKED.includes(l));
 
 /** The level whose verbs are exactly those asked for. `undefined` when none is, so that no other level stands for them. */
 export const askedLevel = (object: string, verbs: readonly string[]): Level | undefined =>

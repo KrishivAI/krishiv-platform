@@ -27,6 +27,8 @@
   const me = createQuery(meQuery);
   const list = createInfiniteQuery(() => requestsQuery(ws));
   const all = $derived((list.data?.pages ?? []).flatMap((p) => p.items));
+  /** The server stopped looking before the end, and gives no next page. */
+  const truncated = $derived(list.data?.pages.at(-1)?.truncated === true);
   const sent = $derived(all.filter((r) => r.requester.id === me.data?.id));
   const toAnswer = $derived(all.filter((r) => r.requester.id !== me.data?.id && r.state === "open"));
 
@@ -40,7 +42,8 @@
     const level = askedLevel(r.object, r.verbs);
     return level ? levelWord(level) : r.verbs.join(", ");
   };
-  const STATES: Record<AccessRequest["state"], () => string> = {
+  /** The states this console has words for; a newer server may send another, shown as it is. */
+  const STATES: Readonly<Record<string, () => string>> = {
     open: m.stateOpen,
     approved: m.stateApproved,
     declined: m.stateDeclined,
@@ -82,7 +85,7 @@
   <td class="lead">{r.name} <span class="muted">{kindName(kindOf(r.object))}</span></td>
 {/snippet}
 {#snippet none(title: string, body: string)}
-  {#if list.hasNextPage}<p class="muted">{m.soFar()}</p>{:else}<Empty {title} {body} icon="users" />{/if}
+  {#if list.hasNextPage || truncated}<p class="muted">{m.soFar()}</p>{:else}<Empty {title} {body} icon="users" />{/if}
 {/snippet}
 
 <svelte:head><title>{sh.requests()} · {ws} · {f.productName()}</title></svelte:head>
@@ -209,7 +212,7 @@
                   <td class="wraps" data-label={m.colState()}>
                     <span class="row">
                       <span class="k-badge k-badge--nodot" class:k-badge--ok={r.state === "approved"}>
-                        {STATES[r.state]()}
+                        {STATES[r.state]?.() ?? r.state}
                       </span>
                       {#if r.decided_by}<span class="muted">{m.decidedBy({ who: nameOf(r.decided_by) })}</span>{/if}
                     </span>
@@ -221,6 +224,12 @@
         </div>
       {:else}{@render none(m.sentNone(), m.sentNoneBody())}{/if}
     </section>
+    {#if truncated}
+      <div class="k-callout k-callout--plain" role="status">
+        <Icon name="info" />
+        <p>{m.truncated()}</p>
+      </div>
+    {/if}
     <More {list} label={m.more()} />
   {/if}
 </div>

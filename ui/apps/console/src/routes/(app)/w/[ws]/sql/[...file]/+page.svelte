@@ -283,7 +283,7 @@
       editor.replace(r.text);
     } catch (e) {
       if (token !== openToken) return;
-      if (e instanceof ApiError && e.status === 404 && !offerOf(e)) missing = true;
+      if (e instanceof ApiError && e.status === 404) missing = true;
       else openError = e;
     } finally {
       if (token === openToken) opening = false;

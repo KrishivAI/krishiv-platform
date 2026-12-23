@@ -19645,7 +19645,7 @@
         "operationId": "list_access_requests",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19665,7 +19665,7 @@
             }
           },
           {
-            "description": "The previous page's `next_page_token`. Newest first.",
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
             "in": "query",
             "name": "page_token",
             "required": false,
@@ -19698,7 +19698,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
@@ -19714,7 +19714,7 @@
             }
           }
         },
-        "summary": "The caller's own requests, and the open ones on objects the caller can manage. Not yet in openapi.json.",
+        "summary": "The caller's own access requests, and the open ones on objects the caller can `MANAGE`. Newest first. Requests on objects the caller cannot see are left out.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -19724,7 +19724,7 @@
         "operationId": "create_access_request",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19733,13 +19733,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -19787,7 +19788,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
@@ -19803,7 +19804,7 @@
             }
           }
         },
-        "summary": "Asks whoever manages an object for access to it; notifies them. Not yet in openapi.json.",
+        "summary": "Asks for verbs on an object the caller sees; only a person asks. Asking again while a request on the object is open changes its verbs and message and keeps its id.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -19815,7 +19816,7 @@
         "operationId": "approve_access_request",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19824,7 +19825,7 @@
             }
           },
           {
-            "description": "The request's id.",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
             "name": "request",
             "required": true,
@@ -19833,13 +19834,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -19872,7 +19874,7 @@
                 }
               }
             },
-            "description": "The request, approved.",
+            "description": "The request.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -19887,7 +19889,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
@@ -19903,10 +19905,10 @@
             }
           }
         },
-        "summary": "Grants the verbs chosen, by the caller, and tells the requester. Not yet in openapi.json.",
+        "summary": "Grants the requester the body's verbs on the object and closes the request; needs `MANAGE` on the object. A request that is no longer open is `409`.",
         "x-krishiv-needs": {
-          "resource_kind": "object",
-          "verb": "manage"
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
@@ -19915,7 +19917,7 @@
         "operationId": "decline_access_request",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19924,7 +19926,7 @@
             }
           },
           {
-            "description": "The request's id.",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
             "name": "request",
             "required": true,
@@ -19933,13 +19935,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -19962,7 +19965,7 @@
                 }
               }
             },
-            "description": "The request, declined.",
+            "description": "The request.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -19977,7 +19980,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
@@ -19993,10 +19996,10 @@
             }
           }
         },
-        "summary": "Declines the request and tells the requester. Not yet in openapi.json.",
+        "summary": "Closes the request and grants nothing; needs `MANAGE` on the object. A request that is no longer open is `409`.",
         "x-krishiv-needs": {
-          "resource_kind": "object",
-          "verb": "manage"
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     }
@@ -29503,23 +29506,28 @@
         "type": "object"
       },
       "AccessRequest": {
-        "description": "One person asking for access to one object.",
+        "description": "A person's request for verbs on an object.",
         "properties": {
           "created_at": {
+            "description": "When it was first made.",
             "format": "date-time",
             "type": "string"
           },
           "decided_at": {
+            "description": "When it was approved or declined.",
             "format": "date-time",
             "type": "string"
           },
           "decided_by": {
-            "$ref": "#/components/schemas/PrincipalRef"
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who approved or declined it."
           },
           "id": {
+            "description": "The request's id (`arq_…`).",
             "type": "string"
           },
           "message": {
+            "description": "What the requester wrote; may be empty.",
             "maxLength": 500,
             "type": "string"
           },
@@ -29528,24 +29536,26 @@
             "type": "string"
           },
           "object": {
-            "description": "`<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>`.",
             "type": "string"
           },
           "requester": {
-            "$ref": "#/components/schemas/PrincipalRef"
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who asked."
           },
           "state": {
-            "enum": ["open", "approved", "declined", "withdrawn"],
-            "type": "string"
+            "$ref": "#/components/schemas/AccessRequestState",
+            "description": "Where the request stands."
           },
           "verbs": {
+            "description": "The verbs asked for; once approved, the verbs that were granted.",
             "items": {
               "type": "string"
             },
-            "type": "array",
-            "description": "The verbs asked for; once approved, the verbs given."
+            "type": "array"
           },
           "version": {
+            "description": "Rises with every change.",
             "format": "int64",
             "type": "integer"
           }
@@ -29554,31 +29564,42 @@
         "type": "object"
       },
       "AccessRequestPage": {
+        "description": "`GET /api/v1/w/{ws}/access-requests`: one page.",
         "properties": {
           "items": {
+            "description": "The requests, newest first.",
             "items": {
               "$ref": "#/components/schemas/AccessRequest"
             },
             "type": "array"
           },
           "next_page_token": {
-            "$ref": "#/components/schemas/PageToken"
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The token for the next page; absent on the last, and when `truncated`."
+          },
+          "truncated": {
+            "description": "The scan stopped at its bound (1,000 requests) before the page was full: the list ends here.",
+            "type": "boolean"
           }
         },
         "required": ["items"],
         "type": "object"
       },
       "AccessRequestCreate": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/access-requests`.",
         "properties": {
           "message": {
+            "description": "A message to whoever decides, at most 500 characters.",
             "maxLength": 500,
             "type": "string"
           },
           "object": {
-            "description": "`<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>`.",
             "type": "string"
           },
           "verbs": {
+            "description": "The verbs asked for, at least one: those the kind takes of `USE`, `READ`, `WRITE` and `RUN`.",
             "items": {
               "type": "string"
             },
@@ -29589,8 +29610,11 @@
         "type": "object"
       },
       "AccessRequestApprove": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/access-requests/{request}:approve`.",
         "properties": {
           "verbs": {
+            "description": "The verbs to grant, at least one; they may differ from those asked for.",
             "items": {
               "type": "string"
             },
@@ -29599,6 +29623,19 @@
         },
         "required": ["verbs"],
         "type": "object"
+      },
+      "AccessRequestState": {
+        "anyOf": [
+          {
+            "enum": ["open", "approved", "declined", "withdrawn"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The state of an access request.",
+        "x-krishiv-open": true
       }
     }
   }

@@ -17,19 +17,20 @@ const refused = (status: number, details: unknown) =>
 describe("a refused open", () => {
   it("may be asked for when the server names the item and its owner", () => {
     const offer = { object: "notebook/nb_1", name: "fleet-health", owner: "Priya Shah" };
-    expect(offerOf(refused(404, { access_request: AT }))).toEqual(offer);
     expect(offerOf(refused(403, { access_request: AT }))).toEqual(offer);
-    expect(offerOf(refused(404, { access_request: { ...AT, owner: { id: "usr_1" } } }))?.owner).toBe("usr_1");
+    expect(offerOf(refused(403, { access_request: { ...AT, owner: { id: "usr_1" } } }))?.owner).toBe("usr_1");
   });
 
   it("stays a refusal with anything else", () => {
     for (const at of [undefined, null, "x", [], {}, { ...AT, name: "" }, { ...AT, name: 1 }, { ...AT, owner: null }])
-      expect(offerOf(refused(404, { access_request: at })), JSON.stringify(at)).toBeUndefined();
+      expect(offerOf(refused(403, { access_request: at })), JSON.stringify(at)).toBeUndefined();
     // Nothing to ask for on these, or a kind this console does not know.
-    for (const object of ["compute/cmp_1", "something_new/x", "notebook", "files", "notebook/", "/x"])
-      expect(offerOf(refused(404, { access_request: { ...AT, object } })), object).toBeUndefined();
-    expect(offerOf(refused(404, [{ field: "x", problem: "y" }]))).toBeUndefined();
-    expect(offerOf(refused(404, undefined))).toBeUndefined();
+    for (const object of ["compute/cmp_1", "secret/sec_1", "something_new/x", "notebook", "files", "notebook/", "/x"])
+      expect(offerOf(refused(403, { access_request: { ...AT, object } })), object).toBeUndefined();
+    expect(offerOf(refused(403, [{ field: "x", problem: "y" }]))).toBeUndefined();
+    expect(offerOf(refused(403, undefined))).toBeUndefined();
+    // A 404 must not tell a hidden item from none at all.
+    expect(offerOf(refused(404, { access_request: AT }))).toBeUndefined();
     expect(offerOf(refused(500, { access_request: AT }))).toBeUndefined();
     expect(offerOf(new Error("offline"))).toBeUndefined();
     expect(offerOf(undefined)).toBeUndefined();
@@ -41,6 +42,7 @@ describe("a request", () => {
     expect(requestLevels("notebook/nb_1")).toEqual(["view", "run", "edit"]);
     expect(requestLevels("dashboard/dash_1")).toEqual(["view", "edit"]);
     expect(requestLevels("compute/cmp_1")).toEqual([]);
+    expect(requestLevels("secret/sec_1")).toEqual([]);
   });
 
   it("is offered for exactly the kinds that have such a level", () => {

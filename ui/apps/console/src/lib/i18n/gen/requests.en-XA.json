@@ -19,7 +19,7 @@
   "sent": "[Šéñt ·]",
   "sentNone": "[Yöü hávé ñöt áškéd för áççéšš ··········]",
   "sentNoneBody": "[Whéñ á lîñk léádš tö šöméthîñg ýöü çáññöt öpéñ, ýöü çáñ ášk för áççéšš théré. ·····························]",
-  "soFar": "[Ñöñé föüñd šö fár. Théré îš möré tö löök thröügh. ··················]",
+  "soFar": "[Ñöñé föüñd šö fár. Théré máý bé möré. ·············]",
   "colName": "[Ñámé ·]",
   "colWho": "[Whö ·]",
   "colAsked": "[Åškéd för ··]",
@@ -40,5 +40,6 @@
   "stateDeclined": "[Déçlîñéd ··]",
   "stateWithdrawn": "[Wîthdráwñ ··]",
   "decidedBy": "[bý {who} ··]",
+  "truncated": "[Théré máý bé möré réqüéštš: thé šérvér štöppéd löökîñg béföré thé éñd. ··························]",
   "more": "[Šhöw möré ··]"
 }

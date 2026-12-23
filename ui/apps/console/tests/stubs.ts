@@ -1352,12 +1352,12 @@ export const ACCESS_REQUESTS_PAGE: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests": {
     json: {
       items: [
-        accessRequest("areq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
+        accessRequest("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
           message: "I am on call this week and need to run the health checks.",
         }),
-        accessRequest("areq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
-        accessRequest("areq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
-        accessRequest("areq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
+        accessRequest("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
+        accessRequest("arq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
+        accessRequest("arq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
           ...MINE,
           state: "approved",
           decided_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
