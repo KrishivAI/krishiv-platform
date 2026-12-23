@@ -493,6 +493,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_changed_table_is_a_conflict() {
+        let stale = BranchCommitError::Stale {
+            expected: Some(1),
+            found: Some(2),
+        };
+        for e in [
+            IcebergError::CommitFailed(CommitFailed("x".into())),
+            IcebergError::Branch(stale),
+        ] {
+            assert!(e.is_conflict(), "{e:?}");
+        }
+        // Each asks the client to try again as a conflict does, but no other commit came first.
+        for e in [
+            IcebergError::ObjectStore("read: no route".into()),
+            IcebergError::CommitDeadline,
+            IcebergError::from(AdmissionRefusal::TableReconciling),
+        ] {
+            assert_eq!(e.status(), 409, "{e:?}");
+            assert!(!e.is_conflict(), "{e:?}");
+        }
+    }
+
+    #[test]
     fn an_admission_refusal_keeps_its_status_class_and_reason() {
         use crate::iceberg::commit::admission::FreezeReason;
         let body =

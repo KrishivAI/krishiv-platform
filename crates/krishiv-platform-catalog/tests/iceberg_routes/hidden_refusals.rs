@@ -378,8 +378,8 @@ async fn a_stage_leaves_no_refusal() -> TestResult {
     Ok(())
 }
 
-/// The count of commits that lost to another: a requirement not met and a lost swap count, a store that does not answer
-/// does not.
+/// The count of commits that lost to another: a requirement not met and a lost swap count. What does not count is in the
+/// tests of `IcebergError::is_conflict`.
 #[tokio::test]
 async fn commit_conflicts_are_counted() -> TestResult {
     // The count is the process's, and other tests may commit beside this one: only its growth is asserted.
