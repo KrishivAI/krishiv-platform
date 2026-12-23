@@ -97,6 +97,26 @@ impl AccessMode {
         Self::PurgedCheck,
     ];
 
+    /// The mode's name, as requests and the key's record (`vended_keys.mode`) write it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::WriteFiles => "write_files",
+            Self::DeleteFiles => "delete_files",
+            Self::FileCopy => "file_copy",
+            Self::VersionCopy => "version_copy",
+            Self::GitSides => "git_sides",
+            Self::Commit => "commit",
+            Self::Maintain => "maintain",
+            Self::Keeper => "keeper",
+            Self::PurgeOrg => "purge_org",
+            Self::NetRestore => "net_restore",
+            Self::PurgedCheck => "purged_check",
+        }
+    }
+
     /// Whether this is a client mode (`read`, `write`, `write_files`, `delete_files`), the modes a person's or
     /// compute's key is cut in.
     #[must_use]
