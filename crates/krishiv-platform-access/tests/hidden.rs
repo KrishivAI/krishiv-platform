@@ -66,7 +66,8 @@ fn depth(kind: Kind) -> usize {
         | Kind::Alert
         | Kind::App
         | Kind::Project
-        | Kind::Branch => 1,
+        | Kind::Branch
+        | Kind::Tag => 1,
         Kind::Schema => 2,
         Kind::Table
         | Kind::View

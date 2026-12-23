@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use krishiv_platform_api::{Credential, RouteEntry};
@@ -29,8 +30,8 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     ComputePolicyId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
-    PersonId, PlatformId as _, ProjectDeploymentId, SavedQueryId, SessionId, TeamId, TokenId,
-    VolumeId, WebhookId, WorkspaceId,
+    PersonId, PlatformId as _, ProjectDeploymentId, SavedQueryId, SessionId, TagId, TeamId,
+    TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -43,6 +44,15 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
+
+/// A trust rule any manager of a service principal may make.
+fn trust_rule() -> Value {
+    json!({
+        "provider": "github",
+        "claims": {"repository_id": "1", "repository_owner_id": "2", "ref": "refs/heads/main"},
+        "scope": "run",
+    })
+}
 
 /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
@@ -63,6 +73,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_team_member", [403, 403, 403, 201]),
     ("admit_agent", [403, 403, 404, 201]),
     ("approve_device_request", [404, 404, 404, 404]),
+    ("assign_tag", [404, 404, 404, 200]),
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
     ("cancel_run", [404, 404, 404, 200]),
@@ -105,7 +116,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_schema", [404, 403, 404, 201]),
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
+    ("create_tag", [403, 403, 404, 201]),
     ("create_team", [403, 403, 403, 201]),
+    ("create_trust_rule", [403, 403, 403, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
@@ -132,7 +145,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_saved_query", [404, 404, 404, 404]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
+    ("delete_tag", [404, 404, 404, 204]),
     ("delete_team", [403, 403, 403, 412]),
+    ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -185,6 +200,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_statement_result", [404, 404, 404, 409]),
     ("get_system_health", [403, 403, 403, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_tag", [404, 404, 404, 200]),
     ("get_team", [403, 403, 403, 200]),
     // The served install has no install authority here.
     ("get_trust_roots", [503, 503, 404, 503]),
@@ -240,8 +256,11 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_service_tokens", [403, 403, 403, 200]),
     ("list_shared", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
+    ("list_tag_assignments", [404, 404, 404, 200]),
+    ("list_tags", [200, 200, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
+    ("list_trust_rules", [403, 403, 403, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -270,6 +289,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("remove_team_member", [403, 403, 403, 204]),
     ("rename_my_credential", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
+    ("reset_person_credentials", [403, 403, 403, 409]),
     ("resize_compute", [403, 403, 404, 202]),
     ("repair_run", [404, 404, 404, 202]),
     ("restart_compute", [403, 403, 404, 409]),
@@ -300,6 +320,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
     ("transfer_agent", [403, 403, 403, 200]),
+    ("unassign_tag", [404, 404, 404, 204]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
@@ -318,6 +339,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_person", [403, 403, 403, 412]),
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
+    ("update_tag", [404, 404, 404, 200]),
     ("update_team", [403, 403, 403, 412]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
@@ -359,7 +381,7 @@ struct World {
     public: SocketAddr,
     stop: oneshot::Sender<()>,
     task: JoinHandle<Result<(), ServeError>>,
-    calls: u32,
+    calls: AtomicU32,
     /// The value of a path parameter, by `<operation id>.<parameter>` or, for every other operation, by `<parameter>`.
     named: BTreeMap<String, String>,
 }
@@ -423,7 +445,7 @@ impl World {
             public,
             stop,
             task,
-            calls: 0,
+            calls: AtomicU32::new(0),
             named: BTreeMap::new(),
         })
     }
@@ -516,16 +538,16 @@ impl World {
 
     /// One request in the session `who`: the status and the body.
     async fn send(
-        &mut self,
+        &self,
         method: &str,
         path: &str,
         who: &str,
         extra: &str,
         body: &Value,
     ) -> Result<(u16, Value), Box<dyn Error>> {
-        self.calls += 1;
+        let call = self.calls.fetch_add(1, Ordering::Relaxed);
         let key = if method == "POST" {
-            format!("Idempotency-Key: call-{}\r\n", self.calls)
+            format!("Idempotency-Key: call-{call}\r\n")
         } else {
             String::new()
         };
@@ -554,7 +576,7 @@ impl World {
     }
 
     /// What the admin makes with a call that must succeed.
-    async fn make(&mut self, who: &str, path: &str, body: Value) -> Result<Value, Box<dyn Error>> {
+    async fn make(&self, who: &str, path: &str, body: Value) -> Result<Value, Box<dyn Error>> {
         let path = path.replace("{ws}", &WorkspaceId::from_uuid(self.ws).to_string());
         let (status, made) = self
             .send("POST", &format!("/api/v1{path}"), who, "", &body)
@@ -563,6 +585,24 @@ impl World {
             return Err(format!("POST {path}: {status} {made}").into());
         }
         Ok(made)
+    }
+
+    /// What each of `operations` answers the session `who`, called one after another.
+    async fn walk(
+        &self,
+        who: &str,
+        operations: &[(&'static str, &'static RouteEntry)],
+    ) -> Result<Vec<(u16, Value)>, Box<dyn Error>> {
+        let mut answers = Vec::with_capacity(operations.len());
+        for (id, entry) in operations {
+            let path = self.path(id, entry)? + &self.query(id);
+            let method = entry.method.as_str();
+            let answer = self
+                .send(method, &path, who, "If-Match: \"99\"\r\n", &self.body(id))
+                .await?;
+            answers.push(answer);
+        }
+        Ok(answers)
     }
 
     /// The path of `entry` with everything it names.
@@ -683,7 +723,7 @@ impl World {
             .make(
                 boss,
                 "/w/{ws}/statements",
-                json!({"compute": "etl", "text": "SELECT 1"}),
+                json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
             )
             .await?;
         self.name(
@@ -719,6 +759,16 @@ impl World {
             "budget",
             made["id"].as_str().ok_or_else(|| made.to_string())?,
         );
+        // A governed tag of the admin's: the member and the viewer have no `USE` on it.
+        let tag = self
+            .plant(
+                "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'planted', 'planted', $3, $3) RETURNING id",
+            )
+            .await?;
+        self.name("tag", TagId::from_uuid(tag));
+        // The kind word of a tag assignment's path; `{id}` is the table above.
+        self.name("type", "table");
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
         self.name("policy", ComputePolicyId::from_uuid(Uuid::new_v4()));
@@ -789,6 +839,22 @@ impl World {
                 json!({"name": "ci"}),
             )
             .await?;
+        // The second one keeps its rules: the first is deactivated during the walk.
+        self.name("create_trust_rule.service_principal", &service);
+        self.name("delete_trust_rule.service_principal", &service);
+        let rule = self
+            .make(
+                boss,
+                &format!("/org/service-principals/{service}/trust-rules"),
+                trust_rule(),
+            )
+            .await?;
+        self.name(
+            "rule",
+            rule["rule"]["id"]
+                .as_str()
+                .ok_or_else(|| rule.to_string())?,
+        );
         self.name(
             "delete_service_token.token",
             made["id"]
@@ -943,6 +1009,9 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_tag" => json!({"key": "walked", "allowed_values": ["a"]}),
+            "assign_tag" => json!({}),
+            "update_tag" => json!({"description": "changed"}),
             "create_context_item" | "update_context_item" => json!({
                 "name": "Churn", "source": "the data team", "published": true,
                 "document": {"kind": "term", "definition": "Customers who left."},
@@ -996,6 +1065,7 @@ impl World {
             "set_organization_quotas" => json!({"compute_vcpus": 64}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
+            "create_trust_rule" => trust_rule(),
             "plan_project_deployment" => json!({
                 "bundle": format!("sha256:{}", "11".repeat(32)), "params": {}, "resources": [],
             }),
@@ -1020,35 +1090,32 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let boss = w.session(w.admin).await?;
     let token = w.token(w.admin).await?;
     w.fill(&boss, token).await?;
-    let mut callers = Vec::new();
-    for id in [
-        w.member("member", None).await?,
-        w.member("viewer", Some("viewer")).await?,
-        w.person("outsider").await?,
-    ] {
-        callers.push(w.session(id).await?);
-    }
-    callers.push(boss);
+    let member = w.member("member", None).await?;
+    let member = w.session(member).await?;
+    let viewer = w.member("viewer", Some("viewer")).await?;
+    let viewer = w.session(viewer).await?;
+    let outsider = w.person("outsider").await?;
+    let outsider = w.session(outsider).await?;
     let operations = operations()?;
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.
     all.sort_by_key(|(id, e)| {
-        let removes = e.method.as_str() == "DELETE" || id.starts_with("purge");
+        // A tag is taken off its object while both are there.
+        let removes =
+            (e.method.as_str() == "DELETE" && *id != "unassign_tag") || id.starts_with("purge");
         (*id == "revoke_my_sessions", removes, *id)
     });
+    // These three change nothing but what is their own, so they walk at the same time. The admin, who changes and
+    // removes what the calls name, comes after them.
+    let (member, viewer, outsider) = tokio::try_join!(
+        w.walk(&member, &all),
+        w.walk(&viewer, &all),
+        w.walk(&outsider, &all),
+    )?;
+    let boss = w.walk(&boss, &all).await?;
     let mut answers: BTreeMap<&str, Vec<(u16, Value)>> = BTreeMap::new();
-    for who in &callers {
-        for (id, entry) in &all {
-            let path = w.path(id, entry)? + &w.query(id);
-            let answer = w
-                .send(
-                    entry.method.as_str(),
-                    &path,
-                    who,
-                    "If-Match: \"99\"\r\n",
-                    &w.body(id),
-                )
-                .await?;
+    for walked in [member, viewer, outsider, boss] {
+        for ((id, _), answer) in all.iter().zip(walked) {
             answers.entry(id).or_default().push(answer);
         }
     }

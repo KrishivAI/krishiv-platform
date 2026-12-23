@@ -39,7 +39,7 @@ use krishiv_platform_api::store_cause;
 use krishiv_platform_api::{HttpError, Protocol};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::statement::AssertedStatement;
-use krishiv_platform_identity::throttle::{ExchangeLimit, ExchangeLimits};
+use krishiv_platform_identity::throttle::{ActAsLimit, ActAsLimits};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_cross_org_record,
@@ -90,7 +90,7 @@ pub struct Exchange {
     /// The `iss` the assertion must carry.
     pub issuer: Arc<str>,
     /// The source-address and member limits.
-    pub limits: Arc<ExchangeLimits>,
+    pub limits: Arc<ActAsLimits>,
     /// Counts the requests refused over a limit.
     pub metrics: Arc<Metrics>,
 }
@@ -278,11 +278,11 @@ async fn token(State(exchange): State<Exchange>, request: Request) -> Response {
 }
 
 /// A request over a limit: refused, counted, not recorded.
-fn over(exchange: &Exchange, limit: ExchangeLimit) -> Response {
+fn over(exchange: &Exchange, limit: ActAsLimit) -> Response {
     exchange.metrics.statement_exchange_limited(limit.as_str());
     refused(match limit {
-        ExchangeLimit::PeerAddress => "the source address is over its exchange limit",
-        ExchangeLimit::Member => "the member is over its exchange limit",
+        ActAsLimit::PeerAddress => "the source address is over its exchange limit",
+        ActAsLimit::Member => "the member is over its exchange limit",
     })
 }
 

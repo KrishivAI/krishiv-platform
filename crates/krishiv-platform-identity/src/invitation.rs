@@ -73,7 +73,8 @@ pub fn page(origin: &str, code: &Secret) -> Secret {
 }
 
 /// Stores `code` for the principal as a code of `purpose`, good [`LIFETIME`], after voiding the principal's live
-/// code; in `conn`'s organization transaction. The answer is the code as the admin sees it once.
+/// code and ending their sessions, which an earlier code may have opened; in `conn`'s organization transaction, which
+/// holds the principal's row. The answer is the code as the admin sees it once.
 ///
 /// # Errors
 /// The database.
@@ -87,6 +88,11 @@ pub(crate) async fn issue(
     origin: &str,
 ) -> Result<OneUseCode, sqlx::Error> {
     void(conn, org_id, principal_id).await?;
+    sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2")
+        .bind(org_id)
+        .bind(principal_id)
+        .execute(&mut *conn)
+        .await?;
     let kind = match purpose {
         InvitationPurpose::Invite => "invite",
         InvitationPurpose::Reset => "reset",

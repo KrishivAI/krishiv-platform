@@ -24,7 +24,7 @@ use krishiv_platform_api::internal::{InternalClaims, TokenKind};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::signer::statement::StatementAssertion;
-use krishiv_platform_identity::throttle::{ExchangeLimits, Limit};
+use krishiv_platform_identity::throttle::{ActAsLimits, Limit};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -176,7 +176,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
 }
 
 impl World {
-    fn exchange(&self, store: Store, limits: ExchangeLimits, metrics: &Arc<Metrics>) -> Exchange {
+    fn exchange(&self, store: Store, limits: ActAsLimits, metrics: &Arc<Metrics>) -> Exchange {
         let signer = SignerSlot::default();
         signer.put(Arc::clone(&self.signer));
         Exchange {
@@ -189,11 +189,7 @@ impl World {
         }
     }
 
-    fn app(
-        &self,
-        limits: ExchangeLimits,
-        metrics: &Arc<Metrics>,
-    ) -> Result<Router, Box<dyn Error>> {
+    fn app(&self, limits: ActAsLimits, metrics: &Arc<Metrics>) -> Result<Router, Box<dyn Error>> {
         Ok(router_with_exchange(
             &self.db.store,
             self.keys.clone(),
@@ -308,9 +304,9 @@ fn invalid_grant() -> Value {
     json!({ "error": "invalid_grant" })
 }
 
-fn limits(peer_tries: u32, member_tries: u32) -> ExchangeLimits {
+fn limits(peer_tries: u32, member_tries: u32) -> ActAsLimits {
     let window = Duration::from_secs(600);
-    ExchangeLimits::new(
+    ActAsLimits::new(
         Limit {
             tries: peer_tries,
             window,
@@ -329,7 +325,7 @@ fn limits(peer_tries: u32, member_tries: u32) -> ExchangeLimits {
 async fn an_open_statement_is_exchanged_and_the_request_names_nothing() -> TestResult {
     let w = world().await?;
     let metrics = Arc::new(Metrics::new());
-    let app = w.app(ExchangeLimits::default(), &metrics)?;
+    let app = w.app(ActAsLimits::default(), &metrics)?;
     let assertion = w.assertion(w.open, w.asha, w.member)?;
     let other = format!("statement:{}", w.done);
     let body = form(&[
@@ -384,7 +380,7 @@ async fn an_open_statement_is_exchanged_and_the_request_names_nothing() -> TestR
 #[tokio::test]
 async fn the_record_names_the_kind_of_the_principal() -> TestResult {
     let w = world().await?;
-    let app = w.app(ExchangeLimits::default(), &Arc::new(Metrics::new()))?;
+    let app = w.app(ActAsLimits::default(), &Arc::new(Metrics::new()))?;
     let mut admin = w.db.connect_admin().await?;
     for kind in ["service", "agent"] {
         sqlx::query(
@@ -428,7 +424,7 @@ async fn the_record_names_the_kind_of_the_principal() -> TestResult {
 async fn every_refusal_is_the_same_and_recorded() -> TestResult {
     let w = world().await?;
     let metrics = Arc::new(Metrics::new());
-    let app = w.app(ExchangeLimits::default(), &metrics)?;
+    let app = w.app(ActAsLimits::default(), &metrics)?;
     let open = w.assertion(w.open, w.asha, w.member)?;
     let now = SystemTime::now();
     let member_token = w
@@ -579,7 +575,7 @@ async fn a_database_failure_is_a_server_error() -> TestResult {
         &down,
         w.keys.clone(),
         FrameConfig::default(),
-        w.exchange(down.clone(), ExchangeLimits::default(), &metrics),
+        w.exchange(down.clone(), ActAsLimits::default(), &metrics),
     )?;
     for assertion in [w.assertion(w.open, w.asha, w.member)?, "bad".to_owned()] {
         let (status, answer, cache) = post(&app, PEER, exchange_form(&assertion)).await?;
@@ -595,7 +591,7 @@ async fn a_database_failure_is_a_server_error() -> TestResult {
 async fn an_assertion_is_refused_on_the_catalog_and_the_keys_are_served() -> TestResult {
     let w = world().await?;
     let metrics = Arc::new(Metrics::new());
-    let app = w.app(ExchangeLimits::default(), &metrics)?;
+    let app = w.app(ActAsLimits::default(), &metrics)?;
     let assertion = w.assertion(w.open, w.asha, w.member)?;
     let request = HttpRequest::builder()
         .uri(format!("{ICEBERG_ROOT}/v1/config?warehouse=w/main"))
