@@ -24,6 +24,7 @@ pub mod decide;
 pub mod decision;
 pub mod expiry;
 pub mod explain;
+pub mod foreign;
 pub mod grant_read;
 pub mod grant_routes;
 pub mod grants;
@@ -34,6 +35,9 @@ pub mod role_routes;
 pub mod roles;
 pub mod run_as;
 pub mod shared;
+pub mod tag_assignment_routes;
+pub mod tag_routes;
+pub mod tags;
 pub mod workspace_admin;
 pub mod write;
 
@@ -46,5 +50,6 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(grants::entries());
     entries.extend(roles::entries());
     entries.extend(capabilities::entries());
+    entries.extend(tags::entries());
     entries
 }

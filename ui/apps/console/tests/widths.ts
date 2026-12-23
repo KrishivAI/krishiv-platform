@@ -26,6 +26,17 @@ function partProblems(part: Locator): Promise<string[]> {
     const wide = document.documentElement;
     if (wide.scrollWidth > wide.clientWidth) out.push(`scrolls sideways: ${wide.scrollWidth} > ${wide.clientWidth}`);
     const texts: { el: Element; r: DOMRect }[] = [];
+    /** The top and bottom of `el` that show beside `other`: a part that scrolls hides the rest from what is outside it. */
+    const shown = (el: Element, r: DOMRect, other: Element) => {
+      let { top, bottom } = r;
+      for (let up = el.parentElement; up && root.contains(up) && !up.contains(other); up = up.parentElement) {
+        if (!["auto", "scroll"].includes(getComputedStyle(up).overflowY)) continue;
+        const box = up.getBoundingClientRect();
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+      return { top, bottom };
+    };
     for (const el of [root, ...root.querySelectorAll("*")]) {
       const r = el.getBoundingClientRect();
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
@@ -41,12 +52,9 @@ function partProblems(part: Locator): Promise<string[]> {
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) {
         for (const t of texts) {
           if (t.el.contains(el)) continue;
-          if (
-            t.r.left < r.right - 0.5 &&
-            r.left < t.r.right - 0.5 &&
-            t.r.top < r.bottom - 0.5 &&
-            r.top < t.r.bottom - 0.5
-          )
+          if (t.r.left >= r.right - 0.5 || r.left >= t.r.right - 0.5) continue;
+          const [a, b] = [shown(t.el, t.r, el), shown(el, r, t.el)];
+          if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)
             out.push(`overlap: "${t.el.textContent?.trim().slice(0, 30)}" / ${name}`);
         }
         texts.push({ el, r });

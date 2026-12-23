@@ -485,8 +485,20 @@ impl GrantRoutes {
     ) -> Result<Response, ApiError> {
         let add = std::ptr::eq(entry, &grants::GRANT_ADD);
         let workspace = workspace_of(ws)?;
-        let (kind, _) = parse_object(&body.object)?;
+        let (kind, id) = parse_object(&body.object)?;
         let verbs = verbs_of(kind, &body, add)?;
+        if kind == Kind::Tag
+            && id.contains('=')
+            && let Some(i) = verbs.iter().position(|v| *v != Verb::Read)
+        {
+            return Err(ApiError::invalid_fields(
+                "The verbs are not ones this object takes.",
+                vec![problem(
+                    &format!("verbs[{i}]"),
+                    "one value of a tag takes READ only",
+                )],
+            ));
+        }
         let end = end_of(add, &body)?;
         let grantee = grantee_of(&body.grantee, "grantee")?;
         let (found, dropped) = if add {
@@ -908,13 +920,17 @@ pub(crate) async fn grantee_in(tx: &mut TenantTx, id: &str, field: &str) -> Resu
 }
 
 /// Whether an object of `kind` takes a grant of `verb` *(mine)*: the verbs that flow to it ([`Kind::takes`],
-/// access model section 4a, and `MANAGE`), `RUN CODE` on the workspace only, and `CREATE` on the containers
-/// (workspace, catalog, schema).
+/// access model section 4a, and `MANAGE`), `RUN CODE` on the workspace only, `CREATE` on the containers (workspace,
+/// catalog, schema) and `CREATE <foreign catalog>` on a connection, and `READ` on a tag, which reads what carries the tag and nothing of the tag itself.
 #[must_use]
 pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     match verb {
         Verb::RunCode => matches!(kind, Kind::Workspace),
-        Verb::Create(_) => matches!(kind, Kind::Workspace | Kind::Catalog | Kind::Schema),
+        Verb::Create(created) => {
+            matches!(kind, Kind::Workspace | Kind::Catalog | Kind::Schema)
+                || matches!((kind, created), (Kind::Connection, Kind::ForeignCatalog))
+        }
+        Verb::Read => matches!(kind, Kind::Tag) || kind.takes(verb),
         _ => kind.takes(verb),
     }
 }
@@ -943,9 +959,12 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::Alert
         | Kind::App
         | Kind::Project
-        | Kind::Branch => matches!(kind, Kind::Workspace),
-        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing.
-        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace => false,
+        | Kind::Branch
+        | Kind::Tag => matches!(kind, Kind::Workspace),
+        // A foreign catalog is registered on the connection it reads.
+        Kind::ForeignCatalog => matches!(kind, Kind::Connection),
+        // A right on a storage credential, which takes no `CREATE` yet; a workspace is in nothing.
+        Kind::ExternalLocation | Kind::Workspace => false,
     }
 }
 

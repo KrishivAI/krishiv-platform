@@ -484,6 +484,59 @@ async fn on_a_securable_without_a_row_nothing_is_written() -> TestResult {
     Ok(())
 }
 
+/// A foreign schema or table has no row: its grants are written while the catalog's row is there, and none after.
+#[tokio::test]
+async fn a_grant_on_a_foreign_path_stands_on_its_catalogs_row() -> TestResult {
+    let w = world().await?;
+    let catalog = Uuid::new_v4();
+    let mut making = tx(&w).await?;
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'f', 'f', 'foreign', $4, $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(catalog)
+    .bind(Uuid::new_v4())
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let paths = [
+        (Kind::Schema, format!("{catalog}/Sales%2FEU")),
+        (Kind::Table, format!("{catalog}/Sales%2FEU/orders")),
+    ];
+    for (kind, id) in &paths {
+        assert!(
+            write(&w, &call(&w, *kind, id, &adds(read), &[]))
+                .await?
+                .changed,
+            "{id}"
+        );
+    }
+
+    let mut dropping = tx(&w).await?;
+    sqlx::query("DELETE FROM catalogs WHERE id = $1")
+        .bind(catalog)
+        .execute(&mut *dropping)
+        .await?;
+    dropping.commit().await?;
+    for (kind, id) in &paths {
+        let mut late = tx(&w).await?;
+        let refused = grant_write(&mut late, &call(&w, *kind, id, &adds(read), &[])).await;
+        assert!(
+            matches!(&refused, Err(WriteError::Gone { .. })),
+            "{id}: {refused:?}"
+        );
+        late.commit().await?;
+    }
+    Ok(())
+}
+
 /// A drop waits for an add that has passed the trash check, so no grant lands on a row already in the trash; it
 /// waits for a remove too, so a purge passes over the row while its `grant_versions` row is being written.
 #[tokio::test]
@@ -511,6 +564,94 @@ async fn a_drop_waits_for_a_write_under_way() -> TestResult {
         assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
         dropping.rollback().await?;
         writing.commit().await?;
+    }
+    Ok(())
+}
+
+/// A tag resolved before its row changed: a value taken away since refuses an add on it and lets a removal through, a
+/// change of the tag waits for a grant under way, and a tag deleted since refuses both.
+#[tokio::test]
+async fn a_grant_on_a_tag_changed_since_it_was_resolved_is_refused() -> TestResult {
+    let w = world().await?;
+    let tag = Uuid::new_v4();
+    let mut making = tx(&w).await?;
+    sqlx::query(
+        "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, allowed_values, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'pii', 'pii', '{email,phone}', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(tag)
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    let whole = tag.to_string();
+    let phone = format!("{tag}=phone");
+    let email = format!("{tag}=email");
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let add = adds(read);
+    let is_gone = |r: &Result<GrantOutcome, WriteError>| {
+        matches!(
+            r,
+            Err(WriteError::Gone {
+                kind: Kind::Tag,
+                ..
+            })
+        )
+    };
+
+    let mut writing = tx(&w).await?;
+    written(&mut writing, &call(&w, Kind::Tag, &phone, &add, &[])).await?;
+    let mut changing = tx(&w).await?;
+    sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+        .execute(&mut *changing)
+        .await?;
+    let blocked = sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE")
+        .bind(tag)
+        .execute(&mut *changing)
+        .await;
+    let code = match &blocked {
+        Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+    changing.rollback().await?;
+    writing.commit().await?;
+
+    let mut changing = tx(&w).await?;
+    sqlx::query("UPDATE tags SET allowed_values = '{email}' WHERE id = $1")
+        .bind(tag)
+        .execute(&mut *changing)
+        .await?;
+    changing.commit().await?;
+    let mut late = tx(&w).await?;
+    let refused = grant_write(&mut late, &call(&w, Kind::Tag, &phone, &add, &[])).await;
+    assert!(is_gone(&refused), "{refused:?}");
+    late.rollback().await?;
+    let mut late = tx(&w).await?;
+    written(&mut late, &call(&w, Kind::Tag, &phone, &[], &read)).await?;
+    written(&mut late, &call(&w, Kind::Tag, &email, &add, &[])).await?;
+    written(&mut late, &call(&w, Kind::Tag, &whole, &add, &[])).await?;
+    late.commit().await?;
+    assert_eq!(left(&w, &phone).await?.rows, 0);
+
+    let mut deleting = tx(&w).await?;
+    sqlx::query("DELETE FROM tags WHERE id = $1")
+        .bind(tag)
+        .execute(&mut *deleting)
+        .await?;
+    deleting.commit().await?;
+    for object in [&whole, &email] {
+        for (adds, removes) in [(&add[..], &[][..]), (&[][..], &read[..])] {
+            let mut late = tx(&w).await?;
+            let refused = grant_write(&mut late, &call(&w, Kind::Tag, object, adds, removes)).await;
+            assert!(is_gone(&refused), "{object}: {refused:?}");
+            late.rollback().await?;
+        }
     }
     Ok(())
 }

@@ -24,6 +24,7 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{
     ApiError, ComputeId, ErrorCode, PersonId, PlatformId, ServicePrincipalId, SupportId,
+    audit_action,
 };
 
 use uuid::Uuid;
@@ -279,6 +280,19 @@ async fn write<'a>(
     mut record: AuditRecord<'a>,
     changed: &Changed<'a>,
 ) -> Result<(), ApiError> {
+    debug_assert!(
+        audit_action(record.action).is_none_or(|entry| {
+            changed.changes.iter().all(|c| {
+                entry
+                    .changes
+                    .iter()
+                    .any(|f| f.name == c.field && f.secret == c.secret)
+            })
+        }),
+        "a `{}` record changes a field its registry entry does not list: {:?}",
+        record.action,
+        changed.changes.iter().map(|c| c.field).collect::<Vec<_>>()
+    );
     record.object = Some(changed.object);
     record.changes = changed.changes;
     record.details = changed.details;
