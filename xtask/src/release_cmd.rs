@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{release, release_workflow};
+use crate::{release, release_uat, release_workflow};
 
 type Outcome = Result<(), Vec<String>>;
 
@@ -20,6 +20,7 @@ const REQUIRED_FILES: &[&str] = &[
     "changelog.d/README.md",
     "generated.toml",
     "release/support.toml",
+    release_uat::UAT_PATH,
     COMPAT_PATH,
     ".github/workflows/release-bundle.yml",
     BUNDLE_SCRIPT,
@@ -334,6 +335,15 @@ pub(crate) fn release_check(root: &Path, args: &[String]) -> Outcome {
         }),
     );
 
+    report(
+        &mut errors,
+        "uat",
+        read(root, release_uat::JOURNEYS_PATH)
+            .and_then(|page| release_uat::required_journeys(&page))
+            .and_then(|names| release_uat::parse_uat(&read(root, release_uat::UAT_PATH)?, &names))
+            .and_then(|uat| release_uat::uat_rule(&version, &uat)),
+    );
+
     report(&mut errors, "gates", gates(root));
 
     let tag = format!("v{version}");
@@ -483,15 +493,7 @@ pub(crate) fn changelog_fold(root: &Path, args: &[String]) -> Outcome {
     if !release::is_version(version) {
         return Err(vec![format!("--version `{version}` is not X.Y.Z[-pre]")]);
     }
-    let date_ok = date.len() == 10
-        && date.bytes().enumerate().all(|(i, b)| {
-            if i == 4 || i == 7 {
-                b == b'-'
-            } else {
-                b.is_ascii_digit()
-            }
-        });
-    if !date_ok {
+    if !release_uat::is_date(date) {
         return Err(vec![format!("--date `{date}` is not YYYY-MM-DD")]);
     }
     let changelog = read(root, "CHANGELOG.md").map_err(|e| vec![e])?;
