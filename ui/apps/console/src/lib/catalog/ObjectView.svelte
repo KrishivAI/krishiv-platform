@@ -21,13 +21,14 @@
   import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { withoutDefinition } from "./metricview.ts";
   import SampleView from "./SampleView.svelte";
-  import { objectQuery } from "./queries.ts";
+  import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
 
   let { ws, id }: { ws: string; id: string } = $props();
 
   const client = useQueryClient();
   const object = createQuery(() => ({ ...objectQuery(ws, id), retry: false }));
   const o = $derived(object.data);
+  const owner = createQuery(() => ownerQuery(ws, o));
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
 
@@ -144,7 +145,9 @@
   <ErrorState read error={object.error} title={m.objectNotFound()} onRetry={() => object.refetch()} />
 {:else if o}
   <div class="o-head">
-    <p class="o-meta">{m.objectMeta({ kind: o.kind, owner: o.owner, when: dateText(o.updated_at) })}</p>
+    <p class="o-meta" aria-busy={owner.isLoading}>
+      {m.objectMeta({ kind: o.kind, owner: ownerText(owner, o.owner), when: dateText(o.updated_at) })}
+    </p>
     {#if editing}
       <form
         class="o-comment"
