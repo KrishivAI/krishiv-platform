@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A SQL cell's run: the statement API of the SQL editor, with the notebook
-// session's Connect session id so SQL and Python cells share temporary views and settings. The run asks for no
-// wait, the state is read until it stops, then the first page of rows. Rendering past that first page (grid,
-// charts, "Profile") comes later.
+// A SQL cell's run: the statement API of the SQL editor. Each cell is its own statement, sent as written: no session
+// joins the cells, so `USE`, `SET` and temporary views do not reach the next one (`startsSessionState`). The run asks
+// for no wait, the state is read until it stops, then the first page of rows. `followStatement` reads a run that
+// another visit started.
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { isTerminal } from "#lib/sql/statement.ts";
@@ -18,7 +18,7 @@ export const POLL_MS = 1_000;
 export type SqlRun = { statement?: Statement; page?: ResultPage; error?: unknown };
 
 export type SqlIo = {
-  run(text: string, compute: string, session: string): Promise<Statement>;
+  run(text: string, compute: string): Promise<Statement>;
   get(id: string): Promise<Statement>;
   result(id: string): Promise<ResultPage>;
   sleep(ms: number): Promise<void>;
@@ -26,11 +26,11 @@ export type SqlIo = {
 
 export function sqlIo(ws: string): SqlIo {
   return {
-    run: async (text, compute, session_id) =>
+    run: async (text, compute) =>
       body(
         await api.POST("/api/v1/w/{ws}/statements", {
           params: { path: { ws } },
-          body: { text, compute, session_id, wait_timeout: 0 },
+          body: { text, compute, wait_timeout: 0 },
         }),
       ),
     get: async (statement) =>
@@ -50,11 +50,30 @@ export function sqlIo(ws: string): SqlIo {
  * Runs `text` and reports each step through `update`. `stopped()` ends the reading (the page went, or the cell ran
  * again); the statement itself is not cancelled here.
  */
-export async function runSqlCell(
+export function runSqlCell(
   io: SqlIo,
-  req: { text: string; compute: string; session: string },
+  req: { text: string; compute: string },
   update: (r: SqlRun) => void,
   stopped: () => boolean = () => false,
+): Promise<SqlRun> {
+  return follow(io, () => io.run(req.text, req.compute), update, stopped);
+}
+
+/** Reads a statement that was sent before, to its end and its rows, as `runSqlCell` does for its own. */
+export function followStatement(
+  io: SqlIo,
+  id: string,
+  update: (r: SqlRun) => void,
+  stopped: () => boolean = () => false,
+): Promise<SqlRun> {
+  return follow(io, () => io.get(id), update, stopped);
+}
+
+async function follow(
+  io: SqlIo,
+  first: () => Promise<Statement>,
+  update: (r: SqlRun) => void,
+  stopped: () => boolean,
 ): Promise<SqlRun> {
   let run: SqlRun = {};
   const set = (r: SqlRun) => {
@@ -62,7 +81,7 @@ export async function runSqlCell(
     if (!stopped()) update(r);
   };
   try {
-    let s = await io.run(req.text, req.compute, req.session);
+    let s = await first();
     set({ statement: s });
     while (!isTerminal(s.state)) {
       await io.sleep(POLL_MS);
@@ -75,6 +94,17 @@ export async function runSqlCell(
     set({ ...run, error });
   }
   return run;
+}
+
+const LEADING_COMMENT = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)/;
+const SESSION_STATE =
+  /^(?:USE|SET|RESET)\b|^CREATE\s+(?:OR\s+REPLACE\s+)?(?:GLOBAL\s+)?TEMP(?:ORARY)?\s+(?:VIEW|FUNCTION)\b/i;
+
+/** The cell's text sets something that ends with its own statement (`USE`, `SET`, a temporary view): the page says so. */
+export function startsSessionState(source: string): boolean {
+  let s = source;
+  for (let m = LEADING_COMMENT.exec(s); m && m[0] !== ""; m = LEADING_COMMENT.exec(s)) s = s.slice(m[0].length);
+  return SESSION_STATE.test(s);
 }
 
 /** The rows a cell shows (past 1,000 rows, "showing 1,000 of N"). */

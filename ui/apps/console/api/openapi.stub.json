@@ -9543,422 +9543,212 @@
     "/api/v1/w/{ws}/notebook-sessions": {
       "post": {
         "operationId": "create_notebook_session",
-        "summary": "The caller's session for one notebook: the compute its SQL and Python cells run on and the Connect session they share. Idempotent per person and file: a second call answers the same session. Not yet served: the notebooks backend's shape as the console proposes it.",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateNotebookSession"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            },
             "description": "The session.",
-            "content": {
-              "application/json": {
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
                 "schema": {
-                  "$ref": "#/components/schemas/NotebookSession"
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           },
           "default": {
-            "description": "The error object.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/notebook-sessions/{s}": {
-      "get": {
-        "operationId": "get_notebook_session",
-        "summary": "The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. Not yet served: the notebooks backend's shape as the console proposes it.",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The notebook session's id.",
-            "in": "path",
-            "name": "s",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The session.",
-            "content": {
-              "application/json": {
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
                 "schema": {
-                  "$ref": "#/components/schemas/NotebookSession"
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "operationId": "switch_notebook_compute",
-        "summary": "Moves the session to another compute: a new Connect session, so temporary views and settings are gone. Not yet served: the notebooks backend's shape as the console proposes it.",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The notebook session's id.",
-            "in": "path",
-            "name": "s",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SwitchNotebookCompute"
               }
             }
           }
         },
-        "responses": {
-          "200": {
-            "description": "The session on its new compute.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotebookSession"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "operationId": "delete_notebook_session",
-        "summary": "Ends the session and stops its kernels. Not yet served: the notebooks backend's shape as the console proposes it.",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The notebook session's id.",
-            "in": "path",
-            "name": "s",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Ended."
-          },
-          "default": {
-            "description": "The error object.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/notebook-sessions/{s}:rotate-connect-session": {
-      "post": {
-        "operationId": "rotate_connect_session",
-        "summary": "After the engine ended the Connect session for being idle: a compare-and-set from `old`, so callers at the same time end with one new id. Not yet served: the notebooks backend's shape as the console proposes it.",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The notebook session's id.",
-            "in": "path",
-            "name": "s",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RotateConnectSession"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The current Connect session.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectSessionId"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop": {
-      "post": {
-        "operationId": "stop_kernel",
-        "summary": "Stops one kernel of the session now; its outputs and the file stay. Not yet served: the notebooks backend's shape as the console proposes it.",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The notebook session's id.",
-            "in": "path",
-            "name": "s",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The kernel's id.",
-            "in": "path",
-            "name": "k",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The kernel as it stops.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Kernel"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
+        "summary": "The caller's session for one notebook: the workspace, the file, the person and the compute its kernels use. Idempotent per person and file: a second call answers the same session.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
     "/api/v1/w/{ws}/notebook-tickets": {
       "post": {
         "operationId": "create_notebook_ticket",
-        "summary": "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. Not yet served: the notebooks backend's shape as the console proposes it.",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
             "schema": {
               "type": "string"
             }
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NotebookTicketRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "The ticket.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotebookTicket"
                 }
               }
+            },
+            "description": "The ticket.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
             }
           },
           "202": {
-            "description": "Handing over: ask again after `retry_after_ms`.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotebookHandover"
                 }
               }
+            },
+            "description": "Handing over: ask again after `retry_after_ms`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
             }
           },
           "default": {
-            "description": "The error object.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
     "/api/v1/w/{ws}/notebook-presence/{file}": {
-      "get": {
-        "operationId": "get_notebook_presence",
-        "summary": "Who is editing the notebook and since when; no content. 404 without read access to the file. Not yet served: the notebooks backend's shape as the console proposes it.",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The notebook's file id.",
-            "in": "path",
-            "name": "file",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The presence.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotebookPresence"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
       "delete": {
         "operationId": "release_notebook_presence",
-        "summary": "Gives up the caller's own editing row. Not yet served: the notebooks backend's shape as the console proposes it.",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -9967,10 +9757,19 @@
             }
           },
           {
-            "description": "The notebook's file id.",
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
             "in": "path",
             "name": "file",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9978,18 +9777,109 @@
         ],
         "responses": {
           "204": {
-            "description": "Given up."
+            "description": "Given up.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
-            "description": "The error object.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
                 }
               }
             }
           }
+        },
+        "summary": "Gives up the caller's own editing row.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_notebook_presence",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookPresence"
+                }
+              }
+            },
+            "description": "The presence.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Who is editing the notebook and since when; no content. 404 without read access to the file.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
@@ -11405,7 +11295,7 @@
             }
           },
           {
-            "description": "Runs of one job (`job_\u2026`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
+            "description": "Runs of one job (`job_…`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -11496,7 +11386,7 @@
             }
           }
         },
-        "summary": "The runs the caller may read, newest first; filters `job` (a `job_\u2026` id), `state`, `trigger`.",
+        "summary": "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -12441,6 +12331,90 @@
           }
         },
         "summary": "One target with its current deployment; for an admin also who has a row of it. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift": {
+      "get": {
+        "operationId": "get_project_drift",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDrift"
+                }
+              }
+            },
+            "description": "The differences, by address.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`."
       }
     },
     "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments": {
@@ -19730,6 +19704,1002 @@
         }
       }
     },
+    "/api/v1/w/{ws}/notebook-sessions/{session}": {
+      "delete": {
+        "operationId": "delete_notebook_session",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends the session and stops its kernels.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_notebook_session",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            },
+            "description": "The session.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "switch_notebook_compute",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchNotebookCompute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            },
+            "description": "The session on its new compute.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Moves the session to another compute: temporary views and settings are gone.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop": {
+      "post": {
+        "operationId": "stop_kernel",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "kernel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Kernel"
+                }
+              }
+            },
+            "description": "The kernel as it stops.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stops one kernel of the session now; its outputs and the file stay. Another person's kernel needs `MANAGE` on the workspace.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies": {
+      "get": {
+        "operationId": "list_git_copies",
+        "summary": "The caller's own working copies of Git repositories. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The copies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCopyList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}": {
+      "get": {
+        "operationId": "get_git_copy",
+        "summary": "One working copy as the last operation left it; starts nothing. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The copy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCopy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}/operations/{o}": {
+      "get": {
+        "operationId": "get_git_operation",
+        "summary": "One operation of the copy. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The operation's id.",
+            "in": "path",
+            "name": "o",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:status": {
+      "post": {
+        "operationId": "refresh_git_status",
+        "summary": "Reads the copy's changes again. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:pull": {
+      "post": {
+        "operationId": "pull_git_copy",
+        "summary": "Fetches and merges the remote branch; conflicts leave the copy merging. 409 `KRISHIV_GIT_MERGING` while a merge is open. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:commit": {
+      "post": {
+        "operationId": "commit_git_copy",
+        "summary": "Commits the chosen paths, notebooks without outputs. While merging, `paths` is empty and every settled path goes in; 409 `KRISHIV_GIT_CONFLICTS` while a conflict is unsettled. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["message", "paths"],
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:push": {
+      "post": {
+        "operationId": "push_git_copy",
+        "summary": "Pushes the branch. The operation fails with `KRISHIV_GIT_PUSH_REJECTED` when the remote has new commits. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:checkout": {
+      "post": {
+        "operationId": "checkout_git_branch",
+        "summary": "Switches the branch, or creates it from the current commit. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["branch"],
+                "additionalProperties": false,
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "create": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:discard": {
+      "post": {
+        "operationId": "discard_git_changes",
+        "summary": "Puts the paths back to the last commit; added files are deleted. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["paths"],
+                "additionalProperties": false,
+                "properties": {
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:abort-merge": {
+      "post": {
+        "operationId": "abort_git_merge",
+        "summary": "Gives the merge up and puts the files back as they were before the pull. 409 `KRISHIV_GIT_NOT_MERGING` without one. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:resolve": {
+      "post": {
+        "operationId": "resolve_git_conflict",
+        "summary": "Settles one conflicted file with a whole side, or with the file as it is now. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["path", "take"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "take": {
+                    "type": "string",
+                    "enum": ["mine", "theirs", "edited"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The conflict as it is now. Not yet in notebooks section 15, which names no status for this answer: 200 is the console's proposal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitConflict"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}/conflicts/{path}": {
+      "get": {
+        "operationId": "get_git_conflict",
+        "summary": "One conflict: the size and hash of its sides, without their content. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file's path in the repository, as one segment.",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitConflict"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/shared": {
       "get": {
         "operationId": "list_shared",
@@ -19827,6 +20797,353 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      }
+    },
+    "/api/v1/org/system/backup-schedule": {
+      "get": {
+        "operationId": "get_backup_schedule",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSchedule"
+                }
+              }
+            },
+            "description": "The schedule.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: when backups of the install are taken, how many are kept, and the targets the host's settings name.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "update_backup_schedule",
+        "parameters": [
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupScheduleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSchedule"
+                }
+              }
+            },
+            "description": "The schedule.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The host has not made the backup keys (`backup_not_set_up`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_schedule` or `backup_target_unknown`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: replaces the schedule. `If-Match` is required. `409` `backup_not_set_up` when it is turned on before the host made the backup keys; `422` `invalid_schedule` or `backup_target_unknown` for a value that cannot be used.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/system/backups": {
+      "get": {
+        "operationId": "list_backups",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order requested_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Backup"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The backups.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: the backups of the install, newest first. Restoring one is a command on the host.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_backup",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            },
+            "description": "The backup, queued.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`backup_running` or `backup_not_set_up`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`backup_target_unknown`: the host's settings no longer name the schedule's target.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: asks for a backup now, to the schedule's target. The worker on the host takes it; read the list for its progress. `409` `backup_running` with the open one's id in `details.backup_id`, or `backup_not_set_up`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
         }
       }
     },
@@ -22133,55 +23450,35 @@
           }
         }
       },
-      "RotateConnectSession": {
-        "type": "object",
-        "required": ["old"],
-        "additionalProperties": false,
-        "properties": {
-          "old": {
-            "type": "string",
-            "description": "The Connect session id the engine ended."
-          }
-        }
-      },
-      "ConnectSessionId": {
-        "type": "object",
-        "required": ["connect_session_id"],
-        "properties": {
-          "connect_session_id": {
-            "type": "string"
-          }
-        }
-      },
       "NotebookSession": {
-        "type": "object",
-        "required": ["id", "file_id", "compute", "connect_session_id", "kernels", "created_at"],
+        "description": "A person's session for one notebook.",
         "properties": {
-          "id": {
+          "compute": {
+            "description": "The compute's name. Absent when the compute no longer exists.",
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "description": "When it was made.",
             "type": "string"
           },
           "file_id": {
+            "description": "The notebook's catalog file id.",
             "type": "string"
           },
-          "compute": {
-            "type": "string",
-            "description": "The compute's name."
-          },
-          "connect_session_id": {
-            "type": "string",
-            "description": "SQL cells send it with each statement; Python cells share it."
+          "id": {
+            "description": "Its id.",
+            "type": "string"
           },
           "kernels": {
-            "type": "array",
+            "description": "Its kernels, one for each language: the live one, else the last one stopped.",
             "items": {
               "$ref": "#/components/schemas/Kernel"
-            }
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
+            },
+            "type": "array"
           }
-        }
+        },
+        "required": ["id", "file_id", "kernels", "created_at"],
+        "type": "object"
       },
       "Kernel": {
         "type": "object",
@@ -22238,30 +23535,34 @@
         }
       },
       "NotebookTicketRequest": {
-        "type": "object",
-        "required": ["right"],
         "additionalProperties": false,
+        "description": "Asks for a ticket.",
         "properties": {
           "file_id": {
+            "description": "The notebook's catalog file id: a rename or move keeps it.",
             "type": "string"
           },
-          "git_copy_id": {
-            "type": "string",
-            "description": "Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`)."
+          "kernel_id": {
+            "description": "With `run`: the kernel the socket is for (the caller's own).",
+            "type": ["string", "null"]
           },
           "right": {
+            "description": "What the ticket is to allow.",
+            "enum": ["read", "edit", "run"],
             "type": "string",
-            "enum": ["read", "edit", "run"]
-          },
-          "kernel_id": {
-            "type": "string",
-            "description": "With `run`: the kernel the socket is for (the caller's own)."
+            "x-krishiv-open": true
           },
           "take_over": {
-            "type": "boolean",
-            "description": "With `edit`: take editing over from the person holding it."
+            "description": "With `edit`: take editing over from the person holding it.",
+            "type": ["boolean", "null"]
+          },
+          "git_copy_id": {
+            "type": ["string", "null"],
+            "description": "Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). Not yet served."
           }
-        }
+        },
+        "required": ["right"],
+        "type": "object"
       },
       "NotebookTicket": {
         "type": "object",
@@ -24952,10 +26253,6 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 30
-          },
-          "session_id": {
-            "type": "string",
-            "description": "A notebook session's Connect session id (`NotebookSession.connect_session_id`): the statement runs in that engine session, beside the notebook's Python cells. Not yet served: the console's proposal."
           }
         }
       },
@@ -25980,11 +27277,11 @@
             "type": ["integer", "null"]
           },
           "id": {
-            "description": "`run_\u2026`.",
+            "description": "`run_…`.",
             "type": "string"
           },
           "job_id": {
-            "description": "`job_\u2026`; the job may since be deleted.",
+            "description": "`job_…`; the job may since be deleted.",
             "type": "string"
           },
           "job_name": {
@@ -26034,7 +27331,7 @@
             "type": ["string", "null"]
           },
           "replay_of": {
-            "description": "The run this one replays (`run_\u2026`), which may since be removed; `None` for a run that is no replay.",
+            "description": "The run this one replays (`run_…`), which may since be removed; `None` for a run that is no replay.",
             "type": ["string", "null"]
           }
         },
@@ -26506,6 +27803,83 @@
           }
         },
         "required": ["person", "current_deployment"],
+        "type": "object"
+      },
+      "ProjectDrift": {
+        "description": "What differs in the workspace from what was last deployed to a target.",
+        "properties": {
+          "deployment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDeployment",
+                "description": "The deployment in force. Null before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_at": {
+            "description": "When the workspace was read.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "description": "The objects that differ, by address.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["deployment", "checked_at", "items"],
+        "type": "object"
+      },
+      "ProjectDriftItem": {
+        "description": "An object that was changed outside the project since it was last deployed.",
+        "properties": {
+          "address": {
+            "description": "The object's address in the project, `kind/name`.",
+            "type": "string"
+          },
+          "object_id": {
+            "description": "The object's id. Null when it is gone.",
+            "type": ["string", "null"]
+          },
+          "change": {
+            "description": "`edited`: fields differ. `deleted`: the object is gone.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields that differ, by name. Empty when the object is gone.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftField"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["address", "object_id", "change", "fields"],
+        "type": "object"
+      },
+      "ProjectDriftField": {
+        "description": "A field that differs.",
+        "properties": {
+          "name": {
+            "description": "The field's name.",
+            "type": "string"
+          },
+          "hidden": {
+            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret.",
+            "type": "boolean"
+          },
+          "deployed": {
+            "description": "The value that was last deployed. Null when it was not set; a field that is null on one side and absent on the other is not listed."
+          },
+          "now": {
+            "description": "The value in the workspace. Null when it is not set."
+          }
+        },
+        "required": ["name", "hidden", "deployed", "now"],
         "type": "object"
       },
       "ProjectDeployment": {
@@ -29938,6 +31312,212 @@
         },
         "type": "object"
       },
+      "GitCopyList": {
+        "type": "object",
+        "required": ["copies"],
+        "properties": {
+          "copies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitCopy"
+            }
+          }
+        }
+      },
+      "GitCopy": {
+        "type": "object",
+        "required": ["id", "repo_url", "branch", "folder", "merging", "changes", "changes_total", "conflicts"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "repo_url": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string",
+            "description": "The copy's folder: its files lie under `git/{folder}/` of the caller's own volume."
+          },
+          "secret": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "description": "The secret the remote is read and written with; absent for a public repository."
+          },
+          "head": {
+            "type": "string",
+            "description": "The last commit; absent before the first."
+          },
+          "ahead": {
+            "type": "integer",
+            "description": "Commits the remote branch does not have; absent when the branch has no remote branch."
+          },
+          "behind": {
+            "type": "integer",
+            "description": "Commits of the remote branch the copy does not have, as of the last fetch."
+          },
+          "merging": {
+            "type": "boolean"
+          },
+          "changes": {
+            "type": "array",
+            "description": "At most 1,000; `changes_total` counts all.",
+            "items": {
+              "$ref": "#/components/schemas/GitChange"
+            }
+          },
+          "changes_total": {
+            "type": "integer"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitConflict"
+            }
+          },
+          "status_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the changes were last read; absent before the first time."
+          },
+          "operation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GitOperation"
+              }
+            ],
+            "description": "The operation queued or running now."
+          }
+        }
+      },
+      "GitChange": {
+        "type": "object",
+        "required": ["path", "change"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string",
+            "enum": ["added", "changed", "deleted"],
+            "x-krishiv-open": true
+          }
+        }
+      },
+      "GitConflict": {
+        "type": "object",
+        "required": ["path", "state", "mine", "theirs"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["unsettled", "mine", "theirs", "edited"],
+            "x-krishiv-open": true
+          },
+          "mine": {
+            "$ref": "#/components/schemas/GitSide"
+          },
+          "theirs": {
+            "$ref": "#/components/schemas/GitSide"
+          }
+        }
+      },
+      "GitSide": {
+        "type": "object",
+        "properties": {
+          "absent": {
+            "type": "boolean",
+            "description": "True when this side deleted the file; the other fields are absent then."
+          },
+          "size": {
+            "type": "integer"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "relay_path": {
+            "type": "string",
+            "description": "Where the data plane serves the side's bytes, with a ticket asked with `git_copy_id`."
+          }
+        }
+      },
+      "GitOperation": {
+        "type": "object",
+        "required": ["id", "kind", "state", "started_at"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["clone", "status", "pull", "commit", "push", "checkout", "discard", "abort_merge"],
+            "x-krishiv-open": true
+          },
+          "state": {
+            "type": "string",
+            "enum": ["queued", "running", "done", "failed"],
+            "x-krishiv-open": true
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "$ref": "#/components/schemas/GitOperationError"
+          }
+        }
+      },
+      "GitOperationError": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "Text of the Git client or the remote; shown as text only."
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recovered": {
+            "type": "array",
+            "description": "Files kept under another name when an operation was lost.",
+            "items": {
+              "type": "object",
+              "required": ["path", "recovered_path"],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "recovered_path": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "Shared": {
         "description": "One verb on one object, granted directly to a principal.",
         "properties": {
@@ -29997,6 +31577,202 @@
         },
         "required": ["items"],
         "type": "object"
+      },
+      "Backup": {
+        "description": "One backup of the install.",
+        "properties": {
+          "finished_at": {
+            "description": "When it was complete or failed.",
+            "type": ["string", "null"]
+          },
+          "id": {
+            "$ref": "#/components/schemas/BackupId",
+            "description": "Its id."
+          },
+          "platform_version": {
+            "description": "The release that took it.",
+            "type": ["string", "null"]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupReason",
+                "description": "Why it failed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_at": {
+            "description": "When it was asked for (RFC 3339, UTC).",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "Its size in the target, encrypted.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "started_at": {
+            "description": "When the worker started it.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "$ref": "#/components/schemas/BackupState",
+            "description": "Where it is on its way."
+          },
+          "target": {
+            "description": "The name of the target it went to.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/BackupTrigger",
+            "description": "What asked for it."
+          },
+          "verified_at": {
+            "description": "When a restore was last tried with it on the host.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["id", "state", "trigger", "requested_at", "target"],
+        "type": "object"
+      },
+      "BackupId": {
+        "description": "A backup id.",
+        "examples": ["bkp_01jde6x3rgf8xsrbaebxn7q34x"],
+        "pattern": "^bkp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "BackupReason": {
+        "anyOf": [
+          {
+            "enum": ["target_unreachable", "target_refused", "dump_failed", "disk_full", "interrupted", "timeout"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a backup failed.",
+        "x-krishiv-open": true
+      },
+      "BackupSchedule": {
+        "description": "When backups are taken, how many are kept and where they go.",
+        "properties": {
+          "cron": {
+            "description": "The five-field cron expression.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether scheduled backups are taken.",
+            "type": "boolean"
+          },
+          "keep": {
+            "description": "How many good backups are kept, 1 to 90. The one before an upgrade is not counted.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "next_at": {
+            "description": "When the next one is due (RFC 3339, UTC); `null` while `enabled` is false.",
+            "type": ["string", "null"]
+          },
+          "target": {
+            "description": "The name of the target backups go to.",
+            "type": "string"
+          },
+          "targets": {
+            "description": "Every target the host's settings name.",
+            "items": {
+              "$ref": "#/components/schemas/BackupTarget"
+            },
+            "type": "array"
+          },
+          "timezone": {
+            "description": "The IANA time zone `cron` is read in.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, which is also the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["enabled", "cron", "timezone", "keep", "target", "targets", "version"],
+        "type": "object"
+      },
+      "BackupScheduleUpdate": {
+        "additionalProperties": false,
+        "description": "The new schedule, whole.",
+        "properties": {
+          "cron": {
+            "description": "A five-field cron expression that fires at most once an hour.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether scheduled backups are taken.",
+            "type": "boolean"
+          },
+          "keep": {
+            "description": "How many good backups to keep.",
+            "format": "int32",
+            "maximum": 90,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "target": {
+            "description": "The name of one of `targets`.",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "An IANA time zone, such as `Asia/Kolkata`.",
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "required": ["enabled", "cron", "timezone", "keep", "target"],
+        "type": "object"
+      },
+      "BackupState": {
+        "anyOf": [
+          {
+            "enum": ["queued", "running", "complete", "failed"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a backup is on its way.",
+        "x-krishiv-open": true
+      },
+      "BackupTarget": {
+        "description": "Where backups can go, by the name the host's settings give it.",
+        "properties": {
+          "name": {
+            "description": "Its name: `install` is the install's own object store.",
+            "type": "string"
+          },
+          "same_machine": {
+            "description": "Whether losing the install's machine loses these backups as well, as the host's settings say.",
+            "type": "boolean"
+          }
+        },
+        "required": ["name", "same_machine"],
+        "type": "object"
+      },
+      "BackupTrigger": {
+        "anyOf": [
+          {
+            "enum": ["schedule", "manual", "upgrade"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What asked for a backup.",
+        "x-krishiv-open": true
       },
       "AccessRequest": {
         "description": "A person's request for verbs on an object.",

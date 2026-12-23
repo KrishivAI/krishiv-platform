@@ -10,7 +10,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
+import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -116,12 +118,13 @@ const PAGES: {
   { path: "/org/sign-in", ready: "Sign-in", controls: 30 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 20 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 20 },
-  { path: "/org/settings", ready: "Settings", controls: 18 },
+  { path: "/org/settings", ready: "Settings", controls: 20 },
   { path: "/org/quotas", ready: "Quotas", controls: 18 },
   { path: "/org/flags", ready: "Feature flags", controls: 27 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 27 },
   { path: "/org/audit", ready: "Audit", controls: 30 },
-  { path: "/org/system", ready: "System health", controls: 18 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 19 : 18 },
+  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 27 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
   // test titles apart from the Overview's.
   {
@@ -338,7 +341,7 @@ const PAGES: {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
     longReady: /sales/,
-    controls: 21,
+    controls: DRIFT_SERVED ? 22 : 21,
   },
   {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
@@ -346,6 +349,15 @@ const PAGES: {
     longReady: /c3c3c3c3c3c3/,
     controls: 20,
   },
+  ...(DRIFT_SERVED
+    ? [
+        {
+          path: "/w/acme/projects/sales/targets/prod/drift",
+          ready: "Changes outside the project",
+          controls: 21,
+        },
+      ]
+    : []),
   { path: "/w/acme/queries", ready: "Queries", controls: 27 },
   {
     path: "/w/acme/queries/q_7f3a91",
