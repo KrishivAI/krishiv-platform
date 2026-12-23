@@ -1,6 +1,7 @@
 - Added: the notebook page, `/w/{ws}/notebooks/{file}`: SQL, Python and Markdown cells with Jupyter's keys,
   autosave at most every 5 s with the version read (a newer version stops the saving with "Reload"), read-only
-  with the editor's name while someone else edits, and SQL cells that run on the notebook's own engine session.
+  with the editor's name while someone else edits, and SQL cells that each run as a statement of their own
+  on the notebook's compute.
 - Added: Python cells on the notebook page run on the session's kernel through the relay's socket: the kernel's
   start stages with their times, Interrupt, Restart and Stop kernel, the reason a kernel stopped with "Start
   kernel" or "Restart kernel", and a reconnect that reads the stored outputs first and shows each output once.
