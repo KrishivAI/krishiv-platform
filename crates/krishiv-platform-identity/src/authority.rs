@@ -819,6 +819,8 @@ impl Authority {
         let admin = format!("krishiv.auth.roles.{ENGINE_ROLE}");
         match trust {
             AdminTrust::Both => settings.push((admin, format!("{statements},{manager}"))),
+            // The two principal keys below are an engine's that caps the impersonated role; no pinned engine has them
+            // yet. Check both names against that engine when it is pinned.
             AdminTrust::Manager => settings.extend([
                 (admin, manager),
                 (
@@ -1261,7 +1263,8 @@ impl ProgramCertificate {
     }
 }
 
-/// A [`ProgramCertificate`] of one fixed role, as a type of its own: a caller that takes one cannot be given the other.
+/// A [`ProgramCertificate`] of one fixed role, as a type of its own: a caller that takes one cannot be given the other,
+/// and neither turns into the certificate without a role.
 macro_rules! role_certificate {
     ($(#[$doc:meta])* $name:ident, $role:ident) => {
         $(#[$doc])*
@@ -1276,13 +1279,31 @@ macro_rules! role_certificate {
             pub fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
                 ProgramCertificate::new(authority, $role, now).map(Self)
             }
-        }
 
-        impl std::ops::Deref for $name {
-            type Target = ProgramCertificate;
+            /// As [`ProgramCertificate::authority`].
+            #[must_use]
+            pub fn authority(&self) -> Arc<Authority> {
+                self.0.authority()
+            }
 
-            fn deref(&self) -> &ProgramCertificate {
-                &self.0
+            /// As [`ProgramCertificate::current`].
+            ///
+            /// # Errors
+            /// As [`ProgramCertificate::current`].
+            pub fn current(&self, now: SystemTime) -> Result<Issued, AuthorityError> {
+                self.0.current(now)
+            }
+
+            /// As [`ProgramCertificate::adopt`].
+            ///
+            /// # Errors
+            /// As [`ProgramCertificate::adopt`].
+            pub fn adopt(
+                &self,
+                authority: Arc<Authority>,
+                now: SystemTime,
+            ) -> Result<(), AuthorityError> {
+                self.0.adopt(authority, now)
             }
         }
     };

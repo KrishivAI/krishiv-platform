@@ -43,9 +43,7 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
 use krishiv_platform_ext::storage::folder::FolderBackend;
-use krishiv_platform_identity::authority::{
-    AdminTrust, Authority, Issued, ProgramCertificate, StatementsCertificate,
-};
+use krishiv_platform_identity::authority::{AdminTrust, Authority, Issued, StatementsCertificate};
 use krishiv_platform_store::{Store, StoreError};
 use serde_json::Value;
 
@@ -314,12 +312,12 @@ async fn workspace_catalogs(
     Ok((name, catalogs))
 }
 
-/// The TLS material for `member` from the program certificate `certificate` (see [`PlatformSpecs::member_tls`]).
+/// The TLS material for `member` from the statements certificate `certificate` (see [`PlatformSpecs::member_tls`]).
 ///
 /// # Errors
-/// [`BackendError::Unavailable`] when the program certificate cannot be renewed.
+/// [`BackendError::Unavailable`] when the certificate cannot be renewed.
 pub fn program_tls(
-    certificate: &ProgramCertificate,
+    certificate: &StatementsCertificate,
     member: MemberId,
 ) -> Result<TlsMaterial, BackendError> {
     let pair = certificate
