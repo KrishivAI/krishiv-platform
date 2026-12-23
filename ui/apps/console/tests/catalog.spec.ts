@@ -172,6 +172,7 @@ test.describe("recover a dropped schema", () => {
     });
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Undrop" }).click();
     const dialog = page.getByRole("dialog", { name: "Undrop under a new name" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Something else is called main.scratch.tmp now.");
     const field = dialog.getByLabel("New name");
@@ -262,6 +263,7 @@ test.describe("recover a dropped schema", () => {
     const before = reads();
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Delete now" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete main.scratch.tmp for good?" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("This deletes 1 item for good. Its stored table data: 512 bytes.");
     await expect(dialog).toContainText("It cannot be brought back");
     expect(stubs.sent.filter((s) => s.path.endsWith(":purge"))).toHaveLength(0);
@@ -572,8 +574,8 @@ test.describe("Catalog explorer and object pages", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854775001",
     );
-    // The console runs nothing itself.
-    expect(stubs.sent.filter((s) => s.method !== "GET")).toEqual([]);
+    // The console runs nothing itself (whether the caller may share is a question asked with a POST).
+    expect(stubs.sent.filter((s) => s.method !== "GET" && !s.path.endsWith("/access:explain"))).toEqual([]);
   });
 
   test("comment: PATCH with If-Match on the version shown", async ({ page }) => {
@@ -1796,11 +1798,6 @@ test.describe("data in", () => {
   });
 
   test.fixme("metric views: the page follows the server's shapes", () => {});
-});
-
-test.describe("Home", () => {
-  test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
-  test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
 });
 
 // The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.

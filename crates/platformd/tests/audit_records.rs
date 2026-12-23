@@ -1163,6 +1163,15 @@ async fn every_operation_leaves_records() -> TestResult {
     run.made("deactivate_person", with(&person, json!({})))
         .await?;
     run.made("reactivate_person", to(&person)).await?;
+    // Only a person who has enrolled has credentials to reset, and nobody resets their own.
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query("UPDATE principals SET state = 'active' WHERE org_id = $1 AND email_key = 'ben@example.com'")
+        .bind(run.w.org)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    run.fails("reset_person_credentials", to(&caller)).await?;
+    run.made("reset_person_credentials", to(&person)).await?;
     run.made("deactivate_person", with(&person, json!({})))
         .await?;
     // Another person has the address now.

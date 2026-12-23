@@ -150,6 +150,7 @@ test("Delete asks first and sends the version", async ({ page }) => {
   const stubs = await open(page, { [`DELETE ${POLICIES}/${TEAM.id}`]: { status: 204 } });
   await press(page, "Delete", "analytics");
   const dialog = page.getByRole("dialog", { name: "Delete the policy of analytics?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   expect(sentTo(stubs, "DELETE", `${POLICIES}/${TEAM.id}`)).toEqual([]);
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("status").filter({ hasText: "The policy of analytics is deleted." })).toBeVisible();

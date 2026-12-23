@@ -22,10 +22,13 @@ case "$*" in
   "xtask compat") cat routes/* | wc -l >compat.json ;;
 esac
 STUB
-# The console's generators, run from its folder: the schema is a copy of the stub.
+# The generators of the console and the TypeScript SDK, run from their folders: a schema is a copy of its input.
 cat >"$dir/bin/pnpm" <<'STUB'
 #!/usr/bin/env bash
-if [ "$1" = gen:api ]; then cp api/openapi.stub.json src/lib/api/schema.gen.ts; fi
+case "$1" in
+  gen:api) cp api/openapi.stub.json src/lib/api/schema.gen.ts ;;
+  gen) cp ../../openapi.json src/schema.gen.ts ;;
+esac
 STUB
 chmod +x "$dir/bin/cargo" "$dir/bin/pnpm"
 export PATH="$dir/bin:$PATH"
@@ -45,13 +48,14 @@ side() {
   cargo metadata
   KRISHIV_PLATFORM_BLESS=1 cargo nextest
   cargo xtask compat
+  (cd sdks/typescript && pnpm gen)
   git add -A
   git commit -q -m "$1"
 }
 repo() {
   git init -q -b main "$dir/$1"
   cd "$dir/$1"
-  mkdir routes deps .sqlx
+  mkdir -p routes deps .sqlx sdks/typescript/src
   printf '[[file]]\npath = "compat.json"\ngenerate = "cargo xtask compat"\n' >generated.toml
   echo hand >hand.txt
   : >Cargo.lock
@@ -66,6 +70,7 @@ repo() {
 repo generated
 check "generated conflicts: merged and committed" "$script" main
 check "the document holds both sides" test "$(sort openapi.json | tr '\n' ,)" = "route base,route other,route topic,"
+check "the SDK schema is generated from the merged document" cmp openapi.json sdks/typescript/src/schema.gen.ts
 check "the lock file holds both sides" test "$(grep -c '^dep ' Cargo.lock)" = 3
 check "compat.json written again" test "$(cat compat.json)" = 3
 check "both query files kept" test -f .sqlx/query-topic.json -a -f .sqlx/query-other.json
