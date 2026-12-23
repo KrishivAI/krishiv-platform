@@ -150,8 +150,10 @@ pub async fn page(
     Ok((members, last.filter(|_| more)))
 }
 
-/// Locks the row of `principal` against a delete until `tx` ends; `false` when the organization has no principal
-/// of that id and one of `kinds`.
+/// Locks the row of `principal` against a delete or a change of state until `tx` ends; `false` when the
+/// organization has no principal of that id and one of `kinds`. A deactivation locks the principal before it raises
+/// permission versions, so this takes it before any version raise, strong enough for a member step that reads the
+/// state: a weaker lock here, strengthened after the raise, would deadlock with it.
 pub(crate) async fn lock_principal(
     tx: &mut TenantTx,
     org: Uuid,
@@ -159,7 +161,7 @@ pub(crate) async fn lock_principal(
     kinds: &[&str],
 ) -> Result<bool, StoreError> {
     let found: Option<(String,)> =
-        sqlx::query_as("SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
+        sqlx::query_as("SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR SHARE")
             .bind(org)
             .bind(principal)
             .fetch_optional(&mut **tx)

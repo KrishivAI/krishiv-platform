@@ -10,6 +10,7 @@
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -630,5 +631,45 @@ async fn bad_requests_are_refused_and_a_replayed_add_answers_the_same() -> TestR
     assert_eq!(made.body, again.body);
     let records = w.records(ws, "workspace.member_add").await?;
     assert_eq!(with(&records, "allowed").count(), 1, "{records:?}");
+    Ok(())
+}
+
+/// A deactivation holds the principal and then raises the workspace's permission version. An add waits for it
+/// before it holds anything the deactivation needs.
+#[tokio::test]
+async fn an_add_waits_for_a_deactivation_before_it_raises_the_version() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("Data").await?;
+    let ravi = w.principal("person", "Ravi").await?;
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    sqlx::query("SELECT 1 FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(w.org)
+        .bind(ravi)
+        .execute(&mut *tx)
+        .await?;
+    let id = PersonId::from_uuid(ravi).to_string();
+    let adding = w.add(&token, ws, &id);
+    tokio::pin!(adding);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut adding)
+            .await
+            .is_err(),
+        "the add did not wait for the deactivation"
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        sqlx::query(
+            "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+             ON CONFLICT (org_id, workspace_id) \
+             DO UPDATE SET version = workspace_permission_versions.version + 1",
+        )
+        .bind(w.org)
+        .bind(ws)
+        .execute(&mut *tx),
+    )
+    .await??;
+    tx.commit().await?;
+    assert_eq!(adding.await?.status, StatusCode::CREATED);
     Ok(())
 }

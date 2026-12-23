@@ -283,3 +283,29 @@ async fn a_dropped_schema_or_volume_is_not_made_again() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_member_removed_while_the_backfill_runs_gets_nothing() -> TestResult {
+    let w = Ws::new().await?;
+    w.users_catalog().await?;
+    let asha = w.principal("person", "Asha", "asha@example.com").await?;
+    w.member(asha).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("DELETE FROM workspace_members WHERE principal_id = $1")
+        .bind(asha)
+        .execute(&mut *tx)
+        .await?;
+    // The pass still lists them, and waits for the removal before it keeps what it made.
+    let filling = w.backfill();
+    tokio::pin!(filling);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut filling)
+            .await
+            .is_err(),
+        "the backfill did not wait for the removal"
+    );
+    tx.commit().await?;
+    assert_eq!(filling.await?, 0);
+    assert_eq!(w.schemas().await?, Vec::<Schema>::new());
+    Ok(())
+}

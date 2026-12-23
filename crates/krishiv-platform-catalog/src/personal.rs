@@ -196,6 +196,39 @@ async fn has_schema(
     .await
 }
 
+/// Whether the person is a member of the workspace, themselves or through a team, with the rows that say so held
+/// until the transaction ends.
+async fn still_member(
+    conn: &mut PgConnection,
+    org: Uuid,
+    workspace: Uuid,
+    person: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let direct = sqlx::query(
+        "SELECT 1 FROM workspace_members \
+         WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3 FOR SHARE",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(person)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if direct.is_some() {
+        return Ok(true);
+    }
+    let through_team = sqlx::query(
+        "SELECT 1 FROM workspace_members m \
+         JOIN team_members t ON t.org_id = m.org_id AND t.team_id = m.principal_id \
+         WHERE m.org_id = $1 AND m.workspace_id = $2 AND t.principal_id = $3 FOR SHARE",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(person)
+    .fetch_all(conn)
+    .await?;
+    Ok(!through_team.is_empty())
+}
+
 /// The step that gives a new member their schema.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PersonalSchemas;
@@ -296,6 +329,12 @@ impl Backfill {
     async fn fill(&self, org: Uuid, workspace: Uuid, person: Uuid) -> Result<bool, StoreError> {
         let mut tx = self.store.workspace(org, workspace).await?;
         let made = ensure(&mut tx, org, workspace, person).await?;
+        // The list was read before: they may have left since. After `ensure`, which locks the principal first, as a
+        // removal does.
+        if made && !still_member(&mut tx, org, workspace, person).await? {
+            tx.rollback().await?;
+            return Ok(false);
+        }
         tx.commit().await?;
         Ok(made)
     }

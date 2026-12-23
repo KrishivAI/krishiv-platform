@@ -165,7 +165,7 @@ const ALLOWED: &[(&str, &str)] = &[
         ".cross_organization()",
     ),
     // The personal-schema backfill (catalog.md section 4.2) lists the people of every organization who lack their
-    // schema or its `files` volume: three ids a row, no content; each is then made in its own workspace's
+    // schema: three ids a row, no content; each is then made in its own workspace's
     // transaction.
     (
         "crates/krishiv-platform-catalog/src/personal.rs",
