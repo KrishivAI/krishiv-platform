@@ -19,7 +19,8 @@ use krishiv_platform_outbound::resolve::ResolveFuture;
 use krishiv_platform_outbound::{
     Client, Dial, DialFuture, Limits, Request as Outgoing, Resolve, Response, Rules,
 };
-use krishiv_platform_types::{OrgId, Secret, SystemClock};
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{OrgId, Secret};
 use tokio::net::TcpStream;
 use url::form_urlencoded;
 

@@ -376,6 +376,8 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, gen_random_uuid(), id, 'catalog', 'x', {p} FROM t; \
     INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FROM tags; \
+    INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
+    VALUES ({org}, {ws}, 'table', 'x', 'certified', 'n', {p}); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
@@ -710,6 +712,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("tags", "org_id", "version = 2"),
     ("tag_assignments", "org_id", "value = 'renamed'"),
     ("tag_policies", "org_id", "expression = 'true'"),
+    ("certifications", "org_id", "note = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),

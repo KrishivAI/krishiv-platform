@@ -37,7 +37,7 @@ pub enum BudgetPeriod {
 
 /// The limits of an agent, or a workspace's defaults. `None`: not set here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields, default)]
+#[serde(deny_unknown_fields)]
 pub struct Limits {
     /// Queries at once on one compute.
     pub max_concurrent: Option<u64>,

@@ -50,7 +50,8 @@ impl World {
         .bind(ws)
         .bind(id)
         .bind(name)
-        .bind(format!("c{}", id.simple()))
+        // An endpoint label is 26 characters of base32.
+        .bind(id.simple().to_string()[..26].replace(['0', '1', '8', '9'], "a"))
         .bind(self.asha)
         .execute(&mut *tx)
         .await?;
@@ -143,9 +144,9 @@ async fn an_agents_limits_are_its_own_then_the_workspaces_then_the_platforms() -
         .collect();
     let mut changed = [
         "allow_trigger_run",
-        "limits.max_concurrent",
-        "limits.scan_budget_bytes",
-        "limits.scan_budget_period",
+        "limits_max_concurrent",
+        "limits_scan_budget_bytes",
+        "limits_scan_budget_period",
     ];
     changed.sort_unstable();
     assert_eq!(fields.len(), 2, "{changes:?}");
@@ -254,8 +255,8 @@ async fn a_number_or_a_compute_that_cannot_be_is_refused_by_its_field() -> TestR
         ),
         (
             &defaults,
-            settings(&json!({"max_queued": 0})),
-            "defaults.max_queued",
+            settings(&json!({"max_concurrent": 0})),
+            "defaults.max_concurrent",
         ),
         (
             &defaults,

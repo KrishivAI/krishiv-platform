@@ -404,6 +404,7 @@ pub(crate) async fn run(
             tracking_epoch: passed.tracking_epoch,
             removed: RemovedSnapshots::new(&old, &new),
             stats: stats::of(&old, &new),
+            reshaped: old.current_shape() != new.current_shape(),
         }],
     };
     let task = tokio::spawn(write_and_swap(

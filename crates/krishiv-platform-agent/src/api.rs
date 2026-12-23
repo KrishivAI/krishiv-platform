@@ -366,11 +366,18 @@ pub struct AdmitAgent {
     pub agent: ServicePrincipalId,
 }
 
+/// [`Limits`] written out where a request holds them: answers hold them too, and a request keeps the closed list of
+/// their enum. A field's description would wrap them in an `allOf`, which the SDK generator refuses.
+fn request_limits() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+    <Limits as utoipa::PartialSchema>::schema()
+}
+
 /// `PUT /w/{ws}/agents/{agent}/limits`, the whole state, with `If-Match`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLimits {
     /// The agent's own numbers; an absent one is the workspace's default.
+    #[schema(schema_with = request_limits)]
     pub limits: Limits,
     /// The compute its tools use when a call names none.
     #[serde(default)]
@@ -422,6 +429,7 @@ pub struct AgentSettings {
     /// The compute of a call that names none.
     pub default_mcp_compute: Option<ComputeId>,
     /// The defaults of every agent of the workspace.
+    #[schema(schema_with = request_limits)]
     pub defaults: Limits,
     /// A person's tool calls a minute.
     pub person_tool_calls_per_minute: Option<u64>,

@@ -572,7 +572,8 @@ fn tag(version: i64) -> Result<ETag, HttpError> {
         .map_err(|_| internal("the version of an agent setting is negative"))
 }
 
-/// Every value of a state by its field's path, with nothing for one that is not set.
+/// Every value of a state by its field's path, joined by `_` as an audit field is one word, with nothing for one
+/// that is not set.
 fn fields(state: &impl Serialize) -> Result<Vec<(String, Option<String>)>, HttpError> {
     let state = serde_json::to_value(state)
         .map_err(|_| internal("an agent setting cannot be written as JSON"))?;
@@ -588,7 +589,7 @@ fn flatten(path: &str, value: &Value, fields: &mut Vec<(String, Option<String>)>
                 let path = if path.is_empty() {
                     name.clone()
                 } else {
-                    format!("{path}.{name}")
+                    format!("{path}_{name}")
                 };
                 flatten(&path, value, fields);
             }

@@ -11,7 +11,7 @@
 //! serves `/org/grants` and holds the one writer of `org_grants`; [`workspace_admin`] gives the identity
 //! module's member routes the same decision under the same locks. [`run_as`] decides whether work may run as a principal
 //! (`USE` on a service principal), and [`capabilities`] reports the caller's console pages and creatable kinds in a
-//! workspace.
+//! workspace. [`certification_routes`] marks a table or a view certified or deprecated ([`certifications`]).
 //!
 //! **One shape for both scopes.** `GET`, `POST` and `DELETE` of `…/grants` take and answer the same types on the
 //! workspace and on the organization; `POST` adds the verbs of [`grants::GrantChange`] and `DELETE` removes them, so the
@@ -19,6 +19,8 @@
 
 pub mod cache;
 pub mod capabilities;
+pub mod certification_routes;
+pub mod certifications;
 pub mod check;
 pub mod decide;
 pub mod decision;
@@ -52,5 +54,6 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(roles::entries());
     entries.extend(capabilities::entries());
     entries.extend(tags::entries());
+    entries.extend(certifications::entries());
     entries
 }

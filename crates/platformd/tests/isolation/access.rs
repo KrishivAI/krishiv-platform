@@ -19,11 +19,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
+    ("/api/v1/w/{ws}/certifications", Class::Workspace),
     ("/api/v1/w/{ws}/tags", Class::Workspace),
     ("/api/v1/w/{ws}/tags/{tag}", Class::Tag),
     ("/api/v1/w/{ws}/tags/{tag}/assignments", Class::Tag),
     ("/api/v1/w/{ws}/tags/{tag}/policies", Class::Tag),
-    ("/api/v1/w/{ws}/tags/{tag}/policies/{id}", Class::Tag),
 ];
 
 /// A governed tag of the other organization, by id: `404` as an absent one, to a read, a change, its assignments'

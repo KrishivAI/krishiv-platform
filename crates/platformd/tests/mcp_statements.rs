@@ -618,7 +618,7 @@ async fn an_agent_runs_on_its_own_default_compute() -> TestResult {
     let agent = f.agent().await?;
     let computes = f.computes();
     let request = f.agent_request(agent, None);
-    let c1 = ComputeId::from_uuid(f.compute).to_string();
+    let c1 = f.compute.to_string();
     f.default_is_c1().await?;
 
     // Not admitted: it may not run there, and the refusal does not name the compute.
@@ -637,7 +637,7 @@ async fn an_agent_runs_on_its_own_default_compute() -> TestResult {
     computes.may_run(&request, &chosen).await?;
 
     let own = f.compute_named("c2").await?;
-    let c2 = ComputeId::from_uuid(own).to_string();
+    let c2 = own.to_string();
     f.exec(
         "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, default_compute_id, set_by) \
          VALUES ($1, $2, $3, $4, $5)",
@@ -1122,7 +1122,16 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
 
     // An agent in the workspace sees the compute as a person with its role does, and no person's statements.
     let agent = f.agent().await?;
-    let as_agent = f.agent_request(agent, None);
+    f.exec(
+        "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
+         VALUES ($1, $2, 'j-agent', $3, 'cl1', now() + interval '5 minutes')",
+        &[f.org, f.ws, agent],
+    )
+    .await?;
+    let as_agent = StatementRequest {
+        jti: "j-agent".to_owned(),
+        ..f.agent_request(agent, None)
+    };
     let (status, answer) = read_tool(&socket, &as_agent, list.clone()).await?;
     assert_eq!(status, 404, "{answer}");
     f.admit(agent).await?;
@@ -1273,7 +1282,9 @@ async fn an_agents_mcp_token_names_the_agent() -> TestResult {
     };
     let token = signer
         .mcp_token(&subject, jti, SystemTime::now(), None)?
-        .token;
+        .token
+        .expose()
+        .to_owned();
     let mut tx = f.db.store.workspace(f.org, f.ws).await?;
     sqlx::query(
         "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
@@ -1336,7 +1347,9 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
     };
     let token = signer
         .mcp_token(&subject, jti, SystemTime::now(), None)?
-        .token;
+        .token
+        .expose()
+        .to_owned();
     assert_eq!(
         tokens.verify(&token).await,
         Err(TokenRefused::Invalid),
@@ -1373,7 +1386,9 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
     };
     let other = signer
         .mcp_token(&other, jti, SystemTime::now(), None)?
-        .token;
+        .token
+        .expose()
+        .to_owned();
     let old = signer
         .mcp_token(
             &subject,
@@ -1381,7 +1396,9 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
             SystemTime::now() - Duration::from_secs(3600),
             None,
         )?
-        .token;
+        .token
+        .expose()
+        .to_owned();
     for (what, token) in [("member", &member), ("client", &other), ("old", &old)] {
         assert_eq!(
             tokens.verify(token).await,

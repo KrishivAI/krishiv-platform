@@ -73,6 +73,7 @@ use crate::purge::purge_grants;
 use crate::read::{decide_many_in, lock_permissions, lock_principal};
 use crate::tags::{self, NewTag, Tag, TagPatch};
 use crate::write::tag_event;
+use crate::{certification_routes, certifications};
 
 /// The class of a `POST` whose key another tag of the workspace has.
 pub const TAG_EXISTS: &str = "KRISHIV_TAG_EXISTS";
@@ -219,6 +220,9 @@ fn checked_key(key: &str) -> Result<String, ApiError> {
     if name_key(&key).is_empty() {
         return Err(bad("has no character a key compares by"));
     }
+    if certifications::is_reserved(&key) {
+        return Err(bad("starts with 'krishiv.', which is reserved"));
+    }
     Ok(key)
 }
 
@@ -356,6 +360,8 @@ impl TagRoutes {
     ) -> Result<Response, ApiError> {
         let size = usize::try_from(PageSize::new(query.page_size)?.get()).unwrap_or(usize::MAX);
         let filters = page::filters_of(raw);
+        // Listed before anyone certifies, so that the right to certify can be granted.
+        certification_routes::ensure_certification_tag(self, caller, workspace).await?;
         let mut after = match &query.page_token {
             None => None,
             Some(token) => {
@@ -571,6 +577,9 @@ impl TagRoutes {
         let row = read_row(&mut tx, tag, true)
             .await?
             .ok_or_else(ApiError::not_found)?;
+        if certifications::is_reserved(&row.1) {
+            return Err(certifications::reserved());
+        }
         Ok((tx, row))
     }
 

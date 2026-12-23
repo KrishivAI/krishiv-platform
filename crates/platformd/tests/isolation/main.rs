@@ -24,6 +24,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
+use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
@@ -427,6 +428,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
         ),
+        (
+            "INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
+             VALUES ($1, $2, 'table', $4::text, 'certified', 'checked', $3)",
+            vec![table],
+        ),
     ] {
         let mut binds = vec![org, ws, admin];
         binds.extend(ids);
@@ -587,6 +593,10 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_tag_policies(
         router,
         &TagPolicyRoutes::new(TagRoutes::new(db.store.clone())),
+    )?;
+    let router = mount_certifications(
+        router,
+        &CertificationRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
     )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
     // No pages: who sees the workspace is asked before any page is.
@@ -805,6 +815,8 @@ const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
+    // The world sets no default compute: the settings name no object.
+    "/api/v1/w/{ws}/settings/agents",
 ];
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
@@ -912,7 +924,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 15, "the workspace GETs served");
+    assert_eq!(tested, 17, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

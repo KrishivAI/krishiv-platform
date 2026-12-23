@@ -18,6 +18,8 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
+use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
+use krishiv_platform_access::certifications::{self, CERTIFICATION_TAG};
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decision::{Kind, Node};
 use krishiv_platform_access::explain::mount_explain;
@@ -264,6 +266,9 @@ impl World {
             &grants::GRANT_ADD,
             &grants::GRANT_REMOVE,
             &grants::EXPLAIN,
+            &certifications::CERTIFICATION_SET,
+            &certifications::CERTIFICATION_REMOVE,
+            &certifications::CERTIFICATIONS,
         ];
         let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
         let check = DecisionCheck::new(self.db.store.clone(), Arc::new(Cache::default()));
@@ -287,6 +292,9 @@ impl World {
         let tag_routes = TagRoutes::new(self.db.store.clone()).with_clock(denial_clock());
         let router = mount_tags(router, &tag_routes)?;
         let router = mount_tag_policies(router, &TagPolicyRoutes::new(tag_routes.clone()))?;
+        let certification_routes =
+            CertificationRoutes::new(tag_routes.clone(), grant_routes.clone());
+        let router = mount_certifications(router, &certification_routes)?;
         let router =
             mount_tag_assignments(router, &TagAssignmentRoutes::new(tag_routes, grant_routes))?;
         Ok(router.finish((), FrameConfig::default())?)
@@ -388,7 +396,7 @@ impl World {
             .await
     }
 
-    /// The keys of every page of the list as `who`, `size` a page.
+    /// The keys of every page of the list as `who`, `size` a page, without the reserved tag the list makes.
     async fn keys(&self, who: Uuid, size: u32) -> Result<Vec<String>, Box<dyn Error>> {
         let mut keys = Vec::new();
         let mut token: Option<String> = None;
@@ -404,7 +412,8 @@ impl World {
             keys.extend(
                 items
                     .iter()
-                    .map(|i| i["key"].as_str().unwrap_or_default().to_owned()),
+                    .map(|i| i["key"].as_str().unwrap_or_default().to_owned())
+                    .filter(|key| key != CERTIFICATION_TAG),
             );
             match answer["next_page_token"].as_str() {
                 Some(t) => token = Some(t.to_owned()),
@@ -1545,7 +1554,7 @@ impl World {
         Ok((outcome, applied))
     }
 
-    async fn tagged(&self, table: usize, tag: &str, body: Value) -> TestResult {
+    async fn tag_table(&self, table: usize, tag: &str, body: Value) -> TestResult {
         let (status, answer) = self.put(self.admin, table, tag, body).await?;
         assert_eq!(status, StatusCode::OK, "{answer}");
         Ok(())
@@ -1722,8 +1731,8 @@ async fn a_tags_policies_apply_to_what_carries_it_but_not_to_the_teams_left_out(
     let filter = json!({"value": "eu", "kind": "row_filter", "expression": "region = 'eu'", "except_teams": [team]});
     let filter = w.policy(&region, filter).await?;
     assert_eq!(w.outcome(w.admin, 0).await?, (Outcome::Allow, vec![]));
-    w.tagged(0, &region, json!({"value": "eu"})).await?;
-    w.tagged(1, &region, json!({"value": "us"})).await?;
+    w.tag_table(0, &region, json!({"value": "eu"})).await?;
+    w.tag_table(1, &region, json!({"value": "us"})).await?;
     let (outcome, applied) = w.outcome(w.admin, 0).await?;
     assert_eq!(applied, [filter]);
     let Outcome::AllowWith(RowColumnPolicy {
@@ -1742,7 +1751,7 @@ async fn a_tags_policies_apply_to_what_carries_it_but_not_to_the_teams_left_out(
     let pii = w.made("pii", &[]).await?;
     let mask = json!({"kind": "mask", "expression": "NULL"});
     let first = w.policy(&pii, mask.clone()).await?;
-    w.tagged(1, &pii, json!({"column": "mail"})).await?;
+    w.tag_table(1, &pii, json!({"column": "mail"})).await?;
     let (outcome, applied) = w.outcome(w.sp, 1).await?;
     assert_eq!(applied, [first]);
     let Outcome::AllowWith(with) = outcome else {
@@ -1766,5 +1775,229 @@ async fn a_tags_policies_apply_to_what_carries_it_but_not_to_the_teams_left_out(
         StatusCode::NO_CONTENT
     );
     assert_eq!(w.outcome(w.sp, 1).await?.1, [both[1]]);
+    Ok(())
+}
+
+impl World {
+    fn certification(&self, table: usize) -> String {
+        format!(
+            "/api/v1/w/{}/objects/table/{}/certification",
+            WorkspaceId::from_uuid(self.ws),
+            self.table(table)
+        )
+    }
+
+    async fn certify(
+        &self,
+        who: Uuid,
+        table: usize,
+        body: Value,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        self.send(who, "PUT", &self.certification(table), Some(body))
+            .await
+    }
+
+    async fn uncertify(
+        &self,
+        who: Uuid,
+        table: usize,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        self.send(who, "DELETE", &self.certification(table), None)
+            .await
+    }
+
+    /// The items of the certification list as `who`.
+    async fn certified(&self, who: Uuid, query: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let uri = format!("/api/v1/w/{ws}/certifications{query}");
+        let (status, answer) = self.send(who, "GET", &uri, None).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        Ok(answer["items"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// The reserved tag's wire id, as the admin's list shows it.
+    async fn certification_tag(&self) -> Result<String, Box<dyn Error>> {
+        let (status, answer) = self.send(self.admin, "GET", &self.base(), None).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let id = answer["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|i| i["key"] == CERTIFICATION_TAG)
+            .and_then(|i| i["id"].as_str());
+        Ok(id.ok_or("no reserved tag")?.to_owned())
+    }
+
+    async fn certification_records(&self) -> Result<Vec<Record>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let rows = sqlx::query_as(
+            "SELECT action, outcome, privilege, object_kind FROM audit_records \
+             WHERE action LIKE 'certification.%' ORDER BY at, id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+}
+
+fn mark(status: &str, note: &str) -> Value {
+    json!({"status": status, "note": note})
+}
+
+#[tokio::test]
+async fn a_person_certifies_marks_again_and_takes_the_mark_off() -> TestResult {
+    let w = world().await?;
+    assert_eq!(w.uncertify(w.admin, 0).await?.0, StatusCode::NOT_FOUND);
+    let (status, made) = w.certify(w.admin, 0, mark("certified", "checked")).await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["object"], format!("table/{}", w.table(0)));
+    assert_eq!(made["status"], "certified");
+    // The same mark again changes nothing.
+    let (status, again) = w.certify(w.admin, 0, mark("certified", "checked")).await?;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["certified_at"], made["certified_at"]);
+    let replaced = json!({"status": "deprecated", "note": "old",
+                          "replacement": format!("table/{}", w.table(1))});
+    let (status, marked) = w.certify(w.admin, 0, replaced).await?;
+    assert_eq!(status, StatusCode::OK, "{marked}");
+    let listed = w.certified(w.admin, "?status=deprecated").await?;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["name"], "t1");
+    assert_eq!(listed[0]["replacement"], format!("table/{}", w.table(1)));
+    assert!(w.certified(w.admin, "?status=certified").await?.is_empty());
+    assert_eq!(w.uncertify(w.admin, 0).await?.0, StatusCode::NO_CONTENT);
+    assert!(w.certified(w.admin, "").await?.is_empty());
+    assert_eq!(
+        w.certification_records().await?,
+        vec![
+            rec("certification.set", "allowed", None, "table"),
+            rec("certification.set", "allowed", None, "table"),
+            rec("certification.remove", "allowed", None, "table"),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_note_kind_or_replacement_is_400() -> TestResult {
+    let w = world().await?;
+    let itself = format!("table/{}", w.table(0));
+    let gone = format!("table/{}", Uuid::new_v4());
+    for body in [
+        mark("certified", ""),
+        mark("certified", &"n".repeat(2001)),
+        mark("certified", "a\u{7}b"),
+        mark("checked", "n"),
+        json!({"status": "deprecated", "note": "n", "replacement": itself}),
+        json!({"status": "deprecated", "note": "n", "replacement": gone}),
+        json!({"status": "deprecated", "note": "n", "replacement": "catalog/c"}),
+    ] {
+        let (status, answer) = w.certify(w.admin, 0, body.clone()).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    let longest = mark("certified", &"n".repeat(2000));
+    assert_eq!(w.certify(w.admin, 0, longest).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn certifying_needs_a_person_who_reads_the_object_and_writes_the_tag() -> TestResult {
+    let w = world().await?;
+    let tag = w.certification_tag().await?;
+    let table = format!("table/{}", w.table(0));
+    let viewer = PersonId::from_uuid(w.viewer).to_string();
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    // The table unseen: 404, whoever asks.
+    let (status, answer) = w.certify(w.sp, 0, mark("certified", "n")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    w.grant_on(&table, &viewer, &["READ"]).await?;
+    w.grant_on(&table, &sp, &["READ"]).await?;
+    let (status, answer) = w.certify(w.viewer, 0, mark("certified", "n")).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    // A service principal is refused whatever it holds.
+    w.grant(&tag, &sp, &["WRITE"]).await?;
+    let (status, answer) = w.certify(w.sp, 0, mark("certified", "n")).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(class(&answer), "KRISHIV_CERTIFY_PERSON_REQUIRED");
+    assert_eq!(w.uncertify(w.sp, 0).await?.0, StatusCode::FORBIDDEN);
+    w.grant(&tag, &viewer, &["WRITE"]).await?;
+    let (status, answer) = w.certify(w.viewer, 0, mark("certified", "n")).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_holds_what_one_sees_and_leaves_out_a_hidden_replacement() -> TestResult {
+    let w = world().await?;
+    let body = json!({"status": "deprecated", "note": "old",
+                      "replacement": format!("table/{}", w.table(1))});
+    assert_eq!(w.certify(w.admin, 0, body).await?.0, StatusCode::OK);
+    assert_eq!(
+        w.certify(w.admin, 1, mark("certified", "n")).await?.0,
+        StatusCode::OK
+    );
+    assert!(w.certified(w.sp, "").await?.is_empty());
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    w.grant_on(&format!("table/{}", w.table(0)), &sp, &["READ"])
+        .await?;
+    let seen = w.certified(w.sp, "").await?;
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].get("replacement"), None, "{seen:?}");
+    assert_eq!(w.certified(w.admin, "?page_size=1").await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_owner_marks_the_table_changed_and_a_purge_takes_the_mark() -> TestResult {
+    let w = world().await?;
+    for table in [0, 1] {
+        let (status, answer) = w.certify(w.admin, table, mark("certified", "n")).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "UPDATE objects SET owner_id = $1 WHERE id = $2",
+        &[w.viewer, w.tables[0]],
+    )
+    .await?;
+    let changed = w.certified(w.admin, "?changed=true").await?;
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0]["object"], format!("table/{}", w.table(0)));
+    // Certifying again clears it.
+    let (status, answer) = w.certify(w.admin, 0, mark("certified", "n")).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(w.certified(w.admin, "?changed=true").await?.is_empty());
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    purge_grants(&mut tx, w.org, w.ws, w.tables[0]).await?;
+    tx.commit().await?;
+    let left = w.certified(w.admin, "").await?;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["object"], format!("table/{}", w.table(1)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_reserved_tag_is_not_made_changed_assigned_or_given_a_policy() -> TestResult {
+    let w = world().await?;
+    let tag = w.certification_tag().await?;
+    let (status, answer) = w.create(w.admin, json!({"key": "Krishiv.mine"})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    for (status, answer) in [
+        w.patch(w.admin, &tag, json!({"description": "x"})).await?,
+        w.delete(w.admin, &tag).await?,
+        w.put(w.admin, 0, &tag, json!({})).await?,
+        w.add_policy(
+            w.admin,
+            &tag,
+            json!({"value": "email", "kind": "mask", "expression": "sha2(pii, 256)", "except_teams": []}),
+        )
+        .await?,
+    ] {
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(class(&answer), "KRISHIV_TAG_RESERVED");
+    }
     Ok(())
 }

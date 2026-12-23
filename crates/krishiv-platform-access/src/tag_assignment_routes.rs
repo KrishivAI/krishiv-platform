@@ -55,6 +55,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::certifications;
 use crate::decide::failure;
 use crate::decision::{Kind, Node, Outcome, Verb};
 use crate::grant_read::{Named, principal_refs};
@@ -323,6 +324,9 @@ impl TagAssignmentRoutes {
         let tag = read_tag(&mut tx, tag, true)
             .await?
             .ok_or_else(ApiError::not_found)?;
+        if certifications::is_reserved(&tag.1) {
+            return Err(certifications::reserved());
+        }
         Ok((tx, Allowed { tag, path }))
     }
 
