@@ -65,6 +65,13 @@ const WAITING: Record<string, readonly string[]> = {
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
   ],
+  // The Backups page waits for the backup worker's routes.
+  "BKP-1 routes": [
+    "GET /org/system/backup-schedule",
+    "PUT /org/system/backup-schedule",
+    "GET /org/system/backups",
+    "POST /org/system/backups",
+  ],
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */

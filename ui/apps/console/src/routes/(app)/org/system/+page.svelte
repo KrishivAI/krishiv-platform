@@ -8,11 +8,13 @@
   import "#lib/health/health.css";
   import "#lib/health/system.css";
   import { createQuery } from "@tanstack/svelte-query";
+  import { resolve } from "$app/paths";
   import { ApiError } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/model.ts";
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { systemHealthQuery } from "#lib/health/queries.ts";
-  import { figures, fixPieces, STATUS_COMMAND, systemPart, systemReason } from "#lib/health/system.ts";
+  import { fixPieces } from "#lib/health/fix.ts";
+  import { figures, STATUS_COMMAND, systemPart, systemReason } from "#lib/health/system.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as h from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -46,6 +48,7 @@
       <h1>{m.title()}</h1>
       <p class="sub">{m.intro()}</p>
     </div>
+    <a class="k-btn" href={resolve("/(app)/org/system/backups")}>{m.backups()}</a>
   </div>
 
   {#if data}

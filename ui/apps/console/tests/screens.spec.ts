@@ -148,6 +148,7 @@ const PAGES: Screen[] = [
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
+  { name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
   {
