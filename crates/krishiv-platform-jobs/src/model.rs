@@ -160,6 +160,8 @@ text_enum! {
         Concurrency => "concurrency",
         /// The shared compute's `small_jobs` group is full.
         SmallJobGroupFull => "small_job_group_full",
+        /// The compute may not be started (a stop, the plan, a cap, a right).
+        ComputeRefused => "compute_refused",
         /// An upstream task has not ended.
         Upstream => "upstream",
         /// An approval gate (phase 4).

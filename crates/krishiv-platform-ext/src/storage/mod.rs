@@ -182,6 +182,23 @@ pub trait StorageBackend: Send + Sync {
         max: u64,
     ) -> impl Future<Output = Result<[u8; 32], StorageError>> + Send;
 
+    /// Exactly the `len` bytes from byte `offset` of the object at one exact key, with the backend's own key, for
+    /// a caller that brings a large object over in pieces and knows its size and `etag` from [`Self::stat`]. No
+    /// bytes for a `len` of 0. [`StorageError::NotFound`] when it is not there; [`StorageError::BadResponse`] when
+    /// the object ends before `offset + len`, or on S3 when it no longer has `etag`.
+    ///
+    /// The folder store does **not** compare `etag`: it is the hash of the whole file, so each piece would cost the
+    /// whole file. A caller there reads a key nothing writes twice, or hashes the bytes it brought over.
+    ///
+    /// **Cost:** one `GetObject` on S3; up to `len` bytes are held.
+    fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> impl Future<Output = Result<Vec<u8>, StorageError>> + Send;
+
     /// Whether this store's `ETag` is the SHA-256 of the object's bytes (the folder store), so two objects with
     /// the same `ETag` hold the same bytes. `false` on S3, where an `ETag` is not a content hash a caller may rely on.
     fn etag_is_content_sha256(&self) -> bool {

@@ -38,7 +38,7 @@
   "cancelFailed": "Could not cancel the query: {reason}",
   "cancelFinished": "The query had already finished.",
   "runAgain": "Run again",
-  "runAgainName": "Open the query {query} in the SQL editor to run it again",
+  "runAgainName": "Run again: open the query {query} in the SQL editor",
   "runAgainFailed": "Could not open the query in the SQL editor: {reason}",
   "runAgainNoText": "its record holds no text.",
   "againMasked": "The text as the query's record keeps it: its values are masked. Check them before you run it.",

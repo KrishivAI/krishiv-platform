@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Compute policies at the doors: a create and a change of profile or idle stop ask [`crate::policy`] whether the
+//! Compute policies at the doors: a create and a change of profile, idle stop or size ask [`crate::policy`] whether the
 //! owner's policies allow the compute, and say why not. The decisions are `policy`'s; this reads the rows.
 
 use std::collections::HashMap;
@@ -147,7 +147,8 @@ pub(super) async fn check(
             .map_err(internal)?;
         let owned: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM computes \
-             WHERE workspace_id = $1 AND owner_principal = $2 AND deleted_at IS NULL",
+             WHERE workspace_id = $1 AND owner_principal = $2 AND deleted_at IS NULL \
+             AND job_run_id IS NULL",
         )
         .bind(workspace_id)
         .bind(owner)
@@ -187,6 +188,53 @@ pub(super) async fn check_existing(
     let size: String = row.try_get("size").map_err(internal)?;
     let facts = Facts {
         size: &size,
+        profile,
+        idle: idle_of(profile, idle),
+    };
+    check(tx, api, key.workspace_id, owner, false, facts).await
+}
+
+/// The same for a compute that changes size: its owner, profile and idle stop are read, under the locks the ask and
+/// the patch take (claim, then compute), so a change of profile cannot pass beside it. No check when `size` is the size it has, or for a compute that
+/// is gone (the ask answers that).
+pub(super) async fn check_resize(
+    tx: &mut TenantTx,
+    api: &ComputeApi,
+    key: &crate::claims::ComputeKey,
+    size: &str,
+) -> Result<(), HttpError> {
+    sqlx::query(
+        "SELECT 1 FROM compute_claims WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 FOR UPDATE",
+    )
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .bind(key.compute_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(internal)?;
+    let row = sqlx::query(
+        "SELECT owner_principal, size, profile, idle_timeout FROM computes \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .bind(key.compute_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(internal)?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let current: String = row.try_get("size").map_err(internal)?;
+    if current == size {
+        return Ok(());
+    }
+    let owner: Uuid = row.try_get("owner_principal").map_err(internal)?;
+    let word: String = row.try_get("profile").map_err(internal)?;
+    let profile = Profile::parse(&word).map_err(internal)?;
+    let idle: Option<i32> = row.try_get("idle_timeout").map_err(internal)?;
+    let facts = Facts {
+        size,
         profile,
         idle: idle_of(profile, idle),
     };

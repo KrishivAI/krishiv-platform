@@ -54,7 +54,8 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The computes' rows (CM-T1), one per workspace `w`: `cm_<w>` a compute, `mb_<w>` its member.
         -- The catalog's rows (CT-T1), one set per workspace `w`: `ca_<w>` a catalog, `sc_<w>` a schema in it,
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
-        -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vo_<w>`, `vos_<w>`
+        -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `mv_<w>`, `mvs_<w>`
+        -- the same for a metric view; `vo_<w>`, `vos_<w>`
         -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
         -- The secrets' store's rows: `se_<w>` a secret with its kind row and version 1, `ses_<w>` a secret object
         -- with no kind row yet (the own insert's).
@@ -69,7 +70,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
                            ('pt', '10'), ('pd', '11'),
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
-                           ('br', '17'), ('brs', '18')) AS k (p, n),
+                           ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -136,6 +137,12 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000006a1'', ''{"spark": "SELECT 1"}'', '
          'gen_random_uuid())', 'security = ''invoker''', false, NULL, false, NULL),
+        ('metric_views', 'org_id', 'workspace',
+         'INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, '
+         'resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001aa1'', ''x'', ''0.1'', ''sql'', ''SELECT 1'', '
+         '''{}'', ''{}'', ''{"dimensions": [], "measures": []}'', ''{}'', gen_random_uuid(), gen_random_uuid())',
+         'yaml = ''renamed''', false, NULL, false, NULL),
         ('functions', 'org_id', 'workspace',
          'INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000008a1'', ''sql'', ''{}'', ''1'', '
@@ -385,6 +392,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('api_tokens', 'org_id', 'organization',
          'INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', ''cli'', ''00000000-0000-4000-8000-0000000000c1'', ''x'', now())',
          'name = ''renamed''', false, NULL, false, NULL),
+        ('trust_rules', 'org_id', 'organization',
+         'INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''github'', ''https://x'', ''{}'', gen_random_uuid())',
+         'token_minutes = 30', false, NULL, false, NULL),
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
@@ -486,6 +496,13 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'value = ''renamed''', false, NULL, false, NULL),
         ('workspace_settings', 'org_id', 'workspace',
          'INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, ''other'', ''x'')',
+         'value = ''renamed''', false, NULL, false, NULL),
+        ('tags', 'org_id', 'workspace',
+         'INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''k'', gen_random_uuid()::text, gen_random_uuid(), gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('tag_assignments', 'org_id', 'workspace',
+         -- The parent goes in the session's own workspace, so another's assignment reaches `tag_assignments`' own policy.
+         'WITH t AS (INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) VALUES (coalesce(nullif(current_setting(''krishiv.org_id'', true), '''')::uuid, {org}), coalesce(nullif(current_setting(''krishiv.workspace_id'', true), '''')::uuid, {ws}), gen_random_uuid(), ''k'', gen_random_uuid()::text, gen_random_uuid(), gen_random_uuid()) RETURNING org_id, workspace_id, id) INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) SELECT {org}, {ws}, gen_random_uuid(), id, ''catalog'', ''y'', gen_random_uuid() FROM t',
          'value = ''renamed''', false, NULL, false, NULL),
         ('mcp_token_ids', 'org_id', 'workspace',
          'INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) VALUES ({org}, {ws}, gen_random_uuid()::text, ''00000000-0000-4000-8000-0000000000c1'', ''x'', now())',
@@ -643,6 +660,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ({org}, {ws}) '
          'ON CONFLICT (org_id, workspace_id) DO UPDATE SET began_at = now()',
          'began_at = now()', false, NULL, false, NULL),
+        -- Lineage (LI-1a): the events are relay-positioned, the edges and the view edges are not.
+        ('lineage_events', 'org_id', 'workspace',
+         'INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, source_node, '
+         'source_kind, target_node, target_kind, principal_id, principal_kind, is_copy) VALUES ({org}, {ws}, '
+         'gen_random_uuid(), now(), date_trunc(''day'', now(), ''UTC''), ''ingest'', ''ingest'', '
+         'gen_random_uuid()::text, ''path:a'', ''path'', ''path:b'', ''path'', ''p-1'', ''service'', false)',
+         'source_name = ''renamed''', false, NULL, true, 'source_name'),
+        ('lineage_edges', 'org_id', 'workspace',
+         'INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, target_kind, '
+         'first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id) VALUES ({org}, {ws}, '
+         '''path:'' || gen_random_uuid(), ''path:b'', ''ingest'', ''path'', ''path'', now(), now(), 1, '
+         'gen_random_uuid(), ''p-1'')',
+         'source_name = ''renamed''', false, NULL, false, NULL),
+        ('lineage_view_edges', 'org_id', 'workspace',
+         'INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), 1, ''path:a'', ''path'')',
+         'incomplete = true', false, NULL, false, NULL),
         -- An alert rule, its state and an event (OP-1 piece 5): not positioned.
         ('alert_rules', 'org_id', 'workspace',
          'INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) VALUES ({org}, {ws}, '
@@ -740,7 +774,7 @@ BEGIN
          (VALUES ('tb', 'table', 'relation'), ('tbs', 'table', 'relation'), ('vw', 'view', 'relation'),
                  ('vws', 'view', 'relation'), ('fn', 'function', 'function'), ('fns', 'function', 'function'),
                  ('vo', 'volume', 'volume'), ('vos', 'volume', 'volume'), ('se', 'secret', 'secret'),
-                 ('ses', 'secret', 'secret'))
+                 ('ses', 'secret', 'secret'), ('mv', 'metric_view', 'relation'), ('mvs', 'metric_view', 'relation'))
              AS k (p, kind, ns);
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 'iceberg', 's3://x/' || w, true,
@@ -748,6 +782,11 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vw_' || w), '{"spark": "SELECT 1"}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text,
+                              resolved_in, parse_options, fields, schema_json, created_by_statement, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mv_' || w), 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}',
+           '{"dimensions": [], "measures": []}', '{}', gen_random_uuid(), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The secrets' store: each organization's key version 1, and a secret with version 1 per workspace.
     INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped)
@@ -928,6 +967,10 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('t' || o, 'UTF8')), 'kp_', 'personal',
            tap_tests.id('p' || o), o, now() + interval '1 day'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'github',
+           'https://token.actions.githubusercontent.com', '{}', tap_tests.id('p' || o)
+    FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at)
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
@@ -1048,6 +1091,12 @@ BEGIN
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'pii', 'pii', tap_tests.id('p' || o),
+           tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'catalog', 'x', owner_id FROM tags;
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at)
     SELECT tap_tests.id(o), tap_tests.id(w), w, tap_tests.id('p' || o), 'c', now() + interval '5 minutes'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -1163,6 +1212,19 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO query_diagnoses_first_pass (org_id, workspace_id)
     SELECT tap_tests.id(o), tap_tests.id(w) FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, source_node,
+                                source_kind, target_node, target_kind, principal_id, principal_kind, is_copy)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), now(), date_trunc('day', now(), 'UTC'), 'ingest',
+           'ingest', 'k', 'path:a', 'path', 'path:b', 'path', 'p-1', 'service', false
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, target_kind,
+                               first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'path:a', 'path:b', 'ingest', 'path', 'path', now(), now(), 1,
+           gen_random_uuid(), 'p-1'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 1, 'path:a', 'path'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long',
            '{"seconds": 600}', 'p-1'

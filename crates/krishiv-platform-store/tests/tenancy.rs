@@ -67,9 +67,9 @@ async fn content_columns(
     Ok(cols)
 }
 
-/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id` and `query_id` (`$2`, so no key refuses
-/// it; a key the table lacks is ignored) and the
-/// tenancy column `org_col` set to `$3` when it is not null (test text, not input).
+/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id`, `query_id` and `event_key`
+/// (`$2`, so no key refuses it; a key the table lacks is ignored) and the tenancy column `org_col` set to `$3` when it
+/// is not null (test text, not input).
 fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<String> {
     let list = cols
         .iter()
@@ -78,8 +78,8 @@ fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<
         .join(", ");
     AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" ({list}) SELECT {list} FROM json_populate_record(NULL::\"{table}\", \
-         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, '{org_col}', \
-         coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
+         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, \
+         'event_key', $2::text, '{org_col}', coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
     ))
 }
 
@@ -245,6 +245,16 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
              due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
             "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
+            "INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, \
+             source_node, source_kind, source_text, target_node, target_kind, target_text, principal_id, \
+             principal_kind, is_copy) VALUES ($1, $2, gen_random_uuid(), now(), \
+             date_trunc('day', now(), 'UTC'), 'ingest', 'ingest', 'k', 'path:a', 'path', 'a', 'path:b', 'path', \
+             'b', 'p-1', 'service', false)",
+            "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
+             target_kind, first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id) \
+             VALUES ($1, $2, 'path:a', 'path:b', 'ingest', 'path', 'path', now(), now(), 1, gen_random_uuid(), 'p-1')",
+            "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) \
+             VALUES ($1, $2, '00000000-0000-0000-0000-000000000001', 1, 'path:a', 'path')",
             "INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) \
              VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', '{\"seconds\": 600}', 'p-1')",
             "INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) \
@@ -323,6 +333,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), 'register', {p}, '{}', now() + interval '5 minutes'); \
     INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'github', 'https://token.actions.githubusercontent.com', '{}', {p}); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
     INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
@@ -358,6 +370,10 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
     VALUES ({org}, {ws}, {p}, 'admin', {p}); \
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
+    WITH t AS (INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'pii', 'pii', {p}, {p}) RETURNING id) \
+    INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, 'catalog', 'x', {p} FROM t; \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
@@ -425,12 +441,17 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, gen_random_uuid(), id, 'shared', 'shared', {p}, {p} FROM c RETURNING id) \
     INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
     SELECT {org}, {ws}, gen_random_uuid(), s.id, k.kind, k.ns, k.kind, k.kind, {p}, {p} \
-    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume')) \
+    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume'), \
+                  ('metric_view', 'relation')) \
             AS k (kind, ns); \
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
     SELECT org_id, workspace_id, id, 'iceberg', 's3://x/t', true, {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
     SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
+    INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
+                              resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) \
+    SELECT org_id, workspace_id, id, 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}', '{\"dimensions\": [], \"measures\": []}', \
+           '{}', gen_random_uuid(), {p} FROM objects WHERE kind = 'metric_view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
@@ -612,6 +633,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("org_keys", "org_id", "wraps = 1"),
     ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
+    ("metric_views", "org_id", "yaml = 'renamed'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
     ("volume_files", "org_id", "keeper_made = true"),
@@ -667,6 +689,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("sign_in_steps", "org_id", "tries = 1"),
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
+    ("trust_rules", "org_id", "token_minutes = 30"),
     ("device_requests", "org_id", "polled_at = now()"),
     ("flags", "org_id", "state = 'archived'"),
     ("flag_rules", "org_id", "version = 2"),
@@ -682,6 +705,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("invitations", "org_id", "expires_at = now()"),
     ("org_settings", "org_id", "value = 'renamed'"),
     ("workspace_settings", "org_id", "value = 'renamed'"),
+    ("tags", "org_id", "version = 2"),
+    ("tag_assignments", "org_id", "value = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),
@@ -725,6 +750,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
+    ("lineage_events", "org_id", "source_name = 'renamed'"),
+    ("lineage_edges", "org_id", "source_name = 'renamed'"),
+    ("lineage_view_edges", "org_id", "incomplete = true"),
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
     ("alert_events", "org_id", "notified_at = now()"),

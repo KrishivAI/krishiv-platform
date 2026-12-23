@@ -162,6 +162,14 @@ impl World {
     }
 
     async fn bearer(&self, scope: TokenScope) -> Result<String, Box<dyn Error>> {
+        self.bearer_until(scope, Expiry::Longest).await
+    }
+
+    async fn bearer_until(
+        &self,
+        scope: TokenScope,
+        expiry: Expiry<'_>,
+    ) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let made = token::create(
             &mut tx,
@@ -171,7 +179,7 @@ impl World {
                 principal_id: self.person,
                 name: "driver",
                 scope,
-                expiry: Expiry::Longest,
+                expiry,
                 workspaces: &[],
             },
         )
@@ -223,6 +231,27 @@ impl World {
             outcome.to_owned(),
         )
     }
+}
+
+/// [R 6]: a statement token never outlives the token that asked for it.
+#[tokio::test]
+async fn a_statement_token_ends_no_later_than_its_bearer() -> TestResult {
+    let world = World::new().await?;
+    world.sign()?;
+    let end = jiff::Timestamp::now()
+        .checked_add(jiff::SignedDuration::from_secs(5 * 60))?
+        .round(jiff::Unit::Second)?;
+    let bearer = world
+        .bearer_until(TokenScope::Write, Expiry::At(&end.to_string()))
+        .await?;
+    let compute = ComputeId::from_uuid(SERVING);
+    let (status, answer) = world
+        .post(&format!("{compute}/statement-tokens"), &bearer, "")
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let claims = claims(&answer)?;
+    assert_eq!(claims["exp"].as_i64(), Some(end.as_second()), "{claims}");
+    Ok(())
 }
 
 /// The claims of an answer's token.

@@ -102,6 +102,7 @@ krishiv-platform-cost = { path = "crates/krishiv-platform-cost" }
 krishiv-platform-egress = { path = "crates/krishiv-platform-egress" }
 krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
+krishiv-platform-jobs = { path = "crates/krishiv-platform-jobs" }
 krishiv-platform-kernel-relay = { path = "crates/krishiv-platform-kernel-relay" }
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
 krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }

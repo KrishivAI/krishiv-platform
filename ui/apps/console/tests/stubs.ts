@@ -111,6 +111,69 @@ export const AUDIT_OVERRIDES = {
   },
 };
 
+/** The Monitoring page's answer (`GET …/health`): one compute failed beside running ones, queries in order. */
+export const HEALTH = {
+  state: "attention",
+  checked_at: "2026-11-28T17:40:56Z",
+  parts: [
+    {
+      part: "computes",
+      state: "attention",
+      reason: "compute_failed",
+      counts: { failed: 1, running: 2, stopped: 1 },
+    },
+    {
+      part: "queries",
+      state: "ok",
+      window: "PT24H",
+      counts: { cancelled: 6, failed: 31, finished: 1842, not_own: 4, undiagnosed: 0 },
+      queue_wait_p95_ms: 840,
+      top_failures: [
+        { error_class: "TABLE_OR_VIEW_NOT_FOUND", count: 14 },
+        { error_class: "UNRESOLVED_COLUMN.WITH_SUGGESTION", count: 9 },
+        { error_class: "KRISHIV_RESOURCE_EXHAUSTED", count: 4 },
+      ],
+    },
+  ],
+};
+
+/** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
+export const SYSTEM_HEALTH = {
+  state: "failing",
+  checked_at: "2026-11-28T17:40:56Z",
+  version: { platform: "0.2.0", release: "0.2", schema_release: "0.2", oldest_release: "0.1" },
+  parts: [
+    { part: "database", state: "ok", counts: { answer_ms: 3, app_pool_idle: 4, app_pool_max: 20, app_pool_size: 6 } },
+    {
+      part: "storage",
+      state: "failing",
+      reason: "not_writable",
+      fix: "the folder `KRISHIV_STORAGE_ROOT` names must be a folder `platformd` can write, on the disk the install chose; see the install guide's storage section",
+    },
+    {
+      part: "signing_key",
+      state: "attention",
+      reason: "renewal_due",
+      counts: { seconds_left: 1_036_800 },
+      fix: "see `platformd`'s log for `install_authority_*`",
+    },
+    {
+      part: "collector",
+      state: "unavailable",
+      reason: "not_running",
+      fix: "nothing to do: this release's `platformd` starts no records collector",
+    },
+    { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
+  ],
+};
+
+/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+export const MONITORING_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: ["etl-m"] },
+  },
+};
+
 export const VERSION = { platform: "0.1.0", api: "1" };
 
 /** `GET /api/v1/auth/methods` (`SignInMethods`): no person's name or host on a public route. */
@@ -875,10 +938,11 @@ export const WS_MEMBERS = {
 
 /** A service principal that is not a member of acme. */
 export const NIGHTLY = { id: "sp_01jde6x3rgf8xsrbaebxn7q3ad", kind: "service_principal", name: "nightly-load" };
+/** An agent of acme: only the search of the workspace, which the Share dialog uses, answers agents. */
+const FORECASTER = { id: "agt_01jde6x3rgf8xsrbaebxn7q3ae", kind: "agent", name: "forecaster" };
 /** The principal picker over the organization (`GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals`): the active people, the teams with an
  * active person and the service principals whose name or address starts with `q`, at most 20. */
 function found(query: URLSearchParams): { items: { id: string; kind: string; name: string; email?: string }[] } {
-  if (query.get("scope") !== "organization") return { items: [] };
   const q = (query.get("q") ?? "").toLowerCase();
   const all: { id: string; kind: string; name: string; email?: string }[] = [
     ...PEOPLE.items
@@ -886,7 +950,7 @@ function found(query: URLSearchParams): { items: { id: string; kind: string; nam
       .map((p) => ({ id: p.id, kind: "person", name: p.name, email: p.email })),
     ...TEAMS.items.filter((t) => t.member_count > 0).map((t) => ({ id: t.id, kind: "team", name: t.name })),
     { id: "sp_01jde6x3rgf8xsrbaebxn7q3aa", kind: "service_principal", name: "ci-deploy" },
-    NIGHTLY,
+    query.get("scope") === "organization" ? NIGHTLY : FORECASTER,
   ];
   const starts = (text: string | undefined) => text?.toLowerCase().startsWith(q) ?? false;
   return { items: all.filter((p) => starts(p.name) || starts(p.email)).slice(0, 20) };
@@ -1182,6 +1246,99 @@ export const VOLUME_PAGE: Overrides = {
     },
   },
 };
+/** A metric view as a person with READ on it sees it: its definition, and the one source they may see. */
+export const METRIC_VIEW = {
+  ...OBJECT_ORDER,
+  id: "mv_sales",
+  kind: "metric_view",
+  name: "sales_metrics",
+  full_name: "main.sales.sales_metrics",
+  comment: "Sales, measured one way.",
+  details: {
+    spec_version: "1.1",
+    dimension_count: 2,
+    measure_count: 2,
+    source: {
+      type: "asset",
+      text: "main.sales.order",
+      objects: [{ id: "tbl_order", full_name: "main.sales.order" }],
+    },
+    filter: "amount > 0",
+    dimensions: [
+      { name: "Order month", expr: "date_trunc('MONTH', order_date)" },
+      { name: "region", expr: "region" },
+    ],
+    measures: [
+      { name: "Revenue", expr: "sum(amount)" },
+      { name: "order_count", expr: "count(1)" },
+    ],
+    yaml: "version: 1.1\nsource: main.sales.order\nfilter: amount > 0\n",
+  },
+  columns: [
+    { name: "order_month", type: "timestamp", nullable: true, comment: null, masked: false, field: "Order month" },
+    { name: "region", type: "string", nullable: true, comment: null, masked: false, field: "region" },
+    {
+      name: "revenue",
+      type: "decimal(22,2)",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "Revenue",
+      measure: true,
+    },
+    {
+      name: "order_count",
+      type: "bigint",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "order_count",
+      measure: true,
+    },
+  ],
+};
+export const METRIC_VIEW_PAGE: Overrides = {
+  ...lookedUp("mv_sales", "metric_view", "main.sales.sales_metrics"),
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales": { json: METRIC_VIEW },
+};
+/** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
+const volume = (id: string, schema: string, name: string) => ({
+  ...object(id, "volume", name, { managed: true }),
+  full_name: `main.${schema}.${name}`,
+});
+export const FILES_PAGE: Overrides = {
+  ...VOLUME_PAGE,
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": {
+    json: { items: [volume("vol_invoices", "sales", "invoices")] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
+    json: { items: [volume("vol_landing", "raw", "landing")] },
+  },
+};
+/** What two teams were given on a table, a volume and a secret (the secret has no page to open). */
+export const SHARED_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared": {
+    json: {
+      items: [
+        { id: "g1", object: "table/tbl_order", name: "main.sales.order", verb: "READ" },
+        { id: "g2", object: "table/tbl_order", name: "main.sales.order", verb: "WRITE" },
+        { id: "g3", object: "volume/vol_landing", name: "main.raw.landing", verb: "READ" },
+        { id: "g4", object: "secret/sec_smtp", name: "smtp", verb: "READ", expires_at: "2027-01-31T09:00:00Z" },
+      ].map((x) => ({
+        ...x,
+        kind: "",
+        grantee: { kind: "group", id: "grp_eng", name: "data-eng" },
+        granted_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+        granted_at: "2026-11-20T09:00:00Z",
+      })),
+    },
+  },
+};
+/** A workspace without a volume. */
+export const NO_VOLUMES: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": { json: { items: [] } },
+};
 /** A dropped schema with a table dropped with it, and a table on its own whose name was taken since. */
 export const DROPPED_PAGE: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": {
@@ -1409,6 +1566,28 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
+/** A returning person's Home: the newest is a query the list still knows, the last one is not. */
+export const HOME: components["schemas"]["HomeBody"] = {
+  workspace_id: WORKSPACE.id,
+  recent: [
+    { kind: "query", id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1", state: "running", at: "2026-11-28T17:40:40Z" },
+    { kind: "query", id: "stmt_2", state: "failed", at: "2026-11-28T17:38:51Z" },
+    { kind: "query", id: "stmt_3", state: "succeeded", at: "2026-11-28T17:20:00Z" },
+    { kind: "query", id: "stmt_4", state: "cancelled", at: "2026-11-28T17:10:00Z" },
+  ],
+  failed_runs: [],
+  first_steps: {
+    done: 1,
+    total: 3,
+    steps: [
+      { step: "mcp_connected", at: "2026-11-20T09:00:00Z" },
+      { step: "data_connected", at: null },
+      { step: "first_query", at: null },
+    ],
+  },
+  compute: { name: "default", state: "running", size: "XS", idle_timeout_seconds: 1800 },
+};
+
 export const CAPABILITIES_CREATE_COMPUTE = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
@@ -1461,6 +1640,7 @@ export const NB_VERSIONS = {
     {
       version: "s14",
       kind: "save",
+      current: true,
       committed_at: "2026-11-28T17:30:00Z",
       size: 900,
       written_by: { kind: "person", id: "p-1", name: "Asha Rao" },
@@ -1468,11 +1648,12 @@ export const NB_VERSIONS = {
     {
       version: "s9",
       kind: "save",
+      current: false,
       committed_at: "2026-11-27T09:12:00Z",
       size: 640,
       written_by: { kind: "person", id: "usr_bea", name: "Bea Lindqvist" },
     },
-    { version: "x7f2c", kind: "outside", committed_at: "2026-11-20T16:05:00Z", size: 512 },
+    { version: "x7f2c", kind: "outside", current: false, committed_at: "2026-11-20T16:05:00Z", size: 512 },
   ],
 };
 /** Bea's earlier version `s9`, as the relay's `?version=` read gives it. */
@@ -1503,8 +1684,12 @@ export type Stubs = {
   idle: () => Promise<void>;
 };
 
-/** Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204). */
-export type Overrides = Record<string, { status?: number; json?: unknown }>;
+export type Answer = { status?: number; json?: unknown };
+/**
+ * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
+ * A list answers one call each, in order; its last goes on answering.
+ */
+export type Overrides = Record<string, Answer | Answer[]>;
 
 /** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
  * console read again what it watches. */
@@ -1587,6 +1772,7 @@ export const fullRun = (i: number, state: string, extra: Record<string, unknown>
   job_id: "job_daily_device_stats",
   job_name: "daily_device_stats",
   job_version: 3,
+  first_job_version: 3,
   parameters: {},
   state,
   trigger_kind: "cron",
@@ -1673,6 +1859,62 @@ export const JOB_RUNS = {
   items: [fullRun(212, "failed"), fullRun(211, "succeeded", { trigger_kind: "manual" })],
 };
 
+const COMPARED = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const compared = (task_key: string, seconds: number, extra: Record<string, unknown> = {}) => ({
+  id: `att_${task_key}`,
+  task_key,
+  task_kind: "sql",
+  repair_pass: 0,
+  attempt: 1,
+  state: "succeeded",
+  query_ids: [],
+  error_class: null,
+  started_at: "2026-11-27T02:01:00Z",
+  ended_at: new Date(Date.UTC(2026, 10, 27, 2, 1, seconds)).toISOString().replace(".000Z", "Z"),
+  ...extra,
+});
+const AGGREGATE = compared("aggregate", 20, { task_kind: "python" });
+const version = (number: number, average: string) => ({
+  id: `jv_${number}`,
+  number,
+  source: "ui",
+  created_by: "usr_ada",
+  created_at: "2026-11-26T09:00:00Z",
+  definition: {
+    tasks: [
+      { key: "prepare", kind: "sql", statements: ["SELECT 1"] },
+      {
+        key: "extract",
+        kind: "sql",
+        after: ["prepare"],
+        statements: [`SELECT region,\n  ${average} AS avg_temp\nFROM main.ops.readings_daily`],
+      },
+      { key: "aggregate", kind: "python", file: "jobs/aggregate.py", after: ["extract"] },
+    ],
+  },
+});
+/** Compare runs, 211 with 212: version 3 divides by zero in `extract`, so `aggregate` has no attempt in 212. */
+export const COMPARE_PAGE = {
+  [`GET ${COMPARED}/runs/run_211`]: {
+    json: fullRun(211, "succeeded", { job_version: 2, trigger_kind: "manual", parameters: { day: "2026-11-26" } }),
+  },
+  [`GET ${COMPARED}/runs/run_212`]: { json: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }) },
+  [`GET ${COMPARED}/runs/run_211/tasks`]: {
+    json: { items: [compared("prepare", 42), compared("extract", 40), AGGREGATE] },
+  },
+  [`GET ${COMPARED}/runs/run_212/tasks`]: {
+    json: {
+      items: [
+        compared("prepare", 43),
+        compared("extract", 41, { attempt: 2, state: "failed", error_class: "DIVIDE_BY_ZERO" }),
+      ],
+    },
+  },
+  [`GET ${COMPARED}/jobs/job_daily_device_stats/versions`]: {
+    json: { items: [version(3, "sum(temp_c) / count(*)"), version(2, "try_divide(sum(temp_c), count(*))")] },
+  },
+} satisfies Overrides;
+
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
 /** The Admin area's frame also reads the organization, for its name. */
 const ADMIN_READ = "/api/v1/org";
@@ -1732,9 +1974,15 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (route) => route.fulfill({ json: { cells: [] } }),
   );
 
+  /** How many calls each override has answered. */
+  const overrideCalls = new Map<string, number>();
   async function reply(route: Route, method: string, url: URL) {
-    const override = overrides[`${method} ${url.pathname}`];
+    const key = `${method} ${url.pathname}`;
+    const own = overrides[key];
+    const nth = overrideCalls.get(key) ?? 0;
+    const override = Array.isArray(own) ? own[Math.min(nth, own.length - 1)] : own;
     if (override) {
+      overrideCalls.set(key, nth + 1);
       await (override.json === undefined
         ? route.fulfill({ status: override.status ?? 200 })
         : route.fulfill({ status: override.status ?? 200, json: override.json }));
@@ -1904,6 +2152,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CREDENTIALS;
       case "/api/v1/me/sessions":
         return MY_SESSIONS;
+      case "/api/v1/org/system/health":
+        return SYSTEM_HEALTH;
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -1922,6 +2172,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
         return OBJECT_ORDER;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
+        return HEALTH;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
+        return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
@@ -2114,6 +2368,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
@@ -2177,3 +2432,34 @@ function teamConflict(method: string, path: string, request: Request): boolean {
   }
   return false;
 }
+
+/** An external Postgres, registered as the catalog `crm`. */
+export const FOREIGN = {
+  id: "cat_crm",
+  name: "crm",
+  kind: "foreign",
+  owner: "usr_asha",
+  comment: null,
+  created_at: NOW,
+  version: 1,
+  connection: "con_crm",
+};
+
+export const CRM = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+    json: { items: [{ id: "cat_crm", kind: "catalog", full_name: "crm" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm": { json: FOREIGN },
+  // As the server lists them: no id, a schema is its name.
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas": {
+    json: { items: [{ name: "public" }, { name: "sales" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas/sales/tables": {
+    json: {
+      items: [
+        { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
+        { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
+      ],
+    },
+  },
+};

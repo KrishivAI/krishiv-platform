@@ -25,8 +25,17 @@ export const catalogKeys = {
   branchAll: (ws: string) => ["w", ws, "branch"] as const,
   branches: (ws: string, table?: string) => ["w", ws, "branch", "list", table ?? ""] as const,
   commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
+  /** Under the same root as the commits: a commit changes both. */
+  stats: (ws: string, id: string) => ["w", ws, "table", "stats", id] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
+  /**
+   * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.
+   */
+  places: (ws: string) => ["w", ws, "volume", "places"] as const,
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,
+  /** A file's versions, or the files deleted at its path: read again with the folders. No prefix has this shape. */
+  fileVersions: (ws: string, vol: string, path: string, which: "live" | "deleted") =>
+    ["w", ws, "volume", "files", vol, "versions", path, which] as const,
 };

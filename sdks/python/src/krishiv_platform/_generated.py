@@ -7,6 +7,20 @@ from __future__ import annotations
 from typing import Any, Literal, NotRequired, Required, TypeAlias, TypedDict, Union
 
 
+class AcceptInvitation(TypedDict):
+    """`POST /api/v1/auth/invitations/{code}:accept`. Under `password_and_second_step` it sets the password; under
+    `passkey_only` and `oidc_only` the body is `{}`."""
+
+    password: NotRequired["Secret"]
+
+
+class Accepted(TypedDict):
+    """The answer of `:accept`: a sign-in state, or under `oidc_only` the provider's address (as `:begin`)."""
+
+    authorization_url: NotRequired[str]
+    state: NotRequired["SignInState"]
+
+
 class AddedPerson(TypedDict):
     """The answer of an add: the person and the invitation's code."""
 
@@ -53,6 +67,54 @@ class AgentOwner(TypedDict):
     kind: Required["AgentOwnerKind"]
 
 
+class Alert(TypedDict):
+    """An alert definition."""
+
+    condition: Required["Condition"]
+    destinations: NotRequired[list[str]]
+    every_minutes: Required[int]
+    for_seconds: NotRequired[int]
+    on_no_data: NotRequired["OnNoData"]
+    panel: NotRequired[Union["PanelRef", None]]
+    parameters: NotRequired[dict[str, str]]
+    saved_query: Required[str]
+    title: Required[str]
+    version: Required[int]
+
+
+class AlertEvaluation(TypedDict):
+    """One evaluation of an alert."""
+
+    alert_version: Required[int]
+    ended_at: Required[str]
+    error_class: NotRequired[Union[str, None]]
+    id: Required[str]
+    observed: NotRequired[Union[float, None]]
+    started_at: Required[str]
+    state: Required[str]
+    statement_id: NotRequired[Union[str, None]]
+
+
+class AlertObject(TypedDict):
+    """An alert with its current document and state."""
+
+    created_at: Required[str]
+    created_by: Required["ObjectAuthor"]
+    document: Required[dict[str, Any]]
+    enabled: Required[bool]
+    id: Required[str]
+    last_evaluated_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
+    query_changed: Required[bool]
+    run_as: Required["ObjectAuthor"]
+    saved_query_version: Required[int]
+    state: Required[str]
+    state_since: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
 class AlertRule(TypedDict):
     """An alert rule as the API answers it."""
 
@@ -78,6 +140,21 @@ class AlertRuleChange(TypedDict):
     for_seconds: NotRequired[Union[int, None]]
     name: NotRequired[Union[str, None]]
     params: NotRequired[Union[dict[str, Any], None]]
+
+
+class Attempt(TypedDict):
+    """One attempt in `GET /runs/{run}/tasks`."""
+
+    attempt: Required[int]
+    ended_at: NotRequired[Union[str, None]]
+    error_class: NotRequired[Union[str, None]]
+    id: Required[str]
+    query_ids: Required[list[str]]
+    repair_pass: Required[int]
+    started_at: NotRequired[Union[str, None]]
+    state: Required[str]
+    task_key: Required[str]
+    task_kind: Required[str]
 
 
 class AuditActionInfo(TypedDict):
@@ -307,7 +384,9 @@ class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
     comment: NotRequired[Union[str, None]]
+    field: NotRequired[str]
     masked: Required[bool]
+    measure: NotRequired[bool]
     name: Required[str]
     nullable: Required[bool]
     type: Required[str]
@@ -339,6 +418,7 @@ class ChainLink(TypedDict):
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
+    tag: NotRequired[str]
     through: NotRequired[str]
     verb: Required[str]
 
@@ -611,6 +691,12 @@ class ComputePrincipal(TypedDict):
     name: Required[str]
 
 
+class ComputeResize(TypedDict):
+    """The body of `:resize`."""
+
+    size: Required[str]
+
+
 class ComputeSize(TypedDict):
     """One size."""
 
@@ -634,6 +720,22 @@ class ComputeToken(TypedDict):
 
     expires_at: Required[str]
     token: Required["Secret"]
+
+
+class ConditionAnyRows(TypedDict):
+    """The query returned at least one row."""
+
+    type: Required[Literal["any_rows"]]
+
+
+class ConditionThreshold(TypedDict):
+    """One number made of a column compares so with a threshold."""
+
+    column: Required[str]
+    operator: Required["Operator"]
+    reduce: Required["Reduce"]
+    threshold: Required[float]
+    type: Required[Literal["threshold"]]
 
 
 class ContextItem(TypedDict):
@@ -678,6 +780,15 @@ class CreateAgent(TypedDict):
     software: NotRequired[str]
 
 
+class CreateAlert(TypedDict):
+    """`POST /alerts`."""
+
+    document: Required["Alert"]
+    name: Required[str]
+    note: NotRequired[Union[str, None]]
+    saved_query_version: Required[int]
+
+
 class CreateCredential(TypedDict):
     """`POST /org/agents/{agent}/credentials`."""
 
@@ -688,6 +799,14 @@ class CreateDashboard(TypedDict):
     document: Required["Dashboard"]
     name: Required[str]
     note: NotRequired[Union[str, None]]
+
+
+class CreateJob(TypedDict):
+    """`POST /jobs`."""
+
+    definition: Required[dict[str, Any]]
+    name: Required[str]
+    run_as: NotRequired[Union[str, None]]
 
 
 class CreateNotebookSession(TypedDict):
@@ -708,6 +827,13 @@ class CreatedToken(TypedDict):
 
     secret: Required["Secret"]
     token: Required["Token"]
+
+
+class CreatedTrustRule(TypedDict):
+    """A trust rule just made."""
+
+    rule: Required["TrustRule"]
+    warning: NotRequired[str]
 
 
 class Webhook(TypedDict):
@@ -772,7 +898,15 @@ class DashboardObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
+    version: Required[int]
+
+
+class DashboardRun(TypedDict):
+    """The answer of a run: what each panel reads its rows from."""
+
+    panels: Required[list["PanelRun"]]
     version: Required[int]
 
 
@@ -1016,6 +1150,7 @@ class FileVersionEntry(TypedDict):
     """A version of a file whose bytes are still held."""
 
     committed_at: Required[str]
+    current: Required[bool]
     kind: Required["VersionKind"]
     size: NotRequired[int]
     version: Required[str]
@@ -1029,6 +1164,29 @@ class FileVersionList(TypedDict):
     deleted: NotRequired[list["DeletedFile"]]
     next_page_token: NotRequired["PageToken"]
     versions: Required[list["FileVersionEntry"]]
+
+
+class FireTime(TypedDict):
+    """When a schedule fires once."""
+
+    asked_local_time: NotRequired[str]
+    dst: Required[str]
+    fire_time: Required[str]
+    local_time: Required[str]
+
+
+class FiresPage(TypedDict):
+    """One page of `GET /jobs/fires`."""
+
+    from_used: Required[str]
+    items: Required[list["JobFire"]]
+    next_page_token: NotRequired["PageToken"]
+
+
+class FiresPreview(TypedDict):
+    """The answer of `GET /jobs/fires/preview`."""
+
+    items: Required[list["FireTime"]]
 
 
 class FirstStep(TypedDict):
@@ -1204,13 +1362,62 @@ class IssuedToken(TypedDict):
 
     access_token: Required["Secret"]
     expires_in: Required[int]
+    issued_token_type: NotRequired[str]
+    scope: NotRequired[str]
     token_type: Required[str]
+
+
+class Job(TypedDict):
+    """A job as the API answers it."""
+
+    created_at: Required[str]
+    current_version: Required[int]
+    definition: Required[dict[str, Any]]
+    id: Required[str]
+    managed_by: Required[str]
+    name: Required[str]
+    owner: Required["JobPrincipal"]
+    paused: Required[bool]
+    recent_runs: Required[list["RunBrief"]]
+    run_as: Required["JobPrincipal"]
+    updated_at: Required[str]
+    version: Required[int]
 
 
 class JobAttribution(TypedDict):
     """Which work has its job on its time."""
 
     task_kinds: Required[list[str]]
+
+
+class JobFire(FireTime):
+    """One coming fire of a job's trigger."""
+
+    job_id: Required[str]
+    job_name: Required[str]
+    overlap_policy: Required[str]
+    paused: Required[bool]
+    time_zone: Required[str]
+    trigger_id: Required[str]
+
+
+class JobPrincipal(TypedDict):
+    """A principal as a job names it."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[str]
+
+
+class JobVersion(TypedDict):
+    """One version in `GET /jobs/{job}/versions`, newest first."""
+
+    created_at: Required[str]
+    created_by: Required["JobPrincipal"]
+    definition: Required[dict[str, Any]]
+    id: Required[str]
+    number: Required[int]
+    source: Required[str]
 
 
 class Kernel(TypedDict):
@@ -1426,12 +1633,34 @@ class NewPerson(TypedDict):
     name: Required[str]
 
 
+class NewTag(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/tags`."""
+
+    allowed_values: NotRequired[list[str]]
+    description: NotRequired[str]
+    key: Required[str]
+
+
 class NewToken(TypedDict):
     """The body that makes a token."""
 
     expires_at: NotRequired[str]
     name: Required[str]
     scope: NotRequired[Literal["read", "run", "write"]]
+    workspaces: NotRequired[list["WorkspaceId"]]
+
+
+class NewTrustRule(TypedDict):
+    """The body that makes a trust rule."""
+
+    claims: Required[dict[str, str]]
+    expires_at: NotRequired[str]
+    issuer: NotRequired[str]
+    keys: NotRequired[dict[str, Any]]
+    never_expires: NotRequired[bool]
+    provider: Required[Literal["github", "gitlab", "kubernetes"]]
+    scope: NotRequired[Literal["read", "run", "write"]]
+    token_minutes: NotRequired[int]
     workspaces: NotRequired[list["WorkspaceId"]]
 
 
@@ -1506,6 +1735,7 @@ class ObjectAuthor(TypedDict):
 
     id: Required[str]
     kind: Required[str]
+    name: Required[str]
 
 
 ObjectDiff = TypedDict(
@@ -1561,6 +1791,7 @@ class ObjectSummary(TypedDict):
     created_by: Required["ObjectAuthor"]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     title: Required[str]
     updated_at: Required[str]
     version: Required[int]
@@ -1685,6 +1916,22 @@ class Panel(TypedDict):
     viz: Required["Viz"]
 
 
+class PanelRef(TypedDict):
+    """A panel of a dashboard."""
+
+    dashboard: Required[str]
+    panel: Required[str]
+
+
+class PanelRun(TypedDict):
+    """One panel of a run. A panel that could not start leaves the others alone."""
+
+    error_class: NotRequired[Union[str, None]]
+    error_message: NotRequired[Union[str, None]]
+    panel: Required[str]
+    statement_id: NotRequired[Union[str, None]]
+
+
 class PanelSourceNone(TypedDict):
     """No rows: a text panel."""
 
@@ -1754,6 +2001,15 @@ class PasswordSignIn(TypedDict):
     password: Required["Secret"]
 
 
+class PatchJob(TypedDict):
+    """`PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged
+    into the old one) and makes a new version."""
+
+    definition: NotRequired[Union[dict[str, Any], None]]
+    name: NotRequired[Union[str, None]]
+    run_as: NotRequired[Union[str, None]]
+
+
 class Person(TypedDict):
     """A person of the organization."""
 
@@ -1775,12 +2031,140 @@ class PersonPatch(TypedDict):
     name: NotRequired[str]
 
 
+class PlanChange(TypedDict):
+    """One change of a plan."""
+
+    action: Required[str]
+    address: Required[str]
+    fields: NotRequired[list[str]]
+
+
+class PlanDrift(TypedDict):
+    """A difference that no deployment made."""
+
+    address: Required[str]
+    field: NotRequired[Union[str, None]]
+    kept: Required[bool]
+
+
+PlanIdentity = TypedDict(
+    "PlanIdentity",
+    {
+        "address": "Required[str]",
+        "from": "Required[str]",
+        "to": "Required[str]",
+    },
+)
+
+
+class PlanRequest(TypedDict):
+    """The body of `deployments:plan`: a project, or a rollback alone."""
+
+    bundle: NotRequired[Union[str, None]]
+    isolate: NotRequired[Union[str, None]]
+    params: NotRequired[Union[dict[str, str], None]]
+    resources: NotRequired[Union[list["ResourceBody"], None]]
+    rollback: NotRequired[Union[dict[str, Any], None]]
+    run_as: NotRequired[Union[str, None]]
+
+
 class PrincipalRef(TypedDict):
     """A principal by kind and id."""
 
     id: Required[str]
     kind: Required["PrincipalKind"]
     name: NotRequired[str]
+
+
+class ProjectDeployment(TypedDict):
+    """One deployment."""
+
+    by: Required[str]
+    by_id: Required[str]
+    cancel_asked: Required[bool]
+    created_at: Required[str]
+    ended_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    outcome: Required[str]
+    previous: NotRequired[Union[str, None]]
+    rollback_to: NotRequired[Union[str, None]]
+    run_as: NotRequired[Union["ProjectPrincipal", None]]
+    state: Required[str]
+    stored: Required[bool]
+    version: Required[str]
+
+
+class ProjectDeploymentDetail(ProjectDeployment):
+    """One deployment with how far each resource is."""
+
+    resources: Required[list["ProjectDeploymentResource"]]
+
+
+class ProjectDeploymentResource(TypedDict):
+    """One resource of a deployment."""
+
+    action: Required[str]
+    address: Required[str]
+    error: NotRequired[Union[str, None]]
+    error_class: NotRequired[Union[str, None]]
+    object_id: NotRequired[Union[str, None]]
+    state: Required[str]
+
+
+class ProjectPlan(TypedDict):
+    """A plan, as `deployments:plan` answers it."""
+
+    base: NotRequired[Union[str, None]]
+    base_deployment: NotRequired[Union[str, None]]
+    changes: Required[list["PlanChange"]]
+    drift: Required[list["PlanDrift"]]
+    expires_at: Required[str]
+    id: Required[str]
+    identities: Required[list["PlanIdentity"]]
+    kept: Required[list[str]]
+    rollback_to: NotRequired[Union[str, None]]
+    target: Required[str]
+    unchanged: Required[bool]
+    version: Required[str]
+
+
+class ProjectPrincipal(TypedDict):
+    """A person or service principal, as these answers name one."""
+
+    active: Required[bool]
+    id: Required[str]
+    name: Required[str]
+
+
+class ProjectTarget(TypedDict):
+    """One target."""
+
+    current: NotRequired[Union["ProjectDeployment", None]]
+    owner: NotRequired[Union["ProjectPrincipal", None]]
+    people: NotRequired[Union[list["ProjectTargetPerson"], None]]
+    people_truncated: Required[bool]
+    per_person: Required[bool]
+    project: Required[str]
+    target: Required[str]
+
+
+class ProjectTargetItem(TypedDict):
+    """A target in the list of projects."""
+
+    current_deployment: NotRequired[Union[str, None]]
+    inactive_people: NotRequired[Union[int, None]]
+    owner: NotRequired[Union["ProjectPrincipal", None]]
+    people: NotRequired[Union[int, None]]
+    per_person: Required[bool]
+    project: Required[str]
+    target: Required[str]
+
+
+class ProjectTargetPerson(TypedDict):
+    """One person's row of a per-person target."""
+
+    current_deployment: NotRequired[Union[str, None]]
+    person: Required["ProjectPrincipal"]
 
 
 class ProviderCheck(TypedDict):
@@ -1888,11 +2272,26 @@ class RenameRequest(TypedDict):
     schema_id: NotRequired[Union[str, None]]
 
 
+class RepairRun(TypedDict):
+    """`POST /runs/{run}:repair`."""
+
+    accept_unfinished: NotRequired[bool]
+    tasks: NotRequired[Union[list[str], None]]
+    version: NotRequired["RepairVersion"]
+
+
+class ResourceBody(TypedDict):
+    """One resolved resource."""
+
+    address: Required[str]
+    spec: Required[dict[str, Any]]
+
+
 class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "compute policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -1951,6 +2350,59 @@ class Roles(TypedDict):
     roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
 
 
+class Run(TypedDict):
+    """A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as
+    `unknown`."""
+
+    actor: NotRequired[Union["JobPrincipal", None]]
+    ended_at: NotRequired[Union[str, None]]
+    fire_time: NotRequired[Union[str, None]]
+    first_job_version: NotRequired[Union[int, None]]
+    id: Required[str]
+    job_id: Required[str]
+    job_name: Required[str]
+    job_version: NotRequired[Union[int, None]]
+    parameters: Required[dict[str, str]]
+    queued_at: Required[str]
+    repair_pass: Required[int]
+    started_at: NotRequired[Union[str, None]]
+    state: Required[str]
+    trigger_kind: Required[str]
+    wait_reason: NotRequired[Union[str, None]]
+
+
+class RunBrief(TypedDict):
+    """A run in [`Job::recent_runs`]."""
+
+    id: Required[str]
+    queued_at: Required[str]
+    state: Required[str]
+
+
+class RunDashboard(TypedDict):
+    """`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller."""
+
+    panels: NotRequired[Union[list[str], None]]
+    time_range: NotRequired[Union[str, None]]
+    variables: NotRequired[dict[str, str]]
+
+
+class RunEvent(TypedDict):
+    """One move in `GET /runs/{run}/events`, the run's timeline."""
+
+    at: Required[str]
+    detail: Required[dict[str, Any]]
+    id: Required[str]
+    kind: Required[str]
+    seq: Required[int]
+
+
+class RunJob(TypedDict):
+    """`POST /jobs/{job}:run`."""
+
+    parameters: NotRequired[dict[str, str]]
+
+
 class RunRequest(TypedDict):
     """`POST /statements`'s body. Its `Debug` leaves the text out."""
 
@@ -1981,6 +2433,7 @@ class SavedQueryObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
     version: Required[int]
 
@@ -2176,6 +2629,12 @@ class StatsItem(TypedDict):
     total_records: NotRequired[Union[int, None]]
 
 
+class SuffixBody(TypedDict):
+    """The answer of [`MAKE_SUFFIX`]."""
+
+    suffix: Required[str]
+
+
 class SuspendAgent(TypedDict):
     """`POST /org/agents/{agent}:suspend`."""
 
@@ -2203,6 +2662,55 @@ class TableStats(TypedDict):
     items: Required[list["StatsItem"]]
     muted_at: NotRequired[Union[str, None]]
     next_page_token: NotRequired[Union["PageToken", None]]
+
+
+class Tag(TypedDict):
+    """A governed tag."""
+
+    allowed_values: Required[list[str]]
+    created_at: Required[str]
+    created_by: Required["PrincipalRef"]
+    description: NotRequired[str]
+    id: Required[str]
+    key: Required[str]
+    owner: Required["PrincipalRef"]
+    updated_at: Required[str]
+
+
+class TagAssignment(TypedDict):
+    """A tag on an object or one of its columns."""
+
+    assigned_at: Required[str]
+    assigned_by: Required["PrincipalRef"]
+    column: NotRequired[str]
+    id: Required["TagAssignmentId"]
+    key: Required[str]
+    name: NotRequired[str]
+    object: Required[str]
+    tag: Required[str]
+    value: NotRequired[str]
+
+
+class TagAssignmentBody(TypedDict):
+    """The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`."""
+
+    column: NotRequired[str]
+    value: NotRequired[str]
+
+
+class TagAssignmentPage(TypedDict):
+    """One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees."""
+
+    items: Required[list["TagAssignment"]]
+    next_page_token: NotRequired["PageToken"]
+    truncated: NotRequired[bool]
+
+
+class TagPatch(TypedDict):
+    """The body of `PATCH /api/v1/w/{ws}/tags/{tag}`: the fields to change; an absent one is kept."""
+
+    allowed_values: NotRequired[list[str]]
+    description: NotRequired[str]
 
 
 class Team(TypedDict):
@@ -2239,19 +2747,44 @@ class Token(TypedDict):
 
 
 class TokenRequest(TypedDict):
-    """`POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code."""
+    """`POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code, or a pipeline exchanges an
+    outside token for a service principal's token (RFC 8693)."""
 
+    actor_token: NotRequired["Secret"]
+    audience: NotRequired[str]
+    client_id: NotRequired[str]
     code: NotRequired["Secret"]
     code_verifier: NotRequired["Secret"]
     device_code: NotRequired["Secret"]
     grant_type: Required["GrantType"]
     redirect_uri: NotRequired[str]
+    requested_token_type: NotRequired[str]
+    scope: NotRequired[str]
+    subject_token: NotRequired["Secret"]
+    subject_token_type: NotRequired[str]
 
 
 class TransferAgent(TypedDict):
     """`POST /org/agents/{agent}:transfer`."""
 
     owner: Required["AgentOwner"]
+
+
+class TrustRule(TypedDict):
+    """A trust rule as a list shows it."""
+
+    claims: Required[dict[str, str]]
+    created_at: Required[str]
+    created_by: Required["PrincipalRef"]
+    expires_at: NotRequired[str]
+    id: Required["TrustRuleId"]
+    issuer: Required[str]
+    keys_pasted: Required[bool]
+    last_used_at: NotRequired[str]
+    provider: Required["TrustProvider"]
+    scope: Required["TokenScope"]
+    token_minutes: Required[int]
+    workspaces: Required[list["WorkspaceId"]]
 
 
 class UndropAnswer(TypedDict):
@@ -2270,6 +2803,15 @@ class UndropRequest(TypedDict):
     """`POST /{catalogs|schemas|objects}/{id}:undrop` body."""
 
     as_name: NotRequired[Union[str, None]]
+
+
+class UpdateAlert(TypedDict):
+    """`PATCH /alerts/{alert}`."""
+
+    document: NotRequired[Union["Alert", None]]
+    enabled: NotRequired[Union[bool, None]]
+    note: NotRequired[Union[str, None]]
+    saved_query_version: NotRequired[Union[int, None]]
 
 
 class UpdateDashboard(TypedDict):
@@ -2527,6 +3069,8 @@ ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
 
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
 
+Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
+
 ContextDocument: TypeAlias = dict[str, Any]
 
 ContextItemId: TypeAlias = str
@@ -2553,7 +3097,7 @@ GrantId: TypeAlias = str
 
 GrantSource: TypeAlias = Union[Union[Literal["direct"], str], dict[str, Any]]
 
-GrantType: TypeAlias = Literal["device_code", "authorization_code"]
+GrantType: TypeAlias = Literal["device_code", "authorization_code", "urn:ietf:params:oauth:grant-type:token-exchange"]
 
 GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inherited"], str]
 
@@ -2579,11 +3123,17 @@ LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
 McpClientId: TypeAlias = str
 
+ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
+
 OidcProviderId: TypeAlias = str
+
+OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
 OperationId: TypeAlias = str
 
 OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
+
+Operator: TypeAlias = Literal["gt", "gte", "lt", "lte", "eq", "ne"]
 
 OrgId: TypeAlias = str
 
@@ -2609,7 +3159,11 @@ QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
 
+Reduce: TypeAlias = Literal["first", "min", "max", "sum", "avg"]
+
 Refresh: TypeAlias = Literal["off", "one_minute", "five_minutes", "fifteen_minutes", "one_hour"]
+
+RepairVersion: TypeAlias = Literal["current", "original"]
 
 Role: TypeAlias = Union[Literal["viewer", "operator", "admin", "org_admin"], str]
 
@@ -2639,6 +3193,8 @@ SupportId: TypeAlias = str
 
 TableId: TypeAlias = str
 
+TagAssignmentId: TypeAlias = str
+
 TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
@@ -2649,9 +3205,13 @@ TlsRoot: TypeAlias = Union[Literal["public", "platform", "admin"], str]
 
 TokenId: TypeAlias = str
 
-TokenKind: TypeAlias = Union[Literal["personal", "service", "cli"], str]
+TokenKind: TypeAlias = Union[Literal["personal", "service", "cli", "exchange"], str]
 
 TokenScope: TypeAlias = Union[Literal["read", "run", "write"], str]
+
+TrustProvider: TypeAlias = Union[Literal["github", "gitlab", "kubernetes"], str]
+
+TrustRuleId: TypeAlias = str
 
 UsageBasis: TypeAlias = Union[Literal["queries", "hours"], str]
 
@@ -2672,6 +3232,8 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 
 __all__ = [
     "OPERATIONS",
+    "AcceptInvitation",
+    "Accepted",
     "AddedPerson",
     "AdmitAgent",
     "Agent",
@@ -2680,9 +3242,13 @@ __all__ = [
     "AgentOwner",
     "AgentOwnerKind",
     "AgentState",
+    "Alert",
+    "AlertEvaluation",
     "AlertKind",
+    "AlertObject",
     "AlertRule",
     "AlertRuleChange",
+    "Attempt",
     "AuditActionInfo",
     "AuditActions",
     "AuditChange",
@@ -2740,9 +3306,13 @@ __all__ = [
     "ComputePolicyList",
     "ComputePolicyPatch",
     "ComputePrincipal",
+    "ComputeResize",
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "Condition",
+    "ConditionAnyRows",
+    "ConditionThreshold",
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
@@ -2750,11 +3320,14 @@ __all__ = [
     "CostTagKeys",
     "CostTags",
     "CreateAgent",
+    "CreateAlert",
     "CreateCredential",
     "CreateDashboard",
+    "CreateJob",
     "CreateNotebookSession",
     "CreateSavedQuery",
     "CreatedToken",
+    "CreatedTrustRule",
     "CreatedWebhook",
     "Credential",
     "CredentialId",
@@ -2763,6 +3336,7 @@ __all__ = [
     "Credentials",
     "Dashboard",
     "DashboardObject",
+    "DashboardRun",
     "DashboardVersion",
     "Deactivate",
     "DeleteAnswer",
@@ -2796,6 +3370,9 @@ __all__ = [
     "FileVersionEntry",
     "FileVersionList",
     "FileWriteHandleId",
+    "FireTime",
+    "FiresPage",
+    "FiresPreview",
     "FirstStep",
     "FirstSteps",
     "FlagList",
@@ -2824,7 +3401,11 @@ __all__ = [
     "InvitationPurpose",
     "InvitedWorkspace",
     "IssuedToken",
+    "Job",
     "JobAttribution",
+    "JobFire",
+    "JobPrincipal",
+    "JobVersion",
     "Kernel",
     "KernelList",
     "KernelStage",
@@ -2857,7 +3438,9 @@ __all__ = [
     "NewOidcProvider",
     "NewPasskey",
     "NewPerson",
+    "NewTag",
     "NewToken",
+    "NewTrustRule",
     "NewWebhook",
     "NotMetered",
     "NotebookHandover",
@@ -2871,6 +3454,7 @@ __all__ = [
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
+    "ObjectPrivilege",
     "ObjectSummary",
     "ObjectVersion",
     "OidcBegin",
@@ -2878,10 +3462,12 @@ __all__ = [
     "OidcProvider",
     "OidcProviderId",
     "OidcProviderPatch",
+    "OnNoData",
     "OneUseCode",
     "Operation",
     "OperationId",
     "OperationState",
+    "Operator",
     "OrgId",
     "OrgNamed",
     "OrgQuotaValues",
@@ -2890,6 +3476,8 @@ __all__ = [
     "OwnedObject",
     "PageToken",
     "Panel",
+    "PanelRef",
+    "PanelRun",
     "PanelSource",
     "PanelSourceNone",
     "PanelSourceSavedQuery",
@@ -2902,14 +3490,27 @@ __all__ = [
     "PasskeyResponse",
     "PasswordChange",
     "PasswordSignIn",
+    "PatchJob",
     "Person",
     "PersonId",
     "PersonPatch",
     "PersonState",
     "PinnedField",
+    "PlanChange",
+    "PlanDrift",
+    "PlanIdentity",
+    "PlanRequest",
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
+    "ProjectDeployment",
+    "ProjectDeploymentDetail",
+    "ProjectDeploymentResource",
+    "ProjectPlan",
+    "ProjectPrincipal",
+    "ProjectTarget",
+    "ProjectTargetItem",
+    "ProjectTargetPerson",
     "ProviderCheck",
     "ProviderTest",
     "PurgeAnswer",
@@ -2919,9 +3520,13 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "Reduce",
     "Refresh",
     "RegisteredClient",
     "RenameRequest",
+    "RepairRun",
+    "RepairVersion",
+    "ResourceBody",
     "ResourceRef",
     "RestoreRequest",
     "RestoreVersion",
@@ -2931,6 +3536,11 @@ __all__ = [
     "Role",
     "RoleBinding",
     "Roles",
+    "Run",
+    "RunBrief",
+    "RunDashboard",
+    "RunEvent",
+    "RunJob",
     "RunRequest",
     "SavedQuery",
     "SavedQueryObject",
@@ -2964,12 +3574,19 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "SuffixBody",
     "SupportId",
     "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
     "TableId",
     "TableStats",
+    "Tag",
+    "TagAssignment",
+    "TagAssignmentBody",
+    "TagAssignmentId",
+    "TagAssignmentPage",
+    "TagPatch",
     "Team",
     "TeamId",
     "TeamRef",
@@ -2982,8 +3599,12 @@ __all__ = [
     "TokenRequest",
     "TokenScope",
     "TransferAgent",
+    "TrustProvider",
+    "TrustRule",
+    "TrustRuleId",
     "UndropAnswer",
     "UndropRequest",
+    "UpdateAlert",
     "UpdateDashboard",
     "UpdateSavedQuery",
     "UploadAnswer",
@@ -3024,6 +3645,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
+    "accept_invitation": ("POST", "/api/v1/auth/invitations/{code}:accept"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
     "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
@@ -3033,14 +3655,17 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
+    "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
+    "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
+    "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
@@ -3050,6 +3675,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
+    "create_job": ("POST", "/api/v1/w/{ws}/jobs"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
     "create_notebook_ticket": ("POST", "/api/v1/w/{ws}/notebook-tickets"),
@@ -3059,7 +3685,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_statement_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/statement-tokens"),
+    "create_tag": ("POST", "/api/v1/w/{ws}/tags"),
     "create_team": ("POST", "/api/v1/org/teams"),
+    "create_trust_rule": ("POST", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
     "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
@@ -3068,6 +3696,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "declare_cost_tags": ("PUT", "/api/v1/org/cost-tags"),
     "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
     "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
+    "delete_alert": ("DELETE", "/api/v1/w/{ws}/alerts/{alert}"),
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
@@ -3077,6 +3706,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
+    "delete_job": ("DELETE", "/api/v1/w/{ws}/jobs/{job}"),
     "delete_my_credential": ("DELETE", "/api/v1/me/credentials/{credential}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
@@ -3086,7 +3716,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_saved_query": ("DELETE", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
+    "delete_tag": ("DELETE", "/api/v1/w/{ws}/tags/{tag}"),
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
+    "delete_trust_rule": ("DELETE", "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}"),
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
@@ -3096,8 +3728,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
+    "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
+    "get_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
@@ -3115,6 +3749,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
+    "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
@@ -3129,7 +3764,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
+    "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
+    "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
+    "get_project_target": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
+    "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -3140,6 +3779,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
+    "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
@@ -3153,7 +3793,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
+    "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
+    "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
@@ -3171,6 +3813,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_files": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files"),
     "list_flags": ("GET", "/api/v1/org/flags"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
+    "list_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires"),
+    "list_job_versions": ("GET", "/api/v1/w/{ws}/jobs/{job}/versions"),
+    "list_jobs": ("GET", "/api/v1/w/{ws}/jobs"),
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
     "list_members": ("GET", "/api/v1/w/{ws}/members"),
     "list_my_credentials": ("GET", "/api/v1/me/credentials"),
@@ -3182,8 +3827,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
+    "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
+    "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
+    "list_run_tasks": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks"),
+    "list_runs": ("GET", "/api/v1/w/{ws}/runs"),
     "list_saved_queries": ("GET", "/api/v1/w/{ws}/saved-queries"),
     "list_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
@@ -3191,21 +3841,29 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "list_shared": ("GET", "/api/v1/w/{ws}/shared"),
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
+    "list_tag_assignments": ("GET", "/api/v1/w/{ws}/tags/{tag}/assignments"),
+    "list_tags": ("GET", "/api/v1/w/{ws}/tags"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
+    "list_trust_rules": ("GET", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
     "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "make_project_suffix": ("POST", "/api/v1/w/{ws}/projects:suffix"),
     "move_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move"),
     "mute_table_stats": ("PUT", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
+    "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
+    "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
+    "preview_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires/preview"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
     "purge_object": ("POST", "/api/v1/w/{ws}/objects/{id}:purge"),
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
+    "put_project_bundle": ("PUT", "/api/v1/w/{ws}/projects/{project}/bundles/{version}"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "read_file": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
@@ -3220,15 +3878,21 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
+    "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
+    "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
+    "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
+    "resume_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:resume"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
+    "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
+    "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
@@ -3254,11 +3918,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
+    "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
     "unmute_table_stats": ("DELETE", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
+    "update_alert": ("PATCH", "/api/v1/w/{ws}/alerts/{alert}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
@@ -3266,12 +3932,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_context_item": ("PUT", "/api/v1/w/{ws}/context/{item}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
+    "update_job": ("PATCH", "/api/v1/w/{ws}/jobs/{job}"),
     "update_me": ("PATCH", "/api/v1/me"),
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
     "update_saved_query": ("PATCH", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
+    "update_tag": ("PATCH", "/api/v1/w/{ws}/tags/{tag}"),
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),

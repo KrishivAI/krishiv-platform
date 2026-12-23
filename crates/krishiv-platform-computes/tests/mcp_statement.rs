@@ -146,6 +146,16 @@ impl StatementAccess for Unasked {
         Box::pin(async { Err(ApiError::not_found()) })
     }
 
+    fn record_hidden<'a>(
+        &'a self,
+        _caller: &'a krishiv_platform_api::Caller,
+        _recorder: &'a Recorder,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::not_found()) })
+    }
+
     fn outside<'a>(
         &'a self,
         _caller: &'a krishiv_platform_api::Caller,

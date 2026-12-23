@@ -56,8 +56,7 @@ export const statementQuery = (ws: string, id: string | undefined) => ({
 
 export const resultQuery = (ws: string, id: string, enabled: boolean) => ({
   queryKey: keys.statementResult(ws, id),
-  // Without `download` and with `Accept: application/json` the answer is always the JSON page; the path's other
-  // media types (CSV, Parquet) are the browser's download, never read here.
+  // With `Accept: application/json` the answer is always the JSON page.
   queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<ResultPage> =>
     body(
       await api.GET("/api/v1/w/{ws}/statements/{statement}/result", {

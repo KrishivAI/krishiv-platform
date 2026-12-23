@@ -3,7 +3,8 @@
 <!-- Register a database, `/w/{ws}/catalog/__connect`. Step 1 picks a connection or makes one
      (its password is a secret's name, never typed here); the connection is then kept in the address, so a reload
      loses nothing. Step 2 tests it and gives the database its catalog name; the server decides what is allowed, so a
-     test that says no does not block the button. It ends on the database's own page. -->
+     test that says no does not block the button. It ends on the database's own page. While the server takes no catalog
+     over a connection (`FOREIGN_CATALOGS_SERVED`), step 1 stands alone and ends on the connection's page. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -23,6 +24,7 @@
     type ConnectionField,
     type ConnectionForm,
   } from "#lib/catalog/external.ts";
+  import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
@@ -37,8 +39,17 @@
   const client = useQueryClient();
   const chosen = $derived(page.url.searchParams.get("connection") ?? "");
   const choose = (id: string) =>
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page resolved, plus its query string
-    goto(`${resolve("/(app)/w/[ws]/catalog/__connect", { ws })}?connection=${encodeURIComponent(id)}`);
+    FOREIGN_CATALOGS_SERVED
+      ? // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page resolved, plus its query string
+        goto(`${resolve("/(app)/w/[ws]/catalog/__connect", { ws })}?connection=${encodeURIComponent(id)}`)
+      : goto(resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: id }));
+  const alone = $derived(!FOREIGN_CATALOGS_SERVED && chosen === "");
+  const title = $derived(alone ? m.connectNew() : m.connectTitle());
+  const intro = $derived.by(() => {
+    if (alone) return m.connectIntroAlone();
+    if (chosen === "") return m.connectIntro1();
+    return CONNECTION_TEST_SERVED ? m.connectIntro2() : m.connectIntro2NoTest();
+  });
 
   // Step 1.
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -123,7 +134,7 @@
   }
 </script>
 
-<svelte:head><title>{m.connectTitle()} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
 
 {#snippet field(
   id: string,
@@ -155,8 +166,8 @@
 <div class="k-page">
   <div class="k-page-head">
     <div>
-      <h1>{m.connectTitle()}</h1>
-      <p class="sub">{chosen === "" ? m.connectIntro1() : m.connectIntro2()}</p>
+      <h1>{title}</h1>
+      <p class="sub">{intro}</p>
     </div>
   </div>
 
@@ -171,7 +182,7 @@
     {:else if existing.length === 0 && !canCreate && !list.hasNextPage}
       <Empty title={m.connectNone()} body={m.connectNoneBody()} icon="lock" />
     {:else}
-      <form class="stack x-form" novalidate onsubmit={first} bind:this={element} aria-label={m.connectTitle()}>
+      <form class="stack x-form" novalidate onsubmit={first} bind:this={element} aria-label={title}>
         {#if existing.length > 0}
           <div class="k-field">
             <label for="{uid}-pick">{m.connectPick()}</label>
@@ -219,7 +230,7 @@
   {:else}
     <div class="stack x-form">
       <p><strong>{connection.data.name}</strong></p>
-      {#key chosen}<ConnectionCheck {ws} id={chosen} />{/key}
+      {#if CONNECTION_TEST_SERVED}{#key chosen}<ConnectionCheck {ws} id={chosen} />{/key}{/if}
       <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
         <fieldset class="stack" disabled={register.isPending}>
           {@render field(
