@@ -21349,10 +21349,10 @@
         "operationId": "update_backup_schedule",
         "parameters": [
           {
-            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`).",
             "in": "header",
             "name": "If-Match",
-            "required": false,
+            "required": true,
             "schema": {
               "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
               "type": "string"
