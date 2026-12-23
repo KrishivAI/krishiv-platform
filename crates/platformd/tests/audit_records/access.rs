@@ -9,15 +9,42 @@ use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, Team
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, World, text, to, with};
+use super::{Area, Run, TestResult, World, leaves_its_records, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "access",
-    operations: 14,
+    operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        tags(run).await?;
+        let home = run.w.home();
+        walk(run, &home).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 14] = [
+    "add_grants",
+    "add_member",
+    "add_org_grants",
+    "assign_tag",
+    "create_tag",
+    "delete_tag",
+    "explain_access",
+    "remove_grants",
+    "remove_member",
+    "remove_org_grants",
+    "set_org_role_binding",
+    "set_role_binding",
+    "unassign_tag",
+    "update_tag",
+];
 
 /// No failing call here, and why.
 const WITHOUT_FAILED: [&str; 5] = [
@@ -34,8 +61,7 @@ const WITHOUT_FAILED: [&str; 5] = [
 ];
 
 /// A governed tag: a second tag of the key is refused, and so is a change that removes a value in use.
-pub(crate) async fn tags(run: &mut Run<'_>) -> TestResult {
-    run.area = AREA.name;
+async fn tags(run: &mut Run<'_>) -> TestResult {
     let pii = json!({"key": "pii", "allowed_values": ["email", "phone"]});
     let tag = run.made("create_tag", with("", pii.clone())).await?;
     let tag = text(&tag, "id")?;
@@ -58,9 +84,8 @@ pub(crate) async fn tags(run: &mut Run<'_>) -> TestResult {
     Ok(())
 }
 
-/// Who may do what, for Ravi and the team Data, neither of them in the workspace. Answers with the id of Ravi.
-pub(crate) async fn walk(run: &mut Run<'_>, home: &str) -> Result<Uuid, Box<dyn Error>> {
-    run.area = AREA.name;
+/// Who may do what, for Ravi and the team Data, neither of them in the workspace.
+async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     let mut admin = run.w.db.connect_admin().await?;
     let (ravi, data) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(
@@ -152,7 +177,7 @@ pub(crate) async fn walk(run: &mut Run<'_>, home: &str) -> Result<Uuid, Box<dyn 
         with(&team, json!({"roles": ["org_admin"]})),
     )
     .await?;
-    Ok(ravi)
+    Ok(())
 }
 
 /// A catalog of the caller's, for a tag to go on.
