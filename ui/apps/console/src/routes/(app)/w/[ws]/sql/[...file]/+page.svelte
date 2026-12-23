@@ -480,9 +480,17 @@
   const problem = $derived(readable && result.error ? resultProblem(result.error, running) : undefined);
   const oversized = $derived(pages.some((p) => p.oversized_row));
   // The statement whose whole result can be downloaded: finished, with columns, and still held by its compute. The
-  // server refuses a running, cancelled or expired one, and a statement without a result has nothing to write.
+  // server refuses a running, cancelled or expired one, and a statement without a result has nothing to write. The
+  // link needs the workspace's id, so there is no menu before it is known.
   const downloadId = $derived(
-    readable && !running && columns.length > 0 && problem !== "gone" && problem !== "expired" ? runId : undefined,
+    workspaceId.data !== undefined &&
+      readable &&
+      !running &&
+      columns.length > 0 &&
+      problem !== "gone" &&
+      problem !== "expired"
+      ? runId
+      : undefined,
   );
 
   // The last row the grid shows; the next page is read when it nears the end of the rows read so far.
@@ -862,6 +870,7 @@
                         {m.downloadAll()}
                       </a>
                       <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                      {m.downloadAllRefused()}
                     {/if}
                   </p>
                 {/if}

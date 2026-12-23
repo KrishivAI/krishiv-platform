@@ -38,7 +38,9 @@ files' signatures, and `cosign` can contact the Sigstore services for that.
 
 Two checks in the platform's repository hold this page to the code:
 
-- `cargo xtask outbound-calls` fails when a source file can open a connection and its destination is not in the table.
+- `cargo xtask outbound-calls` fails when a source file uses a known way to open a connection and is not listed with a
+  row of the table, or when the row it is listed with is gone. It reads names, not addresses: it does not see a second
+  destination in a listed file, or a connection that a dependency opens by itself.
 - The test `a_default_platformd_connects_to_its_database_only` starts `platformd` with its default settings, sets up
   an admin and records every address the program connects to. Any address other than the database's fails it.
   It runs every night on Linux and covers what those settings start, from the start of the program until 20 seconds

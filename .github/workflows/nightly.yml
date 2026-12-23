@@ -73,8 +73,9 @@ jobs:
         run: cargo nextest run --workspace --all-features --locked --run-ignored only --no-run
       - name: The tests of a real engine
         # `NEEDS_NEWER` holds the tests of what the pinned engine cannot do yet: writes need 0.4.0. The pull request
-        # that raises the pin empties it. One test at a time: a test picks its engine's ports before the engine binds
-        # them. The counts keep both complete: a new or renamed test that they do not name fails the job.
+        # that raises the pin sets it to `none()`: an empty one is no filter. One test at a time: a test picks its
+        # engine's ports before the engine binds them. The counts keep both complete: a new or renamed test that they
+        # do not name fails the job.
         env:
           REAL: >-
             binary_id(krishiv-platform-computes::real_engine)
@@ -88,18 +89,22 @@ jobs:
             | test(/::only_the_writes_group_writes_and_only_through_the_workspace_s_catalog$/)
             | test(/::a_statement_that_may_write_writes_what_its_owner_s_grants_allow$/)
         run: |
+          # A list that fails ends the step: behind a pipe it would count as no tests.
           list() {
-            cargo nextest list --workspace --all-features --locked --run-ignored only --message-format oneline -E "$1"
+            local names
+            names=$(cargo nextest list --workspace --all-features --locked --run-ignored only \
+              --message-format oneline -E "$1") || return 1
+            grep -c . <<<"$names" || true
           }
           marks() { grep -rhE "#\[ignore = \"$1" crates --include='*.rs' | wc -l; }
           marked=$(marks 'needs a krishiv ')
-          named=$(list "$REAL" | wc -l)
+          named=$(list "$REAL")
           if [ "$marked" != "$named" ]; then
             echo "::error::$marked tests are marked as needing a krishiv binary, REAL in nightly.yml names $named"
             exit 1
           fi
           marked=$(marks 'needs a krishiv binary of 0\.4\.0')
-          named=$(list "($REAL) and ($NEEDS_NEWER)" | wc -l)
+          named=$(list "($REAL) and ($NEEDS_NEWER)")
           if [ "$marked" != "$named" ]; then
             echo "::error::$marked tests are marked as needing 0.4.0, NEEDS_NEWER in nightly.yml names $named"
             exit 1

@@ -68,12 +68,15 @@ async function statements(page: Page, script: Script) {
       }
       if (req.method() === "POST" && verb === ":cancel")
         return route.fulfill({ json: script.cancel?.() ?? statement("cancelled") });
-      if (verb === "/result" && url.searchParams.has("download"))
+      if (verb === "/result" && url.searchParams.has("download")) {
+        const csv = url.searchParams.get("download") === "csv";
         return route.fulfill({
-          contentType: url.searchParams.get("download") === "csv" ? "text/csv" : "application/vnd.apache.parquet",
+          contentType: csv ? "text/csv" : "application/vnd.apache.parquet",
           headers: { "Content-Disposition": "attachment" },
-          body: "device_id,region,late_readings\ndev-04417,eu-west,312\n",
+          // Not a real Parquet file: the console never reads the body, it only hands it to the browser.
+          body: csv ? "device_id,region,late_readings\ndev-04417,eu-west,312\n" : "placeholder for a Parquet file",
         });
+      }
       if (verb === "/result") {
         const r = script.result?.(url.searchParams.get("page_token")) ?? { json: { columns: COLUMNS, rows: ROWS } };
         return route.fulfill({ status: r.status ?? 200, json: r.json });
@@ -615,6 +618,8 @@ test("a result truncated at the console's hold offers download all", async ({ pa
     "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
   );
   await expect(all).toHaveAttribute("download", "result.csv");
+  // The compute may have let go of the first rows by now: the line says what to do then.
+  await expect(page.getByText(/If the download fails, run the statement again/)).toBeVisible();
 });
 
 test("no download is offered while a statement runs, once it is cancelled, or without a result", async ({ page }) => {

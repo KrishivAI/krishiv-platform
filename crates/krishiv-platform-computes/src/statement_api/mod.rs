@@ -74,7 +74,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub use connect::{ConnectEngine, KEEP_EVERY, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, TlsSource};
-pub use download::{NO_COLUMNS, TOO_LARGE};
+pub use download::{NO_COLUMNS, START_GONE, TOO_LARGE};
 pub use engine::{
     CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
     PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine, Submission,

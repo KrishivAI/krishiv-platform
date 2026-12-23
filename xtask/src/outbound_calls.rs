@@ -221,6 +221,36 @@ fn names_client(tree: TokenStream) -> bool {
     })
 }
 
+/// The function of the path that goes on at `at`: `connect` in `::connect` and in `::<Postgres>::connect`.
+fn called(tokens: &[TokenTree], at: usize) -> Option<String> {
+    let path = |at| is_punct(tokens.get(at), ':') && is_punct(tokens.get(at + 1), ':');
+    if !path(at) {
+        return None;
+    }
+    let mut next = at + 2;
+    if is_punct(tokens.get(next), '<') {
+        let mut depth = 0_usize;
+        loop {
+            let token = tokens.get(next)?;
+            // The `>` of an `->` closes nothing.
+            if is_punct(Some(token), '<') {
+                depth += 1;
+            } else if is_punct(Some(token), '>') && !is_punct(tokens.get(next - 1), '-') {
+                depth -= 1;
+            }
+            next += 1;
+            if depth == 0 {
+                break;
+            }
+        }
+        if !path(next) {
+            return None;
+        }
+        next += 2;
+    }
+    ident(tokens.get(next))
+}
+
 fn walk(tokens: &[TokenTree], found: &mut Found) {
     let mut at = 0;
     while let Some(token) = tokens.get(at) {
@@ -241,10 +271,7 @@ fn walk(tokens: &[TokenTree], found: &mut Found) {
             TokenTree::Ident(name) => {
                 let name = name.to_string();
                 let line = line_of(token);
-                let called = (is_punct(tokens.get(at + 1), ':')
-                    && is_punct(tokens.get(at + 2), ':'))
-                .then(|| ident(tokens.get(at + 3)))
-                .flatten();
+                let called = called(tokens, at + 1);
                 if NAMES.contains(&name.as_str()) {
                     found.opens.push((line, name.clone()));
                 } else if name == OUTBOUND && takes_client(tokens.get(at + 1..).unwrap_or_default())
@@ -257,11 +284,7 @@ fn walk(tokens: &[TokenTree], found: &mut Found) {
                 {
                     found.opens.push((line, format!("{name}::{function}")));
                 }
-                // `net` and `Client` are renamed for other reasons; a renamed module or client is still seen by the
-                // other names.
-                let watched = CALLS
-                    .iter()
-                    .any(|(of, _)| *of == name && !matches!(*of, "net" | "Client" | "Config"));
+                let watched = name == OUTBOUND || CALLS.iter().any(|(of, _)| *of == name);
                 if watched
                     && ident(tokens.get(at + 1)).as_deref() == Some("as")
                     && ident(tokens.get(at + 2)).is_some_and(|to| to != "_")
@@ -411,6 +434,11 @@ mod tests {
             ("fn f() { Channel::connect(a); }", "Channel::connect"),
             ("fn f() { Pool::connect_lazy(a); }", "Pool::connect_lazy"),
             ("fn f() { Socket::connect(a); }", "Socket::connect"),
+            ("fn f() { Pool::<Postgres>::connect(a); }", "Pool::connect"),
+            (
+                "fn f() { Pool::<A<B>, fn() -> C>::connect_with(a); }",
+                "Pool::connect_with",
+            ),
             (
                 "use krishiv_platform_outbound::{Rules, client::{Client, Limits}};",
                 "krishiv_platform_outbound::Client",
@@ -448,6 +476,20 @@ mod tests {
         assert_eq!(found.renames, [(1, "TcpStream".to_owned())]);
         let files = BTreeMap::from([("crates/a/src/b.rs".to_owned(), found)]);
         assert_eq!(compare(&files, &[], "").len(), 1);
+        for (text, name) in [
+            ("use kube::Config as KubeConfig;", "Config"),
+            ("use kube::{Client as Kube, Api};", "Client"),
+            ("use std::net as sockets;", "net"),
+            (
+                "use krishiv_platform_outbound as outbound;",
+                "krishiv_platform_outbound",
+            ),
+        ] {
+            let found = read(text).unwrap_or_else(|e| unreachable!("{e}"));
+            assert_eq!(found.renames, [(1, name.to_owned())], "{text}");
+        }
+        let unnamed = read("use a::Client as _;").unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(unnamed.renames, []);
     }
 
     #[test]

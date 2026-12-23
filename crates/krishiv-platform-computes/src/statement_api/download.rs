@@ -24,7 +24,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_store::settings::download_max_rows;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, StatementId};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
@@ -32,7 +32,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::engine::{Column, Page};
-use super::read::{TYPE_NOT_SHOWN, begin, expired, is_expired, not_succeeded, own_row, read_page};
+use super::read::{
+    PAGE_GONE, TYPE_NOT_SHOWN, begin, expired, is_expired, not_succeeded, own_row, read_page,
+};
 use super::{DownloadFormat, StatementApi, internal, store_internal};
 use crate::statements::{self, Owner, Statement, StatementState};
 
@@ -41,6 +43,10 @@ pub const TOO_LARGE: &str = "KRISHIV_RESULT_DOWNLOAD_TOO_LARGE";
 
 /// The class of a Parquet download of a result without columns, which the format cannot hold.
 pub const NO_COLUMNS: &str = "KRISHIV_RESULT_DOWNLOAD_NO_COLUMNS";
+
+/// The class of a download whose first page the compute has dropped. The engine can repeat a result from its start only
+/// while the pages sent so far fit its buffer, so reading on in a large one, or downloading it once, ends that.
+pub const START_GONE: &str = "KRISHIV_RESULT_DOWNLOAD_START_GONE";
 
 /// A row group is written once its rows take this much memory.
 const ROW_GROUP_BYTES: usize = 16 * 1024 * 1024;
@@ -172,6 +178,18 @@ struct File {
     limit: u64,
 }
 
+/// The general answer for a dropped page says to read forward, which a file cannot do.
+fn start_gone() -> HttpError {
+    HttpError(
+        ApiError::new(
+            ErrorCode::Conflict,
+            "The compute no longer holds the start of this result, because its later pages were already read or \
+             downloaded: run the statement again and download the result first.",
+        )
+        .with_class(START_GONE, None),
+    )
+}
+
 /// Everything that can refuse the download: the statement's state, its first page, the workspace's limit, the format.
 async fn first(
     api: &StatementApi,
@@ -191,7 +209,10 @@ async fn first(
         .map_err(|e| store_internal(e.into()))?;
     tx.commit().await.map_err(store_internal)?;
     let limit = u64::try_from(limit).unwrap_or(0);
-    let page = read_page(api, owner, row.id, None).await?;
+    let page = match read_page(api, owner, row.id, None).await {
+        Err(e) if e.0.class() == Some(PAGE_GONE) => return Err(start_gone()),
+        page => page?,
+    };
     let sent = count(&page);
     if sent > limit {
         return Err(HttpError(

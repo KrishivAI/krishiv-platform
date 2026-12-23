@@ -933,6 +933,8 @@ mod tests {
             Label::Reason,
             Label::State,
             Label::Trigger,
+            Label::Knob,
+            Label::Format,
         ]
         .map(Label::name);
         assert_eq!(
@@ -948,7 +950,9 @@ mod tests {
                 "class",
                 "reason",
                 "state",
-                "trigger"
+                "trigger",
+                "knob",
+                "format"
             ]
         );
     }

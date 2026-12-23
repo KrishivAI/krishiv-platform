@@ -72,6 +72,9 @@ KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --a
   -E 'test(=a_new_install_answers_a_query_in_the_browser)'
 ```
 
+The browser runs in a container on the host's network. A rootless Docker does that only since Docker Engine 29.5: with an
+older one the browser cannot reach the platform, and the test fails with a connection error.
+
 When you change `crates/krishiv-platform-store` (migrations, policies) or add or change
 a table, run them before you mark the pull request ready:
 

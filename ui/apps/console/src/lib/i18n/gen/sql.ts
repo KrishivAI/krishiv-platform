@@ -51,6 +51,7 @@ export const download = (): string => msg("sql", "download", "Download");
 export const downloadCsv = (): string => msg("sql", "downloadCsv", "CSV");
 export const downloadParquet = (): string => msg("sql", "downloadParquet", "Parquet");
 export const downloadAll = (): string => msg("sql", "downloadAll", "Download all as CSV");
+export const downloadAllRefused = (): string => msg("sql", "downloadAllRefused", "If the download fails, run the statement again and download the result before you scroll.");
 export const downloadKept = (): string => msg("sql", "downloadKept", "A result can be downloaded for an hour after its last page was read; after that, run the statement again.");
 export const loadingMore = (): string => msg("sql", "loadingMore", "Loading more rows");
 export const rowsSoFar = (): string => msg("sql", "rowsSoFar", "These are the rows so far. More are read as you scroll.");

@@ -31,8 +31,8 @@ use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
     self, CancelAnswer, Column, EngineFailure, NO_COLUMNS, NOT_FINISHED, NoAnswer, PAGE_GONE, Page,
-    PageLimits, PageRead, Progress, ResultTypes, RunDecision, StatementAccess, StatementApi,
-    StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
+    PageLimits, PageRead, Progress, ResultTypes, RunDecision, START_GONE, StatementAccess,
+    StatementApi, StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
@@ -2011,6 +2011,12 @@ async fn a_parquet_download_has_the_engines_types_and_rows() -> TestResult {
 async fn a_download_that_cannot_be_finished_is_a_broken_transfer() -> TestResult {
     let w = World::new("stmtapicut").await?;
     let id = succeeded(&w).await?;
+    let cut = |times: u32| {
+        let text = w.metrics.render();
+        let line =
+            format!("krishiv_platform_result_download_cut_total{{format=\"csv\"}} {times}\n");
+        assert!(text.contains(&line), "{line} in {text}");
+    };
     // A later page the compute dropped.
     w.engine.script().pages.push_back(page(2, Some("c2")));
     w.engine.script().pages.push_back(PageRead::PositionGone);
@@ -2018,6 +2024,7 @@ async fn a_download_that_cannot_be_finished_is_a_broken_transfer() -> TestResult
     assert_eq!(status, StatusCode::OK);
     assert!(!whole, "a cut file must not look whole");
     assert_eq!(String::from_utf8(body)?, "n\r\n0\r\n1\r\n");
+    cut(1);
 
     // The workspace's limit, passed on a later page: cut; known at the first page: refused before a byte.
     let mut tx =
@@ -2036,20 +2043,32 @@ async fn a_download_that_cannot_be_finished_is_a_broken_transfer() -> TestResult
     w.engine.script().pages.push_back(page(1, None));
     let (status, _, _, whole) = download(&w, &id, "csv", w.principal).await?;
     assert_eq!((status, whole), (StatusCode::OK, false));
+    cut(2);
     w.engine.script().pages.push_back(page(3, None));
     let (status, _, body, _) = download(&w, &id, "csv", w.principal).await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let body: Value = serde_json::from_slice(&body)?;
     assert_eq!(body["error"]["class"], TOO_LARGE);
+    cut(2);
     w.engine.script().pages.push_back(page(2, None));
     let (status, _, _, whole) = download(&w, &id, "csv", w.principal).await?;
     assert_eq!((status, whole), (StatusCode::OK, true), "the limit itself");
+    cut(2);
+    Ok(())
+}
 
-    let text = w.metrics.render();
-    assert!(
-        text.contains("krishiv_platform_result_download_cut_total{format=\"csv\"} 2"),
-        "{text}"
-    );
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_after_the_compute_dropped_the_first_page_is_refused() -> TestResult {
+    let w = World::new("stmtapidlstart").await?;
+    let id = succeeded(&w).await?;
+    w.engine.script().pages.push_back(PageRead::PositionGone);
+    let (status, _, body, _) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let body: Value = serde_json::from_slice(&body)?;
+    assert_eq!(body["error"]["class"], START_GONE);
+    let all = downloads(&w).await?;
+    let records: Vec<_> = all.iter().map(|r| &r["record"]).collect();
+    assert_eq!(records, [&json!(["result.download", "failed", START_GONE])]);
     Ok(())
 }
 

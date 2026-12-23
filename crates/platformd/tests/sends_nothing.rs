@@ -106,22 +106,36 @@ async fn call(
 struct Traced(Child);
 
 impl Traced {
-    /// The process id of the program; none once `strace` ended.
-    fn program(&self) -> Option<String> {
+    /// The file that names the program's process; none once `strace` ended.
+    fn children(&self) -> Option<String> {
         let strace = self.0.id()?;
-        let children =
-            std::fs::read_to_string(format!("/proc/{strace}/task/{strace}/children")).ok()?;
-        children.split_whitespace().next().map(str::to_owned)
+        Some(format!("/proc/{strace}/task/{strace}/children"))
+    }
+
+    /// Asks the program to stop, and waits until `strace` has written the whole record and ended.
+    async fn stop(&mut self) -> TestResult {
+        let ended = "platformd ended while it was watched";
+        let children = tokio::fs::read_to_string(self.children().ok_or(ended)?).await?;
+        let program = children.split_whitespace().next().ok_or(ended)?;
+        let stopped = Command::new("kill").arg(program).status().await?;
+        assert!(stopped.success());
+        tokio::time::timeout(Duration::from_secs(60), self.0.wait()).await??;
+        Ok(())
     }
 }
 
 impl Drop for Traced {
     fn drop(&mut self) {
-        if let Some(program) = self.program() {
+        // Nothing here waits: the kernel answers a read of `/proc` from memory, and `kill` is only started.
+        let children = self
+            .children()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .unwrap_or_default();
+        if let Some(program) = children.split_whitespace().next() {
             drop(
                 std::process::Command::new("kill")
-                    .args(["-KILL", &program])
-                    .status(),
+                    .args(["-KILL", program])
+                    .spawn(),
             );
         }
     }
@@ -172,7 +186,7 @@ async fn set_up(db: &TestDb, public: SocketAddr) -> TestResult {
 async fn a_default_platformd_connects_to_its_database_only() -> TestResult {
     let db = TestDb::new().await?;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sends-nothing-{}", db.name));
-    std::fs::create_dir_all(&dir)?;
+    tokio::fs::create_dir_all(&dir).await?;
     let admin = db.admin_options();
     let (public, ops) = (free()?, free()?);
     let record = dir.join("strace");
@@ -209,7 +223,7 @@ async fn a_default_platformd_connects_to_its_database_only() -> TestResult {
             role.name(),
             db.name
         );
-        std::fs::write(&file, url)?;
+        tokio::fs::write(&file, url).await?;
         command.env(var, file);
     }
     let mut traced = Traced(command.spawn()?);
@@ -218,18 +232,13 @@ async fn a_default_platformd_connects_to_its_database_only() -> TestResult {
     tokio::time::sleep(WATCHED).await;
     // The signal goes to the program: strace blocks it while it writes a record to a file, and ends with the program,
     // so the shutdown is in the record too.
-    let program = traced
-        .program()
-        .ok_or("platformd ended while it was watched")?;
-    let stopped = Command::new("kill").arg(program).status().await?;
-    assert!(stopped.success());
-    tokio::time::timeout(Duration::from_secs(60), traced.0.wait()).await??;
+    traced.stop().await?;
 
     let database: Vec<String> = tokio::net::lookup_host((admin.get_host(), admin.get_port()))
         .await?
         .map(|a| format!("{} {}", a.ip(), a.port()))
         .collect();
-    let seen = destinations(&std::fs::read_to_string(&record)?);
+    let seen = destinations(&tokio::fs::read_to_string(&record).await?);
     let (known, other): (Vec<_>, Vec<_>) = seen.into_iter().partition(|to| database.contains(to));
     assert!(
         !known.is_empty(),
@@ -241,6 +250,6 @@ async fn a_default_platformd_connects_to_its_database_only() -> TestResult {
         "platformd connects to an address that docs/privacy.md does not name (record: {})",
         record.display()
     );
-    std::fs::remove_dir_all(&dir)?;
+    tokio::fs::remove_dir_all(&dir).await?;
     Ok(())
 }
