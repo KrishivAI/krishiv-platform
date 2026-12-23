@@ -7,7 +7,7 @@
 //! workspace, directly or through a team that is a member; service principals that are members; teams that are
 //! members with an active person in them (a `deactivated` team is neither offered nor a path for its people).
 //! `organization` (only an admin of the workspace; the route's handler asks
-//! `manage` on the workspace before it calls with [`Scope::Organization`], else `403 admin_only`): every active
+//! `manage` on the workspace before it calls with [`Scope::Organization`], else `403 KRISHIV_ADMIN_ONLY`): every active
 //! person, service principal and team of the organization, so an admin finds someone who is not a member yet.
 //! A `pending` or `deactivated` person is never offered, in either scope.
 //!

@@ -552,8 +552,9 @@ fn is_host_name(name: &str) -> bool {
     let last = name.rsplit('.').next().unwrap_or_default();
     name.len() <= 253
         && name.split('.').all(label_ok)
-        // `10.0.0.1` has the form of a name; a resolver would take it as an address.
+        // `10.0.0.1` and `127.0.0.0x1` have the form of a name; a resolver would take them as addresses.
         && !last.bytes().all(|b| b.is_ascii_digit())
+        && !last.starts_with("0x")
 }
 
 /// SHA-256 over values that cannot run into each other: every text has its length before it, every list its count,
@@ -824,6 +825,9 @@ mod tests {
             "pypi.org.",
             "pypi.org:443",
             "10.0.0.1",
+            "2130706433",
+            "0x7f000001",
+            "127.0.0.0x1",
             "::1",
             "-a.org",
             "a-.org",
