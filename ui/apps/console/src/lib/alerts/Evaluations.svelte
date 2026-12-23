@@ -5,7 +5,7 @@
   import "./alerts.css";
   import { resolve } from "$app/paths";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
-  import { badgeClass, minutesText } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/model.ts";
   import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -17,7 +17,7 @@
   import { stateView } from "./state.ts";
   import { numberText, whyText } from "./text.ts";
 
-  let { ws, alert, live, every }: { ws: string; alert: string; live: boolean; every: number } = $props();
+  let { ws, alert, live }: { ws: string; alert: string; live: boolean } = $props();
   const list = createInfiniteQuery(() => evaluationsQuery(ws, alert, live));
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const STRIP = 60;
@@ -32,7 +32,7 @@
   {:else if list.isError && !list.data}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if shown.length === 0}
-    <Empty title={m.historyNone()} body={m.historyNoneBody({ duration: minutesText(every, true) })} icon="bell" />
+    <Empty title={m.historyNone()} body={m.historyNoneBody()} icon="bell" />
   {:else}
     <ol class="al-strip" aria-label={m.stripLabel()}>
       {#each shown.slice(0, STRIP) as e (e.id)}
@@ -75,14 +75,13 @@
           {/each}
         </tbody>
       </table>
-      <div class="k-grid-foot">
-        <span>{m.historyNote()}</span>
-        {#if list.hasNextPage}
+      {#if list.hasNextPage}
+        <div class="k-grid-foot">
           <button class="k-btn k-btn--sm" disabled={list.isFetchingNextPage} onclick={() => list.fetchNextPage()}>
             {m.showMore()}
           </button>
-        {/if}
-      </div>
+        </div>
+      {/if}
     </div>
     {#if list.isFetchNextPageError}<ErrorState error={list.error} onRetry={() => list.fetchNextPage()} />{/if}
   {/if}
