@@ -8,6 +8,8 @@ export const catalogKeys = {
   schemas: (ws: string, cat: string) => ["w", ws, "schema", "list", cat] as const,
   objects: (ws: string, sch: string) => ["w", ws, "object", "list", sch] as const,
   object: (ws: string, id: string) => ["w", ws, "object", "one", id] as const,
+  /** An object's grants, whoever they are for: the key and the answer of its Grants tab, so the two make one request. */
+  grants: (ws: string, object: string) => ["w", ws, "grant", object, ""] as const,
   // U1: a name in the address to its id (under `object`, so a rename or drop event reads it again), a catalog or
   // schema page's own read, a table's commits (`table.committed`), and Recently deleted (`object.dropped`,
   // `object.undropped`).
