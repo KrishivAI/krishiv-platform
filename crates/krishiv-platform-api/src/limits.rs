@@ -10,15 +10,28 @@
 //! **The budget is in the database** (table `request_budgets`), so every `platformd` of an install counts against the
 //! same one, by the database's clock. A row holds one time, `full_at`: when the holder's points are all back. A call
 //! moves it on by the time its points take to refill, and is refused when that leaves it further ahead than the burst.
-//! One statement moves the principal's row and then the organization's; a refusal rolls both back, so a refused call
-//! costs nothing. The table is unlogged: a crash of the database forgets the counts, which gives every holder a full
-//! budget.
+//! One statement moves the principal's row and then, only when that passed, the organization's; a refusal rolls back,
+//! so a refused call costs nothing, and a principal over their limit never makes the rest of the organization wait for
+//! its row. A row further ahead than the burst comes from other settings (older ones, or another process's while an
+//! upgrade rolls out) or from a database clock that was set back: it starts afresh. A holder has one
+//! small row, which stays until its organization is deleted. The table is unlogged: a crash of the database forgets
+//! the counts, which gives every holder a full budget.
+//!
+//! **One call of a principal at a time asks the database**, in each process ([`Limits`] and its clones): the others wait without a
+//! connection, so one principal who sends many calls at once cannot empty the connection pool. It does not bound the
+//! calls of many principals together.
+//!
+//! **A database error refuses the call** (it answers as any other database error does): the route behind it needs the
+//! same database.
 //!
 //! The layer runs **outside** the access check and the `Idempotency-Key`: a refused `POST` does not use up its key.
 //! Only a request with a [`Caller`] on a route of the public listener is counted; sign-in has its own limits, and the
 //! catalog, statement and workspace protocols are not routes of the table.
 //!
 //! Off unless the admin turns it on ([`RequestLimits::enabled`]): then no request reads or writes a budget.
+
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError};
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, header};
@@ -28,6 +41,7 @@ use axum::{Extension, http::StatusCode};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::caller::Caller;
@@ -42,6 +56,8 @@ use crate::router::{ApiRouter, MountError};
 const MINUTE_US: i64 = 60_000_000;
 /// The most points a minute a setting may give.
 const MOST_PER_MINUTE: u32 = 1_000_000;
+/// The fewest gates in [`Gates`] before the unused ones are dropped.
+const GATES: usize = 1024;
 
 /// `GET /api/v1/limits`: the caller's request points.
 pub static GET_LIMITS: RouteEntry = RouteEntry::new(
@@ -163,8 +179,13 @@ impl Rate {
         i64::from(points) * MINUTE_US / i64::from(self.per_minute.max(1))
     }
 
-    /// The whole points left when the budget is full in `full_in_us`.
+    /// The whole points left when the budget is full in `full_in_us`: all of them when that is further ahead than the
+    /// burst, a row from older settings that the next call starts afresh.
     fn left(self, full_in_us: i64) -> u32 {
+        if full_in_us > self.refill_us(self.burst) {
+            return self.burst;
+        }
+        // At most `burst` minutes' worth: no overflow.
         let used = (full_in_us.max(0) * i64::from(self.per_minute) + MINUTE_US - 1) / MINUTE_US;
         self.burst
             .saturating_sub(u32::try_from(used).unwrap_or(u32::MAX))
@@ -251,37 +272,63 @@ pub struct LimitsBody {
     pub organization: Option<PointsBody>,
 }
 
-/// The limiter: the store that holds the budgets, and the settings.
+/// The gates in use, and some that no longer are: those are dropped when there are [`GATES`] in all, or twice as many
+/// as were in use the last time.
+#[derive(Debug, Default)]
+struct Gates {
+    of: HashMap<Uuid, Arc<Mutex<()>>>,
+    /// How many were in use when the unused ones were last dropped.
+    kept: usize,
+}
+
+impl Gates {
+    fn of(&mut self, principal: Uuid) -> Arc<Mutex<()>> {
+        // Only once there are twice as many as were kept, so that a call seldom goes through them all.
+        if self.of.len() >= GATES.max(self.kept.saturating_mul(2)) {
+            // A call that holds a gate or waits for it has a clone, made under the same lock as this.
+            self.of.retain(|_, gate| Arc::strong_count(gate) > 1);
+            self.kept = self.of.len();
+        }
+        Arc::clone(self.of.entry(principal).or_default())
+    }
+}
+
+/// The limiter: the store that holds the budgets, the settings, and a gate for each principal that lets one of
+/// their calls at a time ask the store. A clone shares the gates.
 #[derive(Debug, Clone)]
 pub struct Limits {
     store: Store,
     settings: RequestLimits,
+    gates: Arc<std::sync::Mutex<Gates>>,
 }
 
 impl Limits {
     /// Over `store`, with `settings` that passed [`RequestLimits::check`].
     #[must_use]
-    pub const fn new(store: Store, settings: RequestLimits) -> Self {
-        Self { store, settings }
+    pub fn new(store: Store, settings: RequestLimits) -> Self {
+        Self {
+            store,
+            settings,
+            gates: Arc::default(),
+        }
+    }
+
+    /// The gate of a principal, theirs alone.
+    fn gate(&self, principal: Uuid) -> Arc<Mutex<()>> {
+        self.gates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .of(principal)
     }
 
     /// Takes `points` from the caller's budget and their organization's, or says which one refused. A refusal takes
     /// nothing from either.
     async fn take(&self, caller: &Caller, points: u32) -> Result<Option<Refused>, ApiError> {
-        let rates = [
-            (
-                Holder::Principal,
-                caller.principal_id,
-                self.settings.principal(),
-            ),
-            (
-                Holder::Organization,
-                caller.org_id,
-                self.settings.organization(),
-            ),
-        ];
-        let ids = rates.map(|(_, id, _)| id);
-        let costs = rates.map(|(_, _, rate)| rate.refill_us(points.min(rate.burst)));
+        let principal = self.settings.principal();
+        let organization = self.settings.organization();
+        // Before the connection, and until the transaction is over.
+        let gate = self.gate(caller.principal_id);
+        let _turn = gate.lock().await;
         let mut tx = self
             .store
             .organization(caller.org_id)
@@ -289,33 +336,44 @@ impl Limits {
             .map_err(store_error)?;
         // `now()` is the transaction's start in both places, so their difference is the cost exactly. The row's lock
         // may take a while, so what is compared with `full_at` is the time after it.
-        let rows = sqlx::query!(
-            "INSERT INTO request_budgets AS b (org_id, holder_id, full_at) \
-             SELECT $1, h.id, now() + h.cost * interval '1 microsecond' \
-             FROM unnest($2::uuid[], $3::bigint[]) WITH ORDINALITY AS h (id, cost, place) ORDER BY h.place \
-             ON CONFLICT (org_id, holder_id) DO UPDATE \
-             SET full_at = greatest(b.full_at, clock_timestamp()) + (excluded.full_at - now()) \
-             RETURNING b.holder_id, \
-             (extract(epoch FROM b.full_at - clock_timestamp()) * 1000000)::bigint AS \"full_in_us!\"",
+        let row = sqlx::query!(
+            "WITH p AS ( \
+               INSERT INTO request_budgets AS b (org_id, holder_id, full_at) \
+               VALUES ($1, $2, now() + $3::bigint * interval '1 microsecond') \
+               ON CONFLICT (org_id, holder_id) DO UPDATE SET full_at = excluded.full_at - now() + \
+                 CASE WHEN b.full_at > clock_timestamp() + $4::bigint * interval '1 microsecond' \
+                 THEN clock_timestamp() ELSE greatest(b.full_at, clock_timestamp()) END \
+               RETURNING (extract(epoch FROM b.full_at - clock_timestamp()) * 1000000)::bigint AS full_in_us \
+             ), o AS ( \
+               INSERT INTO request_budgets AS b (org_id, holder_id, full_at) \
+               SELECT $1, $1, now() + $5::bigint * interval '1 microsecond' FROM p WHERE p.full_in_us <= $4 \
+               ON CONFLICT (org_id, holder_id) DO UPDATE SET full_at = excluded.full_at - now() + \
+                 CASE WHEN b.full_at > clock_timestamp() + $6::bigint * interval '1 microsecond' \
+                 THEN clock_timestamp() ELSE greatest(b.full_at, clock_timestamp()) END \
+               RETURNING (extract(epoch FROM b.full_at - clock_timestamp()) * 1000000)::bigint AS full_in_us \
+             ) SELECT (SELECT full_in_us FROM p) AS \"principal!\", (SELECT full_in_us FROM o) AS organization",
             caller.org_id,
-            &ids,
-            &costs,
+            caller.principal_id,
+            principal.refill_us(points.min(principal.burst)),
+            principal.refill_us(principal.burst),
+            organization.refill_us(points.min(organization.burst)),
+            organization.refill_us(organization.burst),
         )
-        .fetch_all(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .map_err(sql_error)?;
-        let refused = rates
-            .into_iter()
-            .filter_map(|(holder, id, rate)| {
-                let row = rows.iter().find(|row| row.holder_id == id)?;
-                let wait_us = row.full_in_us - rate.refill_us(rate.burst);
-                (wait_us > 0).then_some(Refused {
-                    holder,
-                    rate,
-                    wait_us,
-                })
+        let over = |holder, rate: Rate, full_in_us: i64| {
+            let wait_us = full_in_us - rate.refill_us(rate.burst);
+            (wait_us > 0).then_some(Refused {
+                holder,
+                rate,
+                wait_us,
             })
-            .max_by_key(|refused| refused.wait_us);
+        };
+        let refused = over(Holder::Principal, principal, row.principal).or_else(|| {
+            row.organization
+                .and_then(|full| over(Holder::Organization, organization, full))
+        });
         if refused.is_some() {
             tx.rollback().await.map_err(store_error)?;
         } else {
@@ -412,6 +470,31 @@ mod tests {
     use crate::route::READ_POINTS;
 
     #[test]
+    fn a_gate_in_use_is_kept_and_unused_ones_are_dropped() {
+        let mut gates = Gates::default();
+        let principal = Uuid::new_v4();
+        let held = gates.of(principal);
+        for _ in 0..GATES * 3 {
+            drop(gates.of(Uuid::new_v4()));
+        }
+        assert!(gates.of.len() <= GATES, "{} gates", gates.of.len());
+        assert!(Arc::ptr_eq(&held, &gates.of(principal)));
+
+        // All in use: none is dropped, and the next look at them waits until there are twice as many.
+        let mut gates = Gates::default();
+        let used: Vec<_> = (0..=GATES).map(|_| gates.of(Uuid::new_v4())).collect();
+        assert_eq!((gates.of.len(), gates.kept), (GATES + 1, GATES));
+        drop(used);
+        gates.of(Uuid::new_v4());
+        assert_eq!((gates.of.len(), gates.kept), (GATES + 2, GATES));
+        while gates.of.len() < GATES * 2 {
+            gates.of(Uuid::new_v4());
+        }
+        gates.of(Uuid::new_v4());
+        assert_eq!((gates.of.len(), gates.kept), (1, 0));
+    }
+
+    #[test]
     fn a_setting_out_of_its_range_is_refused() {
         let good = RequestLimits::default();
         assert_eq!(good.check(), Ok(()));
@@ -451,7 +534,17 @@ mod tests {
         assert_eq!(rate.left(0), 60);
         assert_eq!(rate.left(100_000), 59);
         assert_eq!(rate.left(100_001), 58);
-        assert_eq!(rate.left(i64::from(u32::MAX)), 0);
+        assert_eq!(rate.left(6_000_000), 0);
+        // Further ahead than the burst: a row from older settings, which the next call starts afresh.
+        assert_eq!(rate.left(6_000_001), 60);
+        assert_eq!(rate.left(i64::MAX), 60);
+        // The slowest refill of the largest burst.
+        let slow = Rate {
+            per_minute: 1,
+            burst: MOST_PER_MINUTE,
+        };
+        assert_eq!(slow.left(slow.refill_us(MOST_PER_MINUTE)), 0);
+        assert_eq!(slow.left(MINUTE_US), MOST_PER_MINUTE - 1);
     }
 
     #[test]

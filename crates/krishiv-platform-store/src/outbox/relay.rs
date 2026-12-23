@@ -499,7 +499,10 @@ impl Relay {
         let mut done = Vec::new();
         let recent = match Days::recent(now) {
             Ok(days) => days,
-            Err(e) => return vec![(Table::RECORDS[0], Err(e))],
+            Err(e) => {
+                self.records_due = now.checked_add(RECORDS_EVERY).ok();
+                return vec![(Table::RECORDS[0], Err(e))];
+            }
         };
         let mut stopped = false;
         for table in Table::RECORDS {

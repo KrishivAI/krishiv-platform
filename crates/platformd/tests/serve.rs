@@ -800,6 +800,42 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
     running.stop().await
 }
 
+/// `[limits]` of the settings file reaches the routes that serve mounts: a principal's call after their burst answers
+/// `429`, another principal is still served, and `GET /limits` tells what is left without costing a point.
+#[tokio::test]
+async fn request_limits_hold_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let ravi = bearer(&db, acme.org, acme.ravi).await?;
+    let mut config = config(&db)?;
+    config.limits = RequestLimits {
+        enabled: true,
+        principal_per_minute: 1,
+        principal_burst: 5,
+        ..RequestLimits::default()
+    };
+    let running = run(start(&config).await?)?;
+    let public = running.public;
+    let bindings = format!("/api/v1/w/{}/role-bindings", acme.ws);
+    for _ in 0..5 {
+        let (status, _, body) = call(public, "GET", &bindings, &admin, "").await?;
+        assert_eq!(status, 200, "{body}");
+    }
+    let (status, _, body) = call(public, "GET", &bindings, &admin, "").await?;
+    assert_eq!(status, 429, "{body}");
+    assert!(body.contains("rate_principal"), "{body}");
+    for who in [&ravi, &admin] {
+        let (status, _, body) = call(public, "GET", "/api/v1/limits", who, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let body: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(body["enabled"], true, "{body}");
+        let left = if who == &admin { 0 } else { 5 };
+        assert_eq!(body["principal"]["remaining"], left, "{body}");
+    }
+    running.stop().await
+}
+
 /// Over serve, grants and tags take a table: a member without a role reads the table while it carries a tag they hold
 /// `READ` on, `access:explain` names that tag, and the table is absent for them again once the tag is off.
 #[tokio::test]

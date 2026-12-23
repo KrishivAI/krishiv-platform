@@ -2,13 +2,15 @@
 // Copyright 2026 Krishiv AI
 //! The request points on a real Postgres (PL3; `KRISHIV_PLATFORM_TEST_DATABASE_URL`): two routers on one database
 //! share one budget; each budget refuses under its own reason, with `Retry-After`; a refused call costs nothing and
-//! keeps its `Idempotency-Key`; `GET /api/v1/limits` costs nothing and shows what is left; off, nothing is limited.
+//! keeps its `Idempotency-Key`; one principal's many calls hold up nobody else; `GET /api/v1/limits` costs nothing and
+//! shows what is left; off, nothing is limited.
 //!
 //! The rates are one point a minute, so that none comes back while a test runs.
 
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -269,6 +271,81 @@ async fn calls_at_the_same_time_get_no_more_than_the_burst() -> TestResult {
         .filter(|answer| answer.status == StatusCode::OK)
         .count();
     assert_eq!(served, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn many_calls_of_one_principal_leave_connections_for_the_others() -> TestResult {
+    let f = Fixture::new().await?;
+    let (busy, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let app = f.router(busy, Some(principal_burst(5)))?;
+    assert_eq!(get(&app, READ.path).await?.status, StatusCode::OK);
+    // The busy principal's row is locked, so the first of their calls waits for it with its connection.
+    let mut held = f.db.store.organization(f.org).await?;
+    sqlx::query("SELECT 1 FROM request_budgets WHERE holder_id = $1 FOR UPDATE")
+        .bind(busy)
+        .execute(&mut *held)
+        .await?;
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let app = app.clone();
+        calls.spawn(async move { get(&app, READ.path).await.map(|a| a.status).ok() });
+    }
+    // Time for them to take the pool's few connections, if they could.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let calm = f.router(other, Some(principal_burst(5)))?;
+    let served = tokio::time::timeout(Duration::from_secs(10), get(&calm, READ.path)).await??;
+    assert_eq!(served.status, StatusCode::OK, "{}", served.body);
+    held.rollback().await?;
+    let mut served = 0;
+    while let Some(status) = calls.join_next().await {
+        match status? {
+            Some(StatusCode::OK) => served += 1,
+            status => assert_eq!(status, Some(StatusCode::TOO_MANY_REQUESTS)),
+        }
+    }
+    assert_eq!(served, 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_principal_does_not_wait_for_the_organizations_row() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = f.router(Uuid::new_v4(), Some(principal_burst(5)))?;
+    for _ in 0..5 {
+        assert_eq!(get(&app, READ.path).await?.status, StatusCode::OK);
+    }
+    let mut held = f.db.store.organization(f.org).await?;
+    sqlx::query("SELECT 1 FROM request_budgets WHERE holder_id = $1 FOR UPDATE")
+        .bind(f.org)
+        .execute(&mut *held)
+        .await?;
+    let refused = tokio::time::timeout(Duration::from_secs(10), get(&app, READ.path)).await??;
+    assert_refused(&refused, "rate_principal", 5);
+    held.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_settings_do_not_wait_for_the_old_ones_to_refill() -> TestResult {
+    let f = Fixture::new().await?;
+    let someone = Uuid::new_v4();
+    let slow = f.router(someone, Some(principal_burst(5)))?;
+    for _ in 0..5 {
+        assert_eq!(get(&slow, READ.path).await?.status, StatusCode::OK);
+    }
+    assert_eq!(
+        get(&slow, READ.path).await?.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Five minutes to refill at the old rate, half a second at the new one.
+    let fast = RequestLimits {
+        principal_per_minute: 600,
+        ..principal_burst(5)
+    };
+    let fast = f.router(someone, Some(fast))?;
+    assert_eq!(left(&fast).await?.0, 5);
+    assert_eq!(get(&fast, READ.path).await?.status, StatusCode::OK);
     Ok(())
 }
 
