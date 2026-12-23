@@ -7,9 +7,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
+import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -36,35 +38,13 @@ function sources(): { file: string; text: string }[] {
 
 /** Called by pages the menu does not open yet, or by a part that has its own row. */
 const WAITING: Record<string, readonly string[]> = {
-  // Accepting an invitation by its code, and resetting a person's sign-in.
-  "ID1-k": ["POST /auth/invitations/{}:accept", "POST /org/people/{}:reset-credentials"],
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
-  // Closed in the menu (`WORKSPACE_PAGES`).
-  "JB1-5": [
-    "GET /w/{}/jobs",
-    "POST /w/{}/jobs",
-    "GET /w/{}/jobs/fires",
-    "GET /w/{}/jobs/fires/preview",
-    "GET /w/{}/jobs/{}",
-    "PATCH /w/{}/jobs/{}",
-    "POST /w/{}/jobs/{}:pause",
-    "POST /w/{}/jobs/{}:resume",
-    "POST /w/{}/jobs/{}:run",
-    "GET /w/{}/jobs/{}/versions",
-    "GET /w/{}/runs",
-    "GET /w/{}/runs/{}",
-    "POST /w/{}/runs/{}:cancel",
-    "GET /w/{}/runs/{}/tasks",
-  ],
-  "JB1-10": [
-    "GET /w/{}/projects",
-    "GET /w/{}/projects/{}/targets/{}",
-    "GET /w/{}/projects/{}/targets/{}/deployments",
-    "GET /w/{}/projects/{}/targets/{}/deployments/{}",
-    "GET /w/{}/projects/{}/targets/{}/deployments/{}/bundle",
-  ],
+  // Replay from a task: `jobs/served.ts` keeps its button off the run page.
+  "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
+  // Backfill: the same file keeps its button and its progress off the job page.
+  "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
@@ -115,7 +95,7 @@ const GIT_ROUTES: readonly string[] = [
 ];
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
-const CLOSED_PAGES = ["jobs", "projects", "notebooks", "files"];
+const CLOSED_PAGES = ["jobs", "notebooks", "files"];
 
 /** What each part of a compute's page calls. */
 const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
@@ -130,7 +110,10 @@ const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
 };
 
 describe("the routes the console calls", () => {
-  const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as { paths: Record<string, object> };
+  const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as {
+    paths: Record<string, object>;
+    components: { schemas: Record<string, { properties?: object }> };
+  };
   const served = new Set(
     Object.entries(description.paths).flatMap(([path, verbs]) =>
       Object.keys(verbs).map((verb) => `${verb.toUpperCase()} ${route(path)}`),
@@ -167,6 +150,23 @@ describe("the routes the console calls", () => {
   it("open the Git panel exactly when the server answers all of it", () => {
     expect(GIT_ROUTES.filter((c) => !called.has(c))).toEqual([]);
     expect(GIT_SERVED).toBe(GIT_ROUTES.every((c) => served.has(c)));
+  });
+
+  it("open Replay on a finished run exactly when the server answers it", () => {
+    expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("open Backfill on a job exactly when the server answers all of it", () => {
+    expect(BACKFILL_SERVED).toBe(WAITING["JB-2 backfill"]?.every((c) => served.has(c)) ?? true);
+    // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
+    const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
+    if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
+  });
+
+  it("offer to register a database exactly when a new catalog can name a connection", () => {
+    const fields = description.components.schemas["CatalogCreate"]?.properties ?? {};
+    expect(fields).toHaveProperty("name");
+    expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
   it("belong to no page the menu opens while they wait", () => {

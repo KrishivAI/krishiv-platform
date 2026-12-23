@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, ifMatch, makeClient, retryAfterSeconds } from "./client";
 import { dataPlane } from "./data-plane";
+import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
 
 function fake(
   status: number,
@@ -63,6 +64,32 @@ describe("api client", () => {
     expect(await bare.GET("/api/v1/auth/methods").catch((e: unknown) => e)).toMatchObject({
       retryAfterSeconds: undefined,
     });
+  });
+});
+
+describe("Idempotency-Key", () => {
+  async function sent(call: (client: ReturnType<typeof makeClient>) => Promise<unknown>): Promise<string | null> {
+    const seen: Request[] = [];
+    await call(makeClient({ baseUrl: "http://console.test", fetch: fake(200, {}, seen) }));
+    expect(seen).toHaveLength(1);
+    return seen[0]?.headers.get("Idempotency-Key") ?? null;
+  }
+
+  it("is a new one on each request the server's document marks", async () => {
+    const revoke = () => sent((c) => c.POST("/api/v1/me/sessions:revoke-all"));
+    const [first, second] = [await revoke(), await revoke()];
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).not.toBe(first);
+  });
+
+  it("is not sent with a password or a one-time code, though the document marks the operation", async () => {
+    const password = { current: "a", new: "b" };
+    expect(await sent((c) => c.POST("/api/v1/me/credentials/password:change", { body: password }))).toBeNull();
+    expect([...IDEMPOTENT_OPERATIONS].filter((o) => /password|totp:finish|secrets/.test(o))).toEqual([]);
+  });
+
+  it("is not sent with a read", async () => {
+    expect(await sent((c) => c.GET("/api/v1/auth/methods"))).toBeNull();
   });
 });
 

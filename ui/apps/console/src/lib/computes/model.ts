@@ -100,9 +100,12 @@ export function rights(c: Pick<Compute, "privileges">): { start: boolean; stop: 
   return { start: has("RUN") || has("MANAGE"), stop: has("MANAGE"), manage: has("MANAGE") };
 }
 
+/** The refusals that a person's Start lifts; the server keeps every other one. */
+const LIFTED_BY_START: readonly StartRefusal[] = ["stopped_by_user", "crash_loop"];
+
 /**
- * The one lifecycle action a row offers, or none: Start on a stopped or failed compute (a `stopped_by_user`
- * refusal is lifted by Start itself, the others are not), Stop on one that runs or is on its way. A `registered`
+ * The one lifecycle action a row offers, or none: Start on a stopped or failed compute (Start itself lifts a
+ * `stopped_by_user` and a `crash_loop` refusal, the others stay), Stop on one that runs or is on its way. A `registered`
  * compute is not ours to stop (`KRISHIV_COMPUTE_NOT_SUPPORTED_BY_BACKEND`).
  */
 export function rowAction(
@@ -110,7 +113,7 @@ export function rowAction(
 ): "start" | "stop" | null {
   const r = rights(c);
   if (c.state === "stopped" || c.state === "failed") {
-    const blocked = c.start_refusal != null && c.start_refusal !== "stopped_by_user";
+    const blocked = c.start_refusal != null && !LIFTED_BY_START.includes(c.start_refusal);
     return r.start && !blocked ? "start" : null;
   }
   if (c.state === "stopping") return null;
@@ -160,4 +163,13 @@ export function since(iso: string, now: number): string {
   const h = Math.floor(total / 60);
   const min = total % 60;
   return h > 0 ? m.durationHm({ h, min }) : m.minutes({ count: min });
+}
+
+/** The class of a run that the server refused because its compute is stopped. */
+export const COMPUTE_STOPPED = "KRISHIV_COMPUTE_STOPPED";
+
+/** The compute to start before a refused run can go again, or null when the run failed for another reason or this
+ * person's Start does not lift the refusal. */
+export function stoppedRun(failure: { class?: string } | undefined, c: Compute | null): Compute | null {
+  return failure?.class === COMPUTE_STOPPED && c && c.start_refusal && rowAction(c) === "start" ? c : null;
 }

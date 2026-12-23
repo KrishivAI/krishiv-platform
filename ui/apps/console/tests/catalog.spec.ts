@@ -6,7 +6,18 @@
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { COMPUTES, GRANTS, NOW, OBJECT_ORDER, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
+import {
+  COMPUTES,
+  GRANTS,
+  METRIC_VIEW,
+  METRIC_VIEW_PAGE,
+  NOW,
+  OBJECT_ORDER,
+  stubApi,
+  WS_MEMBERS,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
@@ -161,6 +172,7 @@ test.describe("recover a dropped schema", () => {
     });
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Undrop" }).click();
     const dialog = page.getByRole("dialog", { name: "Undrop under a new name" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Something else is called main.scratch.tmp now.");
     const field = dialog.getByLabel("New name");
@@ -251,6 +263,7 @@ test.describe("recover a dropped schema", () => {
     const before = reads();
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Delete now" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete main.scratch.tmp for good?" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("This deletes 1 item for good. Its stored table data: 512 bytes.");
     await expect(dialog).toContainText("It cannot be brought back");
     expect(stubs.sent.filter((s) => s.path.endsWith(":purge"))).toHaveLength(0);
@@ -561,8 +574,8 @@ test.describe("Catalog explorer and object pages", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854775001",
     );
-    // The console runs nothing itself.
-    expect(stubs.sent.filter((s) => s.method !== "GET")).toEqual([]);
+    // The console runs nothing itself (whether the caller may share is a question asked with a POST).
+    expect(stubs.sent.filter((s) => s.method !== "GET" && !s.path.endsWith("/access:explain"))).toEqual([]);
   });
 
   test("comment: PATCH with If-Match on the version shown", async ({ page }) => {
@@ -1787,11 +1800,6 @@ test.describe("data in", () => {
   test.fixme("metric views: the page follows the server's shapes", () => {});
 });
 
-test.describe("Home", () => {
-  test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
-  test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
-});
-
 // The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.
 test.describe("governed access", () => {
   test.fixme("tag a column PII from the table page's Columns tab", () => {});
@@ -2117,5 +2125,112 @@ test.describe("Table from a file", () => {
     await page.getByLabel("Or a file already in the volume").fill("x.csv");
     await page.getByRole("button", { name: "Use this file" }).click();
     await expect(page.getByRole("alert")).toHaveText("main.raw.orders is not a volume you can use.");
+  });
+});
+
+test.describe("A metric view's page", () => {
+  const PAGE = "/w/acme/catalog/main/sales/sales_metrics";
+  const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales";
+  const withSource = (source: unknown): Overrides => ({
+    ...METRIC_VIEW_PAGE,
+    [READ]: { json: { ...METRIC_VIEW, details: { ...METRIC_VIEW.details, source } } },
+  });
+
+  test("Definition comes first: measures, dimensions, source, filter and YAML", async ({ page }) => {
+    await open(page, PAGE, METRIC_VIEW_PAGE);
+    await expect(page.getByRole("tab")).toHaveText(["Definition", "Columns", "Details", "Grants"]);
+    const panel = page.getByRole("tabpanel", { name: "Definition" });
+    const measures = panel.getByRole("table", { name: "Measures" }).getByRole("row");
+    await expect(measures).toHaveCount(3);
+    await expect(measures.nth(1).getByRole("cell")).toHaveText([
+      /Revenue\s*column revenue/,
+      "sum(amount)",
+      "decimal(22,2)",
+    ]);
+    await expect(measures.nth(2).getByRole("cell")).toHaveText(["order_count", "count(1)", "bigint"]);
+    const dimensions = panel.getByRole("table", { name: "Dimensions" }).getByRole("row");
+    await expect(dimensions.nth(1).getByRole("cell")).toHaveText([
+      /Order month\s*column order_month/,
+      "date_trunc('MONTH', order_date)",
+      "timestamp",
+    ]);
+    await expect(panel.getByRole("link", { name: "main.sales.order" })).toHaveAttribute(
+      "href",
+      "/w/acme/catalog/main/sales/order",
+    );
+    await expect(panel.getByText("you also need access to read its source")).toBeVisible();
+    await expect(panel.getByRole("region", { name: "Filter" })).toContainText("amount > 0");
+    await expect(panel.getByRole("region", { name: "Where used" })).toContainText("Not tracked yet");
+    await expect(panel.getByText("version: 1.1")).toBeHidden();
+    await panel.getByText("Definition as YAML").click();
+    await expect(panel.getByText("version: 1.1")).toBeVisible();
+    await axe(page);
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+
+  test("Details leaves the definition to its own tab", async ({ page }) => {
+    await open(page, `${PAGE}?tab=details`, METRIC_VIEW_PAGE);
+    await expect(page.getByRole("tabpanel").locator("dt")).toHaveText([
+      "dimension_count",
+      "measure_count",
+      "spec_version",
+    ]);
+  });
+
+  test("a source the person may not see is its name, not a link", async ({ page }) => {
+    await open(page, PAGE, withSource({ type: "asset", text: "main.hr.salaries", objects: [] }));
+    const source = page.getByRole("region", { name: "Source" });
+    await expect(source).toContainText("main.hr.salaries");
+    await expect(source.getByRole("link")).toHaveCount(0);
+  });
+
+  test("a query source shows its SQL as text, and links what it reads from", async ({ page }) => {
+    const text = "SELECT * FROM main.sales.order WHERE note <> '<b>x</b>'";
+    await open(page, PAGE, withSource({ type: "sql", text, objects: METRIC_VIEW.details.source.objects }));
+    const source = page.getByRole("region", { name: "Source" });
+    await expect(source.locator("pre")).toHaveText(text);
+    await expect(source.getByText("Reads from")).toBeVisible();
+    await expect(source.getByRole("link")).toHaveText(["main.sales.order"]);
+  });
+
+  test("without READ: the counts and what is missing, no Columns tab and no empty tables", async ({ page }) => {
+    await open(page, PAGE, {
+      ...METRIC_VIEW_PAGE,
+      [READ]: {
+        json: {
+          ...METRIC_VIEW,
+          columns: undefined,
+          details: { spec_version: "1.1", dimension_count: 1, measure_count: 2 },
+        },
+      },
+    });
+    await expect(page.getByRole("tab")).toHaveText(["Definition", "Details", "Grants"]);
+    const panel = page.getByRole("tabpanel");
+    await expect(panel.getByRole("listitem")).toHaveText(["2 measures", "1 dimension"]);
+    await expect(panel).toContainText("You need READ on this metric view to see its definition.");
+    await expect(panel.getByRole("table")).toHaveCount(0);
+    await axe(page);
+  });
+});
+
+test.describe("a part whose code does not load", () => {
+  test("a table's tab says so in its place, without reloading the page, and offers a reload", async ({ page }) => {
+    const chunks = await refuseNewChunks(page);
+    await open(page, "/w/acme/catalog/main/sales/order", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order": { json: OBJECT_ORDER },
+    });
+    await expect(page.getByRole("tab", { name: "Grants" })).toBeVisible();
+    chunks.failing = true;
+    await page.getByRole("tab", { name: "Grants" }).click();
+    await expect(page.getByRole("tabpanel").getByRole("heading", NOT_LOADED)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
+    expect(chunks.refused).toBeGreaterThan(0);
+    chunks.failing = false;
+    await page.getByRole("tabpanel").getByRole("button", { name: "Reload" }).click();
+    await expect(page.getByRole("tab", { name: "Grants" })).toBeVisible();
+    await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
   });
 });

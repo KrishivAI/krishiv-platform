@@ -32,6 +32,7 @@
   import { startedText } from "#lib/queries/model.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import ShareActions from "#lib/share/ShareActions.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -115,6 +116,7 @@
           <button class="k-btn" disabled={busy} onclick={() => turn.mutate({ at: a, on: true })}>{m.turnOn()}</button>
         {/if}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]/edit", { ws, alert: id })}>{m.edit()}</a>
+        <ShareActions {ws} object={`alert/${id}`} name={title} />
         <button class="k-btn k-btn--danger" disabled={busy} onclick={() => (deleting = true)}>{m.remove()}</button>
       </div>
     </div>
