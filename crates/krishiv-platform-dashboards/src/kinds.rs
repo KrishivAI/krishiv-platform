@@ -3,7 +3,7 @@
 //! Saved queries, dashboards and alerts as objects of a `krishiv.yaml` project.
 //!
 //! A project manages the whole document, so the managed fields of an object are the fields of its
-//! document as [`fields_of`] writes them. The check of a file, the read of the live object and the
+//! document as `fields_of` writes them. The check of a file, the read of the live object and the
 //! export all use that one form: an object that is exported and deployed unchanged has an empty
 //! plan.
 //!
