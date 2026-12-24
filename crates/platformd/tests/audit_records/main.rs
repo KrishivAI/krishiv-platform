@@ -18,6 +18,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::{Audit, Credential, RouteEntry};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
@@ -183,6 +184,7 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            limits: RequestLimits::default(),
             jobs: JobSettings::default(),
         };
         let started = tokio::spawn(async move { start(&config).await }).await??;

@@ -6,6 +6,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_outbound::Egress;
@@ -37,6 +38,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         samples_dir: None,
         mcp_spool_dir: None,
         admission: Admission::default(),
+        limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),

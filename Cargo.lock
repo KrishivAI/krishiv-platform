@@ -3043,6 +3043,7 @@ dependencies = [
  "krishiv-platform-api",
  "krishiv-platform-catalog",
  "krishiv-platform-identity",
+ "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
