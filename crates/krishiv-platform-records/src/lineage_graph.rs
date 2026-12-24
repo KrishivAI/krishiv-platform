@@ -226,7 +226,7 @@ impl Stored<'_> {
                 let views: Vec<Uuid> = views.into_iter().collect();
                 let read = self
                     .sight
-                    .definitions(self.caller.clone(), self.workspace, &views)
+                    .definitions(self.caller, self.workspace, &views)
                     .await?;
                 rows.retain(|row| {
                     node_ref(&row.target_node).is_some_and(|node| read.contains(&node.id))
@@ -282,10 +282,7 @@ impl Graph for Stored<'_> {
         if refs.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let seen = self
-            .sight
-            .nodes(self.caller.clone(), self.workspace, &refs)
-            .await?;
+        let seen = self.sight.nodes(self.caller, self.workspace, &refs).await?;
         let keys = seen.keys().cloned().collect();
         self.seen.extend(seen);
         Ok(keys)

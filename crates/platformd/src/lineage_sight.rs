@@ -183,12 +183,12 @@ impl CatalogSight {
             )
             .await?;
         let mut visible = self
-            .decided(caller.clone(), workspace, &tables, Verb::Use, |outcome| {
+            .decided(caller, workspace, &tables, Verb::Use, |outcome| {
                 matches!(outcome, Outcome::Allowed | Outcome::Denied)
             })
             .await?;
         visible.extend(
-            self.decided(caller.clone(), workspace, &volumes, Verb::Read, |outcome| {
+            self.decided(caller, workspace, &volumes, Verb::Read, |outcome| {
                 outcome == Outcome::Allowed
             })
             .await?,

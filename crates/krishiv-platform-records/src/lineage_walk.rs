@@ -306,6 +306,7 @@ mod tests {
         }
     }
 
+    #[expect(clippy::panic, reason = "a test helper")]
     fn run(
         graph: &mut Made,
         start: usize,
