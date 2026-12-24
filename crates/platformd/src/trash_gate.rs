@@ -273,7 +273,7 @@ impl TrashRights for Rights {
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_access::decision::{AccessVerb, State, Subject};
+    use krishiv_platform_access::decision::{State, Subject};
     use krishiv_platform_access::read::{HeldGrant, Stamp};
 
     use super::*;
@@ -281,12 +281,10 @@ mod tests {
     const VIEWS: [SecurableKind; 2] = [SecurableKind::View, SecurableKind::Index];
 
     /// The rights of an active member who holds `held`, and the steps down to a schema of another owner.
-    fn rights(
-        held: impl Fn(Uuid, Uuid) -> Vec<(NodeKind, Uuid, AccessVerb)>,
-    ) -> (Rights, [Step; 2]) {
+    fn rights(held: impl Fn(Uuid, Uuid) -> Vec<(NodeKind, Uuid, Verb)>) -> (Rights, [Step; 2]) {
         let me = Uuid::from_u128(1);
         let [catalog, schema] = [2, 3].map(Uuid::from_u128);
-        let owner = Some(Uuid::from_u128(4));
+        let owner = Uuid::from_u128(4);
         let rights = Rights {
             read: Read {
                 subject: Subject {
@@ -319,7 +317,7 @@ mod tests {
                 },
             },
             workspace: Uuid::from_u128(5),
-            party: (String::new(), PrincipalKind::User),
+            party: (String::new(), PrincipalKind::Person),
         };
         let step = |kind, id| Step { kind, id, owner };
         let path = [
@@ -342,8 +340,8 @@ mod tests {
         let view = Uuid::from_u128(6);
         let (some, path) = rights(|_, schema| {
             vec![
-                (NodeKind::Schema, schema, AccessVerb::Use),
-                (NodeKind::View, view, AccessVerb::Read),
+                (NodeKind::Schema, schema, Verb::Use),
+                (NodeKind::View, view, Verb::Read),
             ]
         });
         assert_eq!(
@@ -354,8 +352,8 @@ mod tests {
         // `READ` on the schema shows every view, and no index: no grant names one.
         let (reads, path) = rights(|_, schema| {
             vec![
-                (NodeKind::Schema, schema, AccessVerb::Use),
-                (NodeKind::Schema, schema, AccessVerb::Read),
+                (NodeKind::Schema, schema, Verb::Use),
+                (NodeKind::Schema, schema, Verb::Read),
             ]
         });
         assert_eq!(
@@ -367,8 +365,8 @@ mod tests {
 
         let (manages, path) = rights(|_, schema| {
             vec![
-                (NodeKind::Schema, schema, AccessVerb::Use),
-                (NodeKind::Schema, schema, AccessVerb::Manage),
+                (NodeKind::Schema, schema, Verb::Use),
+                (NodeKind::Schema, schema, Verb::Manage),
             ]
         });
         assert_eq!(manages.children(&path, false, &VIEWS), Children::All);
@@ -377,15 +375,11 @@ mod tests {
     #[test]
     fn a_list_of_catalogs_asks_for_the_foreign_ones_by_their_own_kind() {
         let foreign = Uuid::from_u128(7);
-        let (rights, _) = rights(|catalog, _| {
-            vec![
-                (NodeKind::Catalog, catalog, AccessVerb::Use),
-                (NodeKind::ForeignCatalog, foreign, AccessVerb::Use),
-            ]
-        });
+        let (rights, _) = rights(|_, _| vec![(NodeKind::ForeignCatalog, foreign, Verb::Use)]);
+        // The viewer role shows every catalog but a foreign one, which takes a grant of its own.
         assert_eq!(
             rights.children(&[], false, &[SecurableKind::Catalog]),
-            only(vec![], vec![Uuid::from_u128(2), foreign])
+            only(vec!["catalog"], vec![foreign])
         );
     }
 }
