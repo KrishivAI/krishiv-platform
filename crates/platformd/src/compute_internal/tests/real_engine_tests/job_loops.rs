@@ -26,7 +26,6 @@ use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_records::serve::{InProcess, IngestService};
 use krishiv_platform_records::write::Member;
-use krishiv_platform_store::records::job_query::principal;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::{JobId, PlatformId as _, RunId, WorkspaceId};
@@ -226,7 +225,7 @@ async fn metered(lab: &Lab, run: Uuid, who: Uuid) -> TestResult {
     .await?;
     tx.rollback().await?;
     let job = JobId::from_uuid(job_id).to_string();
-    let run_as = principal(Some("person"), who).map(|(id, _)| id);
+    let run_as = Some(who.to_string());
     assert_eq!(
         rows,
         [(

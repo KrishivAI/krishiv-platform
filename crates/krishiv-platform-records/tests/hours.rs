@@ -345,7 +345,10 @@ async fn a_job_pays_only_for_what_ran_as_its_run() -> TestResult {
         f.ran(hour, Some(hour + HOUR), true).await?;
     }
     f.split(old).await?;
-    f.ended("a", new, new + 10 * MINUTE, 1, json!({})).await?;
+    // As an engine's event names it: the bare UUID.
+    let engine = f.run_as.to_string();
+    f.ended_by(&engine, "a", (new, new + 10 * MINUTE), 1, json!({}))
+        .await?;
     for (id, hour) in [("b", new + 10 * MINUTE), ("late", old)] {
         f.ended_by(&other, id, (hour, hour + 10 * MINUTE), 1, json!({}))
             .await?;
