@@ -2,9 +2,9 @@
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
-// workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, and
-// the one-reload flag of a missing chunk. Storage may be off (a private window, a policy), so every call survives an
-// exception.
+// workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, the
+// one-reload flag of a missing chunk, and the workspaces whose setup page Home already opened since the last sign-in.
+// Storage may be off (a private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
 const CHUNK_RELOADED = "krishiv.chunkReloaded";
@@ -12,6 +12,7 @@ const COMPUTE = "krishiv.compute.";
 const SQL_TABS = "krishiv.sqlTabs.";
 const SQL_SIDE = "krishiv.sqlSide";
 const SHARE_LEVEL = "krishiv.shareLevel.";
+const SETUP_SHOWN = "krishiv.setupShown";
 
 function read(store: () => Storage, key: string): string | null {
   try {
@@ -95,4 +96,26 @@ export function takeChunkReload(url: string): boolean {
 /** `url` loaded: a later failure there may reload once again. */
 export function chunkLoaded(url: string): void {
   if (read(session, CHUNK_RELOADED) === url) write(session, CHUNK_RELOADED, null);
+}
+
+/** The workspaces already redirected in this page load: the answer when storage is off (once per load at worst). */
+const setupShown = new Set<string>();
+
+/**
+ * True the first time since the last sign-in for workspace `ws`, and remembers it for every tab: Home then opens the
+ * setup page once, and neither "Go to Home" nor a new tab sends the person back there.
+ */
+export function takeSetupRedirect(ws: string): boolean {
+  if (setupShown.has(ws)) return false;
+  setupShown.add(ws);
+  const shown = (read(local, SETUP_SHOWN) ?? "").split("\n").filter(Boolean);
+  if (shown.includes(ws)) return false;
+  write(local, SETUP_SHOWN, [...shown, ws].join("\n"));
+  return true;
+}
+
+/** Forgets the redirects, for a new person: called by the sign-in page, a finished setup link and an accepted invitation. */
+export function forgetSetupRedirects(): void {
+  setupShown.clear();
+  write(local, SETUP_SHOWN, null);
 }

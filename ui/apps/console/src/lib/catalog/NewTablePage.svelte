@@ -3,11 +3,11 @@
 <!-- Table from a file, `/w/{ws}/catalog/__new-table` (the catch-all catalog route shows it and sets its title: a route of
      its own adds to every page's first JavaScript).
      Three steps. File: a volume's file, named or uploaded part by part, kept in the address
-     (`?volume=&path=`) so a reload loses nothing. Columns: `SELECT * FROM read_files(...) LIMIT 1000` on the
-     person's compute, the engine's types with a proposal for text columns, each correctable; a type that would turn
-     sampled values into NULL is raised with the count and an example, and the person chooses (empty, text, or stop):
-     nothing is coerced silently. Target: create, append by name or replace, with the statement shown, which is the
-     one sent (with an Idempotency-Key); it ends on the table's page. -->
+     (`?volume=&path=`) so a reload loses nothing. Columns: a preview load of the first 1,000 rows on the person's
+     compute, the types found with a proposal for text columns, each correctable; a type that would turn sampled
+     values into NULL is raised with the count and an example, and the person chooses (empty, text, or stop): nothing
+     is coerced silently. Target: create, or append by name, with a summary of the load; it names the file's version
+     that was previewed, goes with an Idempotency-Key, and ends on the table's page. The server writes the SQL. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -15,31 +15,39 @@
   import { ApiError } from "#lib/api/client.ts";
   import {
     badValues,
-    DATE_PATTERNS,
     ENCODINGS,
     optionsFor,
     PREVIEW_ROWS,
-    previewText,
     SEPARATORS,
     suggestType,
     tableNameFor,
     insideVolume,
-    targetText,
-    TYPES,
-    volumePath,
+    loadColumns,
+    loadFormat,
+    loadType,
+    typesFor,
+    writtenType,
     type BadChoice,
     type ColumnPlan,
     type ReadOptions,
     type WriteMode,
   } from "#lib/catalog/newtable.ts";
+  import {
+    currentVersion,
+    ended,
+    FILE_CHANGED,
+    loadQuery,
+    OUTCOME_UNKNOWN,
+    previewQuery,
+    startLoad,
+    type LoadRequest,
+  } from "#lib/catalog/loads.ts";
   import { addressOf, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { cellText } from "#lib/catalog/sample.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/newtable.ts";
-  import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
-  import { isTerminal } from "#lib/sql/statement.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -56,7 +64,8 @@
   let volume = $state(opened.volume);
   let path = $state(opened.path);
   const volumeParts = $derived(nameParts(volume));
-  const filePath = $derived(volumePath(volumeParts, path));
+  /** The volume's id, which a load names. Set wherever a file is chosen. */
+  let volId: string | undefined;
   let step = $state<1 | 2 | 3>(opened.volume !== "" && opened.path !== "" ? 2 : 1);
   let volumeInput = $state(opened.volume);
   let pathInput = $state("");
@@ -66,14 +75,22 @@
 
   /** The file an address names is checked as step 1 checks a typed one, before anything reads it. */
   let checked: Promise<boolean> = Promise.resolve(true);
+  /** Grows when the person goes back for another file or names or sends one: what still runs for the file before it
+      changes nothing more, not even the error shown. */
+  let turn = 0;
   async function checkOpened(): Promise<boolean> {
-    if (usablePath(path) && (await volumeId(volume).catch(refused)) !== undefined) return true;
+    if (usablePath(path)) {
+      const id = await volumeId(volume, 0).catch((e: unknown) => refused(e, 0));
+      if (turn > 0) return false;
+      volId = id;
+      if (id !== undefined) return true;
+    }
     pathInput = path;
     step = 1;
     return false;
   }
-  const refused = (e: unknown) => {
-    fileError = e instanceof ApiError ? e.message : m.uploadFailed();
+  const refused = (e: unknown, mine: number) => {
+    if (mine === turn) fileError = e instanceof ApiError ? e.message : m.uploadFailed();
     return undefined;
   };
   function usablePath(file: string): boolean {
@@ -82,14 +99,14 @@
     return false;
   }
 
-  async function volumeId(name: string): Promise<string | undefined> {
+  async function volumeId(name: string, mine: number): Promise<string | undefined> {
     try {
       const found = (await client.fetchQuery(lookupQuery(ws, name, "volume"))).items[0];
       if (found?.kind === "volume") return found.id;
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 404) throw e;
     }
-    fileError = m.notVolume({ name });
+    if (mine === turn) fileError = m.notVolume({ name });
     return undefined;
   }
 
@@ -107,7 +124,8 @@
     void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
   }
 
-  async function choose(name: string, file: string) {
+  async function choose(name: string, file: string, vol: string) {
+    volId = vol;
     volume = name;
     path = file;
     checked = Promise.resolve(true);
@@ -122,11 +140,14 @@
     fileError = undefined;
     const name = volumeInput.trim();
     const file = pathInput.trim().replace(/^\/+/, "");
-    if (name === "" || file === "" || !usablePath(file)) return;
+    if (name === "" || file === "") return;
+    const mine = ++turn;
+    if (!usablePath(file)) return;
     try {
-      if ((await volumeId(name)) !== undefined) await choose(name, file);
+      const vol = await volumeId(name, mine);
+      if (vol !== undefined && mine === turn) await choose(name, file, vol);
     } catch (e) {
-      refused(e);
+      refused(e, mine);
     }
   }
 
@@ -138,9 +159,10 @@
     failedFile = undefined;
     const name = volumeInput.trim();
     if (name === "") return;
+    const mine = ++turn;
     try {
-      const vol = await volumeId(name);
-      if (vol === undefined) return;
+      const vol = await volumeId(name, mine);
+      if (vol === undefined || mine !== turn) return;
       sending = { name: file.name, percent: 0 };
       // The upload code is the Files tab's chunk, loaded only when a file is sent (the page's size budget).
       ({ UploadFailed, uploadFile } = await import("#lib/catalog/files.ts"));
@@ -148,13 +170,14 @@
         onProgress: (n) => (sending = { name: file.name, percent: Math.floor((n / Math.max(1, file.size)) * 100) }),
       });
       sending = undefined;
-      await choose(name, file.name);
+      await choose(name, file.name, vol);
     } catch (e) {
+      if (mine !== turn) return;
       sending = undefined;
       failedFile = file;
       const stop = UploadFailed && e instanceof UploadFailed ? e : undefined;
       if (stop?.step === "insecure") fileError = m.uploadInsecure();
-      else refused(stop ? stop.error : e);
+      else refused(stop ? stop.error : e, mine);
     }
   }
 
@@ -167,11 +190,26 @@
   if (opened.volume !== "" && opened.path !== "") checked = checkOpened();
 
   function another() {
+    turn++;
+    starting = false;
+    version = undefined;
+    readAs = undefined;
+    runError = undefined;
+    noVersion = false;
+    changed = false;
     path = "";
     remember();
     step = 1;
     plans = [];
     readId = undefined;
+    // Starting over is the person's own choice to load again, also after a load whose outcome is unknown.
+    unknown = [];
+    writeId = undefined;
+    writeError = undefined;
+    unanswered = false;
+    // The next file gets a table of its own: its rows must not go into the one named for this file.
+    targetTable = "";
+    mode = "create";
   }
 
   // The compute, as the Sample tab picks it (the frame's choice).
@@ -182,17 +220,21 @@
 
   // Step 2: the preview.
   let options = $state<ReadOptions>(optionsFor(opened.path));
-  let readText = $state<string>();
+  /** What the preview on the page read, and the version of the file it read: a write names the same one. */
+  let readAs = $state<string>();
+  let version = $state<string>();
+  let noVersion = $state(false);
+  let changed = $state(false);
   let readId = $state<string>();
   let runError = $state<unknown>();
   let starting = $state(false);
-  const readRun = createQuery(() => statementQuery(ws, readId));
+  const readRun = createQuery(() => loadQuery(ws, readId));
   const readDone = $derived(readRun.data?.state === "succeeded");
-  const result = createInfiniteQuery(() => resultQuery(ws, readId ?? "", readDone));
+  const result = createInfiniteQuery(() => previewQuery(ws, readId ?? "", readDone));
   const rows = $derived((result.data?.pages ?? []).flatMap((p) => p.rows).slice(0, PREVIEW_ROWS));
   const resultColumns = $derived(result.data?.pages[0]?.columns ?? []);
   const values = $derived(resultColumns.map((_, i) => rows.map((r) => cellText(r[i]))));
-  const stale = $derived(readText !== undefined && readText !== previewText(filePath, options));
+  const stale = $derived(changed || (readAs !== undefined && readAs !== JSON.stringify(loadFormat(options))));
   let plans = $state<ColumnPlan[]>([]);
   const shownRows = $derived(Array.from({ length: Math.min(SHOWN_ROWS, rows.length) }, (_, r) => r));
 
@@ -205,14 +247,16 @@
   $effect(() => {
     if (!readDone || result.isPending || readMore || plans.length > 0 || rows.length === 0) return;
     plans = resultColumns.map((c, i) => {
-      const type = suggestType(values[i] ?? [], c.type, options.dates);
-      return { name: c.name, read: c.type, type };
+      const type = suggestType(values[i] ?? [], c.type);
+      return { name: c.name, read: c.type, type: loadType(type) ?? type };
     });
   });
 
-  const bad = $derived(
-    plans.map((c, i) => (c.type === c.read ? { count: 0 } : badValues(values[i] ?? [], c.type, options.dates))),
-  );
+  /** Read as this type, or one with room for all its values: nothing to check. */
+  const keepsType = (c: ColumnPlan) => c.type === (loadType(c.read) ?? c.read);
+  const bad = $derived(plans.map((c, i) => (keepsType(c) ? { count: 0 } : badValues(values[i] ?? [], c.type))));
+  /** Columns of a type a load cannot write (binary, nested): shown, and left out of the table. */
+  const leftOut = $derived(plans.filter((c) => loadType(c.read) === undefined).map((c) => c.name));
   const undecided = $derived(plans.some((c, i) => (bad[i]?.count ?? 0) > 0 && c.choice === undefined));
   const stoppedHere = $derived(plans.some((c, i) => (bad[i]?.count ?? 0) > 0 && c.choice === "stop"));
 
@@ -223,21 +267,35 @@
     // Without the old read's id, the effect above cannot fill the columns again from its rows.
     readId = undefined;
     plans = [];
-    const text = previewText(filePath, options);
+    noVersion = false;
+    const format = loadFormat(options);
+    const mine = turn;
+    const on = compute.name;
     try {
-      if (!(await checked)) return;
-      readId = (await runStatement(ws, text, compute.name)).id;
-      readText = text;
+      if (!(await checked) || mine !== turn || volId === undefined) return;
+      const found = await currentVersion(ws, volId, path);
+      if (mine !== turn) return;
+      version = found;
+      if (found === undefined) {
+        noVersion = true;
+        return;
+      }
+      const load: LoadRequest = {
+        compute: on,
+        source: { volume: volId, path, version: found },
+        format,
+        mode: "preview",
+      };
+      const { id } = await startLoad(ws, load, crypto.randomUUID());
+      if (mine !== turn) return;
+      readId = id;
+      readAs = JSON.stringify(format);
+      changed = false;
     } catch (e) {
-      runError = e;
+      if (mine === turn) runError = e;
     } finally {
-      starting = false;
+      if (mine === turn) starting = false;
     }
-  }
-
-  async function cancelRead() {
-    if (readId) await cancelStatement(ws, readId).catch(() => undefined);
-    await readRun.refetch();
   }
 
   function setType(i: number, type: string) {
@@ -248,15 +306,10 @@
     const c = plans[i];
     if (c) plans[i] = { ...c, choice };
   }
-  /** A choice answers the misses of one date pattern: another pattern asks again. */
-  function dropChoices() {
-    plans = plans.map((c) => (c.type === "date" ? { ...c, choice: undefined } : c));
-  }
-  const rounds = $derived(plans.some((c) => c.type !== c.read && c.choice !== "text" && c.type.startsWith("decimal")));
-  const typesFor = (c: ColumnPlan) => [...new Set([c.read, c.type, ...TYPES])];
-  // A failed or cancelled read can be run again with the same options.
-  const readEnded = $derived(readRun.data?.state === "failed" || readRun.data?.state === "cancelled");
-  const reading = $derived(starting || (readId !== undefined && !isTerminal(readRun.data?.state)));
+  const rounds = $derived(plans.some((c) => !keepsType(c) && c.choice !== "text" && c.type.startsWith("decimal")));
+  // A failed read can be run again with the same options.
+  const readFailed = $derived(ended(readRun.data) && !readDone);
+  const reading = $derived(starting || (readId !== undefined && !ended(readRun.data)));
 
   // Step 3: the target.
   let targetCatalog = $state("");
@@ -272,31 +325,67 @@
     step = 3;
   }
   const target = $derived([targetCatalog.trim(), targetSchema.trim(), targetTable.trim()] as const);
+  // The summary: each column with its type, and those whose values that do not fit become empty.
+  const loadable = $derived(plans.filter((c) => loadType(c.read) !== undefined));
+  const loaded = $derived(loadable.map((c) => `${c.name} ${writtenType(c)}`));
+  const emptied = $derived(loadable.filter((c) => c.choice === "empty").map((c) => c.name));
   const named = $derived(target.every((t) => t !== ""));
-  const statement = $derived(targetText(target, mode, plans, filePath, options));
   let writeId = $state<string>();
   let writeError = $state<unknown>();
   let writing = $state(false);
   // The target the running statement writes: a later edit of the fields must not change where success leads.
   let written = $state<readonly [string, string, string]>();
-  const writeRun = createQuery(() => statementQuery(ws, writeId));
+  const writeRun = createQuery(() => loadQuery(ws, writeId));
 
-  // The key of a write whose answer did not come: a retry of the same statement on the same compute sends it again,
-  // so a write the server took is not run twice. An answer, or another statement, starts a new key.
-  let writeKey: { of: string; key: string } | undefined;
+  /** What a load puts where: this version of the file, into this table (names compare without case). */
+  const placeOf = (of: string | undefined, to: readonly string[]) =>
+    JSON.stringify([of, ...to.map((t) => t.toLowerCase())]);
+  // The loads whose outcome nobody knows. The same rows into the same table are not offered again, whatever the
+  // columns, compute or mode: they could be there already. Another table, or starting over, is a new load.
+  let unknown = $state<string[]>([]);
+  let writtenPlace = "";
+  const held = $derived(unknown.includes(placeOf(version, target)));
+  $effect(() => {
+    if (writeFailure?.class === OUTCOME_UNKNOWN && !unknown.includes(writtenPlace)) unknown.push(writtenPlace);
+  });
+
+  // The key of a load whose answer did not come: a retry of the same request sends it again, so a load the server
+  // took is not run twice (a refused load frees its key). A load taken, or another request, starts a new key: a load
+  // that failed cannot run again on its old one.
+  let writeKey: { of: string; key: string; load: LoadRequest } | undefined;
+  // No answer to a start, or a server fault: the load may have been taken. Only that same load is sent again, whatever
+  // compute the frame has now, and its table and mode stay as sent, until the server takes it. A retry it refuses (a
+  // lost session, too many requests) says nothing about the first one.
+  let unanswered = $state(false);
   async function write() {
-    if (!compute || writing || !named) return;
+    if (!compute || busyWriting || held || !named || volId === undefined || version === undefined) return;
+    const again = unanswered ? writeKey?.load : undefined;
     writing = true;
     writeError = undefined;
+    writeId = undefined;
     const to = target;
-    const of = JSON.stringify([statement, compute.name]);
-    if (writeKey?.of !== of) writeKey = { of, key: crypto.randomUUID() };
+    const place = placeOf(version, to);
+    const next: LoadRequest = {
+      compute: compute.name,
+      source: { volume: volId, path, version },
+      format: loadFormat(options),
+      mode,
+      target: { catalog: to[0], schema: to[1], table: to[2] },
+      columns: loadColumns(plans),
+    };
+    const load = again ?? next;
+    const of = JSON.stringify(load);
+    if (writeKey?.of !== of) writeKey = { of, key: crypto.randomUUID(), load };
     try {
-      writeId = (await runStatement(ws, statement, compute.name, writeKey.key)).id;
+      const { id } = await startLoad(ws, load, writeKey.key);
       writeKey = undefined;
+      unanswered = false;
       written = to;
+      writtenPlace = place;
+      writeId = id;
     } catch (e) {
       writeError = e;
+      if (!(e instanceof ApiError && e.status < 500)) unanswered = true;
     } finally {
       writing = false;
     }
@@ -305,19 +394,37 @@
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf
     if (writeRun.data?.state === "succeeded" && written) void goto(addressOf(ws, ...written));
   });
-  const busyWriting = $derived(writing || (writeId !== undefined && !isTerminal(writeRun.data?.state)));
+  const busyWriting = $derived(writing || (writeId !== undefined && !ended(writeRun.data)));
+  const asSent = $derived(busyWriting || unanswered);
+  const writeFailure = $derived(writeRun.data?.state === "failed" ? writeRun.data.error : undefined);
+  const fileChanged = $derived(
+    !unanswered && (writeError instanceof ApiError ? writeError.errorClass : writeFailure?.class) === FILE_CHANGED,
+  );
+  /** The file is not the one previewed: its new rows are read and checked before anything is loaded. */
+  function previewAgain() {
+    changed = true;
+    writeError = undefined;
+    writeId = undefined;
+    step = 2;
+    void read();
+  }
+  const STEP_LABEL: Record<string, () => string> = {
+    copy: m.copying,
+    create_table: m.creating,
+    append: m.appending,
+  };
+  const progress = $derived.by(() => {
+    const now = (writeRun.data?.progress as { step?: unknown } | null | undefined)?.step;
+    return (typeof now === "string" ? STEP_LABEL[now] : undefined)?.() ?? m.writing();
+  });
   const SEP_LABEL: Record<string, () => string> = {
     ",": m.sepComma,
     ";": m.sepSemicolon,
     "\t": m.sepTab,
     "|": m.sepPipe,
   };
-  const MODE_LABEL: Record<WriteMode, () => string> = {
-    create: m.modeCreate,
-    append: m.modeAppend,
-    replace: m.modeReplace,
-  };
-  const ACTION_LABEL: Record<WriteMode, () => string> = { create: m.create, append: m.append, replace: m.replace };
+  const MODE_LABEL: Record<WriteMode, () => string> = { create: m.modeCreate, append: m.modeAppend };
+  const ACTION_LABEL: Record<WriteMode, () => string> = { create: m.create, append: m.append };
   const INTRO = { 1: m.intro1, 2: m.intro2, 3: m.intro3 } as const;
 </script>
 
@@ -363,7 +470,11 @@
           <label for="nt-path">{m.orPath()}</label>
           <div class="n-row">
             <input id="nt-path" class="k-input" bind:value={pathInput} placeholder="incoming/orders.csv" />
-            <button class="k-btn" type="submit" disabled={volumeInput.trim() === "" || pathInput.trim() === ""}>
+            <button
+              class="k-btn"
+              type="submit"
+              disabled={volumeInput.trim() === "" || pathInput.trim() === "" || sending !== undefined}
+            >
               {m.useFile()}
             </button>
           </div>
@@ -432,17 +543,6 @@
             </span>
           </div>
         {/if}
-        {#if options.format !== "parquet"}
-          <div class="k-field">
-            <label for="nt-dates">{m.dates()}</label>
-            <span class="k-select-wrap">
-              <select id="nt-dates" class="k-select" bind:value={options.dates} onchange={dropChoices}>
-                {#each DATE_PATTERNS as d (d)}<option value={d}>{d}</option>{/each}
-              </select>
-              <Icon name="cd" small />
-            </span>
-          </div>
-        {/if}
         {#if options.format === "csv"}
           <label class="k-check n-wide"><input type="checkbox" bind:checked={options.header} /> {m.header()}</label>
         {:else if options.format === "json"}
@@ -461,15 +561,13 @@
     {:else if compute === null}
       <Empty title={m.noCompute()} body={m.noComputeBody()} icon="db" />
     {:else}
-      <pre class="n-text"><code>{previewText(filePath, options)}</code></pre>
       <div class="n-row">
         <span class="n-muted">
           {stopped ? m.runsOnStopped({ compute: compute.name }) : m.runsOn({ compute: compute.name })}
         </span>
         {#if reading}
           <span role="status">{m.reading()}</span>
-          <button class="k-btn k-btn--sm" type="button" onclick={cancelRead} disabled={!readId}>{m.cancel()}</button>
-        {:else if readId === undefined || stale || readEnded}
+        {:else if readId === undefined || stale || readFailed}
           <button class="k-btn k-btn--primary" type="button" onclick={read}>
             {readId === undefined ? m.read() : m.readAgain()}
           </button>
@@ -480,10 +578,10 @@
         <ErrorState error={runError} onRetry={read} />
       {:else if readRun.isError}
         <ErrorState read error={readRun.error} onRetry={() => readRun.refetch()} />
-      {:else if readRun.data?.state === "failed"}
-        <p class="n-err" role="alert">{readRun.data.error?.message ?? m.failed()}</p>
-      {:else if readRun.data?.state === "cancelled"}
-        <p role="status">{m.cancelled()}</p>
+      {:else if noVersion}
+        <p class="n-err" role="alert">{m.noVersion()}</p>
+      {:else if readFailed}
+        <p class="n-err" role="alert">{readRun.data?.error?.message ?? m.readFailed()}</p>
       {:else if readDone}
         {#if result.isPending}
           <Loading />
@@ -496,6 +594,12 @@
         {:else if rows.length === 0}
           <Empty title={m.noRows()} body={m.noRowsBody()} icon="db" />
         {:else if plans.length > 0}
+          {#if leftOut.length > 0}
+            <p class="k-callout k-callout--warn n-bad">
+              <Icon name="warn" />
+              {m.leftOut({ count: leftOut.length, columns: leftOut.join(", ") })}
+            </p>
+          {/if}
           {#each plans as c, i (i)}
             {@const b = bad[i]}
             {#if b?.example}
@@ -530,18 +634,22 @@
                 <tr>
                   {#each plans as c, i (i)}
                     <td>
-                      <span class="k-select-wrap">
-                        <select
-                          class="k-select"
-                          aria-label={m.typeOf({ column: c.name })}
-                          aria-invalid={(bad[i]?.count ?? 0) > 0 && c.choice !== "empty" ? "true" : undefined}
-                          value={c.type}
-                          onchange={(e) => setType(i, e.currentTarget.value)}
-                        >
-                          {#each typesFor(c) as t (t)}<option value={t}>{t}</option>{/each}
-                        </select>
-                        <Icon name="cd" small />
-                      </span>
+                      {#if loadType(c.read) === undefined}
+                        <span class="n-muted">{m.notLoaded({ type: c.read })}</span>
+                      {:else}
+                        <span class="k-select-wrap">
+                          <select
+                            class="k-select"
+                            aria-label={m.typeOf({ column: c.name })}
+                            aria-invalid={(bad[i]?.count ?? 0) > 0 && c.choice !== "empty" ? "true" : undefined}
+                            value={c.type}
+                            onchange={(e) => setType(i, e.currentTarget.value)}
+                          >
+                            {#each typesFor(c.read, c.type) as t (t)}<option value={t}>{t}</option>{/each}
+                          </select>
+                          <Icon name="cd" small />
+                        </span>
+                      {/if}
                     </td>
                   {/each}
                 </tr>
@@ -551,7 +659,7 @@
                   <tr>
                     {#each plans as c, i (i)}
                       {@const t = values[i]?.[r] ?? null}
-                      {@const miss = bad[i]?.count && t !== null && badValues([t], c.type, options.dates).count > 0}
+                      {@const miss = (bad[i]?.count ?? 0) > 0 && t !== null && badValues([t], c.type).count > 0}
                       <td class:n-null={t === null}>
                         <span class:k-squiggle={miss}>{t ?? "NULL"}</span>
                         {#if miss}<span class="n-sr">{m.badCell({ type: c.type })}</span>{/if}
@@ -574,30 +682,31 @@
       <button
         class="k-btn k-btn--primary"
         type="button"
-        disabled={plans.length === 0 || stale || undecided || stoppedHere}
+        disabled={plans.length === leftOut.length || stale || undecided || stoppedHere}
         onclick={toTarget}
       >
         {m.nextTarget()}
       </button>
     </div>
   {:else if step === 3}
+    <!-- While a load runs, or may run, its table and mode stay as sent: what it says at its end is about them. -->
     <section class="k-panel">
       <div class="k-panel-body n-options">
         <div class="k-field">
           <label for="nt-cat">{m.catalog()}</label>
-          <input id="nt-cat" class="k-input" bind:value={targetCatalog} />
+          <input id="nt-cat" class="k-input" bind:value={targetCatalog} disabled={asSent} />
         </div>
         <div class="k-field">
           <label for="nt-sch">{m.schema()}</label>
-          <input id="nt-sch" class="k-input" bind:value={targetSchema} />
+          <input id="nt-sch" class="k-input" bind:value={targetSchema} disabled={asSent} />
         </div>
         <div class="k-field">
           <label for="nt-tbl">{m.table()}</label>
-          <input id="nt-tbl" class="k-input" bind:value={targetTable} />
+          <input id="nt-tbl" class="k-input" bind:value={targetTable} disabled={asSent} />
         </div>
-        <fieldset class="n-wide n-modes">
+        <fieldset class="n-wide n-modes" disabled={asSent}>
           <legend class="k-label">{m.mode()}</legend>
-          {#each ["create", "append", "replace"] as const as value (value)}
+          {#each ["create", "append"] as const as value (value)}
             <label class="k-check">
               <input type="radio" name="nt-mode" bind:group={mode} {value} />
               {MODE_LABEL[value]()}
@@ -606,32 +715,57 @@
         </fieldset>
       </div>
     </section>
-    <h2 class="n-h2">{m.statement()}</h2>
-    <pre class="n-text" aria-label={m.statement()}><code>{statement}</code></pre>
+    <section aria-labelledby="nt-sum">
+      <h2 class="n-h2" id="nt-sum">{m.summary()}</h2>
+      <ul class="n-sum">
+        <li>{m.sumFile({ path, volume })}</li>
+        {#if named}
+          <li>{(mode === "create" ? m.sumCreate : m.sumAppend)({ table: target.join(".") })}</li>
+        {/if}
+        <li>{m.sumColumns({ count: loaded.length, columns: loaded.join(", ") })}</li>
+        {#if emptied.length > 0}<li>{m.sumEmptied({ columns: emptied.join(", ") })}</li>{/if}
+        {#if leftOut.length > 0}<li>{m.leftOut({ count: leftOut.length, columns: leftOut.join(", ") })}</li>{/if}
+        {#if compute}
+          <li>{stopped ? m.sumStopped({ compute: compute.name }) : m.runsOn({ compute: compute.name })}</li>
+        {/if}
+      </ul>
+    </section>
+    {#snippet mayBeThere()}
+      <p>{m.outcomeUnknown({ table: target.join(".") })}</p>
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
+      <a href={addressOf(ws, ...target)}>{m.openTable()}</a>
+      <button class="k-btn k-btn--sm" type="button" onclick={another}>{m.startOver()}</button>
+    {/snippet}
     {#if !named}<p role="status">{m.nameNeeded()}</p>{/if}
-    {#if writeError}
+    {#if held}
+      <div class="n-err" role="alert">{@render mayBeThere()}</div>
+    {:else if fileChanged}
+      <div class="n-err" role="alert">
+        <p>{m.fileChanged()}</p>
+        <button class="k-btn k-btn--sm" type="button" onclick={previewAgain}>{m.readChanged()}</button>
+      </div>
+    {:else if writeError}
       <ErrorState error={writeError} onRetry={write} />
+      {#if unanswered}<div class="n-err">{@render mayBeThere()}</div>{/if}
     {:else if writeRun.isError}
       <!-- The write was sent; only its status read failed, so the retry asks again and never resends it. -->
       <ErrorState read error={writeRun.error} onRetry={() => writeRun.refetch()} />
-    {:else if writeRun.data?.state === "failed"}
-      <p class="n-err" role="alert">{writeRun.data.error?.message ?? m.failed()}</p>
-    {:else if writeRun.data?.state === "cancelled"}
-      <p role="status">{m.cancelled()}</p>
+      <div class="n-err">{@render mayBeThere()}</div>
+    {:else if ended(writeRun.data) && writeRun.data?.state !== "succeeded" && writeFailure?.class !== OUTCOME_UNKNOWN}
+      <p class="n-err" role="alert">{writeFailure?.message ?? m.writeFailed()}</p>
     {/if}
     <div class="n-nav">
-      <button class="k-btn" type="button" onclick={() => (step = 2)} disabled={busyWriting}>{m.back()}</button>
+      <button class="k-btn" type="button" onclick={() => (step = 2)} disabled={asSent}>{m.back()}</button>
       <span class="n-grow"></span>
       {#if busyWriting}
-        <span role="status">{m.writing()}</span>
-        {#if writeId}
-          {@const id = writeId}
-          <button class="k-btn" type="button" onclick={() => cancelStatement(ws, id).then(() => writeRun.refetch())}>
-            {m.cancel()}
-          </button>
-        {/if}
-      {:else}
-        <button class="k-btn k-btn--primary" type="button" disabled={!named || compute === null} onclick={write}>
+        <span role="status">{progress}</span>
+      {:else if !held}
+        <button
+          class="k-btn k-btn--primary"
+          type="button"
+          disabled={!named || compute === null || fileChanged}
+          onclick={write}
+        >
           {ACTION_LABEL[mode]()}
         </button>
       {/if}
@@ -676,12 +810,12 @@
     color: var(--muted);
   }
   .n-path,
-  .n-text {
+  .n-sum {
     overflow-wrap: anywhere;
   }
-  .n-text {
-    margin: 0;
-    white-space: pre-wrap;
+  .n-sum {
+    margin: var(--space-2) 0 0;
+    padding-inline-start: var(--space-5);
   }
   .n-pick {
     justify-self: start;
