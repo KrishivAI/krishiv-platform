@@ -38,8 +38,9 @@ use crate::verifier::SKEW;
 pub const ROTATE_AFTER: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// How long the next key is published before it signs. A verifier reads the set again every few minutes.
 pub const PUBLISH_AHEAD: Duration = Duration::from_secs(60 * 60);
-/// How long a key that signs no more is still accepted.
-pub const OVERLAP: Duration = Duration::from_secs(30 * 60);
+/// How long a key that signs no more is still accepted: past the life of a statement assertion, the longest-lived
+/// thing the key signs (C-6: an old key stays in the set at least a day after it last signed).
+pub const OVERLAP: Duration = Duration::from_secs(25 * 60 * 60);
 /// How often a process looks whether a step is due, so also how long one may go on signing with the key before.
 pub const PASS_EVERY: Duration = Duration::from_secs(5 * 60);
 
@@ -47,6 +48,10 @@ pub const PASS_EVERY: Duration = Duration::from_secs(5 * 60);
 // a clock that is behind.
 const _: () = assert!(
     OVERLAP.as_secs() > PASS_EVERY.as_secs() + WORKSPACE_TOKEN_LIFE.as_secs() + SKEW.as_secs()
+);
+const _: () = assert!(
+    OVERLAP.as_secs()
+        > PASS_EVERY.as_secs() + super::statement::ASSERTION_LIFE.as_secs() + SKEW.as_secs()
 );
 
 /// One step [`KeyRotation::advance`] took, by the key's `kid`.

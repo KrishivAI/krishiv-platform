@@ -1,0 +1,19 @@
+{
+  "title": "[Qüötáš ·]",
+  "intro": "[Lîmîtš övér évérý wörkšpáçé öf thé örgáñîzátîöñ. Öñlý áñ örgáñîzátîöñ ádmîñ çáñ çháñgé thém. ···································]",
+  "formLabel": "[Örgáñîzátîöñ qüötáš ······]",
+  "compute": "[Çömpüté ·]",
+  "vcpus": "[vÇPÜš rüññîñg át öñçé ·······]",
+  "vcpusHelp": "[Léávé émptý för ñö lîmît. Å štárt ör á lárgér šîzé thát wöüld gö pášt thé lîmît îš réfüšéd. Çömpütéš thát álréádý rüñ gö öñ. ················································]",
+  "none": "[Ñö lîmît ··]",
+  "invalid": "[Éñtér á whölé ñümbér, 0 ör möré, ör léávé ît émptý för ñö lîmît. ························]",
+  "unsaved": "[Üñšávéd çháñgéš ····]",
+  "discard": "[Dîšçárd ·]",
+  "save": "[Šávé çháñgéš ···]",
+  "saving": "[Šávîñg… ·]",
+  "saved": "[Šávéd. ·]",
+  "failed": "[Ñöt šávéd: {reason} ······]",
+  "stale": "[Šöméöñé élšé çháñgéd thîš tö {value} whîlé ýöü wéré héré. Šávé ágáîñ tö répláçé ît. ································]",
+  "staleNone": "[Šöméöñé élšé rémövéd thé lîmît whîlé ýöü wéré héré. Šávé ágáîñ tö répláçé ît. ·····························]",
+  "refused": "[Ñöt šávéd. Éîthér ýöür pláñ šétš thé qüötáš, ör ýöü áré ñöt áñ örgáñîzátîöñ ádmîñ. ·······························]"
+}

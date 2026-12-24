@@ -579,6 +579,12 @@ class Compute(TypedDict):
     workload: NotRequired[Union[str, None]]
 
 
+class ComputeCapabilities(TypedDict):
+    """The engine views of a compute."""
+
+    views: Required[dict[str, "ComputeView"]]
+
+
 class ComputeComplianceList(TypedDict):
     """The computes that break their owner's policy."""
 
@@ -601,6 +607,23 @@ class ComputeCreate(TypedDict):
     size: Required[str]
     trusts_install_root: NotRequired[Union[bool, None]]
     url: NotRequired[Union[str, None]]
+
+
+class ComputeEvent(TypedDict):
+    """One thing that happened to a compute."""
+
+    actor: NotRequired[Union["ComputePrincipal", None]]
+    at: Required[str]
+    message: Required[str]
+    reason: Required[str]
+    seq: Required[int]
+
+
+class ComputeEventList(TypedDict):
+    """A page of events."""
+
+    items: Required[list["ComputeEvent"]]
+    next_page_token: NotRequired[Union[str, None]]
 
 
 class ComputeLimits(TypedDict):
@@ -711,6 +734,28 @@ class ComputeResize(TypedDict):
     size: Required[str]
 
 
+class ComputeSession(TypedDict):
+    """A session open on a compute's engine."""
+
+    catalog: NotRequired[Union[str, None]]
+    client: Required[str]
+    client_detail: NotRequired[Union[str, None]]
+    closable: Required[bool]
+    id: Required[str]
+    idle_since: NotRequired[Union[str, None]]
+    job_run_id: NotRequired[Union[str, None]]
+    opened_at: Required[str]
+    principal: Required["SessionPrincipal"]
+    running: Required[bool]
+
+
+class ComputeSessionList(TypedDict):
+    """A page of a compute's sessions, the oldest first."""
+
+    items: Required[list["ComputeSession"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class ComputeSize(TypedDict):
     """One size."""
 
@@ -734,6 +779,13 @@ class ComputeToken(TypedDict):
 
     expires_at: Required[str]
     token: Required["Secret"]
+
+
+class ComputeView(TypedDict):
+    """Whether the compute's engine has one view."""
+
+    available: Required[bool]
+    since: NotRequired[Union[str, None]]
 
 
 class ConditionAnyRows(TypedDict):
@@ -828,6 +880,14 @@ class CreateNotebookSession(TypedDict):
 
     compute: NotRequired[Union[str, None]]
     file_id: Required[str]
+
+
+class CreatePipeline(TypedDict):
+    """A pipeline to make."""
+
+    description: NotRequired[str]
+    files: NotRequired[Union[list["PipelineFile"], None]]
+    name: Required[str]
 
 
 class CreateSavedQuery(TypedDict):
@@ -2024,6 +2084,14 @@ class PatchJob(TypedDict):
     run_as: NotRequired[Union[str, None]]
 
 
+class PatchPipeline(TypedDict):
+    """What to change of a pipeline. An absent field stays as it is."""
+
+    description: NotRequired[Union[str, None]]
+    files: NotRequired[Union[list["PipelineFile"], None]]
+    name: NotRequired[Union[str, None]]
+
+
 class Person(TypedDict):
     """A person of the organization."""
 
@@ -2043,6 +2111,50 @@ class PersonPatch(TypedDict):
     """`PATCH /api/v1/org/people/{person}` (a JSON merge patch)."""
 
     name: NotRequired[str]
+
+
+class Pipeline(TypedDict):
+    """A pipeline."""
+
+    created_at: Required[str]
+    current_version: Required[int]
+    deleted_at: NotRequired[str]
+    description: Required[str]
+    id: Required[str]
+    managed_by: Required[str]
+    name: Required[str]
+    owner: Required["PipelinePrincipal"]
+    run_as: Required["PipelinePrincipal"]
+    storage: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class PipelineFile(TypedDict):
+    """One file of a pipeline."""
+
+    content: Required[str]
+    path: Required[str]
+
+
+class PipelinePrincipal(TypedDict):
+    """A person, service principal or agent."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[str]
+
+
+class PipelineVersion(TypedDict):
+    """One version of a pipeline's files. It never changes once saved."""
+
+    created_at: Required[str]
+    created_by: Required["PipelinePrincipal"]
+    files: NotRequired[list["PipelineFile"]]
+    id: Required[str]
+    number: Required[int]
+    source: Required[str]
+    state: Required[str]
 
 
 class PlanChange(TypedDict):
@@ -2196,6 +2308,30 @@ class ProjectTargetPerson(TypedDict):
     person: Required["ProjectPrincipal"]
 
 
+class Proposal(TypedDict):
+    """A proposal as a list shows it."""
+
+    created_at: Required[str]
+    decided_by: NotRequired[Union["PrincipalRef", None]]
+    error_class: NotRequired[Union[str, None]]
+    expires_at: Required[str]
+    id: Required["ProposalId"]
+    kind: Required["ProposalKind"]
+    object_id: Required[str]
+    object_type: Required[str]
+    proposer: Required["PrincipalRef"]
+    state: Required["ProposalState"]
+    summary: Required[str]
+    target: Required[str]
+    verb: Required[str]
+
+
+class ProposalDetail(Proposal):
+    """`GET /w/{ws}/proposals/{proposal}`: with everything the person decides on."""
+
+    payload: Required["ProposalPayload"]
+
+
 class ProviderCheck(TypedDict):
     """One check of a provider's test."""
 
@@ -2315,11 +2451,42 @@ class ResourceBody(TypedDict):
     spec: Required[dict[str, Any]]
 
 
+class ResourceGroup(TypedDict):
+    """A resource group of a compute's engine."""
+
+    clamped: NotRequired[list[str]]
+    group_id: Required[str]
+    hard_concurrency_limit: Required[int]
+    max_queued: Required[int]
+    memory_reserved_bytes: NotRequired[Union[int, None]]
+    parent_id: Required[str]
+    per_query_memory_limit_bytes: NotRequired[Union[int, None]]
+    priority: Required[int]
+    queued: NotRequired[Union[int, None]]
+    running: NotRequired[Union[int, None]]
+    scan_bytes_in_window: NotRequired[Union[int, None]]
+    scan_quota_bytes: NotRequired[Union[int, None]]
+    scan_quota_period_s: NotRequired[Union[int, None]]
+    scan_window_resets_at: NotRequired[Union[str, None]]
+    scheduling_policy: Required[str]
+    scheduling_weight: Required[int]
+    soft_memory_limit_bytes: NotRequired[Union[int, None]]
+    state: Required[str]
+    workload_class: Required[str]
+
+
+class ResourceGroupList(TypedDict):
+    """A page of a compute's resource groups, in the engine's order."""
+
+    items: Required[list["ResourceGroup"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2514,6 +2681,15 @@ class Session(TypedDict):
     expires_at: Required[str]
     id: Required["SessionId"]
     last_seen_at: Required[str]
+
+
+class SessionPrincipal(TypedDict):
+    """Who a session runs as."""
+
+    agent: Required[bool]
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
 
 
 class Setting(TypedDict):
@@ -3183,6 +3359,14 @@ PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", 
 
 Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
 
+ProposalId: TypeAlias = str
+
+ProposalKind: TypeAlias = Union[Literal["api", "diff"], str]
+
+ProposalPayload: TypeAlias = dict[str, Any]
+
+ProposalState: TypeAlias = Union[Literal["open", "approved", "applying", "applied", "failed", "rejected", "withdrawn", "expired"], str]
+
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
@@ -3324,8 +3508,11 @@ __all__ = [
     "CompleteRequest",
     "CompletedPart",
     "Compute",
+    "ComputeCapabilities",
     "ComputeComplianceList",
     "ComputeCreate",
+    "ComputeEvent",
+    "ComputeEventList",
     "ComputeLimits",
     "ComputeList",
     "ComputeMode",
@@ -3337,9 +3524,12 @@ __all__ = [
     "ComputePolicyPatch",
     "ComputePrincipal",
     "ComputeResize",
+    "ComputeSession",
+    "ComputeSessionList",
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "ComputeView",
     "Condition",
     "ConditionAnyRows",
     "ConditionThreshold",
@@ -3355,6 +3545,7 @@ __all__ = [
     "CreateDashboard",
     "CreateJob",
     "CreateNotebookSession",
+    "CreatePipeline",
     "CreateSavedQuery",
     "CreatedToken",
     "CreatedTrustRule",
@@ -3521,11 +3712,16 @@ __all__ = [
     "PasswordChange",
     "PasswordSignIn",
     "PatchJob",
+    "PatchPipeline",
     "Person",
     "PersonId",
     "PersonPatch",
     "PersonState",
     "PinnedField",
+    "Pipeline",
+    "PipelineFile",
+    "PipelinePrincipal",
+    "PipelineVersion",
     "PlanChange",
     "PlanDrift",
     "PlanIdentity",
@@ -3543,6 +3739,12 @@ __all__ = [
     "ProjectTarget",
     "ProjectTargetItem",
     "ProjectTargetPerson",
+    "Proposal",
+    "ProposalDetail",
+    "ProposalId",
+    "ProposalKind",
+    "ProposalPayload",
+    "ProposalState",
     "ProviderCheck",
     "ProviderTest",
     "PurgeAnswer",
@@ -3559,6 +3761,8 @@ __all__ = [
     "RepairRun",
     "RepairVersion",
     "ResourceBody",
+    "ResourceGroup",
+    "ResourceGroupList",
     "ResourceRef",
     "RestoreRequest",
     "RestoreVersion",
@@ -3587,6 +3791,7 @@ __all__ = [
     "ServicePrincipalId",
     "Session",
     "SessionId",
+    "SessionPrincipal",
     "Setting",
     "SettingValue",
     "Setup",
@@ -3678,6 +3883,7 @@ __all__ = [
 OPERATIONS: dict[str, tuple[str, str]] = {
     "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
     "accept_invitation": ("POST", "/api/v1/auth/invitations/{code}:accept"),
+    "accept_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:accept"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
     "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
@@ -3694,6 +3900,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
@@ -3712,6 +3919,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
     "create_notebook_ticket": ("POST", "/api/v1/w/{ws}/notebook-tickets"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_pipeline": ("POST", "/api/v1/w/{ws}/pipelines"),
     "create_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries"),
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
@@ -3745,6 +3953,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
     "delete_notebook_session": ("DELETE", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
+    "delete_pipeline": ("DELETE", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "delete_saved_query": ("DELETE", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
@@ -3773,7 +3982,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_compute_capabilities": ("GET", "/api/v1/w/{ws}/computes/{compute}/capabilities"),
     "get_compute_policy": ("GET", "/api/v1/w/{ws}/compute-policies/{policy}"),
+    "get_compute_workload": ("GET", "/api/v1/w/{ws}/computes/{compute}/workload"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -3796,10 +4007,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization": ("GET", "/api/v1/org"),
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
+    "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
     "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
     "get_project_target": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}"),
+    "get_proposal": ("GET", "/api/v1/w/{ws}/proposals/{proposal}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
@@ -3814,6 +4028,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
+    "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
@@ -3834,8 +4049,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
+    "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
+    "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
@@ -3860,8 +4077,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
+    "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
     "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
+    "list_proposals": ("GET", "/api/v1/w/{ws}/proposals"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
@@ -3903,6 +4123,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "reject_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:reject"),
     "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "remove_agent": ("DELETE", "/api/v1/w/{ws}/agents/{agent}"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
@@ -3953,6 +4174,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
+    "undelete_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:undelete"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
@@ -3971,10 +4193,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
+    "update_pipeline": ("PATCH", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "update_saved_query": ("PATCH", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
     "update_tag": ("PATCH", "/api/v1/w/{ws}/tags/{tag}"),
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
+    "withdraw_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:withdraw"),
 }

@@ -10,7 +10,9 @@ use axum::http::StatusCode;
 use common::{ALL, Fallible, Setup, Workspace, app, app_with, get, send, send_with};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_pipelines::NOT_FOUND;
-use krishiv_platform_pipelines::pipelines::{MAX_PIPELINES, NAME_TAKEN, STORAGE_CLAIMED};
+use krishiv_platform_pipelines::pipelines::{
+    MANAGED_BY_PROJECT, MAX_PIPELINES, NAME_TAKEN, STORAGE_CLAIMED,
+};
 use krishiv_platform_pipelines::project::{DEFINITION_INVALID, LIMIT_EXCEEDED, PROJECT_FILE};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -390,6 +392,108 @@ async fn two_creates_at_once_never_share_a_folder() -> Fallible {
     let mut statuses = [a?.status, b?.status];
     statuses.sort();
     assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn of_two_changes_at_once_with_one_etag_one_is_kept() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let made = send(
+        &owner,
+        "POST",
+        &place.path(""),
+        Some(&new("p", Some("s3://team/p"))),
+    )
+    .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let at = place.path(&format!("/{}", made.text("id")?));
+    let one = json!({"files": project("p", Some("s3://team/p"), "SELECT 2")});
+    let two = json!({"files": project("p", Some("s3://team/p"), "SELECT 3")});
+    let first = [("if-match", "\"1\"")];
+    let (a, b) = tokio::join!(
+        send_with(&owner, "PATCH", &at, Some(&one), &first),
+        send_with(&owner, "PATCH", &at, Some(&two), &first),
+    );
+    let mut statuses = [a?.status, b?.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::PRECONDITION_FAILED]);
+    let numbers = place
+        .texts(
+            &db,
+            "SELECT number::text FROM pipeline_versions ORDER BY number",
+        )
+        .await?;
+    assert_eq!(numbers, ["1", "2"]);
+    assert_eq!(get(&owner, &at).await?.body["current_version"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn of_a_change_and_a_delete_at_once_one_is_kept() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let made = send(&owner, "POST", &place.path(""), Some(&json!({"name": "p"}))).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let at = place.path(&format!("/{}", made.text("id")?));
+    let renamed = json!({"name": "q"});
+    let first = [("if-match", "\"1\"")];
+    let (changed, deleted) = tokio::join!(
+        send_with(&owner, "PATCH", &at, Some(&renamed), &first),
+        send_with(&owner, "DELETE", &at, None, &first),
+    );
+    let statuses = (changed?.status, deleted?.status);
+    let rows = place
+        .texts(
+            &db,
+            "SELECT name || ' ' || (deleted_at IS NOT NULL)::text || ' ' || version::text FROM pipelines",
+        )
+        .await?;
+    if statuses.0 == StatusCode::OK {
+        assert_eq!(statuses.1, StatusCode::PRECONDITION_FAILED);
+        assert_eq!(rows, ["q false 2"]);
+    } else {
+        assert_eq!(statuses, (StatusCode::NOT_FOUND, StatusCode::NO_CONTENT));
+        assert_eq!(rows, ["p true 2"]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_of_a_deployed_project_changes_only_there() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let made = send(&owner, "POST", &place.path(""), Some(&json!({"name": "p"}))).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let at = place.path(&format!("/{}", made.text("id")?));
+    let mut tx = db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("UPDATE pipelines SET managed_by = 'project'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let changed = send(&owner, "PATCH", &at, Some(&json!({"name": "q"}))).await?;
+    let deleted = send(&owner, "DELETE", &at, None).await?;
+
+    let mut tx = db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("UPDATE pipelines SET deleted_at = now(), deleted_by = owner_principal")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let restored = send(&owner, "POST", &format!("{at}:undelete"), None).await?;
+    for refused in [changed, deleted, restored] {
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+        assert_eq!(refused.class(), MANAGED_BY_PROJECT);
+    }
+    let rows = place
+        .texts(
+            &db,
+            "SELECT name || ' ' || (deleted_at IS NOT NULL)::text || ' ' || version::text FROM pipelines",
+        )
+        .await?;
+    assert_eq!(rows, ["p true 1"]);
     Ok(())
 }
 

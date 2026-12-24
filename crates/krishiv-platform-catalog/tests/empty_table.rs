@@ -364,6 +364,49 @@ async fn another_table_keeps_its_name() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_table_of_another_owner_with_the_same_tags_is_not_taken_over() -> TestResult {
+    let mut w = Ws::new().await?;
+    let memory = Memory::default();
+    let asked = Some(member(7, "orders"));
+    w.make(&memory, "orders", columns(), asked.clone()).await?;
+    let before = w.tables().await?;
+    w.owner.principal_id = Uuid::new_v4();
+    let answer = w.make(&memory, "orders", columns(), asked).await;
+    assert!(
+        matches!(&answer, Err(IcebergError::TableExists(n)) if n == "sales.orders"),
+        "{answer:?}"
+    );
+    assert_eq!(w.tables().await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_steps_at_once_make_one_table() -> TestResult {
+    let w = Ws::new().await?;
+    let memory = Memory::default();
+    let asked = Some(member(7, "orders"));
+    let (a, b) = tokio::join!(
+        w.make(&memory, "orders", columns(), asked.clone()),
+        w.make(&memory, "orders", columns(), asked.clone()),
+    );
+    let mut made = Vec::new();
+    for answer in [a, b] {
+        match answer {
+            Ok(table) if table.made => made.push(table.id),
+            Ok(_) | Err(IcebergError::TableExists(_)) => {}
+            Err(other) => return Err(other.into()),
+        }
+    }
+    let tables = w.tables().await?;
+    let ids: Vec<Uuid> = tables.iter().map(|(id, ..)| *id).collect();
+    assert_eq!(ids, made, "{tables:?}");
+    let again = w.make(&memory, "orders", columns(), asked).await?;
+    assert!(!again.made);
+    assert_eq!(vec![again.id], made);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_failed_first_commit_frees_the_name() -> TestResult {
     let w = Ws::new().await?;
     let broken = Memory {

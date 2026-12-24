@@ -15,7 +15,7 @@
 -- test `no_setting_sees_and_writes_nothing_on_a_fresh_and_a_reused_connection`.
 --
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
--- select-only `owner_read` on the six tables the partition drop reads, AU-T8, and on `computes` for
+-- select-only `owner_read` on the seven tables the partition drops read, AU-T8, and on `computes` for
 -- `org_running_vcpus()`; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
 -- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, on `usage_late_records` its
@@ -258,13 +258,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) VALUES ({org}, {ws}, sha256(''t'
          'p''), ''tp'', 2)',
          'stored_at = now()', false, NULL, false, NULL),
+        -- The claims are the organization's, so there is no {ws}: the claim is for `pl_wa2`, which has none yet.
         ('pipeline_storage_claims', 'org_id', 'organization',
-         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), p AS (INSERT INTO pipelines (org_'
-         'id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id, created_by) '
-         'SELECT {org}, {ws}, p, ''tp3'', ''tp3'', p, ''s3://t/'' || p, v, p FROM n), v AS (INSERT INTO pipeli'
-         'ne_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org},'
-         ' {ws}, v, p, 1, ''[]'', ''api'', p FROM n) INSERT INTO pipeline_storage_claims (org_id, storage_uri,'
-         ' pipeline_workspace_id, pipeline_id) SELECT {org}, ''s3://t/'' || p, {ws}, p FROM n',
+         'INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) '
+         'VALUES ({org}, ''s3://t/own'', ''00000000-0000-4000-8000-0000000000a2'', '
+         '''00000000-0000-4000-8000-000000001ba2'')',
          'claimed_at = now()', false, NULL, false, NULL),
         -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
         ('jobs', 'org_id', 'workspace',
@@ -756,7 +754,13 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('system_exports', 'org_id', 'workspace',
          'INSERT INTO system_exports (org_id, workspace_id, table_name, position) '
          'VALUES ({org}, {ws}, gen_random_uuid()::text, 1)',
-         'state = ''renamed''', false, NULL, false, NULL)
+         'state = ''renamed''', false, NULL, false, NULL),
+        -- A key's record (storage.md section 4.4): the application role counts hand-outs on it, and deletes none.
+        ('vended_keys', 'org_id', 'organization',
+         'INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, support_id) '
+         'VALUES ({org}, now(), gen_random_uuid(), ''usr_1'', ''vol_1'', ''read'', ''o/x/'', '
+         'now() + interval ''1 minute'', ''s'')',
+         'handouts = 1, last_handed_at = now()', false, NULL, false, NULL)
 $fn$;
 
 CREATE FUNCTION tap_tests.setup_fixture() RETURNS SETOF text LANGUAGE plpgsql AS $fn$
@@ -918,7 +922,7 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), now(), 'idle_timeout', 600,
            450, 'idle_unused'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
-    -- The pipelines module: per workspace a pipeline with its version, a file and its folder.
+    -- The pipelines module: per workspace a pipeline with its version, a file and its folder's claim.
     INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id,
                            created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w), w, w, gen_random_uuid(), 's3://b/' || w,
@@ -931,9 +935,10 @@ BEGIN
     INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size)
     SELECT tap_tests.id(o), tap_tests.id(w), sha256('x'), 'x', 1
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- `pl_wa2` has no claim: the claims' own insert makes it.
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id)
     SELECT tap_tests.id(o), 's3://b/' || w, tap_tests.id(w), tap_tests.id('pl_' || w)
-    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
     -- value and an event.
     INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, created_by)
@@ -1302,6 +1307,9 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), 'case', 'p-1' FROM (VALUES ('a'), ('b')) AS f (o);
     INSERT INTO org_audit_exports (org_id, target, position)
     SELECT tap_tests.id(o), 'iceberg', 1 FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, support_id)
+    SELECT tap_tests.id(o), now(), gen_random_uuid(), 'usr_1', 'vol_1', 'read', 'o/x/', now() + interval '1 minute', 's'
+    FROM (VALUES ('a'), ('b')) AS f (o);
     INSERT INTO system_exports (org_id, workspace_id, table_name, position)
     SELECT tap_tests.id(o), tap_tests.id(w), 'query_history', 1 FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
 END
@@ -1369,15 +1377,19 @@ DECLARE
     own_write text;
     -- The tables the migration owner reads for the partition drop (AU-T8; the testkit's `OWNER_READ`): one more
     -- policy, the owner's select-only `owner_read`.
-    owner_read constant boolean := tbl = ANY (ARRAY['computes', 'legal_holds', 'org_audit_exports', 'org_retention_settings',
-                                                    'organizations', 'retention_settings', 'system_exports']);
+    owner_read constant boolean := tbl = ANY (ARRAY['computes', 'legal_holds', 'org_audit_exports',
+                                                    'org_retention_settings', 'organizations',
+                                                    'retention_settings', 'system_exports', 'vended_keys']);
     no_write text := CASE WHEN positioned THEN 'error 42501' ELSE 'rows 0' END;
-    -- What its delete answers: a table the application role may not delete from (`org_keys`) refuses every delete.
-    no_delete text := CASE WHEN positioned OR NOT has_table_privilege('krishiv_platform_app', tbl, 'DELETE')
-                           THEN 'error 42501' ELSE 'rows 0' END;
     -- The table `query_history_rewrite()` writes (AU-T2; the testkit's `OWNER_POLICIES`): the owner's three.
     owner_write constant boolean := tbl = 'query_history';
     p text;
+    -- The tables whose rows the application role keeps (the testkit's `APP_KEEPS`): it may update the columns of
+    -- `set_clause` and delete nothing.
+    -- A table the application role may not delete from at all (`org_keys`) refuses every delete likewise.
+    kept boolean := positioned OR tbl = ANY (ARRAY['vended_keys'])
+                    OR NOT has_table_privilege('krishiv_platform_app', tbl, 'DELETE');
+    no_delete text := CASE WHEN kept THEN 'error 42501' ELSE 'rows 0' END;
 BEGIN
     EXECUTE tap_tests.stmt('SELECT count(*) FROM {t} WHERE ' || mine, tbl, col) INTO own_rows;
     EXECUTE tap_tests.stmt('SELECT count(*) FROM {t} WHERE {c} = {b}', tbl, col) INTO b_rows;
@@ -1527,7 +1539,7 @@ BEGIN
                    no_delete, tbl || ': organization a deletes none of b''s rows');
     RETURN NEXT is(tap_tests.probe(app, NULL, NULL, tap_tests.stmt('DELETE FROM {t}', tbl, col)),
                    no_delete, tbl || ': a cleared setting deletes nothing');
-    IF positioned THEN
+    IF kept THEN
         RETURN NEXT is(tap_tests.probe(app, a, own_ws, tap_tests.stmt('DELETE FROM {t} WHERE ' || mine, tbl, col)),
                        'error 42501', tbl || ': the scope deletes none of its own rows');
     END IF;

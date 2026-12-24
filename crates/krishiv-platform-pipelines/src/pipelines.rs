@@ -56,7 +56,8 @@ pub const MANAGED_BY_PROJECT: &str = "KRISHIV_PIPELINE_MANAGED_BY_PROJECT";
 
 /// The most pipelines of a workspace, without the deleted ones.
 pub const MAX_PIPELINES: i64 = 500;
-/// The most bytes of files that a workspace's versions hold together.
+/// The most bytes of files that a workspace's versions hold together. Those of a deleted pipeline count too, since it
+/// can come back with them: only the purge of the workspace frees them.
 pub const MAX_STORED_BYTES: i64 = 512 * 1024 * 1024;
 const MAX_DESCRIPTION: usize = 1_024;
 
@@ -270,8 +271,7 @@ impl Pipelines {
         let body: CreatePipeline = object_body(body, "a pipeline")?;
         let key = name_key(&body.name)?;
         check_description(&body.description)?;
-        let files = body.files.map(files_of).transpose()?;
-        let named = files.as_ref().map(checked_project).transpose()?.flatten();
+        let (files, named) = checked(body.files).await?;
         let tx = self
             .store
             .workspace(by.caller.org_id, ws)
@@ -312,6 +312,8 @@ impl Pipelines {
         let (files, storage) = self
             .placed(tx, caller, ws, id, new.files, new.named, new.name)
             .await?;
+        // Before the organization's lock on folders, which `claim` takes.
+        let files = Hashed::of(files).await?;
         let version = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, description, owner_principal, \
@@ -353,16 +355,19 @@ impl Pipelines {
         named: Option<StorageUri>,
         name: &str,
     ) -> Result<(Files, StorageUri), ApiError> {
-        if let (Some(files), Some(folder)) = (&files, &named) {
-            if !self.storage.may_keep(tx, caller, ws, folder).await? {
-                return Err(ApiError::new(
-                    ErrorCode::PermissionDenied,
-                    "A pipeline's `storage` needs WRITE FILES on an external location that holds the folder.",
-                )
-                .with_hint("Leave `storage` out of the project file to use the workspace's own folder."));
+        let files = match (files, named) {
+            (Some(files), Some(folder)) => {
+                if !self.storage.may_keep(tx, caller, ws, &folder).await? {
+                    return Err(ApiError::new(
+                        ErrorCode::PermissionDenied,
+                        "A pipeline's `storage` needs WRITE FILES on an external location that holds the folder.",
+                    )
+                    .with_hint("Leave `storage` out of the project file to use the workspace's own folder."));
+                }
+                return Ok((files, folder));
             }
-            return Ok((files.clone(), folder.clone()));
-        }
+            (files, _) => files,
+        };
         let Some(root) = self.storage.managed(caller.org_id, ws)? else {
             return Err(wrong(
                 "storage",
@@ -373,10 +378,7 @@ impl Pipelines {
             .child(&id.to_string())
             .map_err(|_| internal("the folder of a pipeline is not a storage address"))?;
         let files = match files {
-            Some(mut files) => {
-                with_storage(&mut files, &folder)?;
-                checked_files(files)?
-            }
+            Some(files) => kept_at(files, folder.clone()).await?,
             None => starter(name, &folder),
         };
         Ok((files, folder))
@@ -438,22 +440,20 @@ impl Pipelines {
         caller: &Caller,
         ws: Uuid,
         (pipeline, version, number): (Uuid, Uuid, i32),
-        files: &Files,
+        files: &Hashed,
     ) -> Result<(), ApiError> {
-        let mut by_hash: BTreeMap<[u8; 32], &[u8]> = BTreeMap::new();
-        for content in files.values() {
-            by_hash.insert(
-                Sha256::digest(content.as_bytes()).into(),
-                content.as_bytes(),
-            );
-        }
-        let (hashes, bytes): (Vec<&[u8]>, Vec<&[u8]>) = by_hash
+        // Each content once, in the order of the hashes.
+        let by_hash: BTreeMap<&str, &[u8]> = files
+            .kept
             .iter()
-            .map(|(hash, bytes)| (&hash[..], *bytes))
-            .unzip();
+            .map(|file| file.hash.as_str())
+            .zip(files.files.values().map(String::as_bytes))
+            .collect();
+        let (hashes, bytes): (Vec<&str>, Vec<&[u8]>) = by_hash.into_iter().unzip();
         let added = sqlx::query(
             "INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) \
-             SELECT $1, $2, f.hash, f.bytes, octet_length(f.bytes) FROM unnest($3::bytea[], $4::bytea[]) AS f(hash, bytes) \
+             SELECT $1, $2, decode(f.hash, 'hex'), f.bytes, octet_length(f.bytes) \
+             FROM unnest($3::text[], $4::bytea[]) AS f(hash, bytes) \
              ON CONFLICT DO NOTHING",
         )
         .bind(caller.org_id)
@@ -479,7 +479,7 @@ impl Pipelines {
                 .with_hint("Save smaller files: every version keeps its own."));
             }
         }
-        let list = serde_json::to_value(kept(files))
+        let list = serde_json::to_value(&files.kept)
             .map_err(|_| internal("a list of files does not serialize"))?;
         sqlx::query(
             "INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) \
@@ -610,8 +610,7 @@ impl Pipelines {
         body.description
             .as_deref()
             .map_or(Ok(()), check_description)?;
-        let files = body.files.map(files_of).transpose()?;
-        let named = files.as_ref().map(checked_project).transpose()?.flatten();
+        let (files, named) = checked(body.files).await?;
         let new = Changes {
             name: body.name.zip(key),
             description: body.description,
@@ -663,10 +662,7 @@ impl Pipelines {
         }
         let mut current = (row.current, row.number);
         if let Some(files) = &new_files {
-            let number = row
-                .number
-                .checked_add(1)
-                .ok_or_else(|| internal("a version number is out of range"))?;
+            let number = next_number(tx, row.id).await?;
             current = (Uuid::now_v7(), number);
             self.save(tx, caller, ws, (row.id, current.0, number), files)
                 .await?;
@@ -791,6 +787,8 @@ impl Pipelines {
         Ok(answer.into_response())
     }
 
+    /// Brings a deleted pipeline back. There is no `If-Match`: a call for one that is not deleted changes nothing and
+    /// answers with it, so a repeat is safe.
     async fn undelete_in(
         &self,
         tx: &mut TenantTx,
@@ -807,6 +805,7 @@ impl Pipelines {
             return Err(denied("Restoring this pipeline needs MANAGE on it."));
         }
         if row.deleted_us.is_some() {
+            not_by_project(&row)?;
             lock(tx, "pipelines.workspace", ws).await?;
             room_for_one(tx).await?;
             sqlx::query(
@@ -1014,13 +1013,27 @@ async fn room_for_one(tx: &mut TenantTx) -> Result<(), ApiError> {
     .with_hint("Delete a pipeline you no longer need."))
 }
 
+/// The number of the next version of `pipeline`, whose row the caller has locked. It follows the highest one, which
+/// need not be the current version's.
+async fn next_number(tx: &mut TenantTx, pipeline: Uuid) -> Result<i32, ApiError> {
+    let last: Option<i32> =
+        sqlx::query_scalar("SELECT max(number) FROM pipeline_versions WHERE pipeline_id = $1")
+            .bind(pipeline)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+    last.unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| internal("a version number is out of range"))
+}
+
 /// `files` with the pipeline's own `storage`, or `None` where they are those of its newest version.
 async fn changed_files(
     tx: &mut TenantTx,
     row: &Row,
     mut files: Files,
     named: Option<StorageUri>,
-) -> Result<Option<Files>, ApiError> {
+) -> Result<Option<Hashed>, ApiError> {
     match named {
         Some(folder) if folder.as_str() != row.storage => {
             return Err(wrong(
@@ -1032,8 +1045,7 @@ async fn changed_files(
         None => {
             let folder = StorageUri::parse(&row.storage)
                 .map_err(|_| internal("a stored folder is not a storage address"))?;
-            with_storage(&mut files, &folder)?;
-            files = checked_files(files)?;
+            files = kept_at(files, folder).await?;
         }
     }
     let now: Value = sqlx::query_scalar("SELECT files FROM pipeline_versions WHERE id = $1")
@@ -1043,7 +1055,8 @@ async fn changed_files(
         .map_err(sql_error)?;
     let now: Vec<Kept> =
         serde_json::from_value(now).map_err(|_| internal("a stored list of files is not one"))?;
-    Ok((now != kept(&files)).then_some(files))
+    let files = Hashed::of(files).await?;
+    Ok((now != files.kept).then_some(files))
 }
 
 /// The files of a stored list with their text.
@@ -1090,8 +1103,53 @@ fn version_of(row: &PgRow) -> Result<PipelineVersion, ApiError> {
     })
 }
 
-fn files_of(files: Vec<PipelineFile>) -> Result<Files, ApiError> {
-    checked_files(files.into_iter().map(|file| (file.path, file.content)))
+/// The files of a body, checked, and the `storage` that their project file names.
+async fn checked(
+    files: Option<Vec<PipelineFile>>,
+) -> Result<(Option<Files>, Option<StorageUri>), ApiError> {
+    let Some(files) = files else {
+        return Ok((None, None));
+    };
+    off_thread(move || {
+        let files = checked_files(files.into_iter().map(|file| (file.path, file.content)))?;
+        let named = checked_project(&files)?;
+        Ok((Some(files), named))
+    })
+    .await
+}
+
+/// `files` with `folder` as the `storage` of their project file, checked again.
+async fn kept_at(mut files: Files, folder: StorageUri) -> Result<Files, ApiError> {
+    off_thread(move || {
+        with_storage(&mut files, &folder)?;
+        checked_files(files)
+    })
+    .await
+}
+
+/// Runs `work` on a thread for blocking work: a version has up to 10 MiB of text to read or hash.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| internal("the check of a pipeline's files stopped"))?
+}
+
+/// Files with the list that a version keeps of them, in the same order.
+struct Hashed {
+    files: Files,
+    kept: Vec<Kept>,
+}
+
+impl Hashed {
+    async fn of(files: Files) -> Result<Self, ApiError> {
+        off_thread(move || {
+            let kept = kept(&files);
+            Ok(Self { files, kept })
+        })
+        .await
+    }
 }
 
 /// The list of `files` that a version keeps, ordered by path.

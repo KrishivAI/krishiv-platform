@@ -9,8 +9,11 @@
 //! - **It runs as the owner**: the owner needs `CREATE TABLE` on the schema, and the first commit is the owner's, so
 //!   quotas and freezes hold it as they hold the owner's own `createTable`.
 //! - **A pipeline's table carries [`PIPELINE_ID`] and [`PIPELINE_MEMBER`]**, set by the first commit. The step can be
-//!   repeated: a table of that name with both tags is left as it is, and any other table keeps the name
-//!   ([`IcebergError::TableExists`]). Nothing here drops a table.
+//!   repeated: a table of that name with both tags and the same owner is left as it is, and any other table keeps the
+//!   name ([`IcebergError::TableExists`]). Nothing here drops a table.
+//! - **The tags alone prove nothing**: they are ordinary table properties, which whoever may write to a table can set
+//!   on it, and the engine sets them on the tables it makes. So the owner must match too. A pipeline that gets another
+//!   owner needs its tables handed over with it. The columns are not compared: a later run may have changed them.
 //!
 //! Two calls at once for one table: one makes it and the other may answer `TableExists`, because a staged table holds
 //! its name without tags; the caller repeats the step. A first commit that may have left a file nothing records keeps
@@ -91,7 +94,7 @@ pub struct EmptyTable {
     pub id: Uuid,
     /// Its folder.
     pub location: String,
-    /// False when it was already there with the member's tags.
+    /// False when it was already there, with the member's tags and the same owner.
     pub made: bool,
 }
 
@@ -99,7 +102,7 @@ pub struct EmptyTable {
 /// task of its own, so a caller that goes away does not leave a table half made.
 ///
 /// # Errors
-/// - [`IcebergError::TableExists`]: the name is taken by a table that is not this member's.
+/// - [`IcebergError::TableExists`]: the name is taken by a table that is not this member's, or not `owner`'s.
 /// - The owner may not create a table there, the catalog is read-only or not managed, the schema is not there, a
 ///   column's type cannot be read, or the commit was refused.
 pub async fn create_empty_table(
@@ -148,7 +151,7 @@ async fn make(
     let mut scope = may_create(state, scope, &schema, support_id).await?;
     if let Some(table) = store::find_table(&mut scope.tx, schema.id, &at.name).await? {
         scope.tx.rollback().await?;
-        return existing(state, owner.org_id, at, table, member_of).await;
+        return existing(state, &owner, at, table, member_of).await;
     }
     let root = state
         .commits
@@ -172,17 +175,20 @@ async fn make(
     })
 }
 
-/// The live table that has the name, when its tags are the member's.
+/// The live table that has the name, when it is `owner`'s and its tags are the member's.
 async fn existing(
     state: &IcebergState,
-    org_id: Uuid,
+    owner: &Caller,
     at: &Place,
     table: TableRow,
     member_of: Option<&Member>,
 ) -> Result<EmptyTable, IcebergError> {
     let taken = || IcebergError::TableExists(format!("{}.{}", at.schema, at.name));
     let member = member_of.ok_or_else(taken)?;
-    let place = (org_id, at.workspace_id);
+    if table.owner_id != owner.principal_id {
+        return Err(taken());
+    }
+    let place = (owner.org_id, at.workspace_id);
     let (_, metadata) = read_for_work(state, place, NAME, table.id, None, FILE_WITHIN)
         .await?
         .ok_or_else(taken)?;

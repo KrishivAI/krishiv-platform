@@ -7,6 +7,7 @@
 //!
 //! A problem names the file, the key and, where it is known, the line. It never quotes a value: a value can be a secret.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem};
@@ -73,13 +74,16 @@ pub fn checked_files(files: impl IntoIterator<Item = (String, String)>) -> Resul
                 field,
                 problem: problem.to_owned(),
             });
-        } else if kept.contains_key(&path) {
-            problems.push(FieldProblem {
+            continue;
+        }
+        match kept.entry(path) {
+            Entry::Vacant(free) => {
+                free.insert(content);
+            }
+            Entry::Occupied(_) => problems.push(FieldProblem {
                 field,
                 problem: "is the path of another file too".to_owned(),
-            });
-        } else {
-            kept.insert(path, content);
+            }),
         }
     }
     let folders: BTreeSet<&str> = kept
@@ -130,6 +134,7 @@ pub fn checked_project(files: &Files) -> Result<Option<StorageUri>, ApiError> {
             "is missing: the project file is at the root of the files",
         )
     })?;
+    // The parser's own budget stays on: it bounds the depth, the nodes and what aliases expand to.
     let options = serde_saphyr::options! { with_snippet: false };
     let project: BTreeMap<String, Value> = serde_saphyr::from_str_with_options(text, options)
         .map_err(|e| {

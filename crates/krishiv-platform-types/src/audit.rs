@@ -169,6 +169,8 @@ const NAME: &[AuditField] = &[AuditField {
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
 const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+/// What a person may change of a pipeline; `files_version` is the number of the version its files are in.
+const PIPELINE: &[AuditField] = &[plain("name"), plain("description"), plain("files_version")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -353,8 +355,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
-        ..action("compute.run", &["run_statement"])
+        ..action("compute.run", &["run_statement", "check_compute_access"])
     },
+    action("compute.session_close", &["close_compute_session"]),
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
@@ -427,6 +430,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("kernel.stop", &["stop_kernel"]),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
+    action("mcp_proposal.file", &["mcp_propose_change"]),
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
@@ -473,7 +477,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("pipeline.create", &["create_pipeline"]),
     action("pipeline.delete", &["delete_pipeline"]),
     action("pipeline.undelete", &["undelete_pipeline"]),
-    action("pipeline.update", &["update_pipeline"]),
+    changing("pipeline.update", &["update_pipeline"], PIPELINE),
     AuditAction {
         audited_read: true,
         ..action(
@@ -483,6 +487,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     },
     action("project_target.create", &["plan_project_deployment"]),
     action("project_target_name.create", &[]),
+    action("proposal.accept", &["accept_proposal"]),
+    action("proposal.apply", &[]),
+    action("proposal.expire", &[]),
+    action("proposal.reject", &["reject_proposal"]),
+    action("proposal.withdraw", &["withdraw_proposal"]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),
@@ -551,6 +560,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("team.member_remove", &["remove_team_member"]),
     action("team.update", &["update_team"]),
     action("ticket.create", &["create_ticket"]),
+    action("token.act_as", &[]),
     action("token.compute", &["create_compute_token"]),
     action("token.create", &["create_my_token", "create_service_token"]),
     action(
