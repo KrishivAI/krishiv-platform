@@ -180,6 +180,8 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              VALUES ($1, sha256('p'::bytea), date_trunc('minute', now()), 'principal', 'p-1')",
             "INSERT INTO org_retention_settings (org_id, class, days, set_by) VALUES ($1, 'audit', 90, 'p-1')",
             "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', 'p-1')",
+            "INSERT INTO audit_digests (org_id, holder, day, row_count, sha256) \
+             VALUES ($1, 'org', '2026-01-01', 0, sha256(''))",
             "INSERT INTO org_audit_exports (org_id, target, position) VALUES ($1, 'iceberg', 1)",
             "INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, \
              support_id) VALUES ($1, now(), gen_random_uuid(), 'usr_1', 'vol_1', 'read', 'o/x/', \
@@ -482,6 +484,10 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT b.org_id, b.workspace_id, b.id, t.object_id, 's3://x/t/m' FROM branches b, tables t; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 1, 'commit' FROM schemas; \
+    INSERT INTO quotas (org_id, workspace_id, id, quota, limit_value, unit) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'personal_storage', 1, 'bytes'); \
+    INSERT INTO quota_usage (org_id, workspace_id, quota, holder_id, in_use, state) \
+    VALUES ({org}, {ws}, 'personal_storage', {p}, 1, 'ok'); \
     INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by) \
     VALUES ({org}, {ws}, 'installing', gen_random_uuid(), {p})";
 
@@ -649,6 +655,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("branches", "org_id", "name = 'renamed'"),
     ("branch_tables", "org_id", "base_resolved = true"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
+    ("quotas", "org_id", "limit_value = 2"),
+    ("quota_usage", "org_id", "in_use = 2"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
     ("compute_intervals", "org_id", "billable = false"),
@@ -767,6 +775,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("org_retention_settings", "org_id", "set_by = 'renamed'"),
     ("legal_holds", "org_id", "reason = 'renamed'"),
     ("org_audit_exports", "org_id", "state = 'renamed'"),
+    ("audit_digests", "org_id", "files = '[]'"),
     ("system_exports", "org_id", "state = 'renamed'"),
     (
         "vended_keys",

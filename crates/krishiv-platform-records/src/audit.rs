@@ -19,6 +19,7 @@
 //! **The order** is the time, then the id, newest first: the tables' primary key, read backward. The page token holds
 //! both, and the start of the range, so that a search with no `from` keeps the range of its first page.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -209,7 +210,61 @@ pub fn audit_entries() -> Vec<&'static RouteEntry> {
         &GET_AUDIT_RECORD,
         &SEARCH_ORG_AUDIT,
         &GET_ORG_AUDIT_RECORD,
+        &GET_ORG_AUDIT_DIGESTS,
     ]
+}
+
+/// `GET /api/v1/org/audit/digests/{day}`.
+pub static GET_ORG_AUDIT_DIGESTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/org/audit/digests/{day}",
+    ORG_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(3)
+.doc(Doc {
+    operation_id: "get_org_audit_digests",
+    summary: "The digests of one UTC day's audit records (`YYYY-MM-DD`), for the organization's admins. The cloud \
+              edition takes them the next day.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The day's digests.",
+        schema::<AuditDigestDay>,
+    )],
+});
+
+/// The digests of one day.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct AuditDigestDay {
+    /// The UTC day.
+    pub day: String,
+    /// The organization's digest: over its own records, the workspaces' digests and the day before.
+    pub organization: AuditDigest,
+    /// The organization's digest of the day before, in hexadecimal; null for the first.
+    pub previous_sha256: Option<String>,
+    /// Each workspace's digest, in workspace id order.
+    pub workspaces: Vec<WorkspaceAuditDigest>,
+}
+
+/// One digest.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct AuditDigest {
+    /// The records it covers.
+    pub row_count: i64,
+    /// Their SHA-256, in hexadecimal.
+    pub sha256: String,
+}
+
+/// A workspace's digest.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct WorkspaceAuditDigest {
+    /// The workspace.
+    pub workspace_id: String,
+    /// The records it covers.
+    pub row_count: i64,
+    /// Their SHA-256, in hexadecimal.
+    pub sha256: String,
 }
 
 /// Who acted, or for whom.
@@ -907,6 +962,65 @@ impl AuditTrail {
     }
 }
 
+/// A row of `audit_digests`: the holder, the rows it covers, their digest and the day before's.
+type DigestRow = (String, i64, Vec<u8>, Option<Vec<u8>>);
+
+impl AuditTrail {
+    /// The digests of `day`; none for the open edition, which takes none.
+    async fn digests(&self, caller: Caller, day: &str) -> Result<AuditDigestDay, HttpError> {
+        let day: jiff::civil::Date = day
+            .parse()
+            .map_err(|_| bad_field("day", "is not a day, such as `2026-01-31`"))?;
+        let mut tx = self
+            .store
+            .organization(caller.org_id)
+            .await
+            .map_err(store_error)?;
+        let rows: Vec<DigestRow> = sqlx::query_as(
+            "SELECT holder, row_count, sha256, previous_sha256 FROM audit_digests \
+             WHERE org_id = $1 AND day = $2::date \
+               AND EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND plan <> 'open') \
+             ORDER BY holder",
+        )
+        .bind(caller.org_id)
+        .bind(day.to_string())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.rollback().await.map_err(store_error)?;
+        let mut organization = None;
+        let mut workspaces = Vec::new();
+        for (holder, row_count, sha256, previous) in rows {
+            let sha256 = hex(&sha256);
+            match Uuid::try_parse(&holder) {
+                Ok(id) => workspaces.push(WorkspaceAuditDigest {
+                    workspace_id: WorkspaceId::from_uuid(id).to_string(),
+                    row_count,
+                    sha256,
+                }),
+                Err(_) => {
+                    organization = Some((AuditDigest { row_count, sha256 }, previous));
+                }
+            }
+        }
+        let (organization, previous) = organization.ok_or_else(ApiError::not_found)?;
+        Ok(AuditDigestDay {
+            day: day.to_string(),
+            organization,
+            previous_sha256: previous.as_deref().map(hex),
+            workspaces,
+        })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        // Writing to a `String` cannot fail.
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
 /// Writes the record of a read of what others did, in the trail that was read.
 async fn record_read(
     tx: &mut TenantTx,
@@ -953,6 +1067,7 @@ where
 {
     let (search, get) = (trail.clone(), trail.clone());
     let (org_search, org_get) = (trail.clone(), trail.clone());
+    let digests = trail.clone();
     router
         .mount(
             &SEARCH_AUDIT,
@@ -1024,6 +1139,13 @@ where
                     )
                     .await
                     .map(ApiJson)
+            },
+        )?
+        .mount(
+            &GET_ORG_AUDIT_DIGESTS,
+            move |caller: Option<Extension<Caller>>, Path(day): Path<String>| async move {
+                let caller = signed_in(caller)?;
+                digests.digests(caller, &day).await.map(ApiJson)
             },
         )
 }

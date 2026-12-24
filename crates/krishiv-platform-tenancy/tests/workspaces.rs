@@ -17,7 +17,8 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_identity::tenancy::{
     ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
-    WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
+    WORKSPACE_DELETE, WORKSPACE_QUOTA_PUT, WORKSPACE_QUOTAS, WORKSPACE_RESTORE, WORKSPACE_RETRY,
+    WORKSPACE_UPDATE, WORKSPACES,
 };
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
@@ -170,6 +171,8 @@ impl Fixture {
             &WORKSPACE_RETRY,
             &SETTING,
             &SETTING_PUT,
+            &WORKSPACE_QUOTAS,
+            &WORKSPACE_QUOTA_PUT,
         ])
         .map_err(|p| format!("{p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
@@ -794,6 +797,88 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
         .await?,
         2
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_quota_is_set_by_an_admin_over_the_default_and_the_setting() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let member = f.member().await?;
+    f.join(member, ws).await?;
+    let base = format!("/api/v1/w/{}/quotas", WorkspaceId::from_uuid(ws));
+    let who = PersonId::from_uuid(member.principal_id).to_string();
+    let default = format!("{base}/personal_storage/default");
+    let own = format!("{base}/personal_storage/{who}");
+
+    let first = f
+        .call(
+            f.admin,
+            "PUT",
+            &default,
+            Some(json!({"limit": 100})),
+            Some("\"0\""),
+        )
+        .await?;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(first.etag.as_deref(), Some("\"1\""));
+    let list = f.call(member, "GET", &base, None, None).await?;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let quotas = list.body["quotas"].as_array().ok_or("no quotas")?;
+    // The default and the caller, who has no row of its own.
+    assert_eq!(quotas.len(), 2, "{}", list.body);
+    assert_eq!(quotas[1]["holder"], who.as_str());
+    assert_eq!(quotas[1]["limit"], 100);
+    assert_eq!(quotas[1]["in_use"], 0);
+    assert_eq!(quotas[1]["state"], "ok");
+    assert_eq!(quotas[1]["version"], 0);
+
+    let set = f
+        .call(f.admin, "PUT", &own, Some(json!({"limit": 0})), None)
+        .await?;
+    assert_eq!(set.body["limit"], 0, "{}", set.body);
+    assert_eq!(set.body["state"], "exceeded");
+    let stale = f
+        .call(
+            f.admin,
+            "PUT",
+            &own,
+            Some(json!({"limit": 5})),
+            Some("\"0\""),
+        )
+        .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    // The same limit again is no change.
+    let again = f
+        .call(f.admin, "PUT", &own, Some(json!({"limit": 0})), None)
+        .await?;
+    assert_eq!(again.body["version"], 1);
+
+    let by_member = f
+        .call(member, "PUT", &own, Some(json!({"limit": 5})), None)
+        .await?;
+    assert_eq!(
+        by_member.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        by_member.body
+    );
+    let negative = f
+        .call(f.admin, "PUT", &own, Some(json!({"limit": -1})), None)
+        .await?;
+    assert_eq!(negative.status, StatusCode::BAD_REQUEST);
+    for url in [
+        format!("{base}/queries_in_flight/default"),
+        format!(
+            "{base}/personal_storage/{}",
+            PersonId::from_uuid(Uuid::new_v4())
+        ),
+    ] {
+        let missing = f
+            .call(f.admin, "PUT", &url, Some(json!({"limit": 1})), None)
+            .await?;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND, "{url}");
+    }
     Ok(())
 }
 

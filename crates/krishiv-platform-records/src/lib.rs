@@ -11,7 +11,7 @@
 //! after an hour is final, and [`expire`] deletes what is old.
 //!
 //! [`audit`]: the search over `audit_records` and `org_audit_records` (the audit spec's rows "Search audit",
-//! "Organization audit" and "One record").
+//! "Organization audit" and "One record"), and a day's digests. [`digests`] is the housekeeping job that takes them.
 //!
 //! AU-T2 so far: [`ingest`], a collector batch checked before its transaction, and [`collect`], the one-machine
 //! collector task that drives a member's collector.
@@ -33,6 +33,7 @@ pub mod audit;
 pub mod collect;
 pub mod diagnoses;
 pub mod diagnosis;
+pub mod digests;
 pub mod expire;
 pub mod figures;
 pub mod health;

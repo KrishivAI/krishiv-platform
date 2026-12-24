@@ -34,6 +34,7 @@ pub mod onboarding;
 pub mod outbox;
 pub mod owned;
 pub mod queue;
+pub mod quotas;
 pub mod records;
 pub mod roles;
 pub mod settings;
