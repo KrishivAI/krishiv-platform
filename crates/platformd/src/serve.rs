@@ -569,7 +569,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         &computes,
         &clock,
         &metrics,
-        &task_logs,
+        task_logs.clone(),
     );
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's

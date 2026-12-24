@@ -9,6 +9,7 @@ use krishiv_platform_api::{ApiRouter, Metrics};
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
+use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects};
 use krishiv_platform_store::Store;
@@ -19,7 +20,6 @@ use super::{ServeError, log};
 use crate::install_authority::InstallAuthority;
 use crate::job_loops::JobLoops;
 use crate::mounts;
-use crate::task_logs::VolumeLogs;
 
 /// The loops that run the jobs, with the compute loop's settings and an authority; `None` without either.
 pub(super) fn job_loops(
@@ -29,7 +29,7 @@ pub(super) fn job_loops(
     computes: &ComputeApi,
     clock: &Arc<dyn Clock>,
     metrics: &Arc<Metrics>,
-    logs: &VolumeLogs,
+    logs: Option<Arc<dyn LogStore>>,
 ) -> Option<JobLoops> {
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     match (&config.computes, authority) {
@@ -39,7 +39,7 @@ pub(super) fn job_loops(
             computes: computes.clone(),
             clock: Arc::clone(clock),
             metrics: Arc::clone(metrics),
-            logs: logs.clone(),
+            logs,
         }),
         _ => {
             log("job_loops", "not started: a run stays queued");
@@ -54,7 +54,7 @@ pub(super) fn job_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
     metrics: &Arc<Metrics>,
-    task_logs: VolumeLogs,
+    task_logs: Option<Arc<dyn LogStore>>,
 ) -> Result<(ApiRouter<mounts::PublicState>, RunLogs), ServeError> {
     let jobs = Jobs::new(
         store.clone(),
