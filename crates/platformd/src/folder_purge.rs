@@ -41,6 +41,9 @@ const OBJECT_TIME: Duration = Duration::from_mins(1);
 /// The names one call of [`FolderBackend::remove_folder`] removes at most.
 const NAMES_PER_CALL: u64 = 10_000;
 
+/// The objects one listing of the object store asks for: a page of S3's.
+const OBJECTS_PER_PAGE: usize = 1000;
+
 /// The deletes sent to the object store at once.
 const DELETES_AT_ONCE: usize = 16;
 
@@ -136,9 +139,7 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
         let until = Instant::now() + self.object_time;
         let mut done = Try::default();
         if let (Folder::Volume(folder), Some(bucket)) = (folder, &self.bucket) {
-            done = empty_bucket(bucket, folder, until)
-                .await
-                .map_err(|e| Cause::Store(storage_cause(&e)))?;
+            done = empty_bucket(bucket, folder, until).await?;
         }
         match &self.root {
             Some(root) if !done.left => {
@@ -340,52 +341,67 @@ async fn empty_folder(root: &Root, folder: &Prefix, until: Instant) -> Result<Tr
     }
 }
 
-/// Deletes every object under `folder` until a listing finds none or `until` has passed (one round of deletes at
-/// least). In a bucket with versions the store keeps the old ones for as long as the bucket's rules say.
+/// Deletes the objects under `folder` a page at a time, until a listing finds none or `until` has passed (some deletes
+/// at least). In a bucket with versions the store keeps the old ones for as long as the bucket's rules say.
+///
+/// A page that starts with an object the page before it deleted ends the try with nothing removed: the store
+/// acknowledges deletes and does not do them.
 async fn empty_bucket<B: StorageBackend + 'static>(
     bucket: &Arc<B>,
     folder: &Prefix,
     until: Instant,
-) -> Result<Try, StorageError> {
+) -> Result<Try, Cause> {
+    let store = |e: StorageError| Cause::Store(storage_cause(&e));
     let mut removed = 0;
-    // The second listing finds what a copy that was running during the first one wrote.
-    for _ in 0..2 {
-        let mut entries = bucket.list(folder).await?.into_iter();
-        if entries.len() == 0 {
+    let mut deleted_first: Option<String> = None;
+    loop {
+        let page = bucket
+            .list_some(folder, OBJECTS_PER_PAGE)
+            .await
+            .map_err(store)?;
+        let first = page.first().map(|entry| entry.key.clone());
+        if first.is_none() {
             return Ok(Try {
                 removed,
                 left: false,
             });
         }
+        if first == deleted_first {
+            return Ok(Try {
+                removed: 0,
+                left: true,
+            });
+        }
+        deleted_first = first;
+        let mut entries = page.into_iter();
         let mut running = JoinSet::new();
         loop {
             while running.len() < DELETES_AT_ONCE
                 && (removed == 0 || Instant::now() < until)
                 && let Some(entry) = entries.next()
             {
-                let key = Prefix::key(&entry.key)?;
+                let key = Prefix::key(&entry.key).map_err(store)?;
                 let bucket = Arc::clone(bucket);
                 running.spawn(async move { bucket.delete(&key).await });
             }
             match running.join_next().await {
                 None => break,
                 Some(Ok(deleted)) => {
-                    deleted?;
+                    deleted.map_err(store)?;
                     removed += 1;
                 }
-                Some(Err(stopped)) => {
-                    if let Ok(panic) = stopped.try_into_panic() {
-                        std::panic::resume_unwind(panic);
-                    }
+                Some(Err(_)) => {
+                    return Err(Cause::Store("a delete did not finish".to_owned()));
                 }
             }
         }
         if entries.len() > 0 {
-            break;
+            return Ok(Try {
+                removed,
+                left: true,
+            });
         }
     }
-    let left = !bucket.list(folder).await?.is_empty();
-    Ok(Try { removed, left })
 }
 
 /// The housekeeping work `storage.temporary_files`: removes the temporary files that copies which stopped half-way

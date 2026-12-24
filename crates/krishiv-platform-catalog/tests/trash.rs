@@ -718,6 +718,40 @@ async fn a_release_lets_the_purge_delete_what_was_held_and_counts_later_objects_
     Ok(())
 }
 
+/// Only tables and volumes have files the purge can delete: fifty of them and other kinds do not reach the stop.
+#[tokio::test]
+async fn the_safety_stop_counts_tables_and_volumes_only() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for i in 0..50 {
+        let id = object(&mut tx, &w, w.schema, "table", &format!("t{i}")).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
+    }
+    for name in ["m1", "m2"] {
+        let id = object(&mut tx, &w, w.schema, "registered_model", name).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
+    }
+    tx.commit().await?;
+
+    let due = due_at(now.checked_add(DAY * 2)?)?;
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(stopped(&mut tx, due).await?, None);
+    tx.commit().await?;
+
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let id = object(&mut tx, &w, w.schema, "volume", "v").await?;
+    trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
+    tx.commit().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let held = stopped(&mut tx, due).await?.map(|s| s.objects);
+    assert_eq!(held, Some(51));
+    tx.commit().await?;
+    Ok(())
+}
+
 /// A folder purge that needs `left` more calls for `slow` and one for every other object, and records its calls.
 struct InPieces {
     slow: Uuid,

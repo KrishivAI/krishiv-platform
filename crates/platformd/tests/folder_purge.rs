@@ -11,7 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_ext::storage::{Prefix, StaticBackend, StorageBackend as _};
+use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
+use krishiv_platform_ext::storage::{
+    HttpResponse, Prefix, S3Store, S3Transport, StaticBackend, StorageBackend as _, VendedKey,
+};
 use krishiv_platform_ext_tests::{http::TcpTransport, minio::Minio};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
@@ -372,6 +375,95 @@ async fn minio_the_purge_deletes_a_volumes_files_in_both_stores() -> TestResult 
     assert_eq!(store.list(&Prefix::folder(&kept)?).await?.len(), 1);
     assert!(!root.folder().join(&path).exists());
     assert_eq!(w.logged()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A store that always lists the same two files below `folder` and answers every delete with `deletes`.
+struct Stuck {
+    folder: String,
+    deletes: u16,
+}
+
+impl S3Transport for Stuck {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, std::io::Error> {
+        let (status, body) = match request.method {
+            Method::Get => {
+                let files: String = ["a.csv", "b.csv"]
+                    .iter()
+                    .map(|name| {
+                        format!(
+                            "<Contents><Key>root/{}{name}</Key><Size>1</Size></Contents>",
+                            self.folder
+                        )
+                    })
+                    .collect();
+                (
+                    200,
+                    format!(
+                        "<ListBucketResult><IsTruncated>false</IsTruncated>{files}</ListBucketResult>"
+                    ),
+                )
+            }
+            _ if self.deletes == 403 => {
+                (403, "<Error><Code>AccessDenied</Code></Error>".to_owned())
+            }
+            _ => (self.deletes, String::new()),
+        };
+        Ok(HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: body.into_bytes(),
+        })
+    }
+}
+
+/// A store that refuses the deletes, and one that acknowledges them and still lists the files: both keep the object
+/// and its files in the storage root, end the run and say why.
+#[tokio::test]
+async fn a_store_that_does_not_delete_holds_the_object() -> TestResult {
+    for (deletes, cause) in [
+        (403, "HTTP 403 AccessDenied"),
+        (204, "still lists files after their deletion"),
+    ] {
+        let w = world().await?;
+        let dir = tempfile::tempdir()?;
+        let root = root_in(dir.path())?;
+        let volume = Uuid::new_v4();
+        let path = w.path('v', volume);
+        write(root.folder(), &path, &["old.csv"])?;
+        w.dropped("volume", volume, true, &path).await?;
+
+        let key = VendedKey {
+            access_key_id: "AKIDPLATFORM".to_owned(),
+            secret_access_key: "platform-secret".to_owned(),
+            session_token: None,
+            expires_at: None,
+        };
+        let stuck = Stuck {
+            folder: path.clone(),
+            deletes,
+        };
+        let store = S3Store::new(stuck, "http://store.test", "local", "bucket", "root", key)?;
+        let lines = Arc::clone(&w.lines);
+        let purges = FolderPurges::new(
+            Some((&root, KeptRoot::at_start(root.folder())?)),
+            Some(Arc::new(StaticBackend::new(store))),
+            Arc::new(move |line: &str| {
+                if let Ok(mut lines) = lines.lock() {
+                    lines.push(line.to_owned());
+                }
+            }),
+        );
+        let work = trash_purge(Some(Arc::new(purges)), |_| {});
+        w.purge(&work).await?;
+        assert_eq!(w.left(&[volume]).await?, [true], "{deletes}");
+        assert!(root.folder().join(&path).join("old.csv").exists());
+        let logged = w.logged()?;
+        assert!(
+            matches!(&logged[..], [line] if line.contains(cause) && line.contains(&volume.to_string())),
+            "{logged:?}"
+        );
+    }
     Ok(())
 }
 

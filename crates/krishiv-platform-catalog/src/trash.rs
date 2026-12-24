@@ -67,6 +67,10 @@ const STEP_TIME: Duration = Duration::from_secs(60);
 /// Kinds whose purge deletes rows only: they hold no files. Every other soft kind goes through a [`FolderPurge`].
 pub const ROWS_ONLY_KINDS: [&str; 3] = ["view", "function", "metric_view"];
 
+/// The kinds whose files a [`FolderPurge`] deletes, which are what the install's safety stop counts. A kind that gets
+/// files the purge deletes is added here.
+pub const PURGED_FILE_KINDS: [&str; 2] = ["table", "volume"];
+
 /// The purge safety stop: a run that would purge more than this many tables or volumes holds.
 pub const STOP_OBJECTS: i64 = 50;
 

@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use krishiv_platform_store::StoreError;
 use sqlx::PgConnection;
 
-use super::{PURGE_MARGIN, ROWS_ONLY_KINDS, STOP_BYTES, STOP_OBJECTS};
+use super::{PURGE_MARGIN, PURGED_FILE_KINDS, STOP_BYTES, STOP_OBJECTS};
 
 /// The `install_settings` key of the time a release last allowed the purge through.
 const RELEASED_THROUGH_KEY: &str = "catalog.purge_released_through";
@@ -44,7 +44,7 @@ pub async fn released_through(conn: &mut PgConnection) -> Result<Option<Timestam
         .transpose()
 }
 
-/// What the safety stop holds of the objects with files whose period ended at or before `due` and that no release
+/// What the safety stop holds of the tables and volumes whose period ended at or before `due` and that no release
 /// allows; `None` when they are under its limits. Requested purges have a stop per workspace
 /// ([`held_purges`](super::held_purges)). Run it as the cross-organization role, for the whole install.
 ///
@@ -61,10 +61,10 @@ pub async fn stopped(
          WHERE o.deleted_at IS NOT NULL AND o.purge_after <= ",
         at!(),
         " AND ($3::bigint IS NULL OR o.purge_after > timestamptz 'epoch' + $3::bigint * interval '1 microsecond') \
-         AND o.purge_requested_at IS NULL AND NOT o.kind = ANY($2)"
+         AND o.purge_requested_at IS NULL AND o.kind = ANY($2)"
     ))
     .bind(due.as_microsecond())
-    .bind(&ROWS_ONLY_KINDS[..])
+    .bind(&PURGED_FILE_KINDS[..])
     .bind(released.map(Timestamp::as_microsecond))
     .fetch_one(conn)
     .await?;
