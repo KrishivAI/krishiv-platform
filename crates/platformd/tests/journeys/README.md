@@ -83,6 +83,8 @@ A failing step is an issue for the owner of the PR in its row.
 | 9 | after a change and a deploy, `krishiv rollback` restores the previous definition | cli |
 | 10 | `krishiv dev` and `krishiv test` on a branch change nothing in main and the branch is deleted after | cli branches |
 
+The J-DEV steps are the command line's. The upload, a plan and the reads of a target that the commands will call run today in a test without a number (`jdev_projects_as_code.rs`).
+
 ## J14 Scheduled job (checkpoint Sat 01-16)
 
 | # | Step | PR that makes it pass |
