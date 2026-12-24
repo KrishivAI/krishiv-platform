@@ -535,6 +535,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/me/credentials/{credential}:rename": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Names a passkey or the one-time code app; another kind is `400 not_renamable`, a bad name `400 name`. A console session only: a token is `403 session_required`. */
+    post: operations["rename_my_credential"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/me/sessions": {
     parameters: {
       query?: never;
@@ -8968,6 +8985,11 @@ export interface components {
     };
     /** @description The state of an access request. */
     AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
+    /** @description `POST /api/v1/me/credentials/{credential}:rename`. */
+    CredentialRename: {
+      /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
+      name: string;
+    };
   };
   responses: never;
   parameters: never;
@@ -10135,6 +10157,51 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  rename_my_credential: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        credential: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CredentialRename"];
+      };
+    };
+    responses: {
+      /** @description Renamed. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Credential"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

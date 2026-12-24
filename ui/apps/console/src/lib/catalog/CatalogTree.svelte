@@ -38,9 +38,10 @@
   }
 
   // Until a row is chosen, or when the chosen row closes away, the first row takes Tab focus. `tree.rows` re-runs
-  // this when a level's rows arrive or go.
+  // this when a level's rows arrive or go, and `tree.notes` when a line with a button does.
   $effect(() => {
     void tree.rows;
+    void tree.notes;
     if (tree.active === undefined || !root?.querySelector(`[data-key="${CSS.escape(tree.active)}"]`)) {
       const first = visible()[0]?.dataset.key;
       if (first !== undefined && first !== tree.active) tree.active = first;
@@ -63,6 +64,7 @@
     e.preventDefault();
     if (action.kind === "expand") tree.expanded.add(key);
     else if (action.kind === "collapse") tree.expanded.delete(key);
+    else if (action.kind === "insert" && li.matches(".k-tree-note")) li.querySelector("button")?.click();
     else if (action.kind === "insert") onInsert(li.dataset.insert ?? "");
     tree.active = key;
     await tick();
@@ -105,7 +107,7 @@
     insert={qualified(cat.name, sch.name)}
     {onInsert}
   >
-    <TreeLevel query={() => objectsQuery(ws, sch.id)}>
+    <TreeLevel level={3} parent={`s:${sch.id}`} query={() => objectsQuery(ws, sch.id)}>
       {#snippet item(o: CatalogObject)}{@render objectRow(cat, sch, o)}{/snippet}
     </TreeLevel>
   </TreeRow>
@@ -121,7 +123,7 @@
     insert={qualified(cat.name, sch.name)}
     {onInsert}
   >
-    <TreeLevel query={() => foreignTablesQuery(ws, cat.id, sch.name)}>
+    <TreeLevel level={3} parent={`fs:${cat.id}:${sch.name}`} query={() => foreignTablesQuery(ws, cat.id, sch.name)}>
       {#snippet item(t: { id: string; name: string; kind: string })}
         <TreeRow
           key={`ft:${cat.id}:${sch.name}:${t.name}`}
@@ -146,15 +148,15 @@
   bind:this={root}
   {onkeydown}
 >
-  <TreeLevel query={() => catalogsQuery(ws)}>
+  <TreeLevel level={1} query={() => catalogsQuery(ws)}>
     {#snippet item(cat: CatalogSummary)}
       <TreeRow key={`k:${cat.id}`} level={1} name={cat.name} icon="db" insert={qualified(cat.name)} {onInsert}>
         {#if cat.kind === "foreign"}
-          <TreeLevel query={() => foreignSchemasQuery(ws, cat.id)}>
+          <TreeLevel level={2} parent={`k:${cat.id}`} query={() => foreignSchemasQuery(ws, cat.id)}>
             {#snippet item(sch: { id: string; name: string })}{@render foreignSchemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {:else}
-          <TreeLevel query={() => schemasQuery(ws, cat.id)}>
+          <TreeLevel level={2} parent={`k:${cat.id}`} query={() => schemasQuery(ws, cat.id)}>
             {#snippet item(sch: SchemaSummary)}{@render schemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {/if}

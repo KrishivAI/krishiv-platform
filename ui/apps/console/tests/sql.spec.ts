@@ -5,7 +5,7 @@
 // without a compute cannot run; the grid reads the next page near the end; UI1-5b: a finished run
 // shows its cost; a truncated result says so; a statement whose compute failed says why it waits.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, NOW, queryRow, SCHEMAS, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 type Json = Record<string, unknown>;
@@ -439,6 +439,187 @@ test("a statement without rows says it is done", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByText("Statement done in 220 ms. This statement returns no rows.")).toBeVisible();
+});
+
+const EARLY = "Reading the list of computes. The query runs as soon as it is there.";
+
+/** Opens the editor with the computes read held, types `SELECT 1` and presses Ctrl+Enter before it answers. */
+async function runEarly(page: Page, answer: { status?: number; json: unknown } = { json: COMPUTES }) {
+  const g = gate();
+  const now = { ...answer };
+  await stubApi(page);
+  const calls = await statements(page, {});
+  await page.route(
+    (url) => url.pathname === `${WS}/computes`,
+    async (route) => {
+      await g.held;
+      await route.fulfill({ status: now.status ?? 200, json: now.json });
+    },
+  );
+  await page.goto("/w/acme/sql");
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toBeVisible();
+  await typeSql(page, "SELECT 1");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.getByText(EARLY)).toBeVisible();
+  const posts = () => calls.filter((c) => c.method === "POST").map((c) => c.body?.text);
+  expect(posts()).toEqual([]);
+  return { ...g, posts, now };
+}
+
+test("Ctrl+Enter before the computes are read runs that text once they are", async ({ page }) => {
+  const run = await runEarly(page);
+  await fitsEverywhere(page, page.locator(".sqlx-res"));
+  // What is typed after the key press is not what was run.
+  await typeSql(page, "SELECT 2");
+  run.open();
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+  expect(run.posts()).toEqual(["SELECT 1"]);
+});
+
+test("an early run can be taken back", async ({ page }) => {
+  const run = await runEarly(page);
+  await page.getByRole("button", { name: "Do not run it" }).click();
+  await expect(page.getByText(EARLY)).toHaveCount(0);
+  run.open();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  expect(run.posts()).toEqual([]);
+});
+
+test("an early run without any compute is dropped, and the panel says why", async ({ page }) => {
+  const run = await runEarly(page, { json: { items: [] } });
+  run.open();
+  await expect(page.getByRole("heading", { name: "No compute to run on" })).toBeVisible();
+  expect(run.posts()).toEqual([]);
+});
+
+test("a failed read of the computes can be tried again, and the early run follows it", async ({ page }) => {
+  const error = { error: { code: "KRISHIV_FORBIDDEN", message: "The computes cannot be read." } };
+  const run = await runEarly(page, { status: 403, json: error });
+  run.open();
+  const part = page.locator(".sqlx-res");
+  const retry = part.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  expect(run.posts()).toEqual([]);
+  Object.assign(run.now, { status: 200, json: COMPUTES });
+  await retry.click();
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+  expect(run.posts()).toEqual(["SELECT 1"]);
+});
+
+const LAST_TEXT = "SELECT region, count(*) FROM samples.fleet.devices WHERE model = ? GROUP BY region";
+const lastRow = (over: Json = {}) =>
+  queryRow({
+    query_id: "q_last",
+    state: "finished",
+    statement_text: LAST_TEXT,
+    submitted_at: "2026-11-28T17:20:00Z",
+    statement_id: "st-1",
+    ...over,
+  });
+const lastList = (...items: unknown[]): Overrides => ({
+  [`GET ${WS}/queries`]: { json: { items, next_page_token: null } },
+});
+
+test("an editor that has run nothing offers the person's last query and its result", async ({ page }) => {
+  const calls = await open(page, {}, lastList(lastRow()));
+  const last = page.getByRole("region", { name: "Your last query here" });
+  await expect(last).toContainText(LAST_TEXT);
+  await expect(last).toContainText("Succeeded");
+  await fitsEverywhere(page, page.locator(".sqlx-res"));
+  await last.getByRole("button", { name: "Show its result" }).click();
+  await expect(page.getByRole("region", { name: "Result rows" }).getByRole("row")).toHaveCount(4);
+  await expect(last).toHaveCount(0);
+  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+});
+
+test("a last query whose result is gone says so and still offers its text", async ({ page }) => {
+  await open(page, {}, lastList(lastRow()));
+  await page.route(
+    (url) => url.pathname === `${WS}/statements/st-1`,
+    (route) => route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+  );
+  const last = page.getByRole("region", { name: "Your last query here" });
+  await last.getByRole("button", { name: "Show its result" }).click();
+  await expect(last.getByRole("alert")).toHaveText("Its result is no longer kept. Open its text to run it again.");
+  await expect(last.getByRole("button", { name: "Show its result" })).toHaveCount(0);
+  await expect(last.getByRole("button", { name: "Open its text" })).toBeEnabled();
+});
+
+test("an expired result of the last query offers its text, never a run of the masked text", async ({ page }) => {
+  const calls = await open(
+    page,
+    {
+      result: () => ({
+        status: 410,
+        json: { error: { code: "KRISHIV_STATEMENT_EXPIRED", message: "expired", support_id: "sup-410" } },
+      }),
+    },
+    {
+      ...lastList(lastRow()),
+      [`GET ${WS}/queries/q_last`]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } },
+    },
+  );
+  await page.getByRole("button", { name: "Show its result" }).click();
+  await expect(page.getByRole("heading", { name: "This result has expired" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run again" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open its text" }).click();
+  await expect(page.locator(".sqlx-res").getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open its text" })).toBeVisible();
+  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+});
+
+test("the last query's text opens in the editor as its record keeps it, and does not run", async ({ page }) => {
+  const calls = await open(page, {}, { ...lastList(lastRow()), [`GET ${WS}/queries/q_last`]: { json: lastRow() } });
+  const last = page.getByRole("region", { name: "Your last query here" });
+  await last.getByRole("button", { name: "Open its text" }).click();
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(LAST_TEXT);
+  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+});
+
+test("Show more is a row of the catalog tree: the arrow keys reach it and Enter reads the next page", async ({
+  page,
+}) => {
+  const schema = (name: string) => ({ ...(SCHEMAS.cat_main as { items: Json[] }).items[0], id: `sch_${name}`, name });
+  await open(page);
+  await page.route(
+    (url) => url.pathname === `${WS}/catalogs/cat_main/schemas`,
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.get("page_token")
+          ? { items: [schema("west")] }
+          : { items: [schema("east")], next_page_token: "p2" },
+      }),
+  );
+  const tree = page.getByRole("tree");
+  const main = tree.getByRole("treeitem", { name: /^main/ }).first();
+  await main.focus();
+  await page.keyboard.press("ArrowRight");
+  const more = tree.getByRole("treeitem", { name: "Show more" });
+  await expect(more).toHaveAttribute("aria-level", "2");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(tree.getByRole("treeitem", { name: /^west/ })).toBeVisible();
+  await expect(more).toHaveCount(0);
+  // The tree keeps one Tab stop after the row that held it is gone.
+  await expect(tree.locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1);
+});
+
+test("without a last query, or when the history cannot be read, the empty panel stays as it is", async ({ page }) => {
+  await open(page, {}, lastList());
+  await expect(page.locator(".sqlx-res h2, .sqlx-res h3").first()).toBeVisible();
+  await expect(page.locator(".sqlx-last")).toHaveCount(0);
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    (route) => route.fulfill({ status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } }),
+  );
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/queries`);
+  await page.reload();
+  await answered;
+  await expect(page.locator(".sqlx-res h2, .sqlx-res h3").first()).toBeVisible();
+  await expect(page.locator(".sqlx-res").getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".sqlx-last")).toHaveCount(0);
 });
 
 test("without a compute the editor is read-only and there is no Run", async ({ page }) => {

@@ -26,6 +26,8 @@ test("the menu shows only what the capability report names and this build has a 
     "Settings",
   ]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+  // The switcher cuts a long name; its title holds the whole one.
+  await expect(page.locator(".k-switch .lbl").first()).toHaveAttribute("title", "acme");
   await page.getByRole("button", { name: "New" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
 });

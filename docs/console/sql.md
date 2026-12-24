@@ -18,6 +18,7 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 </picture>
 
 - `Ctrl Enter` (`Cmd Enter` on a Mac) or **Run** runs the statement. With text selected, only the selection runs.
+  While the list of computes is still loading, the statement waits and runs once it is there.
 - The text is saved to **My files** two seconds after your last keystroke. A new query becomes `Untitled.sql`, or
   `Untitled 2.sql` and on while the name is taken.
 - Each open file has a tab. `Alt Shift T` opens the tab you closed last.
@@ -58,6 +59,10 @@ A single row larger than 16 MiB is shown alone. When a result has expired, run t
 **Results** holds the rows, **Plan** the physical plan once the query's record is written, and **Messages** the
 statement's steps with their times and figures. A failed statement shows its error and, when the engine gives one, the
 line and column to go to.
+
+A query goes on when you leave the page. When you come back, the results area offers your last query of the past 24
+hours: **Show its result** while the result is kept, or **Open its text**. The text has its values masked, so put the
+values back before you run it.
 
 ## Queries
 

@@ -39,6 +39,11 @@ export const colLastUsed = (): string => msg("profile", "colLastUsed", "Last use
 export const colActions = (): string => msg("profile", "colActions", "Actions");
 export const never = (): string => msg("profile", "never", "Never");
 export const remove = (): string => msg("profile", "remove", "Remove");
+export const rename = (): string => msg("profile", "rename", "Rename");
+export const renameName = (values: { name: string | number }): string => msg("profile", "renameName", "Rename {name}", values);
+export const renameTitle = (values: { name: string | number }): string => msg("profile", "renameTitle", "Rename {name}", values);
+export const passkeyRenamed = (values: { name: string | number }): string => msg("profile", "passkeyRenamed", "The passkey is now called {name}.", values);
+export const passkeyRenameFailed = (values: { reason: string | number }): string => msg("profile", "passkeyRenameFailed", "The passkey was not renamed: {reason}", values);
 export const removeName = (values: { name: string | number }): string => msg("profile", "removeName", "Remove {name}", values);
 export const removeTitle = (values: { name: string | number }): string => msg("profile", "removeTitle", "Remove {name}?", values);
 export const removeBody = (): string => msg("profile", "removeBody", "You can no longer sign in with it. Your other ways to sign in stay.");

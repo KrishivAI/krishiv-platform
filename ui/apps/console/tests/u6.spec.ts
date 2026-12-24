@@ -82,7 +82,7 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Home", controls: 20 },
+  { path: "/w/acme", ready: "Home", controls: 22 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   ...(ONBOARDING_SERVED
     ? [
@@ -132,7 +132,7 @@ const PAGES: {
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Monitoring", controls: 18, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
-  { path: "/me", ready: "My profile", controls: 21 },
+  { path: "/me", ready: "My profile", controls: 23 },
   { path: "/org/people", ready: "People", controls: 31 },
   { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 25 },
   { path: "/org/teams", ready: "Teams", controls: 23 },
@@ -163,7 +163,7 @@ const PAGES: {
     controls: 1,
     overrides: { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } },
   },
-  { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 23 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
   { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {
