@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use krishiv_platform_collector::reader::{Line, Position};
 use krishiv_platform_collector::run::{IngestBatch, Loss};
 use krishiv_platform_records::ingest::{Refusal, Window};
-use krishiv_platform_records::write::{IngestError, Member, Written, ingest};
+use krishiv_platform_records::write::{IngestError, MAX_WORKERS, Member, Written, ingest};
 use krishiv_platform_store::outbox::{APPENDED, query_subject_id};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
@@ -198,7 +198,7 @@ async fn a_query_in_order_ends_in_one_history_row_with_its_statement() -> TestRe
         ],
     )
     .await?;
-    assert_eq!((w.applied, w.stale), (3, 1), "{w:?}");
+    assert_eq!((w.applied, w.stale), (4, 0), "{w:?}");
     let mut admin = f.db.connect_admin().await?;
     let row = live(&mut admin).await?.ok_or("no live row")?;
     assert_eq!(row.try_get::<String, _>("state")?, "running");
@@ -1364,6 +1364,34 @@ async fn a_stale_event_gives_the_member_too() -> TestResult {
     Ok(())
 }
 
+/// A sample, and an end whose state this version does not know, change no state but still say where the query ran.
+#[tokio::test]
+async fn a_sample_and_an_unknown_end_give_the_member_too() -> TestResult {
+    let t = Timestamp::now().as_second() * 1000;
+    for (line, applied, unknown) in [
+        (sample(1, t, "w1", 1, 5), 1, 0),
+        (finished(1, t, "a state of a later version"), 0, 1),
+    ] {
+        let f = fixture().await?;
+        let mut admin = f.db.connect_admin().await?;
+        runner_row(&f, &mut admin).await?;
+        let w = post(&f, 1, std::slice::from_ref(&line)).await?;
+        assert_eq!(
+            (w.applied, w.unknown_state),
+            (applied, unknown),
+            "{line}: {w:?}"
+        );
+        assert_eq!(
+            runs(&mut admin, "query_live").await?,
+            [run(Some("m1"), None)],
+            "{line}"
+        );
+        assert!(runs(&mut admin, "query_history").await?.is_empty());
+        admin.close().await?;
+    }
+    Ok(())
+}
+
 /// Housekeeping ended the row, then the engine's records come: the query gets its member and the time it ran.
 #[tokio::test]
 async fn a_late_started_fills_the_start_that_the_platforms_end_did_not_have() -> TestResult {
@@ -1557,5 +1585,166 @@ async fn platform_end_of_live(f: &Fixture, admin: &mut PgConnection) -> TestResu
     )
     .execute(admin)
     .await?;
+    Ok(())
+}
+
+/// A `Progress` of `worker` with the record seq `record` and `cpu` nanoseconds.
+fn sample(seq: u64, ms: i64, worker: &str, record: u64, cpu: i64) -> String {
+    progress(seq, ms)
+        .replace(
+            r#""worker_id":null,"seq":3"#,
+            &format!(r#""worker_id":"{worker}","seq":{record}"#),
+        )
+        .replace(r#""cpu_ns":900"#, &format!(r#""cpu_ns":{cpu}"#))
+}
+
+/// Each worker's `(id, record seq, CPU time)` in the live row of `q1`.
+async fn samples(admin: &mut PgConnection) -> Result<Vec<(String, i64, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT w.key, (w.value ->> 'seq')::bigint, (w.value ->> 'cpu_ns')::bigint \
+         FROM query_live, jsonb_each(progress) w WHERE query_id = 'q1' ORDER BY 1",
+    )
+    .fetch_all(admin)
+    .await
+}
+
+/// Whether a worker's sample of `q1` was not kept.
+async fn partial(admin: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT progress_partial FROM query_live WHERE query_id = 'q1'")
+        .fetch_one(admin)
+        .await
+}
+
+#[tokio::test]
+async fn a_running_query_keeps_the_newest_sample_of_each_worker() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    post(&f, 1, &[submitted(1, t - 9000), started(2, t - 8000)]).await?;
+    let state = |row: &sqlx::postgres::PgRow| -> Result<_, sqlx::Error> {
+        Ok((
+            row.try_get::<String, _>("state")?,
+            row.try_get::<i64, _>("seq")?,
+            row.try_get::<i64, _>("state_seq")?,
+        ))
+    };
+    let before = state(&live(&mut admin).await?.ok_or("no live row")?)?;
+
+    // Two workers, the second record of `w1` before its first one.
+    let w = post(
+        &f,
+        3,
+        &[
+            sample(3, t - 7000, "w1", 2, 200),
+            sample(4, t - 7000, "w1", 1, 100),
+            sample(5, t - 7000, "w2", 1, 50),
+        ],
+    )
+    .await?;
+    assert_eq!((w.applied, w.stale), (2, 1), "{w:?}");
+    let first = [("w1".to_owned(), 2, 200), ("w2".to_owned(), 1, 50)];
+    assert_eq!(samples(&mut admin).await?, first);
+
+    // A repeated record changes nothing, a newer one replaces its worker's alone.
+    let w = post(&f, 6, &[sample(6, t - 6000, "w1", 2, 999)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert_eq!(samples(&mut admin).await?, first);
+    let w = post(&f, 7, &[sample(7, t - 5000, "w1", 3, 300)]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    let last = [("w1".to_owned(), 3, 300), ("w2".to_owned(), 1, 50)];
+    assert_eq!(samples(&mut admin).await?, last);
+    assert!(!partial(&mut admin).await?);
+
+    // No sample changed the state, the row's seq or the number of its state changes.
+    let after = state(&live(&mut admin).await?.ok_or("no live row")?)?;
+    assert_eq!(after, before);
+
+    // The end empties the samples, and nothing is taken after it.
+    post(&f, 8, &[finished(8, t - 4000, "succeeded")]).await?;
+    let w = post(&f, 9, &[sample(9, t - 3000, "w1", 4, 400)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert!(samples(&mut admin).await?.is_empty());
+    assert_eq!(history(&mut admin).await?.len(), 1);
+    Ok(())
+}
+
+/// The member itself has no worker id: an empty one is the same worker, and a CPU time that was not counted stays null.
+#[tokio::test]
+async fn a_sample_of_the_member_itself_keeps_a_cpu_time_that_was_not_counted() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let first = progress(2, t - 1000).replace(r#""cpu_ns":900"#, r#""cpu_ns":null"#);
+    post(&f, 1, &[started(1, t - 2000), first]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    let sql = "SELECT w.key, (w.value ->> 'seq')::bigint, (w.value ->> 'cpu_ns')::bigint \
+               FROM query_live, jsonb_each(progress) w";
+    let kept: Vec<(String, i64, Option<i64>)> = sqlx::query_as(sql).fetch_all(&mut admin).await?;
+    assert_eq!(kept, [(String::new(), 3, None)]);
+
+    let w = post(&f, 3, &[sample(3, t, "", 4, 70)]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    assert_eq!(samples(&mut admin).await?, [(String::new(), 4, 70)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sample_without_a_live_row_makes_none() -> TestResult {
+    let f = fixture().await?;
+    let w = post(&f, 1, &[progress(1, f.now_ms)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    let mut admin = f.db.connect_admin().await?;
+    assert!(live(&mut admin).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_keeps_the_samples_of_its_first_workers_only() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let max = u64::try_from(MAX_WORKERS)?;
+    let mut lines = vec![started(1, t - 2000)];
+    lines.extend((0..max).map(|i| sample(i + 2, t - 1000, &format!("w{i:03}"), 1, 1)));
+    let w = post(&f, 1, &lines).await?;
+    assert_eq!((w.applied, w.stale), (max + 1, 0), "{w:?}");
+    let mut admin = f.db.connect_admin().await?;
+    assert!(!partial(&mut admin).await?);
+
+    // One worker too many: its sample is not kept, and the row says so.
+    let one_more = sample(max + 2, t - 1000, &format!("w{max:03}"), 1, 1);
+    let w = post(&f, max + 2, &[one_more]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert!(partial(&mut admin).await?);
+    let kept = samples(&mut admin).await?;
+    assert_eq!(kept.len(), usize::try_from(max)?);
+    assert!(kept.iter().all(|(id, ..)| *id != format!("w{max:03}")));
+
+    // A worker that is kept still gets its newer samples.
+    let w = post(&f, max + 3, &[sample(max + 3, t, "w000", 2, 7)]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    assert_eq!(
+        samples(&mut admin).await?.first(),
+        Some(&("w000".to_owned(), 2, 7))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_id_that_is_too_long_is_not_kept() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let w = post(
+        &f,
+        1,
+        &[
+            started(1, t - 2000),
+            sample(2, t, &"w".repeat(257), 1, 1),
+            sample(3, t, &"w".repeat(256), 1, 1),
+        ],
+    )
+    .await?;
+    assert_eq!((w.applied, w.stale), (2, 1), "{w:?}");
+    let mut admin = f.db.connect_admin().await?;
+    assert_eq!(samples(&mut admin).await?.len(), 1);
+    assert!(partial(&mut admin).await?);
     Ok(())
 }
