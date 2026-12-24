@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! Backfills: one run of a job for each step of a time range. These are the routes; [`advance`] starts the runs.
+//!
+//! As with runs, a backfill is read by the job's owner or by a caller who holds READ on the workspace's jobs, and the
+//! backfill of a deleted job through the workspace grant only. A hidden backfill answers `404` like a missing one.
 
 mod advance;
 mod steps;
@@ -48,6 +51,8 @@ use crate::record::By;
 use crate::runs::{actor, holder};
 use crate::scheduler::ACTIVE;
 
+/// `KRISHIV_JOB_BACKFILL_NOT_FOUND`: no backfill of that id the caller may read.
+pub const KRISHIV_JOB_BACKFILL_NOT_FOUND: &str = "KRISHIV_JOB_BACKFILL_NOT_FOUND";
 /// `KRISHIV_JOB_BACKFILL_TOO_LARGE`: the range gives more steps than one backfill takes.
 pub const KRISHIV_JOB_BACKFILL_TOO_LARGE: &str = "KRISHIV_JOB_BACKFILL_TOO_LARGE";
 /// The longest list of succeeded step starts a plan answers.
@@ -607,7 +612,7 @@ async fn read(tx: &mut TenantTx, id: Uuid) -> Result<Option<Backfill>, ApiError>
 }
 
 fn not_found() -> ApiError {
-    ApiError::not_found()
+    ApiError::not_found().with_class(KRISHIV_JOB_BACKFILL_NOT_FOUND, None)
 }
 
 fn backfill_of(text: &str) -> Result<Uuid, ApiError> {
@@ -890,14 +895,13 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let (job, _) = job_of(&mut tx, id).await?;
-        self.readable(
-            &mut tx,
-            caller,
-            ws,
-            &JobId::from_uuid(job).to_string(),
-            false,
-        )
-        .await?;
+        // Who reads every job also reads the backfills of a deleted one.
+        if !self.holds(caller, "read", ws).await? {
+            let row = Self::find(&mut tx, &JobId::from_uuid(job).to_string(), false).await?;
+            if !row.is_some_and(|row| row.owner == caller.principal_id) {
+                return Err(not_found());
+            }
+        }
         let found = read(&mut tx, id).await?.ok_or_else(not_found)?;
         tx.rollback().await.map_err(store_error)?;
         Ok(ApiJson(found).into_response())
@@ -949,9 +953,12 @@ impl Jobs {
     ) -> Result<(StoredAnswer, Vec<RunEnd>), ApiError> {
         let caller = &by.caller;
         let (job, name) = job_of(tx, id).await?;
-        let row = self
-            .readable(tx, caller, ws, &JobId::from_uuid(job).to_string(), false)
-            .await?;
+        let row = Self::find(tx, &JobId::from_uuid(job).to_string(), false)
+            .await?
+            .ok_or_else(not_found)?;
+        if !self.may(caller, "read", ws, row.owner).await? {
+            return Err(not_found());
+        }
         if !self.may(caller, "run", ws, row.owner).await? {
             return Err(ApiError::new(
                 krishiv_platform_types::ErrorCode::PermissionDenied,

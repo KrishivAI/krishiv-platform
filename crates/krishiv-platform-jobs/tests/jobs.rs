@@ -3176,7 +3176,9 @@ async fn a_job_with_a_backfill_that_is_not_over_is_deleted_only_with_its_runs_ca
     assert_eq!(cancels_audited(&f).await?, 1);
     backfill::pass(&f.db.store).await?;
     let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
-    let kept = send(&app, "GET", &uri, None, None).await?;
+    // A deleted job's backfill is read through the workspace grant.
+    let reader = self::app(&f, &f.owner, &["read"])?;
+    let kept = send(&reader, "GET", &uri, None, None).await?;
     assert_eq!(kept.body["state"], "stopped", "{}", kept.body);
     assert_eq!(count(&f, "runs").await?, 2);
     Ok(())
@@ -3262,12 +3264,16 @@ async fn a_forced_delete_stops_a_backfill_once_its_running_run_ends() -> Result<
     let deleted = send(&app, "DELETE", &forced, None, Some("\"1\"")).await?;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
     let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
-    let stopping = send(&app, "GET", &uri, None, None).await?;
+    // A deleted job's backfill is read through the workspace grant only, as its runs are.
+    let hidden = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    let reader = self::app(&f, &f.owner, &["read"])?;
+    let stopping = send(&reader, "GET", &uri, None, None).await?;
     assert_eq!(stopping.body["state"], "stopping", "{}", stopping.body);
 
     end_run(&f, &run, "cancelled", "now()").await?;
     backfill::pass(&f.db.store).await?;
-    let stopped = send(&app, "GET", &uri, None, None).await?;
+    let stopped = send(&reader, "GET", &uri, None, None).await?;
     assert_eq!(stopped.body["state"], "stopped", "{}", stopped.body);
     Ok(())
 }
@@ -3334,7 +3340,7 @@ async fn a_backfill_refuses_a_bad_range_and_an_unknown_id() -> Result<(), Box<dy
             answer.body
         );
     }
-    let body = json!({"start": day, "end": "2026-04-01T00:00:00Z", "step": "* * * * *"});
+    let body = json!({"start": day, "end": "2026-04-01T00:00:00Z", "step": "1m"});
     let answer = send(&app, "POST", &start, Some(body), None).await?;
     assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
     assert!(
