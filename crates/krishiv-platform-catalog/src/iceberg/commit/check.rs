@@ -368,7 +368,7 @@ pub async fn manifest_count(
         .await
         .map_err(|_| CheckError::Stopped(path.to_owned()))?;
     let file = files
-        .read(path, MAX_COUNTED)
+        .read(&file_url(path), MAX_COUNTED)
         .await
         .map_err(|source| CheckError::Read {
             path: path.to_owned(),
@@ -1027,6 +1027,24 @@ mod tests {
         let elsewhere = meta(1, &[snapshot(1, None, away)]);
         assert_eq!(count(&elsewhere, 1).await, Err(outside(away)));
         assert_eq!(files.reads(), Vec::<String>::new());
+    }
+
+    /// Hadoop's `file:/t/l` names the list stored as `file:///t/l`.
+    #[tokio::test]
+    async fn a_list_with_hadoops_file_path_is_counted() {
+        let location = TableLocation::parse("file:///t").expect("location");
+        let mut files = Mem::default();
+        files.put(
+            "file:///t/l",
+            avro::file(avro::LIST, None, &[avro::list_row("file:/t/m", 1)]),
+        );
+        let stored = md(json!({"location": "file:///t", "current-snapshot-id": 1,
+            "snapshots": [{"snapshot-id": 1, "manifest-list": "file:/t/l"}]}));
+        assert_eq!(
+            manifest_count(Uuid::nil(), &files, &location, &stored, 1).await,
+            Ok(1)
+        );
+        assert_eq!(files.reads(), ["file:///t/l"]);
     }
 
     #[tokio::test]
