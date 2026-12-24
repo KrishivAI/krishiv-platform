@@ -244,8 +244,9 @@ pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
 /// start, never replaced ([`crate::install_authority`]).
 pub const AUTHORITY_DIR: &str = "KRISHIV_AUTHORITY_DIR";
 /// The sample bundle's folder (`deploy/samples/build.sh`'s output: `<dir>/<table>/*.parquet`); optional. Set, it
-/// must open ([`DirBundle::open`]) and needs [`STORAGE_ROOT`], or the start stops; unset or empty, the console's
-/// "Load sample data" ends `failed` (no files) and nothing else changes.
+/// must open ([`DirBundle::open`](krishiv_platform_catalog::samples::bundle::DirBundle::open)) and needs
+/// [`STORAGE_ROOT`], or the start stops; unset or empty, the console's "Load sample data" ends `failed` (no files)
+/// and nothing else changes.
 pub const SAMPLES_DIR: &str = "KRISHIV_SAMPLES_DIR";
 /// The program-internal socket's mode: `platformd`'s user and group only.
 const PROGRAMS_SOCKET_MODE: u32 = 0o660;
