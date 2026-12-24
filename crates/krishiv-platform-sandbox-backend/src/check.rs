@@ -89,8 +89,8 @@ impl Check {
 }
 
 /// `text` with every absolute path outside the system's folders replaced. A `/` inside a word, as in an address range
-/// or the name of an image, starts no path. A path ends at white space, a quote or one of `,;:)`; one that a quote opens ends at
-/// that quote, whatever it holds.
+/// or the name of an image, starts no path. A path ends at white space, a quote or one of `,;:)`; one outside the system's
+/// folders that a quote opens is hidden up to that quote, whatever it holds.
 fn without_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -106,16 +106,17 @@ fn without_paths(text: &str) -> String {
         let starts =
             next == '/' && !before.is_some_and(|c| c.is_alphanumeric() || "/._-".contains(c));
         if starts {
-            let closed = before
-                .filter(|c| "'\"`".contains(*c))
-                .and_then(|quote| rest.find(quote));
-            let end = closed.unwrap_or_else(|| {
-                rest.find(|c: char| c.is_whitespace() || "'\"`,;:)".contains(c))
-                    .unwrap_or(rest.len())
-            });
+            let word = rest
+                .find(|c: char| c.is_whitespace() || "'\"`,;:)".contains(c))
+                .unwrap_or(rest.len());
             let shown = rest
-                .get(..end)
+                .get(..word)
                 .is_some_and(|path| path == "/" || system(path));
+            // The quote only ever hides more: what a system path is followed by, inside quotes, is still read.
+            let end = before
+                .filter(|c| !shown && "'\"`".contains(*c))
+                .and_then(|quote| rest.find(quote))
+                .unwrap_or(word);
             let tail = rest.get(end..).filter(|_| !shown).map_or(0, spaced_tail);
             let (path, after) = rest.split_at(end + tail);
             out.push_str(if shown { path } else { "(a path)" });
@@ -190,6 +191,14 @@ mod tests {
                 "\"(a path)\" cannot be used",
             ),
             ("/srv/a /etc/hosts", "(a path) /etc/hosts"),
+            (
+                "exec '/usr/bin/runsc --root /home/ada/runsc' failed",
+                "exec '/usr/bin/runsc --root (a path)' failed",
+            ),
+            (
+                "'/etc/hosts and\n/home/ada' gone",
+                "'/etc/hosts and\n(a path)' gone",
+            ),
         ] {
             assert_eq!(without_paths(text), shown, "{text}");
         }
