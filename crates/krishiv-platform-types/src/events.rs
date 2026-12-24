@@ -185,6 +185,8 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/settings",
     "/w/{ws}/settings/compute-policies",
     "/w/{ws}/settings/secrets",
+    "/w/{ws}/settings/tags",
+    "/w/{ws}/settings/tags/{tag}",
     "/w/{ws}/settings/webhooks",
     "/w/{ws}/sql/{...file}",
     "/w/{ws}/usage",
