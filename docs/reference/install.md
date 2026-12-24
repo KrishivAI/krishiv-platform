@@ -29,6 +29,12 @@ The setup makes one compute, `default`, and starts it. A compute is a `krishiv s
 downloaded and the install needs no access to the Docker socket. Up to ten computes can run at a time. Their ports and
 the listener they read the catalogs over are on the container's loopback and are not published.
 
+The computes stop with the container and start new when it is back, so an upgrade of this install leaves none running
+from the release before. This differs where `platformd` runs under systemd with a delegated cgroup: there a compute
+outlives a restart of `platformd`. One that was started before the upgrade keeps running and is managed with the
+certificate of its own release until it is next started. `platformd` names such computes at its start in one log line
+with `"event": "member_trust"`. With the router on they are replaced without a stop; with it off, restart them.
+
 At first at most four computes start at once; the start of a further one waits for its turn. The limit moves with how long
 starts take: it grows by one while they are fast, up to 32, and is halved when, within ten minutes, two computes that started beside others took
 longer than 30 seconds. Ten minutes after the last slow start, a limit under four is four again. These values, how many starts may

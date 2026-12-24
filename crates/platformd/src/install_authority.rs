@@ -88,7 +88,7 @@ impl ProgramCertificates {
         })
     }
 
-    /// The authority both are under. While [`Self::adopt`] is half done it is the old one.
+    /// The authority both are under. While `adopt` is half done it is the old one.
     #[must_use]
     pub fn authority(&self) -> Arc<Authority> {
         self.statements.authority()
