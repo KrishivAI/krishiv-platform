@@ -7,7 +7,7 @@ SET lock_timeout = '5s';
 -- A notice to one person. An organization's table: `workspace_id` is an ordinary column (null for a notice about
 -- the person's own account), not a tenancy column, and the person reads theirs from every workspace at once. Every
 -- read adds `principal_id` = the caller. The kinds are a closed list in code (`notices::Kind`), so a new one needs
--- no migration. A purged workspace takes its notices with it (they name nothing a reader can still open).
+-- no migration. The workspace's purge deletes its notices (they name nothing a reader can still open).
 CREATE TABLE notices (
     org_id uuid NOT NULL,
     id uuid NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE notices (
 );
 -- The person's list, newest first; it also serves the principal's cascade.
 CREATE INDEX notices_own ON notices (org_id, principal_id, created_at DESC, id DESC);
--- The workspace's cascade.
+-- The workspace's purge.
 CREATE INDEX notices_workspace ON notices (org_id, workspace_id) WHERE workspace_id IS NOT NULL;
 -- Housekeeping's hourly reads by age, across every organization.
 CREATE INDEX notices_created_at ON notices (created_at) WHERE dismissed_at IS NULL;

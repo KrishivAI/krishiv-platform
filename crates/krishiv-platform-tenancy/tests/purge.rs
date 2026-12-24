@@ -34,8 +34,8 @@ async fn every_workspace_table_is_purged_or_kept_in_an_order_the_keys_allow() ->
         .iter()
         .chain(&KEPT)
         .chain(&WITH_FILES)
-        // The organization's consents for one workspace.
-        .filter(|t| **t != "oauth_consents")
+        // The organization's consents and notices for one workspace.
+        .filter(|t| !matches!(**t, "oauth_consents" | "notices"))
         .map(|t| (*t).to_owned())
         .collect();
     assert_eq!(
@@ -158,7 +158,7 @@ impl Fixture {
 }
 
 /// A catalog and a schema of `ws` with a view, two saved queries, a tag with a policy and an open access request on the
-/// catalog, a certification, and a table when `table` is true.
+/// catalog, a certification, a notice to the person, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -251,6 +251,16 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(catalog.to_string())
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO notices (org_id, workspace_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'share.received', 'catalog', $4)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .bind(catalog.to_string())
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -288,6 +298,17 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     let young = f.workspace("young", "1 day").await?;
     fill(&f, due, false).await?;
     fill(&f, young, false).await?;
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, gen_random_uuid(), $2, 'credential.enrolled', 'credential', $3)",
+    )
+    .bind(f.org)
+    .bind(f.person)
+    .bind(f.person.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let (job, held) = job();
     f.run(&job).await?;
     for table in [
@@ -304,6 +325,14 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
     }
+    // Notices are read per organization: the ones about the young workspace and the person's account stay.
+    let mut tx = f.db.store.organization(f.org).await?;
+    let left: Vec<Option<Uuid>> =
+        sqlx::query_scalar("SELECT workspace_id FROM notices ORDER BY workspace_id NULLS LAST")
+            .fetch_all(&mut *tx)
+            .await?;
+    drop(tx);
+    assert_eq!(left, [Some(young), None]);
     // The registry is read per organization: both entries stay.
     assert_eq!(f.count(due, "workspaces").await?, 2);
     assert!(said(&held).is_empty());
