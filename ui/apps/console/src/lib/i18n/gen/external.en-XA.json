@@ -1,7 +1,9 @@
 {
   "connectTitle": "[Régîštér á dátábášé ······]",
   "connectIntro1": "[Štép 1 öf 2: höw Krîšhîv šîgñš îñ tö ýöür Pöštgréš dátábášé. ······················]",
+  "connectIntroAlone": "[Höw Krîšhîv šîgñš îñ tö ýöür Pöštgréš dátábášé. ·················]",
   "connectIntro2": "[Štép 2 öf 2: téšt thé çöññéçtîöñ, théñ çhööšé thé ñámé thé dátábášé háš îñ thé çátálög. ·································]",
+  "connectIntro2NoTest": "[Štép 2 öf 2: çhööšé thé ñámé thé dátábášé háš îñ thé çátálög. ·······················]",
   "connectPick": "[Çöññéçtîöñ ··]",
   "connectChoose": "[Çhööšé á çöññéçtîöñ ······]",
   "connectNew": "[Ñéw çöññéçtîöñ ····]",
@@ -66,6 +68,7 @@
   "sessionsCount": "[Šéššîöñš ··]",
   "sessionsSince": "[Šîñçé ·]",
   "connectionMeta": "[{user} át {host}, dátábášé {database} ·············]",
+  "connectionMetaNoUser": "[Åt {host}, dátábášé {database} ··········]",
   "connectionRegister": "[Régîštér á dátábášé wîth ît ·········]",
   "connections": "[Çöññéçtîöñš ···]",
   "external": "[Éxtérñál dátábášé ·····]",

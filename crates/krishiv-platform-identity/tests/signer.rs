@@ -25,7 +25,7 @@ use krishiv_platform_identity::signer::{
     SandboxIdentity, Signer,
 };
 use krishiv_platform_identity::verifier::PlatformKeys;
-use krishiv_platform_types::{PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 use serde_json::{Value, json};
@@ -212,7 +212,7 @@ fn the_compute_token_carries_its_claims_and_no_other() -> TestResult {
     let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
     let mut ids = Vec::new();
     for _ in 0..2 {
-        let minted = signer.compute_token(subject, now)?;
+        let minted = signer.compute_token(subject, now, None)?;
         let parts: Vec<&str> = minted.token.expose().split('.').collect();
         let [header, claims, signature] = parts.as_slice() else {
             return Err(format!("not a compact JWS: {} parts", parts.len()).into());
@@ -241,6 +241,45 @@ fn the_compute_token_carries_its_claims_and_no_other() -> TestResult {
         ids.push(jti);
     }
     assert_ne!(ids[0], ids[1]);
+    Ok(())
+}
+
+/// The page's statement token: that compute's own audience and claim, ten minutes, nothing of a sandbox.
+#[test]
+fn the_statement_token_has_its_computes_audience_and_ten_minutes() -> TestResult {
+    let dir = Dir::new()?;
+    let now = SystemTime::now();
+    let (signer, _) = Signer::load_or_create(&dir.0, now)?;
+    let (org, workspace, person, compute) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let subject = Subject {
+        org_id: org,
+        workspace_id: WorkspaceId::from_uuid(workspace),
+        principal_id: person,
+    };
+    let compute_id = ComputeId::from_uuid(compute);
+    let minted = signer.statement_token(subject, compute_id, now, None)?;
+    let claims = checked(&signer, minted.token.expose())?;
+    let iat = claims["iat"].as_u64().ok_or("iat")?;
+    let exp = iat + 10 * 60;
+    let want = json!({
+        "iss": "platform",
+        "aud": format!("krishiv:cmp:{}/{compute_id}", WorkspaceId::from_uuid(workspace)),
+        "sub": person.to_string(),
+        "org_id": org,
+        "workspace_id": workspace,
+        "role": "user",
+        "compute_id": compute,
+        "iat": iat,
+        "exp": exp,
+        "jti": claims["jti"].as_str().ok_or("jti")?,
+    });
+    assert_eq!(claims, want);
+    assert_eq!(minted.expires_at.as_second(), i64::try_from(exp)?);
     Ok(())
 }
 

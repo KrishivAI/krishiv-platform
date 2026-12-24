@@ -5,20 +5,30 @@
 //!
 //! The cutter's cache hands the same key again for the same request while more than five minutes of it
 //! remain; it only saves the STS call (the catalog's access check runs before the backend on every request).
+//!
+//! Every key is recorded before it is handed out, a cached one again each time ([`KeyRecorder`]), also those the
+//! backend cuts to sign its own URLs. A key whose record fails is dropped: STS cannot take it back, but nobody has it.
+//!
+//! New keys are limited per principal, organization and process (`limits.rs`), so nobody can use up what the STS takes.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
+use uuid::Uuid;
+
+use super::limits::CutLimits;
 use super::policy::{PolicyDialect, session_policy_for};
 use super::read_url::{ReadUrl, read_url};
 use super::s3::{Endpoint, S3Store, S3Transport, credentials, error_code};
 use super::sigv4::{self, HttpRequest, Method, Scope};
-use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, upload_key};
+use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, check_upload, upload_key};
 use super::xml;
 use super::{
-    AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyGrant, KeyMode, KeyRequest, ObjectEntry,
-    ObjectStat, Prefix, StorageBackend, StorageError, VendedKey, VersionCursor, VersionPage,
-    check_caller, check_put_new, within_write_timeout,
+    AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyCut, KeyGrant, KeyMode, KeyRecorder,
+    KeyRequest, ObjectEntry, ObjectStat, Prefix, RecordError, StorageBackend, StorageError,
+    VendedKey, VersionCursor, VersionPage, check_caller, check_put_new, within_write_timeout,
 };
 
 /// A cached key is handed again only while more than this much of it remains.
@@ -35,7 +45,7 @@ pub const PROBE_PREFIX: &str = ".krishiv-probe";
 /// The principal and object id of the start probe's key.
 const PROBE_ID: &str = "prb_00000000000000000000000000";
 
-/// The most keys the cache holds; past it, expired keys are dropped, then the whole cache if it is still full.
+/// The most keys the cache holds; past it, ended keys are dropped, then some of the principal that holds the most ([`make_room`]).
 const CACHE_CAP: usize = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -59,29 +69,78 @@ impl CacheKey {
     }
 }
 
+/// A key in the cutter's cache, with what its record is addressed by.
+#[derive(Debug, Clone)]
+struct Cached {
+    key: VendedKey,
+    key_id: Uuid,
+    at: jiff::Timestamp,
+    expires_at: jiff::Timestamp,
+}
+
+impl Cached {
+    fn reusable(&self, now: jiff::Timestamp) -> bool {
+        self.expires_at.duration_since(now) > REUSE_MARGIN
+    }
+}
+
 /// The `sts` backend: listing, delete and copy with the platform's own key on the store; keys from `AssumeRole`.
 #[derive(Debug)]
-pub struct StsBackend<T> {
+pub struct StsBackend<T, R = Unrecorded> {
     store: S3Store<T>,
     sts: Endpoint,
     role_arn: Option<String>,
     ttl: jiff::SignedDuration,
     dialect: PolicyDialect,
-    cache: Mutex<HashMap<CacheKey, VendedKey>>,
+    cache: Mutex<HashMap<CacheKey, Cached>>,
+    recorder: R,
+    limits: CutLimits,
+    /// Whether keys are cut; `false` until the probe passes ([`Self::after_probe`]).
+    open: AtomicBool,
+}
+
+/// The recorder of a backend made without one: it records nothing, so the backend hands out no key.
+#[derive(Debug, Clone, Copy)]
+pub struct Unrecorded;
+
+impl KeyRecorder for Unrecorded {
+    async fn record(&self, _: KeyCut) -> Result<(), RecordError> {
+        Err("the backend was made without a recorder".into())
+    }
 }
 
 impl<T: S3Transport> StsBackend<T> {
-    /// An `sts` backend on `store` (whose key signs `AssumeRole` too), asking `sts_endpoint`
-    /// (`krishiv.platform.storage.sts.endpoint`) for keys of `role_arn` (`.sts.roleArn`; `None` for MinIO, which
-    /// takes the caller's own policy) that live `ttl` (`.keyTtl`, raised to [`KEY_TTL_FLOOR`]).
+    /// A backend that cuts no key, for callers of the constructor of 0.1 until they give a recorder.
     ///
     /// # Errors
-    /// [`StorageError::Config`] for a bad endpoint.
+    /// As [`StsBackend::with_recorder`].
+    #[deprecated(
+        since = "0.2.0",
+        note = "every key needs a record (storage.md 4.4): use `with_recorder`"
+    )]
     pub fn new(
         store: S3Store<T>,
         sts_endpoint: &str,
         role_arn: Option<String>,
         ttl: jiff::SignedDuration,
+    ) -> Result<Self, StorageError> {
+        Self::with_recorder(store, sts_endpoint, role_arn, ttl, Unrecorded)
+    }
+}
+
+impl<T: S3Transport, R: KeyRecorder> StsBackend<T, R> {
+    /// An `sts` backend on `store` (whose key signs `AssumeRole` too), asking `sts_endpoint`
+    /// (`krishiv.platform.storage.sts.endpoint`) for keys of `role_arn` (`.sts.roleArn`; `None` for MinIO, which
+    /// takes the caller's own policy) that live `ttl` (`.keyTtl`, raised to [`KEY_TTL_FLOOR`]). `recorder` takes the record of each.
+    ///
+    /// # Errors
+    /// [`StorageError::Config`] for a bad endpoint.
+    pub fn with_recorder(
+        store: S3Store<T>,
+        sts_endpoint: &str,
+        role_arn: Option<String>,
+        ttl: jiff::SignedDuration,
+        recorder: R,
     ) -> Result<Self, StorageError> {
         Ok(Self {
             store,
@@ -90,7 +149,19 @@ impl<T: S3Transport> StsBackend<T> {
             ttl: ttl.max(KEY_TTL_FLOOR),
             dialect: PolicyDialect::Aws,
             cache: Mutex::new(HashMap::new()),
+            recorder,
+            limits: CutLimits::new(),
+            open: AtomicBool::new(true),
         })
+    }
+
+    /// The same backend refusing every key, its own calls' included, with [`StorageError::NotProbed`] until
+    /// [`Self::probe`] has passed once: for a start that does not wait for the probe. A wrong dialect then never
+    /// looks like a refusal of one request.
+    #[must_use]
+    pub fn after_probe(mut self) -> Self {
+        self.open = AtomicBool::new(false);
+        self
     }
 
     /// The same backend writing its session policies for `dialect` (MinIO's STS refuses the create-only
@@ -101,30 +172,47 @@ impl<T: S3Transport> StsBackend<T> {
         self
     }
 
-    fn cached(&self, key: &CacheKey, now: jiff::Timestamp) -> Option<VendedKey> {
+    fn cached(&self, key: &CacheKey, now: jiff::Timestamp) -> Option<Cached> {
         let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-        let hit = cache.get(key)?;
-        let expires = hit.expires_at?;
-        (expires.duration_since(now) > REUSE_MARGIN).then(|| hit.clone())
+        cache.get(key).filter(|hit| hit.reusable(now)).cloned()
     }
 
-    fn remember(&self, key: CacheKey, vended: VendedKey, now: jiff::Timestamp) {
+    fn remember(&self, key: CacheKey, cut: Cached, now: jiff::Timestamp) {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         if cache.len() >= CACHE_CAP {
-            cache.retain(|_, v| {
-                v.expires_at
-                    .is_some_and(|e| e.duration_since(now) > REUSE_MARGIN)
-            });
+            cache.retain(|_, v| v.reusable(now));
             if cache.len() >= CACHE_CAP {
-                cache.clear();
+                make_room(&mut cache);
             }
         }
-        cache.insert(key, vended);
+        cache.insert(key, cut);
+    }
+
+    /// Records that `cut` is handed out for `request`, from the cache when `handed_again_at` is set.
+    async fn record(
+        &self,
+        request: &KeyRequest,
+        cut: &Cached,
+        handed_again_at: Option<jiff::Timestamp>,
+    ) -> Result<(), StorageError> {
+        self.recorder
+            .record(KeyCut {
+                request: request.clone(),
+                key_id: cut.key_id,
+                at: cut.at,
+                expires_at: cut.expires_at,
+                handed_again_at,
+            })
+            .await
+            .map_err(|source| StorageError::NotRecorded {
+                prefix: request.prefix.to_string(),
+                source,
+            })
     }
 
     /// 's start probe: cuts one create-only `write` key on [`PROBE_PREFIX`] in the configured dialect. It
     /// never switches dialect itself (a transient error on AWS must not weaken its keys); the start fails with
-    /// what to configure instead.
+    /// what to configure instead. Its key is dropped here and never recorded: it names no organization.
     ///
     /// # Errors
     /// [`StorageError::StartProbe`]: naming `krishiv.platform.storage.sts.dialect = minio` when STS refuses the
@@ -143,7 +231,10 @@ impl<T: S3Transport> StsBackend<T> {
             support_id: "start-probe".to_owned(),
         };
         match self.assume_role(&request).await {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                self.open.store(true, Ordering::Release);
+                Ok(())
+            }
             Err(e @ StorageError::Io { .. }) => Err(StorageError::StartProbe {
                 hint: "no STS answered: set krishiv.platform.storage.keyMode = static for one shared key",
                 source: Box::new(e),
@@ -174,7 +265,10 @@ impl<T: S3Transport> StsBackend<T> {
         self.store.probe_copy_checksum().await
     }
 
-    async fn assume_role(&self, request: &KeyRequest) -> Result<VendedKey, StorageError> {
+    async fn assume_role(
+        &self,
+        request: &KeyRequest,
+    ) -> Result<(VendedKey, jiff::Timestamp), StorageError> {
         const OP: &str = "AssumeRole";
         let policy = session_policy_for(
             self.store.bucket(),
@@ -256,7 +350,32 @@ impl<T: S3Transport> StsBackend<T> {
     }
 }
 
-/// Whether `id` is an id of TA4.11's form: a prefix of one or more lower-case letters (`sp`, `usr`, `team`...),
+/// Takes a tenth of a full cache out: the keys nearest their end, of the principal that holds the most. Somebody who
+/// asks for thousands of prefixes loses keys of their own, not the others'.
+fn make_room(cache: &mut HashMap<CacheKey, Cached>) {
+    let mut held: HashMap<&str, usize> = HashMap::new();
+    for key in cache.keys() {
+        *held.entry(&key.principal_id).or_default() += 1;
+    }
+    let Some(most) = held
+        .into_iter()
+        .max_by_key(|(_, keys)| *keys)
+        .map(|(principal, _)| principal.to_owned())
+    else {
+        return;
+    };
+    let mut theirs: Vec<(jiff::Timestamp, CacheKey)> = cache
+        .iter()
+        .filter(|(key, _)| key.principal_id == most)
+        .map(|(key, cut)| (cut.expires_at, key.clone()))
+        .collect();
+    theirs.sort_by_key(|(expires_at, _)| *expires_at);
+    for (_, key) in theirs.into_iter().take((cache.len() / 10).max(1)) {
+        cache.remove(&key);
+    }
+}
+
+/// Whether `id` is an id of TA4.11's form: a prefix of one or more lower-case letters (`sp`, `usr`, `team`, ...),
 /// `_`, then 26 lower-case letters or digits. Any prefix is taken, so a kind added later needs no change here.
 #[must_use]
 pub fn is_id(id: &str) -> bool {
@@ -298,22 +417,23 @@ fn session_name(principal_id: &str, object_id: &str) -> String {
     name
 }
 
-/// The key in an `AssumeRole` answer.
-fn parse_credentials(body: &[u8]) -> Option<VendedKey> {
+/// The key in an `AssumeRole` answer, and when it expires.
+fn parse_credentials(body: &[u8]) -> Option<(VendedKey, jiff::Timestamp)> {
     let doc = std::str::from_utf8(body).ok()?;
     let creds = *xml::elements(doc, "Credentials").first()?;
     let expires_at = xml::first(creds, "Expiration")?
         .parse::<jiff::Timestamp>()
         .ok()?;
-    Some(VendedKey {
+    let key = VendedKey {
         access_key_id: xml::first(creds, "AccessKeyId")?,
         secret_access_key: xml::first(creds, "SecretAccessKey")?,
         session_token: Some(xml::first(creds, "SessionToken")?),
         expires_at: Some(expires_at),
-    })
+    };
+    Some((key, expires_at))
 }
 
-impl<T: S3Transport> StorageBackend for StsBackend<T> {
+impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
     fn key_mode(&self) -> KeyMode {
         KeyMode::Sts
     }
@@ -321,14 +441,29 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
     async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
         check_caller(request)?;
         check_ids(request)?;
+        if !self.open.load(Ordering::Acquire) {
+            return Err(StorageError::NotProbed);
+        }
         let key = CacheKey::of(request);
         let now = (self.store.clock)();
         if let Some(hit) = self.cached(&key, now) {
-            return Ok(KeyGrant::Key(hit));
+            self.record(request, &hit, Some(now)).await?;
+            return Ok(KeyGrant::Key(hit.key));
         }
-        let vended = self.assume_role(request).await?;
-        self.remember(key, vended.clone(), now);
-        Ok(KeyGrant::Key(vended))
+        self.limits
+            .take(&request.principal_id, &request.org_id, Instant::now())
+            .map_err(|retry_after| StorageError::TooManyCuts { retry_after })?;
+        let (vended, expires_at) = self.assume_role(request).await?;
+        let cut = Cached {
+            key: vended,
+            key_id: Uuid::now_v7(),
+            at: now,
+            expires_at,
+        };
+        // Before the cache: a key without a record is never handed out, not even later.
+        self.record(request, &cut, None).await?;
+        self.remember(key, cut.clone(), now);
+        Ok(KeyGrant::Key(cut.key))
     }
 
     async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
@@ -353,6 +488,16 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
 
     async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
         self.store.sha256(key, max).await
+    }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.store.read_range(key, etag, offset, len).await
     }
 
     async fn put_new(
@@ -390,6 +535,8 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
         request: &KeyRequest,
         key: &Prefix,
     ) -> Result<String, StorageError> {
+        check_upload(request, key)?;
+        self.store.gives_urls(key)?;
         let vended = upload_key(self, request, key).await?;
         self.store.upload_start(&vended, key).await
     }
@@ -412,6 +559,8 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
         part: &PartSpec,
         expires_secs: u32,
     ) -> Result<PartUrl, StorageError> {
+        check_upload(request, key)?;
+        self.store.gives_urls(key)?;
         let vended = upload_key(self, request, key).await?;
         self.store
             .upload_part_url(&vended, key, upload_id, part, expires_secs)
@@ -467,9 +616,55 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
 
 #[cfg(test)]
 mod tests {
-    //! Tests of the id check and the session name.
+    //! Tests of the id check, the session name and the cache.
 
-    use super::{is_id, session_name};
+    use std::collections::HashMap;
+
+    use uuid::Uuid;
+
+    use super::{
+        AccessMode, CacheKey, Cached, Prefix, StorageError, VendedKey, is_id, make_room,
+        session_name,
+    };
+
+    #[test]
+    fn a_full_cache_takes_keys_from_the_principal_with_the_most() -> Result<(), StorageError> {
+        let start = jiff::Timestamp::UNIX_EPOCH;
+        let entry = |principal: &str, n: i64| {
+            let expires_at = start + jiff::SignedDuration::from_secs(n);
+            let key = CacheKey {
+                principal_id: principal.to_owned(),
+                object_id: "vol".to_owned(),
+                prefix: Prefix::folder(&format!("o/{n}/"))?,
+                mode: AccessMode::Read,
+                member_id: None,
+            };
+            let cut = Cached {
+                key: VendedKey {
+                    access_key_id: String::new(),
+                    secret_access_key: String::new(),
+                    session_token: None,
+                    expires_at: Some(expires_at),
+                },
+                key_id: Uuid::nil(),
+                at: start,
+                expires_at,
+            };
+            Ok::<_, StorageError>((key, cut))
+        };
+        // The quiet principal's key is the nearest its end of all.
+        let mut cache: HashMap<_, _> = (1..=99)
+            .map(|n| entry("greedy", n))
+            .collect::<Result<_, _>>()?;
+        cache.extend([entry("quiet", 0)?]);
+        make_room(&mut cache);
+        assert_eq!(cache.len(), 90);
+        assert!(cache.contains_key(&entry("quiet", 0)?.0));
+        for n in 1..=99 {
+            assert_eq!(cache.contains_key(&entry("greedy", n)?.0), n > 10, "{n}");
+        }
+        Ok(())
+    }
 
     const BODY: &str = "0123456789abcdefghjkmnpqrs";
 

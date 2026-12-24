@@ -12,7 +12,7 @@ use std::future::Future;
 use super::read_url::{ReadUrl, read_url};
 use super::sigv4::{self, Credentials, HttpRequest, Method, Scope};
 use super::sts::PROBE_PREFIX;
-use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, upload_key};
+use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, check_upload, upload_key};
 use super::xml;
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, ObjectVersion,
@@ -107,7 +107,7 @@ pub(crate) fn error_code(body: &[u8]) -> String {
 }
 
 /// An S3-compatible bucket with a root folder, and the backend's own key for it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct S3Store<T> {
     pub(crate) transport: T,
     endpoint: Endpoint,
@@ -182,8 +182,9 @@ impl<T: S3Transport> S3Store<T> {
         Ok(self)
     }
 
-    /// The same store with no address outside its own network: every pre-signed URL is refused
-    /// ([`StorageError::NoPublicAddress`]), and the backend's own calls work as before.
+    /// The same store with no address outside its own network: every pre-signed URL, and the start of an upload, whose
+    /// parts are sent to such URLs, is refused ([`StorageError::NoPublicAddress`]) before a key is cut for it. The
+    /// backend's other calls work as before.
     #[must_use]
     pub fn without_public_endpoint(mut self) -> Self {
         self.public_endpoint = None;
@@ -260,6 +261,16 @@ impl<T: S3Transport> S3Store<T> {
             None => format!("/{}", self.bucket),
         };
         HttpRequest::new(method, &self.endpoint.scheme, &self.endpoint.host, &path)
+    }
+
+    /// Refuses a URL for `key` when the store has no public address, before a key is cut to sign it with.
+    pub(super) fn gives_urls(&self, key: &Prefix) -> Result<(), StorageError> {
+        match self.public_endpoint {
+            Some(_) => Ok(()),
+            None => Err(StorageError::NoPublicAddress {
+                key: key.to_string(),
+            }),
+        }
     }
 
     /// A request for `key` at the store's public address, to be pre-signed for someone else to send.
@@ -1248,6 +1259,16 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         self.store.sha256(key, max).await
     }
 
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.store.read_range(key, etag, offset, len).await
+    }
+
     async fn put_new(
         &self,
         request: &KeyRequest,
@@ -1283,6 +1304,8 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         request: &KeyRequest,
         key: &Prefix,
     ) -> Result<String, StorageError> {
+        check_upload(request, key)?;
+        self.store.gives_urls(key)?;
         let vended = upload_key(self, request, key).await?;
         self.store.upload_start(&vended, key).await
     }
@@ -1305,6 +1328,8 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         part: &PartSpec,
         expires_secs: u32,
     ) -> Result<PartUrl, StorageError> {
+        check_upload(request, key)?;
+        self.store.gives_urls(key)?;
         let vended = upload_key(self, request, key).await?;
         self.store
             .upload_part_url(&vended, key, upload_id, part, expires_secs)

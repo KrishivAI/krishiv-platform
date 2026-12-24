@@ -12,10 +12,11 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import { addressName, catalogQuery, droppedSearch, schemaQuery } from "./objects.ts";
-  import { objectsQuery, schemasQuery } from "./queries.ts";
+  import { objectsQuery, ownerQuery, ownerText, schemasQuery } from "./queries.ts";
 
   let { ws, kind, id, parts }: { ws: string; kind: "catalog" | "schema"; id: string; parts: string[] } = $props();
 
@@ -33,6 +34,7 @@
       );
   });
   const own = $derived(kind === "catalog" ? catalog : schema);
+  const owner = createQuery(() => ownerQuery(ws, own.data && !foreign ? { kind, id } : undefined));
   const schemas = createInfiniteQuery(() => ({ ...schemasQuery(ws, id), enabled: kind === "catalog" && !foreign }));
   const objects = createInfiniteQuery(() => ({ ...objectsQuery(ws, id), enabled: kind === "schema" }));
   const list = $derived(kind === "catalog" ? schemas : objects);
@@ -57,6 +59,9 @@
     const t = Date.parse(iso);
     return Number.isFinite(t) ? when.format(t) : iso;
   };
+
+  // Loaded when first shown.
+  const grantsView = () => import("./GrantsView.svelte");
 </script>
 
 {#if own.isPending || foreign}
@@ -65,7 +70,9 @@
   <ErrorState read error={own.error} title={m.objectNotFound()} onRetry={() => own.refetch()} />
 {:else}
   <div class="f-head">
-    <p class="f-meta">{m.folderMeta({ kind, owner: own.data.owner, when: dateText(own.data.created_at) })}</p>
+    <p class="f-meta" aria-busy={owner.isLoading}>
+      {m.folderMeta({ kind, owner: ownerText(owner, own.data.owner), when: dateText(own.data.created_at) })}
+    </p>
     <p class="f-meta">{own.data.comment ?? m.commentNone()}</p>
     <p class="f-meta">
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
@@ -98,11 +105,11 @@
   {/if}
 
   <h2>{m.tabGrants()}</h2>
-  {#await import("./GrantsView.svelte")}
-    <Loading />
-  {:then { default: GrantsView }}
-    <GrantsView {ws} object="{kind}/{id}" />
-  {/await}
+  <Lazy load={grantsView} loading={Loading}>
+    {#snippet children(GrantsView)}
+      <GrantsView {ws} object="{kind}/{id}" />
+    {/snippet}
+  </Lazy>
 {/if}
 
 <style>

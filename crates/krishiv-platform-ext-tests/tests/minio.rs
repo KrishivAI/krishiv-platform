@@ -8,10 +8,10 @@ use krishiv_platform_ext::storage::{
     AccessMode, Caller, CopyRequest, KeyGrant, Prefix, StorageBackend, StsBackend, VendedKey,
 };
 use krishiv_platform_ext_tests::http::{TcpTransport, put_to};
-use krishiv_platform_ext_tests::minio::Minio;
+use krishiv_platform_ext_tests::minio::{Minio, Unkept};
 use krishiv_platform_ext_tests::suite::{
-    Fixture, caller_binding, list_delete_copy, read_and_put_new, request, staging_request,
-    stat_exact_key, uploads,
+    Fixture, caller_binding, list_delete_copy, read_and_put_new, records_every_key, request,
+    staging_request, stat_exact_key, uploads,
 };
 use krishiv_platform_ext_tests::{Error, ensure};
 
@@ -21,7 +21,7 @@ const T1X: &str = "o/o1/w/w1/t/t1x";
 const V1: &str = "o/o1/w/w1/v/v1";
 
 async fn cut(
-    backend: &StsBackend<TcpTransport>,
+    backend: &StsBackend<TcpTransport, Unkept>,
     mode: AccessMode,
     caller: Caller,
     prefix: &str,
@@ -417,4 +417,10 @@ async fn a_versioned_bucket_lists_old_versions_and_copies_one() -> Result<(), Er
         kept.as_ref().is_some_and(|o| o.size == 3),
         format!("the copy: {kept:?}"),
     )
+}
+
+#[tokio::test]
+async fn sts_records_every_key_before_it_hands_it_out() -> Result<(), Error> {
+    let minio = Minio::new().await?;
+    records_every_key(|recorder| minio.sts_backend_with(recorder), T1).await
 }

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use krishiv_platform_store::migrate::{self, Release};
 use krishiv_platform_store::outbox;
 use krishiv_platform_store::roles::Role;
-use krishiv_platform_testkit::catalog::{POSITIONED, RELAY_COLUMNS};
+use krishiv_platform_testkit::catalog::{APP_KEEPS, POSITIONED, RELAY_COLUMNS};
 use krishiv_platform_testkit::{TEST_RELEASE, TestDb, catalog};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -67,9 +67,9 @@ async fn content_columns(
     Ok(cols)
 }
 
-/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id` and `query_id` (`$2`, so no key refuses
-/// it; a key the table lacks is ignored) and the
-/// tenancy column `org_col` set to `$3` when it is not null (test text, not input).
+/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id`, `query_id` and `event_key`
+/// (`$2`, so no key refuses it; a key the table lacks is ignored) and the tenancy column `org_col` set to `$3` when it
+/// is not null (test text, not input).
 fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<String> {
     let list = cols
         .iter()
@@ -78,8 +78,8 @@ fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<
         .join(", ");
     AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" ({list}) SELECT {list} FROM json_populate_record(NULL::\"{table}\", \
-         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, '{org_col}', \
-         coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
+         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, \
+         'event_key', $2::text, '{org_col}', coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
     ))
 }
 
@@ -181,6 +181,9 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO org_retention_settings (org_id, class, days, set_by) VALUES ($1, 'audit', 90, 'p-1')",
             "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', 'p-1')",
             "INSERT INTO org_audit_exports (org_id, target, position) VALUES ($1, 'iceberg', 1)",
+            "INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, \
+             support_id) VALUES ($1, now(), gen_random_uuid(), 'usr_1', 'vol_1', 'read', 'o/x/', \
+             now() + interval '15 minutes', 'sup-1')",
         ] {
             sqlx::query(statement).bind(org).execute(&mut *tx).await?;
         }
@@ -245,6 +248,16 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
              due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
             "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
+            "INSERT INTO lineage_events (org_id, workspace_id, id, at, day, kind, event_source, event_key, \
+             source_node, source_kind, source_text, target_node, target_kind, target_text, principal_id, \
+             principal_kind, is_copy) VALUES ($1, $2, gen_random_uuid(), now(), \
+             date_trunc('day', now(), 'UTC'), 'ingest', 'ingest', 'k', 'path:a', 'path', 'a', 'path:b', 'path', \
+             'b', 'p-1', 'service', false)",
+            "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
+             target_kind, first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id) \
+             VALUES ($1, $2, 'path:a', 'path:b', 'ingest', 'path', 'path', now(), now(), 1, gen_random_uuid(), 'p-1')",
+            "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) \
+             VALUES ($1, $2, '00000000-0000-0000-0000-000000000001', 1, 'path:a', 'path')",
             "INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) \
              VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', '{\"seconds\": 600}', 'p-1')",
             "INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) \
@@ -323,6 +336,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), 'register', {p}, '{}', now() + interval '5 minutes'); \
     INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'github', 'https://token.actions.githubusercontent.com', '{}', {p}); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
     INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
@@ -358,6 +373,10 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
     VALUES ({org}, {ws}, {p}, 'admin', {p}); \
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
+    WITH t AS (INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'pii', 'pii', {p}, {p}) RETURNING id) \
+    INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, 'catalog', 'x', {p} FROM t; \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
@@ -425,12 +444,17 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, gen_random_uuid(), id, 'shared', 'shared', {p}, {p} FROM c RETURNING id) \
     INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
     SELECT {org}, {ws}, gen_random_uuid(), s.id, k.kind, k.ns, k.kind, k.kind, {p}, {p} \
-    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume')) \
+    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume'), \
+                  ('metric_view', 'relation')) \
             AS k (kind, ns); \
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
     SELECT org_id, workspace_id, id, 'iceberg', 's3://x/t', true, {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
     SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
+    INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
+                              resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) \
+    SELECT org_id, workspace_id, id, 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}', '{\"dimensions\": [], \"measures\": []}', \
+           '{}', gen_random_uuid(), {p} FROM objects WHERE kind = 'metric_view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
@@ -612,6 +636,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("org_keys", "org_id", "wraps = 1"),
     ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
+    ("metric_views", "org_id", "yaml = 'renamed'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
     ("volume_files", "org_id", "keeper_made = true"),
@@ -667,6 +692,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("sign_in_steps", "org_id", "tries = 1"),
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
+    ("trust_rules", "org_id", "token_minutes = 30"),
     ("device_requests", "org_id", "polled_at = now()"),
     ("flags", "org_id", "state = 'archived'"),
     ("flag_rules", "org_id", "version = 2"),
@@ -682,6 +708,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("invitations", "org_id", "expires_at = now()"),
     ("org_settings", "org_id", "value = 'renamed'"),
     ("workspace_settings", "org_id", "value = 'renamed'"),
+    ("tags", "org_id", "version = 2"),
+    ("tag_assignments", "org_id", "value = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),
@@ -725,6 +753,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
+    ("lineage_events", "org_id", "source_name = 'renamed'"),
+    ("lineage_edges", "org_id", "source_name = 'renamed'"),
+    ("lineage_view_edges", "org_id", "incomplete = true"),
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
     ("alert_events", "org_id", "notified_at = now()"),
@@ -737,7 +768,19 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("legal_holds", "org_id", "reason = 'renamed'"),
     ("org_audit_exports", "org_id", "state = 'renamed'"),
     ("system_exports", "org_id", "state = 'renamed'"),
+    (
+        "vended_keys",
+        "org_id",
+        "handouts = 1, last_handed_at = now()",
+    ),
 ];
+
+/// Whether the application role may delete no row of `table` (`position_apply`'s, or [`APP_KEEPS`]).
+fn keeps_its_rows(table: &str) -> bool {
+    POSITIONED.contains(&table)
+        || NO_DELETE.contains(&table)
+        || APP_KEEPS.iter().any(|(t, _)| *t == table)
+}
 
 /// Sets the fixture's workspace of `org` in an organization transaction when `table` is a workspace table, as the
 /// store's workspace transaction does (`krishiv.workspace_id`, local to the transaction).
@@ -806,7 +849,7 @@ async fn sees_and_writes_nothing(
         .execute(&mut *conn)
         .await;
     for (what, done) in [("updated", updated), ("deleted from", deleted)] {
-        if POSITIONED.contains(&table) || (what == "deleted from" && NO_DELETE.contains(&table)) {
+        if POSITIONED.contains(&table) || (what == "deleted from" && keeps_its_rows(table)) {
             // The application role may not change a positioned table at all (`position_apply`).
             assert_eq!(sqlstate(done).as_deref(), DENIED, "{table} {what}");
         } else {
@@ -1028,9 +1071,8 @@ async fn a_deletes_its_own_rows_only_in_every_tenant_table() -> TestResult {
         // The count deleted is the count of own rows: a policy that admitted the other's rows would delete more.
         // Children first, so no key refuses a parent's delete; rolled back at the end.
         for (table, org_col, _) in tables.iter().rev() {
-            if POSITIONED.contains(&table.as_str()) || NO_DELETE.contains(&table.as_str()) {
-                // The application role may not delete from it at all (`position_apply`; `org_keys`, which the
-                // organization's delete takes with it).
+            if keeps_its_rows(table) {
+                // The application role may not delete from it at all.
                 sqlx::query("SAVEPOINT positioned")
                     .execute(&mut *tx)
                     .await?;
@@ -1446,6 +1488,20 @@ async fn the_volume_copy_key_is_drawn_once_and_a_broken_one_is_refused() -> Test
         text.contains(VOLUME_COPY_KEY) && !text.contains("c2hvcnQ"),
         "{text}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_analytics_actor_key_is_drawn_once_and_is_its_own() -> TestResult {
+    use krishiv_platform_store::install::{analytics_actor_key, volume_copy_key};
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let key = analytics_actor_key(&mut tx).await?;
+    tx.commit().await?;
+    assert_ne!(key, [0; 32]);
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(analytics_actor_key(&mut tx).await?, key);
+    assert_ne!(volume_copy_key(&mut tx).await?, key);
     Ok(())
 }
 

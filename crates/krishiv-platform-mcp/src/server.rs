@@ -25,6 +25,7 @@ use serde_json::{Map, Value};
 
 use crate::config::McpConfig;
 use crate::errors::{invalid_argument, is_token_not_live, secret_in_argument, tool_error};
+use crate::proposals;
 use crate::protocol::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
 use crate::reads::{READ_TOOLS, Read, ReadRequest};
 use crate::secret::find_secret_argument;
@@ -468,6 +469,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 }
             }
             "run_query" => self.run_query(&args, token, compute).await?,
+            proposals::TOOL => self.propose(&args, token).await?,
             tool if READ_TOOLS.contains(&tool) => self.read(tool, &args, token).await?,
             _ => return Ok(protocol::error(id, INVALID_PARAMS, "tool not found")),
         };
@@ -534,6 +536,38 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 // Names and statements are what people of the workspace wrote, so the text has the sentence too.
                 Ok(serde_json::json!({
                     "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{content:#}")}],
+                    "structuredContent": content,
+                    "isError": false,
+                }))
+            }
+            Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
+            Err(error) => Ok(tool_error(error)),
+        }
+    }
+
+    /// `propose_change`: the principal and workspace come from the token, never from the arguments.
+    async fn propose(
+        &self,
+        args: &Map<String, Value>,
+        token: &VerifiedToken,
+    ) -> Result<Value, TokenRefused> {
+        let arguments = match proposals::parse(args) {
+            Ok(arguments) => arguments,
+            Err(message) => return Ok(tool_error(invalid_argument(message))),
+        };
+        let request = proposals::ProposeRequest {
+            org_id: token.org_id.clone(),
+            workspace_id: token.workspace_id.clone(),
+            principal: token.principal.clone(),
+            client_id: token.client_id.clone(),
+            jti: token.jti.clone(),
+            arguments,
+        };
+        match self.inner.statements.propose(request).await {
+            Ok(answer) => {
+                let content = Value::Object(answer.result);
+                Ok(serde_json::json!({
+                    "content": [{"type": "text", "text": format!("{content:#}")}],
                     "structuredContent": content,
                     "isError": false,
                 }))
@@ -782,6 +816,13 @@ mod tests {
         async fn read(
             &self,
             _request: crate::reads::ReadRequest,
+        ) -> Result<crate::reads::ReadAnswer, krishiv_platform_types::ApiError> {
+            Err(krishiv_platform_types::ApiError::not_found())
+        }
+
+        async fn propose(
+            &self,
+            _request: crate::proposals::ProposeRequest,
         ) -> Result<crate::reads::ReadAnswer, krishiv_platform_types::ApiError> {
             Err(krishiv_platform_types::ApiError::not_found())
         }

@@ -36,6 +36,7 @@ The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on the fi
 git clone https://github.com/KrishivAI/krishiv-platform && cd krishiv-platform
 git config core.hooksPath .githooks          # once per clone: the commit and push hooks
 cargo build --workspace
+cargo xtask doctor                           # what is missing on this machine, with the fix for each
 ```
 
 Maintainers also name their private-terms list, a file outside the repository, once per clone:
@@ -79,8 +80,9 @@ Builds read the checked-in query data in `.sqlx/`. After you change a `query!`, 
 .github/scripts/sync-main.sh            # or: sync-main.sh <remote>/main
 ```
 
-It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock` and the others), writes them again
-and commits the merge with your sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
+It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock`, the schemas of the console and
+the TypeScript SDK and the others), writes them again (the schemas need `pnpm`) and commits the merge with your
+sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
 it and run the script again. Never resolve a generated file by hand.
 Main's `Cargo.lock` replaces yours: if your branch had bumped a dependency in the lock file only, run
 `cargo update -p <crate>` again.

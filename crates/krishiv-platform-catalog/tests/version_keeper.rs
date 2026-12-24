@@ -120,6 +120,15 @@ impl StorageBackend for Versioned {
     async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
         self.inner().read(key, max).await
     }
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.inner().read_range(key, etag, offset, len).await
+    }
     async fn stat(&self, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
         self.inner().stat(key).await
     }

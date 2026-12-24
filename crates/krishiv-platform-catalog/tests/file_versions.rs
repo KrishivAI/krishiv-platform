@@ -117,6 +117,7 @@ async fn versions_page_newest_first_with_their_sizes_and_writers() -> TestResult
     assert_eq!(sizes, [Some(0), Some(5), Some(3)]);
     for n in &all.versions {
         assert_eq!((n.kind, n.written_by), (VersionKind::Save, Some(v.person)));
+        assert_eq!(n.head, n.name == "s3");
     }
 
     let page = v.versions(first.file_id, None, 2).await?;
@@ -172,7 +173,10 @@ async fn only_a_version_whose_bytes_are_held_is_listed() -> TestResult {
         "UPDATE file_versions SET state = 'skipped' WHERE file_id = $1 AND version_seq = $2",
     )
     .await?;
-    assert_eq!(v.names(file).await?, ["s1"]);
+    // The newest listed is not the head, whose bytes are gone.
+    let left = v.versions(file, None, 100).await?;
+    assert_eq!(names(&left), ["s1"]);
+    assert!(left.versions.iter().all(|n| !n.head));
     Ok(())
 }
 
@@ -237,6 +241,8 @@ async fn an_outside_write_is_a_version_without_a_writer() -> TestResult {
         (newest.kind, newest.size, newest.written_by),
         (VersionKind::Outside, Some(9), None)
     );
+    let heads: Vec<_> = all.versions.iter().map(|n| n.head).collect();
+    assert_eq!(heads, [true, false]);
 
     // One only the keeper found has no number.
     v.mark(

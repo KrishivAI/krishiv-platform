@@ -37,7 +37,7 @@ use krishiv_platform_api::FrameConfig;
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
-use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
     StatementEngine, Submission, Submitted, Target,
@@ -53,16 +53,22 @@ use krishiv_platform_identity::authority::{
 };
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_types::clock::SystemClock;
 use tonic::client::Grpc;
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+use krishiv_platform_records::serve::IngestService;
+
+use crate::access_check::SessionAccess;
 use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod job_loops;
 mod loads;
+mod task_sessions;
 mod writes;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -231,7 +237,14 @@ async fn record(
     if let Some(hold) = knobs.taken(&request) {
         hold.wait().await;
     }
+    let outage = knobs.outage(&request);
+    if outage == Some(writes::Outage::Down) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     let answer = next.run(request).await;
+    if outage == Some(writes::Outage::AfterACommit) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     if !answer.status().is_client_error() && !answer.status().is_server_error() {
         return Ok(answer);
     }
@@ -387,6 +400,7 @@ async fn run_at(
             operation_id: Uuid::new_v4(),
             mode: SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         },
         text: text.to_owned(),
         catalog: catalog.map(str::to_owned),
@@ -440,7 +454,9 @@ struct Lab {
     knobs: writes::Knobs,
     authority: Authority,
     server: Server,
-    _base: Folder,
+    /// The catalog settings the member was started with.
+    settings: Vec<(String, String)>,
+    base: Folder,
     db: krishiv_platform_testkit::TestDb,
 }
 
@@ -516,7 +532,9 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
-        let router = router_over(state, keys, FrameConfig::default())?;
+        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
+        let ingest = IngestService::new(db.store.clone(), Arc::default());
+        let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).
@@ -534,9 +552,10 @@ impl Lab {
             workspace_name: "w",
             catalogs: &names,
             managed_folder: &folder,
+            auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
-        let server = start(&authority, &engine_dir, made.settings, &token).await?;
+        let server = start(&authority, &engine_dir, made.settings.clone(), &token).await?;
         Ok(Self {
             org,
             ws,
@@ -557,7 +576,8 @@ impl Lab {
             knobs,
             authority,
             server,
-            _base: base,
+            settings: made.settings,
+            base,
             db,
         })
     }
@@ -630,9 +650,11 @@ impl Lab {
                 }),
                 command: None,
             }),
+            tags: Vec::new(),
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options: Vec::new(),
             operation_id: Some(Uuid::new_v4().to_string()),
+            client_observed_server_side_session_id: None,
         });
         let metadata = request.metadata_mut();
         metadata.insert(ACT_AS_USER, self.asha.to_string().parse()?);
@@ -699,6 +721,7 @@ impl Lab {
             "catalog" => "SELECT id FROM catalogs WHERE workspace_id = $1 AND name = $2",
             "schema" => "SELECT id FROM schemas WHERE workspace_id = $1 AND name = $2",
             "table" => "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2",
+            "compute" => "SELECT id FROM computes WHERE workspace_id = $1 AND name = $2",
             other => return Err(format!("no kind {other}").into()),
         };
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
@@ -735,6 +758,7 @@ impl Lab {
                 operation_id: Uuid::new_v4(),
                 mode: SessionMode::Write,
                 engine_handle: None,
+                act_as: None,
             },
             text: text.to_owned(),
             catalog: None,

@@ -26,7 +26,7 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{ErrorKind, Read as _, Write as _};
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
@@ -43,6 +43,7 @@ use super::{
     check_put_new, check_upload, within_write_timeout,
 };
 
+pub mod scratch;
 mod upload;
 
 /// The start of a copy's temporary name in the target's folder; `list` skips such names.
@@ -764,6 +765,41 @@ fn sha256_blocking(root: &PathBuf, key: &Prefix, max: u64) -> Result<[u8; 32], S
     Ok(hashed.digest)
 }
 
+/// The `len` bytes from byte `offset` of the file at `key`.
+fn read_range_blocking(
+    root: &PathBuf,
+    key: &Prefix,
+    offset: u64,
+    len: u64,
+) -> Result<Vec<u8>, StorageError> {
+    let not_found = || StorageError::NotFound {
+        key: key.to_string(),
+    };
+    if split(key).1.starts_with(TEMP_PREFIX) {
+        return Err(not_found());
+    }
+    let mut file = open_file(root, key)?.ok_or_else(not_found)?;
+    let kind = file.metadata().map_err(io(key.as_str()))?.file_type();
+    if kind.is_dir() {
+        return Err(not_found());
+    }
+    if !kind.is_file() {
+        return Err(not_regular(key));
+    }
+    let mut body = Vec::new();
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.take(len).read_to_end(&mut body))
+        .map_err(io(key.as_str()))?;
+    if u64::try_from(body.len()).unwrap_or(u64::MAX) != len {
+        return Err(StorageError::BadResponse {
+            operation: "read",
+            key: key.to_string(),
+            reason: "the file ends before the range asked for",
+        });
+    }
+    Ok(body)
+}
+
 /// What [`StorageBackend::stat`] finds at `key` on a folder store: the file's size and SHA-256, read whole.
 fn stat_blocking(root: &PathBuf, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
     // A temporary name is not an object, as in `list`.
@@ -871,6 +907,28 @@ impl FolderBackend {
     /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
     pub async fn put_new_data(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
         check_put_new_data(key)?;
+        self.write_once(key, body).await
+    }
+
+    /// Writes one batch of product-analytics events at the new key `key`, a file directly under
+    /// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), create-only. Folder-only and not on
+    /// [`StorageBackend`], so no client or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
+    pub async fn put_staged_events(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        let name = key.as_str().strip_prefix(crate::EVENT_STAGING_PREFIX);
+        if !name.is_some_and(|n| !n.is_empty() && !n.contains('/') && !n.starts_with('.')) {
+            return Err(StorageError::WrongShape {
+                prefix: key.to_string(),
+                expected: "one file of staged events, system/product_events/_staging/<name>",
+            });
+        }
+        self.write_once(key, body).await
+    }
+
+    /// A create-only write of a key whose shape the caller has checked.
+    async fn write_once(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
         within_write_timeout(key, async {
             let root = self.root.clone();
             let k = key.clone();
@@ -988,6 +1046,26 @@ impl StorageBackend for FolderBackend {
         let root = self.root.clone();
         let k = key.clone();
         blocking(key.as_str(), move || sha256_blocking(&root, &k, max)).await
+    }
+
+    /// The `ETag` is not compared: see the trait.
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        _etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        exact(key)?;
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let root = self.root.clone();
+        let k = key.clone();
+        blocking(key.as_str(), move || {
+            read_range_blocking(&root, &k, offset, len)
+        })
+        .await
     }
 
     /// The folder store's `ETag` is the quoted hex of the file's SHA-256.
@@ -1292,6 +1370,43 @@ mod tests {
                 .next()
                 .is_none()
         );
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    /// The staging write of product-analytics events: one create-only file in the staging folder, nothing else.
+    #[tokio::test]
+    async fn put_staged_events_writes_only_a_staging_file_once() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-staged-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let key = Prefix::key("system/product_events/_staging/a.ndjson")?;
+        store.put_staged_events(&key, b"{}\n".to_vec()).await?;
+        assert_eq!(store.read(&key, 16).await?, b"{}\n");
+        assert!(matches!(
+            store.put_staged_events(&key, b"x".to_vec()).await,
+            Err(StorageError::AlreadyExists { .. })
+        ));
+        for refused in [
+            "system/product_events/a.ndjson",
+            "system/product_events/_staging/d/a.ndjson",
+            "system/product_events/_staging/.tmp",
+            "o/a/system/product_events/_staging/a.ndjson",
+            "o/a/w/b/c/c1/t/t1/data/a.parquet",
+        ] {
+            let k = Prefix::key(refused)?;
+            assert!(
+                matches!(
+                    store.put_staged_events(&k, Vec::new()).await,
+                    Err(StorageError::WrongShape { .. })
+                ),
+                "{refused}"
+            );
+        }
         std::fs::remove_dir_all(&dir).map_err(io("root"))?;
         Ok(())
     }

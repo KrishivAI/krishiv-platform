@@ -12,6 +12,11 @@
 //! | `sign_in.methods` | `password_and_second_step`, `passkey_only` or `oidc_only` | `password_and_second_step` | sign-in, invitations, people (section 6a rule 3) |
 //! | `session.idle_minutes` | minutes, 15 to 43,200 (30 days) | 720 (12 hours) | [`crate::session`] |
 //! | `token.max_days` | days, 1 to 365 | 365 | tokens (section 3), `GET /api/v1/me` |
+//! | `analytics.events` | `off` or `on` | `off` | [`krishiv_platform_api::analytics_switch`] (product analytics) |
+//! | `analytics.retention_days` | days, 7 to 395 | 90 | the event retention job (0.2.1); no reader yet |
+//!
+//! **Turning `analytics.events` off** stops new events within [`krishiv_platform_api::analytics_switch::ANALYTICS_SWITCH_TTL`];
+//! events already queued are still written. Staged event files are kept until the retention job exists.
 //!
 //! **A session's longest life** is [`crate::session::MAX_DAYS`] (7 days) whatever `session.idle_minutes` is, so a
 //! value over 10,080 minutes acts as 7 days.
@@ -21,12 +26,12 @@
 //! is guarded by the version read, so a conditional `PUT` that a second writer overtook is `412`; one without
 //! `If-Match` reads again and writes once more (the last write wins).
 //!
-//! **An admin keeps a way in (section 6a rules 1a and 3).** A `PUT` of `sign_in.methods` first locks the
-//! organization's OIDC provider rows (`SELECT ... FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE`,
-//! the contract [`crate::oidc_provider`] states), then the credential rows of its admins, in id order
-//! (`lock_ways_in`): [`crate::credential::delete`] locks the person's rows before it reads the setting, so
-//! whichever of the two waits sees the other's commit in its next statement, and they cannot both go through on
-//! stale reads. It then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
+//! **An admin keeps a way in (section 6a rules 1a and 3).** A `PUT` of `sign_in.methods` first takes the locks of
+//! [`krishiv_platform_store::ways_in::lock_admins`]: the organization's advisory lock, which a new `org_admin`
+//! binding takes too, its OIDC provider rows (the contract [`crate::oidc_provider`] states), then the credential
+//! rows of its admins, in id order. [`crate::credential::delete`] locks the person's rows before it reads the
+//! setting, so whichever of the two waits sees the other's commit in its next statement, and they cannot both go
+//! through on stale reads. It then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
 //! active organization admin has no credential the new value accepts: a passkey, or a password with a one-time
 //! code, or a password inside the enrolment window (`password_and_second_step`); a passkey (`passkey_only`); a
 //! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes.
@@ -44,10 +49,11 @@ use axum::extract::{FromRef, Path, State};
 use axum::http::HeaderMap;
 use axum::http::header::IF_MATCH;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::analytics_switch::ANALYTICS_EVENTS;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry};
-use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::Object;
+use krishiv_platform_store::{StoreError, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, PersonId, PlatformId as _};
 use serde_json::{Map, Value, json};
@@ -68,12 +74,23 @@ pub const SIGN_IN_METHODS: &str = "sign_in.methods";
 pub const SESSION_IDLE_MINUTES: &str = "session.idle_minutes";
 /// The key of the longest token lifetime, in days.
 pub const TOKEN_MAX_DAYS: &str = "token.max_days";
+/// The key of the days product events are kept.
+pub const ANALYTICS_RETENTION_DAYS: &str = "analytics.retention_days";
 
 /// The keys served, in the order of the module doc.
-pub const KEYS: [&str; 3] = [SIGN_IN_METHODS, SESSION_IDLE_MINUTES, TOKEN_MAX_DAYS];
+pub const KEYS: [&str; 5] = [
+    SIGN_IN_METHODS,
+    SESSION_IDLE_MINUTES,
+    TOKEN_MAX_DAYS,
+    ANALYTICS_EVENTS,
+    ANALYTICS_RETENTION_DAYS,
+];
 
 /// The values of `sign_in.methods`; the first is the default.
 pub const METHODS: [&str; 3] = ["password_and_second_step", "passkey_only", "oidc_only"];
+
+/// The values of `analytics.events`; the first is the default.
+pub const SWITCH: [&str; 2] = ["off", "on"];
 
 /// The idle minutes when the setting is not set (12 hours).
 pub const DEFAULT_IDLE_MINUTES: i64 = 720;
@@ -83,6 +100,12 @@ pub const IDLE_MINUTES: (i64, i64) = (15, 43_200);
 
 /// The range of `token.max_days`; the default is its top.
 pub const TOKEN_DAYS: (i64, i64) = (1, 365);
+
+/// The days product events are kept when `analytics.retention_days` is not set.
+pub const DEFAULT_RETENTION_DAYS: i64 = 90;
+
+/// The range of `analytics.retention_days`.
+pub const RETENTION_DAYS: (i64, i64) = (7, 395);
 
 /// The entries this module mounts.
 #[must_use]
@@ -110,6 +133,8 @@ fn default_of(key: &str) -> Value {
     match key {
         SESSION_IDLE_MINUTES => json!(DEFAULT_IDLE_MINUTES),
         TOKEN_MAX_DAYS => json!(TOKEN_DAYS.1),
+        ANALYTICS_EVENTS => json!(SWITCH[0]),
+        ANALYTICS_RETENTION_DAYS => json!(DEFAULT_RETENTION_DAYS),
         _ => json!(METHODS[0]),
     }
 }
@@ -123,14 +148,15 @@ fn key_of(path: Result<Path<String>, PathRejection>) -> Result<&'static str, Htt
 
 /// What is wrong with `value` as the value of `key`, if anything.
 fn problem(key: &str, value: &Value) -> Option<String> {
+    let one_of = |allowed: &[&str]| match value.as_str() {
+        Some(v) if allowed.contains(&v) => None,
+        _ => Some(format!("must be one of {}", allowed.join(", "))),
+    };
     let range = match key {
-        SIGN_IN_METHODS => {
-            return match value.as_str() {
-                Some(m) if METHODS.contains(&m) => None,
-                _ => Some(format!("must be one of {}", METHODS.join(", "))),
-            };
-        }
+        SIGN_IN_METHODS => return one_of(&METHODS),
+        ANALYTICS_EVENTS => return one_of(&SWITCH),
         SESSION_IDLE_MINUTES => IDLE_MINUTES,
+        ANALYTICS_RETENTION_DAYS => RETENTION_DAYS,
         _ => TOKEN_DAYS,
     };
     match value.as_i64() {
@@ -210,67 +236,6 @@ async fn get(
     let setting = read(&mut tx, signed.org_id, key).await?;
     commit(tx).await?;
     answer(setting)
-}
-
-/// Locks what [`admins_without_a_way_in`] counts until the transaction ends: the organization's provider rows, then
-/// its admins' credential rows, each in id order.
-async fn lock_ways_in(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT id FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE")
-        .bind(org_id)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query(
-        "SELECT c.id FROM credentials c \
-         WHERE c.org_id = $1 \
-           AND EXISTS (SELECT 1 FROM org_role_bindings b \
-                       WHERE b.org_id = c.org_id AND b.principal_id = c.principal_id AND b.role = 'org_admin') \
-         ORDER BY c.id FOR UPDATE OF c",
-    )
-    .bind(org_id)
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
-/// The active organization admins with no credential that `methods` accepts. The caller holds the locks of
-/// [`lock_ways_in`].
-async fn admins_without_a_way_in(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    methods: &str,
-) -> Result<Vec<AdminRef>, sqlx::Error> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT p.id, p.name FROM principals p \
-         CROSS JOIN LATERAL ( \
-             SELECT bool_or(c.kind = 'passkey') IS TRUE AS passkey, \
-                    bool_or(c.kind = 'password') IS TRUE AS password, \
-                    bool_or(c.kind = 'totp') IS TRUE AS totp, \
-                    EXISTS (SELECT 1 FROM oidc_subjects o JOIN oidc_providers v \
-                              ON v.org_id = o.org_id AND v.issuer = o.issuer AND v.enabled \
-                            WHERE o.org_id = p.org_id AND o.principal_id = p.id) AS oidc \
-             FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id) has \
-         WHERE p.org_id = $1 AND p.kind = 'person' AND p.state = 'active' \
-           AND EXISTS (SELECT 1 FROM org_role_bindings b \
-                       WHERE b.org_id = p.org_id AND b.principal_id = p.id AND b.role = 'org_admin') \
-           AND NOT (CASE $2 \
-                        WHEN 'passkey_only' THEN has.passkey \
-                        WHEN 'oidc_only' THEN has.oidc \
-                        ELSE has.passkey OR (has.password AND has.totp) \
-                             OR (has.password AND p.enrol_until > clock_timestamp()) \
-                    END) \
-         ORDER BY p.name_key, p.id",
-    )
-    .bind(org_id)
-    .bind(methods)
-    .fetch_all(&mut *conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name)| AdminRef {
-            id: PersonId::from_uuid(id),
-            name,
-        })
-        .collect())
 }
 
 /// The `409` naming `admins`.
@@ -355,11 +320,17 @@ async fn put(
     let made = async {
         let tx = attempt.tx();
         if key == SIGN_IN_METHODS {
-            lock_ways_in(tx, org_id).await.map_err(db)?;
+            ways_in::lock_admins(tx, org_id).await.map_err(db)?;
             let methods = body.value.as_str().unwrap_or(METHODS[0]);
-            let admins = admins_without_a_way_in(tx, org_id, methods)
+            let admins: Vec<AdminRef> = ways_in::without(tx, org_id, methods, None)
                 .await
-                .map_err(db)?;
+                .map_err(db)?
+                .into_iter()
+                .map(|(id, name)| AdminRef {
+                    id: PersonId::from_uuid(id),
+                    name,
+                })
+                .collect();
             if !admins.is_empty() {
                 return Err(lose_access(&admins));
             }
@@ -441,6 +412,15 @@ mod tests {
         assert!(problem(TOKEN_MAX_DAYS, &json!(0)).is_some());
         assert!(problem(TOKEN_MAX_DAYS, &json!(366)).is_some());
         assert!(problem(TOKEN_MAX_DAYS, &json!("30")).is_some());
+    }
+
+    #[test]
+    fn the_analytics_switch_is_off_unless_set_and_takes_on() {
+        assert_eq!(default_of(ANALYTICS_EVENTS), json!("off"));
+        assert!(problem(ANALYTICS_EVENTS, &json!("on")).is_none());
+        assert!(problem(ANALYTICS_EVENTS, &json!("off")).is_none());
+        assert!(problem(ANALYTICS_EVENTS, &json!("yes")).is_some());
+        assert!(problem(ANALYTICS_EVENTS, &json!(true)).is_some());
     }
 
     #[test]

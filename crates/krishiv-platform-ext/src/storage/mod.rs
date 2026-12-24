@@ -13,15 +13,18 @@
 //! - [`sigv4`]: AWS Signature Version 4 for the `static` and `sts` backends.
 //! - [`s3`]: an S3-compatible store behind an injected [`S3Transport`], and key mode `static` on it.
 //! - [`sts`]: key mode `sts`, keys from `AssumeRole` scoped by lock 1, with the cutter's cache.
+//! - [`KeyRecorder`]: where `sts` records each key before it hands it out.
 
 pub mod checksum;
 mod error;
 pub mod folder;
+mod limits;
 mod mode;
 mod object;
 pub mod policy;
 mod prefix;
 mod read_url;
+mod record;
 pub mod s3;
 pub mod sigv4;
 pub mod sts;
@@ -36,6 +39,7 @@ pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
 pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
 pub use read_url::{ReadUrl, check_read_url};
+pub use record::{KeyCut, KeyRecorder, RecordError};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
 pub use upload::{
@@ -228,6 +232,23 @@ pub trait StorageBackend: Send + Sync {
         max: u64,
     ) -> impl Future<Output = Result<[u8; 32], StorageError>> + Send;
 
+    /// Exactly the `len` bytes from byte `offset` of the object at one exact key, with the backend's own key, for
+    /// a caller that brings a large object over in pieces and knows its size and `etag` from [`Self::stat`]. No
+    /// bytes for a `len` of 0. [`StorageError::NotFound`] when it is not there; [`StorageError::BadResponse`] when
+    /// the object ends before `offset + len`, or on S3 when it no longer has `etag`.
+    ///
+    /// The folder store does **not** compare `etag`: it is the hash of the whole file, so each piece would cost the
+    /// whole file. A caller there reads a key nothing writes twice, or hashes the bytes it brought over.
+    ///
+    /// **Cost:** one `GetObject` on S3; up to `len` bytes are held.
+    fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> impl Future<Output = Result<Vec<u8>, StorageError>> + Send;
+
     /// Whether this store's `ETag` is the SHA-256 of the object's bytes (the folder store), so two objects with
     /// the same `ETag` hold the same bytes. `false` on S3, where an `ETag` is not a content hash a caller may rely on.
     fn etag_is_content_sha256(&self) -> bool {
@@ -285,6 +306,7 @@ pub trait StorageBackend: Send + Sync {
     /// Starts an upload in parts onto the staging key `key`, each part to carry its own SHA-256 and the
     /// object to get the store's composite; the upload id. Every upload call is checked by [`check_upload`]
     /// and signed with a key cut for `request` (mode `write` on `key` alone).
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`]: nobody could send its parts.
     fn start_upload(
         &self,
         request: &KeyRequest,

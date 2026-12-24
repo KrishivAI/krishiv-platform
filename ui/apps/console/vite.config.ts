@@ -8,17 +8,58 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 import { thirdPartyNotices } from "./scripts/notices.js";
 
+// playwright.git.config.ts only: a build of its own with the Git panel on, for its tests. Never a release.
+const testGit = process.env.KRISHIV_TEST_GIT_SERVED === "1";
+const out = testGit ? "build-git" : "build";
+
 export default defineConfig({
   plugins: [
+    testGit && {
+      name: "git-served-for-tests",
+      enforce: "pre",
+      load: (id) => (id.endsWith("/src/lib/notebooks/served.ts") ? "export const GIT_SERVED = true;" : undefined),
+    },
     sveltekit({
       preprocess: vitePreprocess(),
-      adapter: adapter({ pages: "build", assets: "build", fallback: "fallback.html", strict: true }),
+      adapter: adapter({ pages: out, assets: out, fallback: "fallback.html", strict: true }),
       // TA5.3: the console's version is the platform's release, so the new-release check can say "reload".
       version: { name: process.env.KRISHIV_PLATFORM_VERSION ?? "0.0.0-dev", pollInterval: 3_600_000 },
     }),
     // B14: THIRD-PARTY-NOTICES.txt of the npm packages in the shipped chunks (scripts/notices.js).
     thirdPartyNotices(),
   ],
+  // The browser build puts the modules every page loads into a few files instead of about forty small
+  // ones, which compress worse: `frame` is what the frame itself imports, `page` what every page adds.
+  // A group also takes everything its modules import. Modules that both use are named in `frame`, because
+  // otherwise `page` takes them and the frame has to load `page`; the route budgets then count less.
+  // `start` holds what Kit's start file imports before it hands over the release and the base path. With
+  // them in `frame`, `$app/env` and `$app/paths` would run too early and read neither.
+  // Only the browser build: the server build has other entries and must not run browser code.
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              groups: [
+                {
+                  name: "start",
+                  priority: 3,
+                  test: /vite[\\/]preload-helper\.js$|[\\/]runtime[\\/]client[\\/]payload\.js$/,
+                },
+                {
+                  name: "frame",
+                  priority: 2,
+                  test: /[\\/](kit[\\/]src[\\/]runtime[\\/](client[\\/]client|app[\\/](state|paths|env)[\\/]index)\.js|svelte-query[\\/]dist[\\/]context\.js|lib[\\/](frame-query|nav|prefs|api[\\/]client|i18n[\\/]runtime\.svelte)\.ts)$/,
+                },
+                { name: "page", priority: 1, test: /[\\/](ErrorState\.svelte|createQuery\.js)$/ },
+              ],
+            },
+          },
+        },
+      },
+    },
+  },
   // In development `vite dev` proxies the API to a running platformd; the gates never use it.
   server: { proxy: { "/api": process.env.KRISHIV_PLATFORMD_URL ?? "http://127.0.0.1:8088" } },
 });

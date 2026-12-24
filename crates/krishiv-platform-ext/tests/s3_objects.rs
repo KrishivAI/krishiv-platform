@@ -12,9 +12,9 @@ use std::sync::Mutex;
 
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
-    AccessMode, Caller, HASH_RANGE, HttpResponse, KeyRequest, ObjectStat, ObjectVersion, Prefix,
-    S3Store, S3Transport, StaticBackend, StorageBackend, StorageError, StoredPart, StsBackend,
-    VendedKey, WRITE_TIMEOUT,
+    AccessMode, Caller, HASH_RANGE, HttpResponse, KeyCut, KeyRecorder, KeyRequest, ObjectStat,
+    ObjectVersion, Prefix, RecordError, S3Store, S3Transport, StaticBackend, StorageBackend,
+    StorageError, StoredPart, StsBackend, VendedKey, WRITE_TIMEOUT,
 };
 
 /// Answers in order and records every request; with no answer left it never answers.
@@ -85,12 +85,23 @@ fn t0() -> jiff::Timestamp {
     "2026-12-01T10:00:00Z".parse().unwrap()
 }
 
-fn sts(script: &Script) -> StsBackend<&Script> {
-    StsBackend::new(
+/// Takes every record and keeps none (the records are `s3_backends.rs`'s).
+#[derive(Debug)]
+struct Unkept;
+
+impl KeyRecorder for Unkept {
+    async fn record(&self, _: KeyCut) -> Result<(), RecordError> {
+        Ok(())
+    }
+}
+
+fn sts(script: &Script) -> StsBackend<&Script, Unkept> {
+    StsBackend::with_recorder(
         store(script),
         "http://sts:1",
         None,
         jiff::SignedDuration::from_secs(900),
+        Unkept,
     )
     .unwrap()
 }
@@ -305,13 +316,14 @@ async fn a_lost_connection_is_unknown_only_under_the_put() {
     }
     for (answers, unknown) in [(vec![vended()], true), (vec![], false)] {
         let lost = Lost(Mutex::new(answers.into()));
-        let backend = StsBackend::new(
+        let backend = StsBackend::with_recorder(
             S3Store::new(&lost, "http://s3:1", "r", "lake", "", key())
                 .unwrap()
                 .with_clock(t0),
             "http://sts:1",
             None,
             jiff::SignedDuration::from_secs(900),
+            Unkept,
         )
         .unwrap();
         let got = backend.put_new(&commit(), &file(), vec![1]).await;
@@ -733,6 +745,62 @@ async fn a_hash_refuses_a_first_range_with_no_etag_and_a_later_416() {
     assert!(
         matches!(&got, Err(StorageError::BadResponse { reason, .. }) if reason.contains("changed")),
         "{got:?}"
+    );
+}
+
+/// A range asks once, with the caller's `ETag`, and takes only the exact bytes asked for.
+#[tokio::test]
+async fn a_range_read_is_exact_and_conditional() {
+    let transport = ranged(10, usize::MAX);
+    let got = ranged_store(&transport)
+        .read_range(&file(), "\"v1\"", 3, 4)
+        .await;
+    assert_eq!(got.unwrap(), [3, 4, 5, 6]);
+    assert_eq!(
+        *transport.if_match.lock().unwrap(),
+        [Some("\"v1\"".to_owned())]
+    );
+
+    let gone = "<Error><Code>NoSuchKey</Code></Error>";
+    let denied = "<Error><Code>AccessDenied</Code></Error>";
+    let whole = |body| answer(200, &[], body);
+    let part = |range, body| answer(206, &[("Content-Range", range)], body);
+    for (offset, reply, want) in [
+        (0, whole("abcd"), "ok"),
+        (0, whole("abcde"), "whole object"),
+        (1, whole("abcd"), "whole object"),
+        (1, answer(206, &[], "abcd"), "does not say its range"),
+        (1, part("bytes 0-3/9", "abcd"), "not the range"),
+        (1, part("bytes 1-3/4", "abc"), "not the range"),
+        (1, part("bytes 1-4/9", "abc"), "not the range"),
+        (1, part("bytes 1-4/4", "abcd"), "not the range"),
+        (1, answer(412, &[], ""), "changed"),
+        (1, answer(416, &[], ""), "changed"),
+        (1, answer(404, &[], gone), "NotFound"),
+        (1, answer(403, &[], denied), "AccessDenied"),
+    ] {
+        let script = script(vec![reply]);
+        let got = StaticBackend::new(store(&script))
+            .read_range(&file(), "\"v1\"", offset, 4)
+            .await;
+        let text = got.map_or_else(
+            |e| format!("{e:?}"),
+            |body| {
+                assert_eq!(body, b"abcd");
+                "ok".to_owned()
+            },
+        );
+        assert!(text.contains(want), "{want}: {text}");
+    }
+
+    // Nothing asked for costs no request; a range past the largest object is refused before one.
+    let script = script(vec![]);
+    let backend = StaticBackend::new(store(&script));
+    assert_eq!(backend.read_range(&file(), "e", 5, 0).await.unwrap(), b"");
+    let past = backend.read_range(&file(), "e", u64::MAX, 2).await;
+    assert!(
+        matches!(past, Err(StorageError::BadResponse { .. })),
+        "{past:?}"
     );
 }
 

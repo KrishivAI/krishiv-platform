@@ -27,6 +27,7 @@ use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_store::ways_in;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     ApiError, CredentialId, ErrorCode, PersonId, PlatformId as _, SessionId,
@@ -244,6 +245,8 @@ async fn unset_keys_read_their_defaults_and_a_write_moves_the_version() -> TestR
         ("sign_in.methods", json!("password_and_second_step")),
         ("session.idle_minutes", json!(720)),
         ("token.max_days", json!(365)),
+        ("analytics.events", json!("off")),
+        ("analytics.retention_days", json!(90)),
     ] {
         let read = world.call(&token, "GET", key, None, None).await?;
         assert_eq!(read.status, StatusCode::OK, "{key}: {}", read.body);
@@ -364,6 +367,9 @@ async fn an_unknown_key_is_404_and_a_bad_value_400() -> TestResult {
         ("token.max_days", json!(0)),
         ("token.max_days", json!(366)),
         ("token.max_days", json!("30")),
+        ("analytics.retention_days", json!(6)),
+        ("analytics.retention_days", json!(396)),
+        ("analytics.retention_days", json!("90")),
         ("session.idle_minutes", json!(14)),
         ("session.idle_minutes", json!(43_201)),
         ("sign_in.methods", json!("magic_link")),
@@ -573,6 +579,99 @@ async fn a_sign_in_change_waits_for_a_credential_delete_and_is_refused() -> Test
     assert_eq!(
         world.methods_and_passkey(&token).await?,
         (json!("password_and_second_step"), false)
+    );
+    Ok(())
+}
+
+/// An admin who has a password alone, and no enrolment window (`enrol_until` is null), has no way in under
+/// `password_and_second_step`.
+#[tokio::test]
+async fn an_admin_with_a_password_alone_has_no_way_in() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    world.code_and_passkey(&world.a).await?;
+    let ravi = Uuid::new_v4();
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    for sql in [
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com')",
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         VALUES ($1, gen_random_uuid(), $2, 'password', 'x')",
+    ] {
+        sqlx::query(sql)
+            .bind(world.a.id)
+            .bind(ravi)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    let value = json!({"value": "password_and_second_step"});
+    let refused = world
+        .call(&token, "PUT", "sign_in.methods", None, Some(value))
+        .await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(ADMINS_WOULD_LOSE_ACCESS));
+    assert_eq!(
+        refused.body.pointer("/error/details/admins"),
+        Some(&json!([{"id": PersonId::from_uuid(ravi).to_string(), "name": "Ravi"}])),
+        "{}",
+        refused.body
+    );
+    Ok(())
+}
+
+/// A new organization admin without a passkey is not committed yet when `passkey_only` is asked for: the change
+/// waits for the grant, counts the new admin and is refused.
+#[tokio::test]
+async fn a_sign_in_change_waits_for_a_new_admin_and_is_refused() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    world.code_and_passkey(&world.a).await?;
+    let ravi = Uuid::new_v4();
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com')",
+    )
+    .bind(world.a.id)
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let mut tx = world.db.store.organization(world.a.id).await?;
+    let holder = pid(&mut tx).await?;
+    let state = ways_in::lock_person(&mut tx, world.a.id, ravi).await?;
+    assert_eq!(state.as_deref(), Some("active"));
+    sqlx::query(
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
+    )
+    .bind(world.a.id)
+    .bind(ravi)
+    .bind(world.a.asha)
+    .execute(&mut *tx)
+    .await?;
+    let (change, ()) = tokio::try_join!(
+        world.call(
+            &token,
+            "PUT",
+            "sign_in.methods",
+            None,
+            Some(json!({"value": "passkey_only"})),
+        ),
+        async {
+            world.someone_waits_on(holder).await?;
+            tx.commit().await?;
+            Ok(())
+        }
+    )?;
+    assert_eq!(change.status, StatusCode::CONFLICT, "{}", change.body);
+    assert_eq!(class(&change.body), Some(ADMINS_WOULD_LOSE_ACCESS));
+    assert_eq!(
+        change.body["error"]["details"]["admins"][0]["name"], "Ravi",
+        "{}",
+        change.body
     );
     Ok(())
 }

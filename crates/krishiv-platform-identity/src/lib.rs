@@ -8,6 +8,7 @@
 
 mod common;
 
+pub mod accept;
 pub mod agent;
 pub mod agent_routes;
 pub mod agent_sweep;
@@ -19,6 +20,8 @@ pub mod credential;
 pub mod credential_routes;
 pub mod device;
 pub mod device_routes;
+pub mod exchange_claims;
+pub mod exchange_keys;
 pub mod field_schema;
 pub mod invitation;
 pub mod jose;
@@ -52,12 +55,16 @@ pub mod session;
 pub mod setup;
 pub mod sign_in;
 pub mod signer;
+pub mod statement_token;
 pub mod team;
 pub mod team_routes;
 pub mod tenancy;
 pub mod throttle;
 pub mod time_zone_names;
 pub mod token;
+pub mod token_exchange;
+pub mod trust_rule;
+pub mod trust_rule_routes;
 pub mod verifier;
 pub mod webauthn_schema;
 pub mod workspace;

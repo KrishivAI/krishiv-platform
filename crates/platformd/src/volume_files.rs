@@ -15,12 +15,19 @@
 //! is there; an upload before that is refused by the store. The copy
 //! checksum stays off (`krishiv.platform.storage.copyChecksum` is not a setting yet), so there is nothing to probe.
 //!
+//! **Which keys** ([`StoreKeys`]): with `sts`, every URL is signed with a key cut for its one place, and the key's record
+//! is in the database first ([`KeyRecords`]). Listing, copying and deleting use the store's own key in both modes.
+//!
+//! With `sts` nothing signs a URL until the STS has passed its probe, which [`VolumeCopies::run`] tries until then
+//! (`503 KRISHIV_STORAGE_KEYS_NOT_READY`); each failure is logged with what to set.
+//!
 //! [`VolumeCopies`] must run beside the routes: an uploaded file reaches its path, and a deleted one leaves it, by
 //! that worker only. Its marks are made with the install's own key
 //! ([`krishiv_platform_store::install::volume_copy_key`]). Over the object store it also runs the sweep that aborts
 //! uploads left open for a day ([`UploadSweep`]), the one that clears the staging folders ([`StagingSweep`]) and the
 //! one that keeps the old versions of versioned volumes ([`VersionKeeper`]); a folder takes no uploads and keeps no
-//! versions.
+//! versions. With a managed storage root it runs the one that clears the table loads' files ([`LoadSweep`]) over either
+//! store: loads bring their source to that root.
 
 use std::error::Error;
 use std::fmt;
@@ -29,6 +36,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_api::{ApiRouter, RouteEntry};
+use krishiv_platform_catalog::vended_keys::KeyRecords;
 use krishiv_platform_catalog::volumes::copy_loop::{CopyLoop, CopyPass, Failure};
 use krishiv_platform_catalog::volumes::copy_mark::CopyKeys;
 use krishiv_platform_catalog::volumes::copy_worker::CopyError;
@@ -36,6 +44,8 @@ use krishiv_platform_catalog::volumes::handles::HandleError;
 use krishiv_platform_catalog::volumes::keeper::{
     self, KeeperError, KeeperPass, UnkeptVolume, VersionKeeper,
 };
+use krishiv_platform_catalog::volumes::load_copy::LoadCopyError;
+use krishiv_platform_catalog::volumes::load_sweep::{self, LoadPass, LoadSweep, UnsweptLoads};
 use krishiv_platform_catalog::volumes::route::{self, Files, mount_files};
 use krishiv_platform_catalog::volumes::staging::StagingError;
 use krishiv_platform_catalog::volumes::staging_sweep::{
@@ -44,8 +54,9 @@ use krishiv_platform_catalog::volumes::staging_sweep::{
 use krishiv_platform_catalog::volumes::upload_sweep::{self, SweepPass, Unswept, UploadSweep};
 use krishiv_platform_catalog::volumes::uploads::UploadError;
 use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::storage::folder::scratch::ScratchFolders;
 use krishiv_platform_ext::storage::{
-    S3Store, StaticBackend, StorageBackend, StorageError, VendedKey,
+    KEY_TTL_FLOOR, S3Store, StaticBackend, StorageBackend, StorageError, StsBackend, VendedKey,
 };
 use krishiv_platform_store::install::volume_copy_key;
 use krishiv_platform_store::{Store, StoreError};
@@ -53,32 +64,50 @@ use krishiv_platform_types::clock::SystemClock;
 use uuid::Uuid;
 
 use crate::log_text::log_error;
-use crate::object_store::{ObjectStoreConfig, PUBLIC_URL};
+use crate::object_store::{
+    KEY_MODE, ObjectStoreConfig, PUBLIC_URL, STS_DIALECT, STS_ROLE_ARN, STS_URL, StoreKeys,
+};
 use crate::s3_transport::StoreTransport;
 use crate::serve::{ServeConfig, ServeError, log, step};
 
-/// The waits between two tries to make the bucket: the first, doubled up to the second.
-const BUCKET_WAITS: (Duration, Duration) = (Duration::from_secs(1), Duration::from_mins(1));
+/// The waits between two tries to make the bucket, or to probe the STS: the first, doubled up to the second.
+const STORE_WAITS: (Duration, Duration) = (Duration::from_secs(1), Duration::from_mins(1));
 
 /// The store of the install's volumes.
 #[derive(Debug)]
 pub enum VolumeStore {
-    /// The object store, with its one configured key.
+    /// The object store.
     Bucket {
-        /// The store.
-        backend: Box<StaticBackend<StoreTransport>>,
+        /// The store, with its one configured key.
+        store: Box<S3Store<StoreTransport>>,
+        /// What uploads and downloads are signed with.
+        keys: StoreKeys,
         /// Whether its bucket is made when it is not there.
         make: bool,
+        /// The managed storage root's folder, for the files of table loads; `None` for an install without one.
+        scratch: Option<ScratchFolders>,
     },
     /// The managed storage root's folder.
-    Folder(FolderBackend),
+    Folder {
+        /// The store.
+        backend: FolderBackend,
+        /// The same folder, for the files of table loads.
+        scratch: ScratchFolders,
+    },
 }
 
 impl fmt::Display for VolumeStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Bucket { .. } => "the object store",
-            Self::Folder(_) => "the managed storage root (no uploads: a folder gives no URLs)",
+            Self::Bucket {
+                keys: StoreKeys::Static,
+                ..
+            } => "the object store, key mode static",
+            Self::Bucket {
+                keys: StoreKeys::Sts(_),
+                ..
+            } => "the object store, key mode sts",
+            Self::Folder { .. } => "the managed storage root (no uploads: a folder gives no URLs)",
         })
     }
 }
@@ -95,24 +124,27 @@ impl VolumeStore {
     /// # Errors
     /// [`ServeError::Config`] when the object store's settings or its client's TLS set-up are refused.
     pub fn from_config(config: &ServeConfig) -> Result<Option<Self>, ServeError> {
+        let root = config.storage_root.as_ref();
         if let Some(object_store) = &config.object_store {
-            return bucket(object_store, &config.console_url).map(|b| {
+            return bucket(object_store, &config.console_url).map(|store| {
                 Some(Self::Bucket {
-                    backend: Box::new(b),
+                    store: Box::new(store),
+                    keys: object_store.keys.clone(),
                     make: object_store.make_bucket,
+                    scratch: root.map(|root| ScratchFolders::new(root.folder())),
                 })
             });
         }
-        Ok(config
-            .storage_root
-            .as_ref()
-            .map(|root| Self::Folder(FolderBackend::new(root.folder()))))
+        Ok(root.map(|root| Self::Folder {
+            backend: FolderBackend::new(root.folder()),
+            scratch: ScratchFolders::new(root.folder()),
+        }))
     }
 
     /// Mounts the files routes over this store, and makes the worker that must run beside them.
     ///
     /// # Errors
-    /// The install's copy key could not be read or made; [`ServeError::Router`] as
+    /// The install's copy key could not be read or made; [`ServeError::Config`] when the STS's address is refused; [`ServeError::Router`] as
     /// [`mount_files`].
     pub async fn mount<S: Clone + Send + Sync + 'static>(
         self,
@@ -129,42 +161,54 @@ impl VolumeStore {
         let keys = CopyKeys::new(key.to_vec(), None)
             .map_err(|e| ServeError::Config(format!("the volumes' copy key: {e}")))?;
         Ok(match self {
-            Self::Bucket { backend, make } => {
-                let backend = Arc::new(*backend);
-                let to_make = make.then(|| Arc::clone(&backend));
-                let sweep = UploadSweep::new(
-                    store.clone(),
-                    Arc::new(SystemClock),
-                    Arc::clone(&backend),
-                    Uuid::new_v4(),
-                );
-                let staging = StagingSweep::new(
-                    store.clone(),
-                    Arc::new(SystemClock),
-                    Arc::clone(&backend),
-                    Uuid::new_v4(),
-                );
-                let versions = VersionKeeper::new(
-                    store.clone(),
-                    Arc::new(SystemClock),
-                    Arc::clone(&backend),
-                    Uuid::new_v4(),
-                );
+            Self::Bucket {
+                store: files,
+                keys: StoreKeys::Static,
+                make,
+                scratch,
+            } => {
+                let to_make = make.then(|| files.clone());
+                let backend = Arc::new(StaticBackend::new(*files));
+                let (router, work) =
+                    BucketWork::over(backend, to_make, scratch, keys, router, store)?;
+                (router, VolumeCopies::Bucket(Box::new(work)))
+            }
+            Self::Bucket {
+                store: files,
+                keys: StoreKeys::Sts(sts),
+                make,
+                scratch,
+            } => {
+                let to_make = make.then(|| files.clone());
+                let records = KeyRecords::start(store.clone());
+                let backend = StsBackend::with_recorder(
+                    *files,
+                    &sts.endpoint,
+                    sts.role_arn,
+                    KEY_TTL_FLOOR,
+                    records,
+                )
+                .map_err(|e| ServeError::Config(format!("the object store's STS: {e}")))?
+                .with_dialect(sts.dialect)
+                .after_probe();
+                let backend = Arc::new(backend);
+                let unprobed = Some(Arc::clone(&backend));
+                let (router, work) =
+                    BucketWork::over(backend, to_make, scratch, keys, router, store)?;
+                let work = Box::new(work);
+                (router, VolumeCopies::StsBucket { work, unprobed })
+            }
+            Self::Folder { backend, scratch } => {
+                let backend = Arc::new(backend);
+                let loads = Box::new(load_sweep(&backend, scratch, store));
                 let (router, copies) = over(backend, keys, router, store)?;
                 (
                     router,
-                    VolumeCopies::Bucket {
+                    VolumeCopies::Folder {
                         copies: Box::new(copies),
-                        sweep: Box::new(sweep),
-                        staging: Box::new(staging),
-                        versions: Box::new(versions),
-                        to_make,
+                        loads,
                     },
                 )
-            }
-            Self::Folder(backend) => {
-                let (router, copies) = over(Arc::new(backend), keys, router, store)?;
-                (router, VolumeCopies::Folder(Box::new(copies)))
             }
         })
     }
@@ -173,7 +217,7 @@ impl VolumeStore {
 fn bucket(
     config: &ObjectStoreConfig,
     console_url: &str,
-) -> Result<StaticBackend<StoreTransport>, ServeError> {
+) -> Result<S3Store<StoreTransport>, ServeError> {
     let refused = |e: &dyn fmt::Display| ServeError::Config(format!("the object store: {e}"));
     let key = VendedKey {
         access_key_id: config.access_key_id.clone(),
@@ -181,7 +225,7 @@ fn bucket(
         session_token: None,
         expires_at: None,
     };
-    let store = S3Store::new(
+    S3Store::new(
         StoreTransport::new().map_err(|e| refused(&e))?,
         &config.endpoint,
         &config.region,
@@ -201,8 +245,7 @@ fn bucket(
             Ok(store.without_public_endpoint())
         }
     })
-    .map_err(|e| refused(&e))?;
-    Ok(StaticBackend::new(store))
+    .map_err(|e| refused(&e))
 }
 
 fn over<S, B>(
@@ -226,24 +269,136 @@ where
     Ok((router, copies))
 }
 
+fn load_sweep<B: StorageBackend>(
+    backend: &Arc<B>,
+    scratch: ScratchFolders,
+    store: &Store,
+) -> LoadSweep<B> {
+    LoadSweep::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::clone(backend),
+        scratch,
+        Uuid::new_v4(),
+    )
+}
+
+/// The copy worker over an object store, with its sweeps.
+#[derive(Debug)]
+pub struct BucketWork<B> {
+    copies: CopyLoop<B>,
+    /// The sweep of uploads nobody completed.
+    sweep: UploadSweep<B>,
+    /// The sweep of the staging folders.
+    staging: StagingSweep<B>,
+    /// The keeper of old versions.
+    versions: VersionKeeper<B>,
+    /// The sweep of the table loads' files; `None` without a managed storage root.
+    loads: Option<Box<LoadSweep<B>>>,
+    /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
+    to_make: Option<Box<S3Store<StoreTransport>>>,
+}
+
+impl<B: StorageBackend + 'static> BucketWork<B> {
+    /// Mounts the files routes over `backend` and makes the work beside them.
+    fn over<S: Clone + Send + Sync + 'static>(
+        backend: Arc<B>,
+        to_make: Option<Box<S3Store<StoreTransport>>>,
+        scratch: Option<ScratchFolders>,
+        keys: CopyKeys,
+        router: ApiRouter<S>,
+        store: &Store,
+    ) -> Result<(ApiRouter<S>, Self), ServeError> {
+        let sweep = UploadSweep::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::clone(&backend),
+            Uuid::new_v4(),
+        );
+        let staging = StagingSweep::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::clone(&backend),
+            Uuid::new_v4(),
+        );
+        let versions = VersionKeeper::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::clone(&backend),
+            Uuid::new_v4(),
+        );
+        let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
+        let (router, copies) = over(backend, keys, router, store)?;
+        let work = Self {
+            copies,
+            sweep,
+            staging,
+            versions,
+            loads,
+            to_make,
+        };
+        Ok((router, work))
+    }
+
+    async fn start(&self) -> Result<(), StoreError> {
+        self.copies.start().await?;
+        self.sweep.start().await?;
+        self.staging.start().await?;
+        self.versions.start().await?;
+        match &self.loads {
+            Some(loads) => loads.start().await,
+            None => Ok(()),
+        }
+    }
+
+    async fn run(&mut self, shutdown: impl Future<Output = ()>) {
+        let store = self.to_make.take();
+        // Beside the worker, not before it: a key that may not make buckets still copies into one that is there.
+        let making = async {
+            if let Some(store) = store {
+                make_bucket(&store).await;
+            }
+            std::future::pending::<()>().await;
+        };
+        let loading = async {
+            match &mut self.loads {
+                Some(loads) => loads.run(report_loads).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = self.copies.run(shutdown, report) => {}
+            () = self.sweep.run(report_sweep) => {}
+            () = self.staging.run(report_staging) => {}
+            () = self.versions.run(report_keeper) => {}
+            () = loading => {}
+            () = making => {}
+        }
+    }
+}
+
+/// The store with keys from its STS.
+type KeyCutter = StsBackend<StoreTransport, KeyRecords>;
+
 /// The copy worker of a [`VolumeStore`], and its sweeps.
 #[derive(Debug)]
 pub enum VolumeCopies {
-    /// Over the object store.
-    Bucket {
-        /// The worker.
-        copies: Box<CopyLoop<StaticBackend<StoreTransport>>>,
-        /// The sweep of uploads nobody completed.
-        sweep: Box<UploadSweep<StaticBackend<StoreTransport>>>,
-        /// The sweep of the staging folders.
-        staging: Box<StagingSweep<StaticBackend<StoreTransport>>>,
-        /// The keeper of old versions.
-        versions: Box<VersionKeeper<StaticBackend<StoreTransport>>>,
-        /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
-        to_make: Option<Arc<StaticBackend<StoreTransport>>>,
+    /// Over the object store with its one key.
+    Bucket(Box<BucketWork<StaticBackend<StoreTransport>>>),
+    /// Over the object store with keys from its STS.
+    StsBucket {
+        /// The worker and the sweeps.
+        work: Box<BucketWork<KeyCutter>>,
+        /// The cutter until its probe has passed.
+        unprobed: Option<Arc<KeyCutter>>,
     },
     /// Over the folder.
-    Folder(Box<CopyLoop<FolderBackend>>),
+    Folder {
+        /// The worker.
+        copies: Box<CopyLoop<FolderBackend>>,
+        /// The sweep of the table loads' files.
+        loads: Box<LoadSweep<FolderBackend>>,
+    },
 }
 
 impl VolumeCopies {
@@ -253,60 +408,49 @@ impl VolumeCopies {
     /// The database.
     pub async fn start(&self) -> Result<(), StoreError> {
         match self {
-            Self::Bucket {
-                copies,
-                sweep,
-                staging,
-                versions,
-                ..
-            } => {
+            Self::Bucket(work) => work.start().await,
+            Self::StsBucket { work, .. } => work.start().await,
+            Self::Folder { copies, loads } => {
                 copies.start().await?;
-                sweep.start().await?;
-                staging.start().await?;
-                versions.start().await
+                loads.start().await
             }
-            Self::Folder(copies) => copies.start().await,
         }
     }
 
     /// Runs the worker until `shutdown` resolves; each file it could not move is logged and tried again. Beside it
-    /// the uploads left open are aborted, the staging folders are cleared, old versions are kept and the install's own
-    /// bucket is made.
+    /// the uploads left open are aborted, the staging folders and the table loads' files are cleared, old versions are
+    /// kept and the install's own bucket is made.
     pub async fn run(&mut self, shutdown: impl Future<Output = ()>) {
         match self {
-            Self::Bucket {
-                copies,
-                sweep,
-                staging,
-                versions,
-                to_make,
-            } => {
-                let backend = to_make.take();
-                // Beside the worker, not before it: a key that may not make buckets still copies into one that is there.
-                let making = async {
-                    if let Some(backend) = backend {
-                        make_bucket(&backend).await;
+            Self::Bucket(work) => work.run(shutdown).await,
+            Self::StsBucket { work, unprobed } => {
+                let cutter = unprobed.take();
+                let probing = async {
+                    if let Some(cutter) = cutter {
+                        probe_keys(&cutter).await;
                     }
                     std::future::pending::<()>().await;
                 };
                 tokio::select! {
-                    () = copies.run(shutdown, report) => {}
-                    () = sweep.run(report_sweep) => {}
-                    () = staging.run(report_staging) => {}
-                    () = versions.run(report_keeper) => {}
-                    () = making => {}
+                    () = work.run(shutdown) => {}
+                    () = probing => {}
                 }
             }
-            Self::Folder(copies) => copies.run(shutdown, report).await,
+            Self::Folder { copies, loads } => {
+                tokio::select! {
+                    () = copies.run(shutdown, report) => {}
+                    () = loads.run(report_loads) => {}
+                }
+            }
         }
     }
 }
 
 /// Makes the bucket, trying until the store says it is there; each failure is logged.
-async fn make_bucket(backend: &StaticBackend<StoreTransport>) {
-    let (mut wait, longest) = BUCKET_WAITS;
+async fn make_bucket(store: &S3Store<StoreTransport>) {
+    let (mut wait, longest) = STORE_WAITS;
     loop {
-        match backend.make_bucket().await {
+        match store.make_bucket().await {
             Ok(true) => return log("volume_bucket_made", "the object store's bucket is made"),
             Ok(false) => return,
             Err(e) => log(
@@ -321,6 +465,32 @@ async fn make_bucket(backend: &StaticBackend<StoreTransport>) {
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(longest);
     }
+}
+
+/// Probes the STS until it passes; each failure is logged with what to look at.
+async fn probe_keys(cutter: &KeyCutter) {
+    let (mut wait, longest) = STORE_WAITS;
+    loop {
+        match cutter.probe().await {
+            Ok(()) => return log("volume_keys_ready", "the object store's STS cuts keys"),
+            Err(e) => log("volume_keys_not_ready", &not_ready(&e, wait)),
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(longest);
+    }
+}
+
+/// Why no keys are cut, and the settings that decide it.
+fn not_ready(error: &StorageError, wait: Duration) -> String {
+    let cause = match error {
+        StorageError::StartProbe { source, .. } => storage_cause(source),
+        other => storage_cause(other),
+    };
+    format!(
+        "no uploads to volumes and no downloads, next try in {} s: {cause}. Check {STS_URL}, {STS_ROLE_ARN} and \
+         {STS_DIALECT} (minio for MinIO), or set {KEY_MODE} to static for one shared key",
+        wait.as_secs()
+    )
 }
 
 /// Logs what went wrong in a pass.
@@ -426,6 +596,23 @@ fn report_keeper(pass: Result<KeeperPass, StoreError>) {
     }
 }
 
+/// Logs what went wrong in a pass of the table loads' sweep: one line for all its workspaces.
+fn report_loads(pass: Result<LoadPass, StoreError>) {
+    const EVENT: &str = "table_load_files_not_cleared";
+    let pass = match pass {
+        Err(e) => return log_error("table_load_sweep_failed", None, &e),
+        Ok(pass) => pass,
+    };
+    let Some(first) = pass.unswept.first() else {
+        return;
+    };
+    let (text, driver) = loads_left(&pass.unswept, first);
+    match driver {
+        Some(driver) => log_error(EVENT, Some(&text), driver),
+        None => log(EVENT, &text),
+    }
+}
+
 /// What to say of the volumes whose versions are not all kept, as [`not_cleared`] says it of staging folders.
 fn not_kept<'a>(
     all: &[UnkeptVolume],
@@ -449,6 +636,25 @@ fn not_kept<'a>(
             ),
             None,
         ),
+    }
+}
+
+/// What to say of the workspaces left, and the database's error if that stopped the first one.
+fn loads_left<'a>(
+    all: &[UnsweptLoads],
+    first: &'a UnsweptLoads,
+) -> (String, Option<&'a (dyn Error + 'static)>) {
+    let context = format!(
+        "workspaces left: {}, the first is {}, files not removed there: {}, next try in {} h",
+        all.len(),
+        first.workspace_id,
+        first.failed,
+        load_sweep::PERIOD.as_hours()
+    );
+    match &first.error {
+        LoadCopyError::Store(e) => (context, Some(e)),
+        LoadCopyError::Storage(e) => (format!("{context}: {}", storage_cause(e)), None),
+        other => (format!("{context}: {other}"), None),
     }
 }
 
@@ -499,6 +705,8 @@ fn storage_cause(storage: &StorageError) -> String {
         StorageError::Io { source, .. } => format!("the store: {}", source.kind()),
         StorageError::WriteTimeout { .. } => "the store did not answer in time".to_owned(),
         StorageError::SourceChanged { .. } => "its staging object was changed".to_owned(),
+        StorageError::TooManyCuts { .. } => "too many new keys were asked for at once".to_owned(),
+        StorageError::NotRecorded { .. } => "the key's record could not be written".to_owned(),
         _ => "the store cannot do what is asked of it".to_owned(),
     }
 }
@@ -619,6 +827,45 @@ mod tests {
     }
 
     #[test]
+    fn load_files_left_are_told_in_one_line() {
+        let left = |error| UnsweptLoads {
+            org_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            failed: 2,
+            error,
+        };
+        let told = |error| {
+            let all = [left(error)];
+            let (text, driver) = loads_left(&all, &all[0]);
+            (text, driver.is_some())
+        };
+        let start = format!(
+            "workspaces left: 1, the first is {}, files not removed there: 2, next try in 1 h",
+            Uuid::nil()
+        );
+        let down = LoadCopyError::Storage(StorageError::WriteTimeout {
+            key: "o/1/w/2/.load/3".to_owned(),
+        });
+        assert_eq!(
+            told(down),
+            (format!("{start}: the store did not answer in time"), false)
+        );
+        let db = || LoadCopyError::Store(StoreError::Database(sqlx::Error::PoolClosed));
+        assert_eq!(told(db()), (start.clone(), true));
+        assert_eq!(
+            told(LoadCopyError::Absent),
+            (format!("{start}: no such file"), false)
+        );
+        for unswept in [vec![], vec![left(db())], vec![left(LoadCopyError::Absent)]] {
+            report_loads(Ok(LoadPass {
+                unswept,
+                ..LoadPass::default()
+            }));
+        }
+        report_loads(Err(StoreError::Database(sqlx::Error::PoolClosed)));
+    }
+
+    #[test]
     fn a_failure_is_told_without_the_files_path() {
         let key = || "o/1/w/2/v/3/files/salaries.csv".to_owned();
         let refused = StorageError::Refused {
@@ -644,6 +891,10 @@ mod tests {
             CopyError::Storage(StorageError::WriteTimeout { key: key() }),
             CopyError::Storage(StorageError::SourceChanged { key: key() }),
             CopyError::Storage(StorageError::SourceGone { key: key() }),
+            CopyError::Storage(StorageError::NotRecorded {
+                prefix: key(),
+                source: key().into(),
+            }),
             CopyError::StagingGone { key: key() },
             CopyError::Raced { key: key() },
             CopyError::Unsupported {

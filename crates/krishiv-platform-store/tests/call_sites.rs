@@ -62,6 +62,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/dispatch.rs",
         "AssertSqlSafe",
     ),
+    // The statement token exchange (C-6) is called by a member with no organization in hand: the verified assertion
+    // names the statement, whose row tells the organization, so the row is read and the record written in it as the
+    // cross-organization role.
+    (
+        "crates/platformd/src/statement_exchange.rs",
+        ".cross_organization()",
+    ),
     // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
     // holder's settings.
     (
@@ -123,6 +130,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     ("crates/platformd/src/serve.rs", ".cross_organization()"),
+    // `platformd serve` reads or makes the install-wide actor key of product events once, at start: one secret
+    // that belongs to no organization, read in a transaction of the cross-organization role; no tenant row.
+    (
+        "crates/platformd/src/serve/events.rs",
+        ".cross_organization()",
+    ),
     // `platformd init` writes the install identity and the one setup or recover link (TN0-2, ID1-1): install-wide
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
@@ -187,6 +200,18 @@ const ALLOWED: &[(&str, &str)] = &[
     // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
     (
         "crates/krishiv-platform-computes/src/stored_limits.rs",
+        ".cross_organization()",
+    ),
+    // The job computes not removed yet, of every organization: ids only, no content; each is then removed in its
+    // own workspace's transaction (computes.md section 6.4).
+    (
+        "crates/krishiv-platform-computes/src/compute_api/job.rs",
+        ".cross_organization()",
+    ),
+    // The query event collectors find a local member's organization and workspace from its id, install-wide, before
+    // they write its events under that holder (OP1-e).
+    (
+        "crates/platformd/src/event_collectors.rs",
         ".cross_organization()",
     ),
 ];
@@ -474,6 +499,8 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-computes/src/statement_api/run.rs",
             // The groups that go with the mode.
             "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // A job's SQL task: the grants of its run-as principal decide what it writes.
+            "crates/krishiv-platform-computes/src/statement_api/task_sessions.rs",
             // The mode of a stored row.
             "crates/krishiv-platform-computes/src/statements.rs",
         ],
@@ -696,23 +723,29 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
 }
 
 /// The functions of the platform's signer that make a token.
-const MINTS: [&str; 5] = [
+const MINTS: [&str; 6] = [
     "compute_internal_token",
     "compute_token",
     "git_sandbox_token",
     "notebook_ticket",
     "sandbox_token",
+    "statement_token",
 ];
 
 /// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
 /// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
-/// route after `RUN` on the compute, the notebook ticket route (through `TicketMint`) after reading the file, with
+/// route after `RUN` on the compute, the statement token route after `RUN` and the compute's surface, the notebook ticket route (through `TicketMint`) after reading the file, with
 /// write access for an edit ticket and the caller's own kernel for a run ticket. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
 /// too, that the sandbox's principal may still run there.
 const MINT_CALLERS: &[(&str, &str, usize)] = &[
     (
         "crates/krishiv-platform-identity/src/compute_token.rs",
         "compute_token",
+        1,
+    ),
+    (
+        "crates/krishiv-platform-identity/src/statement_token.rs",
+        "statement_token",
         1,
     ),
     (

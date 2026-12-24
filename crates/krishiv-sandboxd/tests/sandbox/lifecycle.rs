@@ -176,8 +176,8 @@ fn the_deadline_ends_everything() {
         text.trim().parse().ok()
     });
     let at_ms = now_ms() + 300;
-    let reply = control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
-    assert_eq!(reply, ControlReply::Done);
+    // No reply is awaited: a slow machine may pass the deadline before the agent writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     assert!(!runs(child));
 }
@@ -226,7 +226,8 @@ fn the_end_is_recorded_on_the_pipe_once() {
     assert_eq!(input, "/dev/null\n");
     // The deadline passes after the command's end: the record stays the command's.
     let at_ms = now_ms();
-    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    // No reply is awaited: the agent may exit before it writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     let records = records(pipe);
     assert_eq!(records.len(), 1, "{records:?}");
@@ -238,7 +239,8 @@ fn the_end_is_recorded_on_the_pipe_once() {
 fn a_passed_deadline_is_recorded() {
     let (mut sandbox, mut control, pipe) = Sandbox::with_record("sleep 300");
     let at_ms = now_ms() + 100;
-    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    // No reply is awaited: a slow machine may pass the deadline before the agent writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     let ends: Vec<End> = records(pipe).iter().map(|r| r.end).collect();
     assert_eq!(ends, [End::Deadline]);
@@ -261,7 +263,8 @@ fn the_record_goes_to_a_file_of_the_agents_folder() {
     assert_eq!(EndRecord::decode(&record).unwrap().end, End::Exited(7));
     // The deadline passes after that: the record stays the command's.
     let at_ms = now_ms();
-    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    // No reply is awaited: the agent may exit before it writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     assert_eq!(std::fs::read(&file).unwrap(), record);
 }
@@ -275,10 +278,9 @@ fn an_agent_without_the_promised_pipe_does_not_start() {
 
 /// Sets the deadline to a moment from now, and checks that the agent ends with the exit code of the deadline.
 fn pass_the_deadline(sandbox: &mut Sandbox, control: &mut Connection) {
-    // Late enough for the answer.
     let at_ms = now_ms() + 300;
-    let reply = control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
-    assert_eq!(reply, ControlReply::Done);
+    // No reply is awaited: a slow machine may pass the deadline before the agent writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
 }
 

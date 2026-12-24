@@ -1358,8 +1358,20 @@ code {
   color: var(--muted);
   font-size: 13px;
 }
+/* A failed read: the text, the button and the support id under each other, each with the pane's full width. */
 .k-tree-note.err {
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
   color: var(--text-2);
+}
+.k-tree-note .k-support {
+  max-width: 100%;
+}
+.k-tree-note .k-support code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 @media (pointer: coarse), (max-width: 767px) {
   .k-tree-item {
@@ -1547,6 +1559,10 @@ code {
   to {
     background-position: -200% 0;
   }
+}
+/* Scrolled into view (Lazy.svelte): clear of the top bar. */
+.k-not-loaded {
+  scroll-margin-block: 72px;
 }
 .k-error {
   display: grid;
@@ -1757,10 +1773,17 @@ code {
   background: var(--sel-bg);
   color: var(--text);
 }
+.k-palette li.it .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .k-palette li.it .ctx {
   color: var(--muted);
   font-size: 12px;
   margin-left: auto;
+  white-space: nowrap;
 }
 .k-palette footer {
   display: flex;

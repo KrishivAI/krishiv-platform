@@ -3,7 +3,7 @@
 //! Krishiv Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
 //! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
 //! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, the [`log`] field list and content
-//! wrapper, and what an event takes away ([`Revocation`]).
+//! wrapper, what an event takes away ([`Revocation`]), and the closed registry of product-analytics [`events`].
 //!
 //! No store, no HTTP, no async runtime, no I/O: every other platform crate and the closed repository share it.
 //! No floating-point arithmetic either: `clippy::float_arithmetic` is denied for the whole crate.
@@ -13,6 +13,7 @@
 mod audit;
 pub mod clock;
 mod error;
+pub mod events;
 pub mod flags;
 mod id;
 pub mod log;
@@ -39,8 +40,8 @@ pub use id::{
     ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, KernelId, McpClientId,
     NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
     ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId, SavedQueryId,
-    ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, TriggerId, VolumeId,
-    WebhookId, WorkspaceId, has_id_form,
+    ServicePrincipalId, SessionId, StatementId, TableId, TagAssignmentId, TagId, TeamId, TokenId,
+    TriggerId, TrustRuleId, VolumeId, WebhookId, WorkspaceId, has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,

@@ -5,7 +5,10 @@
 use std::error::Error;
 
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::placement::{ComputePlacement, PlaceFuture, Placement, PlacementRequest};
+use krishiv_platform_api::placement::{
+    ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, Placement, PlacementRequest,
+    ReleaseFuture,
+};
 use krishiv_platform_jobs::dispatch::{Claim, Dispatch, WORKSPACE_RUNNING};
 use krishiv_platform_jobs::executor::Executor;
 use krishiv_platform_jobs::model::TaskKind;
@@ -34,6 +37,14 @@ impl ComputePlacement for OneCompute {
             })
         })
     }
+
+    fn held(&self) -> HeldFuture<'_> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn release<'a>(&'a self, _: &'a HeldCompute) -> ReleaseFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// A workspace with one queued run of a job with `tasks`, its root attempts ready.
@@ -52,6 +63,13 @@ pub(crate) async fn run(tasks: Value) -> Result<(TestDb, Workspace), Box<dyn Err
         .flatten()
         .filter(|t| t.get("after").is_none())
         .filter_map(|t| t["key"].as_str().map(str::to_owned))
+        .collect();
+    let kinds: Vec<String> = tasks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("after").is_none())
+        .filter_map(|t| t["kind"].as_str().map(str::to_owned))
         .collect();
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     sqlx::query(
@@ -92,13 +110,14 @@ pub(crate) async fn run(tasks: Value) -> Result<(TestDb, Workspace), Box<dyn Err
     sqlx::query(
         "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
                                     task_kind, job_version_id, not_before) \
-         SELECT $1, $2, $3, k, 0, 1, 'pending', 'sql', $4, now() FROM unnest($5::text[]) k",
+         SELECT $1, $2, $3, k, 0, 1, 'pending', kind, $4, now() FROM unnest($5::text[], $6::text[]) t(k, kind)",
     )
     .bind(w.org)
     .bind(w.ws)
     .bind(run)
     .bind(version)
     .bind(roots)
+    .bind(kinds)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -123,7 +142,7 @@ pub(crate) async fn claim_at(db: &TestDb, now: Timestamp) -> Result<Vec<Claim>, 
     let pass = Dispatch {
         store: &db.store,
         copy: COPY,
-        kinds: &[TaskKind::Sql],
+        kinds: &[TaskKind::Sql, TaskKind::Python],
         placement: &OneCompute,
         workspace_running: WORKSPACE_RUNNING,
         metrics: uncounted(),

@@ -9,17 +9,25 @@
 //! together: a definition is only ever accepted from the principal it runs as, so a version never runs as the other
 //! one's principal.
 //!
+//! **Statements that may still run.** While the engine has not confirmed that the session of an earlier attempt is closed,
+//! a statement of it may still finish. A repair that would run that attempt's task again is refused
+//! ([`KRISHIV_JOB_SESSION_OPEN`]) until the close is confirmed, or until the person accepts it
+//! ([`RepairRun::accept_unfinished`]): a member that is gone for good may never confirm it.
+//!
 //! The transaction locks the job, then the run, the order of a job's delete. What the pass writes is
 //! `outcome::reopen`.
 
 use std::collections::BTreeMap;
 
+use crate::record::By;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Attempt;
 use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
-use krishiv_platform_api::{Audit, Caller, Method, RouteEntry, store_error};
+use krishiv_platform_api::{Audit, Caller, HttpError, Method, RouteEntry, store_error};
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::{ApiError, ErrorCode, JobId, PlatformId, RunId};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -42,6 +50,9 @@ pub const KRISHIV_JOB_RUN_NOT_FINAL: &str = "KRISHIV_JOB_RUN_NOT_FINAL";
 /// The class of a repair that would run no task.
 pub const KRISHIV_JOB_REPAIR_NOTHING_TO_RUN: &str = "KRISHIV_JOB_REPAIR_NOTHING_TO_RUN";
 
+/// The class of a repair of a task whose earlier statements may still run.
+pub const KRISHIV_JOB_SESSION_OPEN: &str = "KRISHIV_JOB_SESSION_OPEN";
+
 /// Most repair passes of one run.
 pub const MAX_REPAIRS: u32 = 20;
 
@@ -57,7 +68,8 @@ pub static REPAIR_RUN: RouteEntry = RouteEntry::new(
     operation_id: "repair_run",
     summary: "Runs the tasks of a finished run that did not succeed again, with every task after them (RUN on its \
               job); the other tasks keep their results. The run is `queued` again, in its next repair pass. Refused \
-              while the run is not over, and when no task could run. Answers `202` with the run.",
+              while the run is not over, when no task could run, and while an earlier statement of a task to repair \
+              may still run (`KRISHIV_JOB_SESSION_OPEN`), unless `accept_unfinished` is set. Answers `202` with the run.",
     request: Some(schema::<RepairRun>),
     answers: &[Answer::json(202, "The queued run.", schema::<Run>)],
 });
@@ -131,7 +143,7 @@ fn tasks_exist(definition: &JobDefinition, chosen: &[String]) -> Result<(), ApiE
 impl Jobs {
     pub(crate) async fn repair_run(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         run: &str,
         body: &[u8],
@@ -143,15 +155,35 @@ impl Jobs {
         } else {
             object_body(body, "a repair")?
         };
-        let mut tx = self
+        let tx = self
             .store
-            .workspace(caller.org_id, ws)
+            .workspace(by.caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let answer = self
-            .repair_in(&mut tx, &caller, ws, (run, id.as_uuid()), &body)
-            .await?;
-        idempotency::commit(tx, reservation.as_ref(), &answer).await?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+        let made = async {
+            let answer = self
+                .repair_in(attempt.tx(), &by.caller, ws, (run, id.as_uuid()), &body)
+                .await?;
+            // Who accepted that an earlier statement may still finish stays on record.
+            let details: &[(&str, &str)] = if body.accept_unfinished {
+                &[("accept_unfinished", "true")]
+            } else {
+                &[]
+            };
+            by.run(attempt.tx(), &REPAIR_RUN, id.as_uuid(), details)
+                .await?;
+            idempotency::store_answer(attempt.tx(), reservation.as_ref(), &answer).await?;
+            Ok(answer)
+        }
+        .await;
+        let id = id.to_string();
+        let object = Object {
+            kind: "run",
+            id: Some(&id),
+            name: None,
+        };
+        let answer = by.end(attempt, &REPAIR_RUN, object, made).await?;
         Ok(answer.into_response())
     }
 
@@ -246,6 +278,7 @@ impl Jobs {
                     "Leave `tasks` out to repair every task that did not succeed.",
                 )
             })?;
+        settle_open_sessions(tx, &holder(caller, ws), id, body.accept_unfinished).await?;
         let run = Self::find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just repaired is not found"))?;
@@ -255,6 +288,52 @@ impl Jobs {
         );
         Ok(answer)
     }
+}
+
+/// The sessions of the run `id`, just opened again, that are not confirmed closed and belong to a task of the new pass:
+/// refused, or given up when the person accepted that their statements may still finish. The Sweeper closes them still.
+async fn settle_open_sessions(
+    tx: &mut TenantTx,
+    holder: &Holder,
+    id: Uuid,
+    accepted: bool,
+) -> Result<(), ApiError> {
+    let open = "r.org_id = $2 AND r.workspace_id = $3 AND r.id = $1 \
+                AND a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id AND a.repair_pass < r.repair_pass AND a.task_key = ANY(r.repair_set) \
+                AND a.engine_session_id IS NOT NULL AND a.session_closed_at IS NULL AND a.close_waived_at IS NULL";
+    if accepted {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE task_attempts a SET close_waived_at = now() FROM runs r WHERE {open}"
+        )))
+        .bind(id)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        return Ok(());
+    }
+    let waits: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM task_attempts a, runs r WHERE {open})"
+    )))
+    .bind(id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    if waits {
+        return Err(ApiError::new(
+            ErrorCode::NotReady,
+            "A statement of an earlier attempt of this run may still be running.",
+        )
+        .with_class(KRISHIV_JOB_SESSION_OPEN, None)
+        .with_hint(
+            "Repair the run again in a minute. If this stays, set `accept_unfinished`: the old statement may then \
+             still finish, next to the repaired task.",
+        ));
+    }
+    Ok(())
 }
 
 /// What a repair of the run `id` with `version` executes; `current` is the job's row.
@@ -297,7 +376,9 @@ async fn source(
             "The last queries of this run are still being stopped.",
         )
         .with_class(KRISHIV_JOB_RUN_NOT_FINAL, None)
-        .with_hint("Repair the run again in a minute."));
+        .with_hint(
+            "Repair the run again in a minute. If this stays, repair it with `version: original`, or start a new run.",
+        ));
     }
     let definition = outcome::definition(tx, holder, version)
         .await
