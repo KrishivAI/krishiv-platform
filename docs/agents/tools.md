@@ -124,7 +124,9 @@ A workspace setting, `mcp_data_tools`, decides what callers over the platform MC
 A tool that the setting leaves out is not listed, and a direct call of it answers `KRISHIV_MCP_TOOL_DISABLED`
 without running anything. A change applies from the next request.
 
-When the value is not `on`, strings, numbers and comments in the SQL of a verified query are answered as `?`.
+When the value is not `on`, the SQL of a verified query is answered with every quoted string and number as `?` and
+without its comments. Where the end of a literal is in doubt (a backslash, `$$`, an unclosed quote or comment), the
+whole statement is `?`. The question of a verified query is answered as written, so keep row values out of it.
 
 ## Planned tools *(design)*
 
