@@ -1043,6 +1043,7 @@ async fn a_remembered_wake_of_a_compute_stopped_since_is_refused() -> TestResult
     start::ask_stop(&db.store, &key, &outside).await?;
     let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    Ok(())
 }
 
 #[tokio::test]
