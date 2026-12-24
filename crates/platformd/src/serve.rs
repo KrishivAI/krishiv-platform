@@ -93,7 +93,7 @@ use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
-use krishiv_platform_api::limits::{Limits as RequestPoints, RequestLimits, mount_limits};
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
@@ -173,7 +173,7 @@ mod reports;
 mod routes;
 use listeners::{browser_origin, forwarded, published_on_loopback};
 pub use listeners::{check_plain_listener, listen_loopback};
-use routes::{identity_entries, identity_routes};
+use routes::{frame_routes, identity_entries, identity_routes};
 
 use crate::access_check::SessionAccess;
 use crate::access_mount::access_routes;
@@ -1031,19 +1031,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
         // Before the mounts: only what is mounted after it is recorded.
         .events(events.as_ref().map(|(events, ..)| Arc::clone(events)));
-    // The request points (PL3), when the admin turned them on; set before the first mount, so every route has them.
-    let router = if config.limits.enabled {
-        router.limits(RequestPoints::new(store.clone(), config.limits))
-    } else {
-        router
-    };
-    let router = mount_limits(
-        router
-            .mount_version()?
-            .mount_audit_actions()?
-            .mount_product_events()?,
-    )?;
     // Plain functions: what they move stays off this future's stack frame, which every start pays for.
+    let router = frame_routes(router, &store, config.limits)?;
     let router = identity_routes(router)?;
     let router = access_routes(router, &store, access)?;
     let router = ext.tenancy.mount(router, &store)?;
