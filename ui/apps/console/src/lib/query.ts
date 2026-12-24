@@ -38,6 +38,7 @@ export const keys = {
   servicePrincipals: () => ["org", "service_principal", "list"] as const,
   servicePrincipal: (id: string) => ["org", "service_principal", "one", id] as const,
   serviceTokens: (id: string) => ["org", "token", id] as const,
+  trustRules: (id: string) => ["org", "trust_rule", id] as const,
   // Agents: the list and each agent sit under the events' subject `agent`, the credentials of one
   // under `agent_credential`.
   agentAll: () => ["org", "agent"] as const,
@@ -52,6 +53,9 @@ export const keys = {
   providers: () => ["org", "oidc_provider", "list"] as const,
   systemHealth: () => ["org", "system", "health"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
+  analyticsSettings: () => ["org", "setting", "analytics"] as const,
+  /** Whether the sample data is there: under `object`, so a change of the catalog asks again. */
+  sampleLoaded: (ws: string) => ["w", ws, "object", "sample"] as const,
   // The access page's keys: members, the roles bound to them, and grants by object.
   accessMembers: (ws: string) => ["w", ws, "workspace_member", "list"] as const,
   /** The picker's answer for Add members: what it finds follows no event. */

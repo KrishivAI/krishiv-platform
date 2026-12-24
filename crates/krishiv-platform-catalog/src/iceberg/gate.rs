@@ -16,6 +16,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use krishiv_platform_api::Caller;
+use krishiv_platform_store::TenantTx;
 use uuid::Uuid;
 
 use crate::iceberg::error::IcebergError;
@@ -68,6 +69,23 @@ pub enum Object<'a> {
     },
 }
 
+/// Which rows a list below one object reads ([`View::children`]). It may be too wide, never too narrow: the list
+/// puts it in its statement, and [`View::sees`] still decides each row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Children {
+    /// Every row.
+    All,
+    /// Only the rows with one of these ids, and those `owner` owns.
+    Only {
+        /// The ids.
+        ids: Vec<Uuid>,
+        /// The caller.
+        owner: Uuid,
+    },
+    /// No row: the caller sees nothing below the object.
+    None,
+}
+
 /// The caller's access in one workspace, for one request.
 pub trait View: Send + Sync {
     /// Whether the caller sees the object: some verb on it and `USE` on every object above
@@ -76,6 +94,13 @@ pub trait View: Send + Sync {
 
     /// Whether the caller holds `verb` on the object (`MANAGE` covers the verbs below it, rule 3).
     fn may(&self, verb: Verb, object: Object<'_>) -> bool;
+
+    /// Which rows a list of a catalog's schemas or of a schema's tables reads, so that a caller who sees three
+    /// tables of a hundred thousand is not answered from the first thousand names. It never leaves out a row the
+    /// caller sees; an implementation that cannot tell answers [`Children::All`].
+    fn children(&self, _parent: Object<'_>) -> Children {
+        Children::All
+    }
 
     /// The workspace's permission version the view was read at: a load's `ETag` covers it, so a grant change
     /// ends every `304`.
@@ -86,7 +111,11 @@ pub trait View: Send + Sync {
 pub type ViewFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Option<Box<dyn View>>, IcebergError>> + Send + 'a>>;
 
-/// Makes the caller's [`View`] of a workspace.
+/// A future that answers the ids of the policies on an object.
+pub type PolicedFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<Uuid>, IcebergError>> + Send + 'a>>;
+
+/// Makes the caller's [`View`] of a workspace, and says which policies shape its reads there.
 pub trait Gate: Send + Sync {
     /// The caller's view of the workspace for this request, or `None` when the caller does not see the
     /// workspace. The routes answer `None` as an absent warehouse, and refuse a workspace that is deleted or not
@@ -96,4 +125,15 @@ pub trait Gate: Send + Sync {
     /// workspace), never from the replica's decision cache: [`View::may`] answers `MANAGE` decisions, which rule 8
     /// never serves from a cache, and the view cannot tell which verbs it will be asked.
     fn view<'a>(&'a self, caller: &'a Caller, workspace_id: Uuid) -> ViewFuture<'a>;
+
+    /// The row filters and column masks that apply to the caller's read of the object, read in `tx`, the
+    /// workspace's; none when the caller reads it as it is. An Iceberg client gets a table's files whole, so the
+    /// routes refuse it the table when there is one.
+    fn policed<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        object: Object<'a>,
+    ) -> PolicedFuture<'a>;
 }

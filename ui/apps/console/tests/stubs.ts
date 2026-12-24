@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
 // capability report and the version. A route that no row serves yet has no answer here, as on the server, so a page
-// that calls one fails its tests (src/lib/api/served.test.ts holds the list). `settled` waits for the frame's reads
+// that calls one fails its tests (src/lib/api/served.test.ts holds the list); the setup read has one, all steps done, so Home stays Home. `settled` waits for the frame's reads
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
@@ -10,6 +10,7 @@ import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
+import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
 export const ME = {
   id: "m-1",
@@ -63,13 +64,16 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
-/** Each organization setting the sign-in page edits: the defaults of identity section 6a, one of them set. */
+/** Each organization setting the console edits: the sign-in page's (the defaults of identity section 6a, one of them
+ * set) and the product analytics of the settings page. */
 export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
+      { key: "analytics.events", value: "off", version: 0 },
+      { key: "analytics.retention_days", value: 90, version: 2 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -168,6 +172,47 @@ export const SYSTEM_HEALTH = {
     { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
   ],
 };
+
+/** The backup schedule: daily, kept in the install's own object store, which is on the same machine. */
+export const BACKUP_SCHEDULE = {
+  enabled: true,
+  cron: "0 2 * * *",
+  timezone: "UTC",
+  keep: 7,
+  target: "install",
+  targets: [
+    { name: "install", same_machine: true },
+    { name: "offsite", same_machine: false },
+  ],
+  next_at: "2026-11-29T02:00:00Z",
+  version: 3,
+};
+
+const backup = (id: string, day: string, more: object) => ({
+  id: `bkp_01jde6x3rgf8xsrbaebxn7${id}`,
+  state: "complete",
+  trigger: "schedule",
+  target: "install",
+  platform_version: "0.3.0",
+  requested_at: `${day}T02:00:00Z`,
+  started_at: `${day}T02:00:04Z`,
+  finished_at: `${day}T02:01:16Z`,
+  size_bytes: 48_234_496,
+  ...more,
+});
+export const BACKUP_ASKED = {
+  id: "bkp_01jde6x3rgf8xsrbaebxn7q9zz",
+  state: "queued",
+  trigger: "manual",
+  target: "install",
+  requested_at: "2026-11-28T17:41:00Z",
+};
+/** The backups, newest first: one that failed, one made by the schedule, and one before an upgrade that was tried. */
+export const BACKUPS = [
+  backup("q9c3", "2026-11-28", { state: "failed", reason: "target_unreachable", size_bytes: null }),
+  backup("q9c2", "2026-11-27", {}),
+  backup("q9c1", "2026-11-26", { trigger: "upgrade", target: "offsite", verified_at: "2026-11-26T09:30:00Z" }),
+];
 
 /** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
 export const MONITORING_OVERRIDES = {
@@ -622,6 +667,40 @@ export const SERVICE_TOKENS = {
   ],
 };
 
+/** Two rules of `ci-deploy`: a GitHub branch, used, and a cluster's workload with pasted keys and no end. */
+export const TRUST_RULES = {
+  items: [
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3ca",
+      provider: "github",
+      issuer: "https://token.actions.githubusercontent.com",
+      claims: { repository_id: "702913345", repository_owner_id: "1843201", ref: "refs/heads/main" },
+      scope: "run",
+      workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37a"],
+      token_minutes: 15,
+      expires_at: "2027-01-12T09:00:00Z" as string | undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-10-14T09:00:00Z",
+      last_used_at: "2026-11-28T02:00:00Z" as string | undefined,
+      keys_pasted: false,
+    },
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cb",
+      provider: "kubernetes",
+      issuer: "https://kubernetes.default.svc.cluster.local",
+      claims: { sub: "system:serviceaccount:etl:nightly" },
+      scope: "read",
+      workspaces: [],
+      token_minutes: 60,
+      expires_at: undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-11-02T09:00:00Z",
+      last_used_at: undefined,
+      keys_pasted: true,
+    },
+  ],
+};
+
 /** The person's credentials: a password, an authenticator app, two passkeys, eight recovery codes left. */
 export const CREDENTIALS = {
   items: [
@@ -1054,6 +1133,59 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   cat_samples: { items: [] },
 };
+
+/** The workspace's governed tags: one with a list of values, one that takes none. */
+export const TAGS = {
+  items: [
+    {
+      id: "tag_level",
+      key: "sensitivity",
+      allowed_values: ["public", "internal", "personal data"],
+      description: "How careful to be with the data.",
+      owner: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+      version: 3,
+    },
+    {
+      id: "tag_reviewed",
+      key: "reviewed",
+      allowed_values: [],
+      owner: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-02T09:00:00Z",
+      version: 1,
+    },
+  ],
+} satisfies { items: components["schemas"]["Tag"][] };
+/** Where the tag with values is: a table, and one column of another. The list gives an object's last name only. */
+export const TAGGED = {
+  items: [
+    {
+      id: "tga_order",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "table/tbl_order",
+      name: "order",
+      value: "internal",
+      assigned_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      assigned_at: "2026-11-20T09:00:00Z",
+    },
+    {
+      id: "tga_email",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "view/tbl_people",
+      name: "people",
+      column: "email",
+      value: "personal data",
+      assigned_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      assigned_at: "2026-11-21T09:00:00Z",
+    },
+  ],
+} satisfies components["schemas"]["TagAssignmentPage"];
 
 /** The workspace's compute policies: a team's, a service principal's, and one for someone who is no member. */
 export const COMPUTE_POLICIES = {
@@ -1667,6 +1799,16 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
+const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
+
+/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default, so Home stays Home. */
+export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
+  sample: { state: extra.sample ?? "absent", operation: null },
+  dismissed: extra.dismissed ?? false,
+});
+
 /** Every request to the API, in order, for the tests that check what was sent. */
 /** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
  * session, and the relay's read of it (the console's proposed envelope, `#lib/notebooks/calls.ts`). */
@@ -1692,7 +1834,6 @@ export const NOTEBOOK_SESSION = {
   id: "nbs_1",
   file_id: NB_FILE,
   compute: "default",
-  connect_session_id: "cs-7f3a",
   kernels: [],
   created_at: NOW,
 };
@@ -2007,6 +2148,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let quietSince = Date.now();
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
+  const decisions: Decisions = new Map();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -2046,7 +2188,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
-    (route) => route.fulfill({ json: { cells: [] } }),
+    (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
   /** How many calls each override has answered. */
@@ -2072,6 +2214,17 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       return;
     }
     // A password change: a current password starting with `wrong` is `400 wrong_password`, any other a 204.
+    if (method === "PUT" && url.pathname === "/api/v1/org/system/backup-schedule") {
+      const set = route.request().postDataJSON() as object;
+      await route.fulfill({ json: { ...BACKUP_SCHEDULE, ...set, version: BACKUP_SCHEDULE.version + 1 } });
+      answer(url);
+      return;
+    }
+    if (method === "POST" && url.pathname === "/api/v1/org/system/backups") {
+      await route.fulfill({ status: 202, json: BACKUP_ASKED });
+      answer(url);
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/v1/me/credentials/password:change") {
       const { current } = route.request().postDataJSON() as { current: string };
       await (current.startsWith("wrong")
@@ -2099,8 +2252,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
-    // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
-    if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
+    // A service principal, its tokens and its trust rules: a delete is a 204; a name another has (any case) is a 409.
+    if (
+      method === "DELETE" &&
+      /^\/api\/v1\/org\/service-principals\/[^/]+(\/(tokens|trust-rules)\/[^/]+)?$/.test(url.pathname)
+    ) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -2151,7 +2307,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         return;
       }
     }
-    const json = answerFor(method, url, route.request());
+    const json = answerFor(method, url, route.request(), decisions);
     if (json === undefined) {
       await route.fulfill({
         status: 404,
@@ -2194,7 +2350,7 @@ function servicePrincipalConflict(method: string, path: string, request: Request
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
 }
 
-function answerFor(method: string, url: URL, request: Request): unknown {
+function answerFor(method: string, url: URL, request: Request, decisions: Decisions): unknown {
   const path = url.pathname;
   if (method === "GET") {
     switch (path) {
@@ -2221,6 +2377,9 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
+        return onboarding();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -2233,6 +2392,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return MY_SESSIONS;
       case "/api/v1/org/system/health":
         return SYSTEM_HEALTH;
+      case "/api/v1/org/system/backup-schedule":
+        return BACKUP_SCHEDULE;
+      case "/api/v1/org/system/backups":
+        return { items: BACKUPS };
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -2241,6 +2404,12 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
+        return TAGS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level":
+        return TAGS.items[0];
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/assignments":
+        return TAGGED;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies":
         return COMPUTE_POLICIES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies/compliance":
@@ -2365,6 +2534,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
+  const proposal = proposalAnswer(method, path, decisions);
+  if (proposal) return proposal;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
@@ -2373,7 +2544,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       version: 1,
       created_at: NOW,
     };
-  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens)?$/.exec(path);
+  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens|\/trust-rules)?$/.exec(path);
   const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
   if (sp && spPath[2] === undefined && method === "GET") return sp;
   if (sp && spPath[2] === undefined && method === "PATCH")
@@ -2390,6 +2561,24 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       // Not shaped like a real token: the secret scan reads test files too.
       secret: "ksat_example_example_example",
     };
+  if (sp && spPath[2] === "/trust-rules" && method === "GET")
+    return sp.name === "ci-deploy" ? TRUST_RULES : { items: [] };
+  if (sp && spPath[2] === "/trust-rules" && method === "POST") {
+    const sent = request.postDataJSON() as { claims?: Record<string, string> };
+    const rule = {
+      ...TRUST_RULES.items[0],
+      issuer: "https://token.actions.githubusercontent.com",
+      scope: "read",
+      workspaces: [],
+      token_minutes: 15,
+      ...sent,
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cz",
+      last_used_at: undefined,
+    };
+    return sent.claims?.environment
+      ? { rule, warning: "Give the environment deployment branch rules in GitHub: the platform cannot see them." }
+      : { rule };
+  }
   const teamPath = /^\/api\/v1\/org\/teams\/([^/]+)(\/members)?$/.exec(path);
   const team = teamPath && TEAMS.items.find((t) => t.id === teamPath[1]);
   if (team && teamPath[2] === undefined && method === "GET") return team;
@@ -2451,9 +2640,12 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
+  // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
+      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+        url.searchParams.get("object") ?? "",
+      )
       ? GRANTS
       : undefined;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")

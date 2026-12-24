@@ -232,6 +232,7 @@ impl BrowseRoutes {
                 message: "You may not create a catalog in this workspace.",
                 action: write.action(),
                 privilege: "CREATE CATALOG",
+                policies: Vec::new(),
                 party: (id.to_owned(), principal),
                 kind: "workspace",
             });

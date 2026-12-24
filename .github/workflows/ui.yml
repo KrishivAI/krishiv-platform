@@ -5,16 +5,17 @@
 # format, unit tests, the generated files, two reproducible builds, the built-file scan and budgets on the runner (job
 # `ui`); the Playwright run (policy, U6 page gates, screenshots) in the pinned Playwright image, with no network, in
 # jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue,
-# nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule or a dispatch only. vps2 only for
+# nightly and a pull request that is ready for review; `e2e-timing` on a schedule or a dispatch only. vps2 only for
 # nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
-# own: ci.yml's governs the run that calls this one.
+# own: ci.yml's governs the run that calls this one. On a draft pull request (`full` is false) job `ui` stops after
+# the unit tests: no builds, no built-file checks.
 name: ui
 
 on:
   workflow_call:
     inputs:
       full:
-        description: run the Playwright e2e shards (the merge queue, main, nightly, `run-full-ci`)
+        description: run the Playwright e2e shards (a ready pull request, the merge queue, nightly)
         type: boolean
         required: true
     outputs:
@@ -61,10 +62,13 @@ jobs:
           pnpm check
           pnpm test:unit
       - name: Two builds of one commit are identical (TA5.2)
+        if: inputs.full
         run: ./scripts/check-reproducible.sh
       - name: Build (the files the checks and Playwright read)
+        if: inputs.full
         run: pnpm build
       - name: Built files and budgets (U5, U6)
+        if: inputs.full
         run: pnpm check:built
 
   e2e:
@@ -105,6 +109,10 @@ jobs:
         run: pnpm build
       - name: Playwright in the pinned image (policy, U6 pages, screenshots), shard ${{ matrix.shard }} of 3
         run: ./scripts/e2e-container.sh --project chromium --fully-parallel --shard=${{ matrix.shard }}/3
+      # The Git panel is off in releases (`GIT_SERVED`); its tests run on a build of their own with it on.
+      - name: Git panel tests (a build with the panel on)
+        if: matrix.shard == 1
+        run: ./scripts/e2e-container.sh -c playwright.git.config.ts
       # A cancelled or timed-out job kills the docker client, not the container; stop it before the next job
       # checks out into this workspace. Only once checkout has put the script here (a failed checkout would add a
       # second red step).

@@ -114,10 +114,22 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The view lineage loop's list of the due views of every organization (LI-1e): ids only, limited; each claim and
+    // write opens the view's own workspace. Its start registers the loop as a writer of lineage, an install-wide row.
+    (
+        "crates/krishiv-platform-records/src/view_lineage.rs",
+        ".cross_organization()",
+    ),
     // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
     // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
     (
         "crates/platformd/src/webhook_sender.rs",
+        ".cross_organization()",
+    ),
+    // Test code only: the unit tests of the run-log retention step open the transaction the housekeeping loop hands the
+    // step in production. The step itself (`retention.rs`) opens none.
+    (
+        "crates/platformd/src/task_logs/tests.rs",
         ".cross_organization()",
     ),
     // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
@@ -227,6 +239,12 @@ const ALLOWED: &[(&str, &str)] = &[
     (
         "crates/platformd/src/event_collectors.rs",
         ".cross_organization()",
+    ),
+    // A module of tests only: it fills a test database's rows, in the workspace's own transaction, from literals and
+    // ids that the test draws.
+    (
+        "crates/platformd/src/view_lineage/tests.rs",
+        "AssertSqlSafe",
     ),
 ];
 

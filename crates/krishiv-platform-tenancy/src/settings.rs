@@ -6,7 +6,7 @@
 //!
 //! **The keys** are a closed list ([`KEYS`]); any other is `404`. A value is stored as JSON text in
 //! `workspace_settings` (the workspace's own transaction); a `PUT` of another shape is `400` with the field
-//! `value`. Phase 1 has seven:
+//! `value`. They are:
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
@@ -17,9 +17,16 @@
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
 //! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
 //! | `statement.read_threshold_bytes` | bytes `>= 0` | 10 GB (`computes.md`, UI8) |
+//! | `package_hosts` | a list of `{name, port}`, at most 100 | `[]` (`sandboxes.md`) |
 //!
 //! `compute.default` is checked for an id's form only; that the compute exists is the reader's to check (a
 //! compute removed later leaves the setting as it was).
+//!
+//! `package_hosts` are the hosts a task that installs packages may reach. [`AllowedHost::list`] checks the list here
+//! and is what its reader uses (no sandbox reads it yet): an exact lower-case host name each, with one port over
+//! TLS, or without a port for HTTP on 80 and HTTPS on 443. A host with a port is for that port only. It
+//! holds no credentials. The workspace's network still limits the list: an allowlist can narrow it, and a trial
+//! network leaves none of it.
 //!
 //! **An unset key** reads as its default with `version` 0 and `set_at` the workspace's `created_at`; a `PUT` with
 //! `If-Match: "0"` (or none) makes the row at version 1. Every later `PUT` raises the version, and the write is
@@ -39,6 +46,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError};
 use krishiv_platform_identity::tenancy::{SETTING, SETTING_PUT};
 use krishiv_platform_identity::{Setting, SettingValue};
+use krishiv_platform_sandbox_backend::AllowedHost;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
@@ -63,6 +71,8 @@ pub enum Shape {
     Bytes,
     /// A count `>= 1`.
     Count,
+    /// A list of [`AllowedHost`].
+    Hosts,
 }
 
 /// A key's default.
@@ -74,6 +84,8 @@ pub enum Initial {
     Int(i64),
     /// `null`.
     Null,
+    /// A list of nothing.
+    EmptyList,
 }
 
 /// 10^9 bytes: the spec's GB.
@@ -100,6 +112,7 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         Shape::Bytes,
         Initial::Int(10 * GB),
     ),
+    ("package_hosts", Shape::Hosts, Initial::EmptyList),
 ];
 
 /// Mounts `GET` and `PUT /api/v1/w/{ws}/settings/{key}` on `router`.
@@ -129,12 +142,14 @@ pub fn default_of(key: &str) -> Option<Value> {
         Initial::Bool(b) => Value::Bool(b),
         Initial::Int(n) => Value::from(n),
         Initial::Null => Value::Null,
+        Initial::EmptyList => Value::Array(Vec::new()),
     })
 }
 
 /// Checks `value` against `shape`.
 fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
     let count_from = |least: i64| value.as_i64().is_some_and(|n| n >= least);
+    let hosts;
     let (ok, problem) = match shape {
         Shape::Bool => (value.is_boolean(), "true or false"),
         Shape::ComputeOrNull => (
@@ -147,6 +162,10 @@ fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
         ),
         Shape::Bytes => (count_from(0), "a whole number of bytes, 0 or more"),
         Shape::Count => (count_from(1), "a whole number, 1 or more"),
+        Shape::Hosts => {
+            hosts = AllowedHost::list(value).err().map(|p| p.to_string());
+            (hosts.is_none(), hosts.as_deref().unwrap_or_default())
+        }
     };
     if ok {
         return Ok(());
@@ -461,6 +480,9 @@ mod tests {
         assert!(check_value(Shape::Bytes, &json!(1.5)).is_err());
         assert!(check_value(Shape::Count, &json!(0)).is_err());
         assert!(check_value(Shape::Count, &json!(1)).is_ok());
+        assert!(check_value(Shape::Hosts, &json!([{"name": "pypi.org"}])).is_ok());
+        assert!(check_value(Shape::Hosts, &json!(["pypi.org"])).is_err());
+        assert!(check_value(Shape::Hosts, &Value::Null).is_err());
     }
 
     /// Nit 2 of Fable 8254378: the write itself refuses a workspace that is no longer `active`.

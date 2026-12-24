@@ -39,6 +39,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { sessionEndedHref } from "#lib/nav.ts";
+  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   const SOON_MS = 5 * 60_000;
@@ -198,6 +199,7 @@
   const title = $derived(recover ? m.recoverTitle() : m.title());
 
   function home() {
+    forgetSetupRedirects(); // a reinstall at the same address: the browser may remember the old install's first run
     queryClient.clear();
     void goto(resolve("/"), { replaceState: true }); // `/` opens the new workspace
   }
