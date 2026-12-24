@@ -1110,7 +1110,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(&metrics),
-    );
+    )
+    .rates(size_rates());
     let router = krishiv_platform_jobs::mount(router, &jobs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
     let projects = Projects::new(

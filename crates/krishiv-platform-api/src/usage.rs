@@ -113,6 +113,13 @@ pub fn usage_entries() -> Vec<&'static RouteEntry> {
     vec![&GET_USAGE]
 }
 
+/// What the running time `sizes` (microseconds by compute size) costs at `rates`, rounded down as [`GET_USAGE`] rounds
+/// it; `None` without a rate for each size that ran.
+#[must_use]
+pub fn cost_of(rates: &BTreeMap<String, u64>, sizes: &BTreeMap<String, i64>) -> Option<i64> {
+    cost::price(rates, sizes, std::iter::empty()).total
+}
+
 /// The query parameters.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

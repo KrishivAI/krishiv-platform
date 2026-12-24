@@ -421,6 +421,51 @@ pub async fn usage(
     })
 }
 
+/// What the runs `$1` (uuids) with the public ids `$2` were charged, by run and size. A job compute is its run's whole:
+/// idle and unattributed time too. On any other compute a run has the time of its queries.
+///
+/// A late correction is a pair on whichever compute it lands, the query's time and as much less unattributed time, so on
+/// a job compute it adds nothing to the whole. The query's row counts for its run unless the query ran on the run's own
+/// compute (`corrects_compute_id`), whose hours hold the time already. A correction that does not name that compute was
+/// written before the column was, and is left out: a cost is never counted twice.
+const RUN_SIZES: &str = "\
+    WITH r AS (SELECT * FROM unnest($1::uuid[], $2::text[]) AS r (run, public)) \
+    SELECT x.run, x.compute_size, sum(x.quantity_us)::bigint AS us FROM ( \
+        SELECT r.run, u.compute_size, u.quantity_us FROM r \
+            JOIN computes c ON c.job_run_id = r.run \
+            JOIN usage_hours u ON u.compute_id = c.id::text \
+            WHERE u.billable \
+        UNION ALL \
+        SELECT r.run, u.compute_size, u.quantity_us FROM r \
+            JOIN usage_hours u ON u.job_run_id = r.public \
+            WHERE u.billable \
+              AND (u.attribution <> 'late_correction' OR u.corrects_compute_id IS NOT NULL) \
+              AND NOT EXISTS (SELECT 1 FROM computes c WHERE c.job_run_id = r.run \
+                  AND c.id::text = coalesce(u.corrects_compute_id, u.compute_id))) x \
+    GROUP BY x.run, x.compute_size HAVING sum(x.quantity_us) <> 0";
+
+/// The billable running time of each of the job runs `runs` (its uuid and its public id), in microseconds by compute
+/// size. A run that nothing was charged to is absent.
+///
+/// # Errors
+/// A database refusal.
+pub async fn run_sizes(
+    tx: &mut TenantTx,
+    runs: &[(Uuid, String)],
+) -> Result<BTreeMap<Uuid, BTreeMap<String, i64>>, StoreError> {
+    let (ids, public): (Vec<Uuid>, Vec<String>) = runs.iter().cloned().unzip();
+    let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(RUN_SIZES)
+        .bind(ids)
+        .bind(public)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut sizes: BTreeMap<Uuid, BTreeMap<String, i64>> = BTreeMap::new();
+    for (run, size, us) in rows {
+        sizes.entry(run).or_default().insert(size, us);
+    }
+    Ok(sizes)
+}
+
 /// The computes the workspace registered and does not run, by name: id and name. Nobody measures their running time.
 ///
 /// # Errors

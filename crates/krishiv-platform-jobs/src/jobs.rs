@@ -238,6 +238,8 @@ pub struct Jobs {
     pub(crate) store: Store,
     holds: Arc<dyn HoldsCheck>,
     pub(crate) metrics: Arc<Metrics>,
+    /// The operator's cost of an hour of each size that has one.
+    pub(crate) rates: Arc<BTreeMap<String, u64>>,
 }
 
 impl std::fmt::Debug for Jobs {
@@ -533,7 +535,7 @@ fn path_key(name: &str) -> Option<String> {
 
 /// The database's time: what decides a trigger's next fire. This copy's own clock may be ahead, and
 /// a fire it takes for past would be lost.
-async fn database_now(tx: &mut TenantTx) -> Result<jiff::Timestamp, ApiError> {
+pub(crate) async fn database_now(tx: &mut TenantTx) -> Result<jiff::Timestamp, ApiError> {
     let micros: i64 = sqlx::query_scalar(DATABASE_NOW)
         .fetch_one(&mut **tx)
         .await
@@ -688,7 +690,15 @@ impl Jobs {
             store,
             holds,
             metrics,
+            rates: Arc::default(),
         }
+    }
+
+    /// With the operator's rates, which the run reads price a run at; without one a run has no cost.
+    #[must_use]
+    pub fn rates(mut self, rates: BTreeMap<String, u64>) -> Self {
+        self.rates = Arc::new(rates);
+        self
     }
 
     /// Whether `caller` holds `verb` on jobs of workspace `ws` beyond their own.

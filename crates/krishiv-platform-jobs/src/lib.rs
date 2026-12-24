@@ -11,6 +11,7 @@
 //! the journey tests, `#[ignore]` until their step lands.
 
 pub mod api;
+mod cost;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;

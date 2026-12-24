@@ -8160,6 +8160,15 @@ export interface components {
          */
         Run: {
             actor?: components["schemas"]["JobPrincipal"] | null;
+            /**
+             * Format: int64
+             * @description What the run's computes cost, at today's rates, in the smallest unit of the operator's currency: its job
+             *     compute's whole running time, and its queries' share of other computes. It grows until the usage hours are
+             *     final. `None` while a size that ran has no rate, while nothing is charged to the run yet, once its usage hours
+             *     are gone (35 days after it was queued), and in the answer of a change (only `GET /runs` and `GET /runs/{run}`
+             *     work it out).
+             */
+            cost?: number | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
