@@ -16,8 +16,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_backup::{
-    BackupError, Facts, KeepRecord, Kept, Kit, MANIFEST_FORMAT, Manifest, Part, Place, Sealer,
-    Vault, Why, WorkerKeys, YOUNG, abandoned, expired, fetch_manifest, new_keys, open,
+    BackupError, Facts, KeepRecord, Kept, Kit, MANIFEST_FORMAT, Manifest, PART_BYTES, Part, Place,
+    Sealer, Vault, Why, WorkerKeys, YOUNG, abandoned, expired, fetch_manifest, new_keys, open,
     own_manifest, put_manifest, read_back, remove,
 };
 use krishiv_platform_ext::storage::{ObjectEntry, Prefix, StorageError};
@@ -338,6 +338,18 @@ fn a_changed_or_missing_part_is_refused_by_its_number() {
             }
         }
     }
+}
+
+#[test]
+fn a_part_larger_than_any_that_is_written_is_refused_before_it_is_read() {
+    let f = fixture();
+    let mut manifest = f.back_up();
+    manifest.parts[1].size = PART_BYTES as u64 + 1;
+    let got = f.restore(&manifest).err();
+    assert!(
+        matches!(got, Some(BackupError::BadPart { number: 2 })),
+        "{got:?}"
+    );
 }
 
 #[test]

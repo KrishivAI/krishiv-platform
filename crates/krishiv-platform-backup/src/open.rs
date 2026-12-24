@@ -10,7 +10,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::runtime::Handle;
 
 use crate::keys::hex;
-use crate::seal::{MAGIC, MAX_FACTS};
+use crate::seal::{MAGIC, MAX_FACTS, PART_BYTES};
 use crate::{BackupError, Facts, Kit, Manifest, Part, Place, Vault};
 
 /// The parts one after another, one in memory.
@@ -33,6 +33,10 @@ impl<V: Vault> PartReader<'_, V> {
         let number = self.next + 1;
         self.current = Vec::new();
         self.read = 0;
+        // No part is written larger, and each is held in memory whole.
+        if usize::try_from(part.size).map_or(true, |size| size > PART_BYTES) {
+            return Err(BackupError::BadPart { number });
+        }
         let key = self.place.part(number)?;
         let bytes = match self.runtime.block_on(self.vault.read(&key, part.size)) {
             Err(StorageError::NotFound { .. } | StorageError::TooLargeToRead { .. }) => {

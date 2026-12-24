@@ -125,7 +125,9 @@ that are in the store and signed with the worker's present keys count towards th
 
 This does not protect against someone who takes over the `backup-worker` service itself: its keys sign a backup of any
 content, and its store credentials can delete. Nor can the install protect files in its own store from someone who
-holds that store's credentials. For that, use a store of your own that keeps deleted versions.
+holds that store's credentials. In the compose install the service `platformd` and the worker use the same credentials
+for `minio`, so whoever takes over `platformd` can delete the backups there. For that, use a store of your own, best on
+another machine, with credentials that only `backup-worker` has, and with object lock or without the right to delete.
 
 **Move the kit off this machine, and keep it.** Backups are encrypted, and only the kit opens them: nobody, Krishiv
 included, can open a backup whose kit is lost. Whoever holds the kit and a backup can read everything in it, and the
@@ -153,6 +155,8 @@ credentials_file = "/run/secrets/offsite"   # {"access_key_id": "…", "secret_a
 same_machine = false                # whether losing this machine loses the store as well
 ```
 
+The `url` must be `https://`, unless `same_machine` is `true`.
+
 Mount the file into both the `platformd` and the `backup-worker` container and set `KRISHIV_PLATFORMD_CONFIG` in both.
 
 If you run `platformd backup-worker` without the compose file, set `KRISHIV_BACKUP_STATE_DIR` to a folder that stays
@@ -169,7 +173,8 @@ password.
 
 The role `krishiv_platform_backup` can read every organization's rows and write none. It is a member of Postgres's
 `pg_read_all_data`, which covers every database of the server and the password hashes of its roles, so do not put other
-data on the platform's Postgres server. Two installs on one server share the role, and its password.
+data on the platform's Postgres server. Guard the file `secrets/database_backup_url` like the owner's: whoever reads it
+can read all of that. Two installs on one server share the role, and its password.
 
 ## Storage keys from AWS STS
 

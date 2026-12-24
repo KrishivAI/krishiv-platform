@@ -97,6 +97,12 @@ impl fmt::Display for Report {
              back: remove them again.",
             self.taken_at
         )?;
+        writeln!(
+            f,
+            "Passwords and sign-in providers are those of that time too, and agent suspensions, legal holds and trust \
+             rules set since are gone. Before the release, change each password that was changed because it leaked, \
+             and set the others again."
+        )?;
         if self.tokens_kept {
             writeln!(
                 f,

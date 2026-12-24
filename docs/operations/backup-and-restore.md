@@ -56,7 +56,12 @@ revoked after it was made. Make new ones; a suspended one never works again. Wit
 they stay, and a token that was revoked after the backup works again.
 
 **Repeat the access changes made since the backup.** A member, role or grant that was removed after it is back, and
-nothing can tell you which. The audit log of the old database has them.
+nothing can tell you which. The audit log of the old database has them. Look at these before you end the hold:
+
+- **passwords** are those of the time of the backup: change again each one that was changed because it leaked;
+- **sign-in providers** and **trust rules** that were removed or changed since are back as they were;
+- **agent suspensions** and **legal holds** that were set since are gone: set them again;
+- **the record of storage keys** that were handed out ends at the backup: keys handed out since are not in it.
 
 ### Tables that changed after the backup
 

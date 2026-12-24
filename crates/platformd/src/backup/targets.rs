@@ -43,7 +43,7 @@ impl Default for BackupSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
-    /// `http(s)://host[:port]`.
+    /// `http(s)://host[:port]`; `http` only with `same_machine`.
     pub url: String,
     /// The bucket (path-style); it must exist.
     pub bucket: String,
@@ -89,6 +89,10 @@ impl BackupSettings {
             }
             if endpoint(&target.url).is_none() {
                 return wrong("url is not http(s)://host[:port]");
+            }
+            // A backup is encrypted, but its manifest and the store's answers are not.
+            if target.url.starts_with("http://") && !target.same_machine {
+                return wrong("url must be https:// unless same_machine is true");
             }
             if !bucket_name_ok(&target.bucket) {
                 return wrong("bucket is not 3 to 63 lower-case letters, digits, `-` or `.`");
@@ -260,6 +264,18 @@ mod tests {
             let refused = parse(&text).err().unwrap_or_default();
             assert!(refused.contains(part), "{part}: {refused}");
         }
+    }
+
+    #[test]
+    fn a_target_without_tls_must_be_on_the_same_machine() {
+        let plain = target("offsite", "/k").replace("https", "http");
+        let refused = parse(&plain).err().unwrap_or_default();
+        assert!(
+            refused.contains("target `offsite`: url must be https://"),
+            "{refused}"
+        );
+        let local = plain.replace("same_machine = false", "same_machine = true");
+        assert!(parse(&local).is_ok());
     }
 
     #[test]
