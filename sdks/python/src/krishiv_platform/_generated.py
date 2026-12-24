@@ -1970,6 +1970,13 @@ ObjectDiff = TypedDict(
 )
 
 
+class ObjectExport(TypedDict):
+    """An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing."""
+
+    address: Required[str]
+    spec: Required[dict[str, Any]]
+
+
 class ObjectGrants(TypedDict):
     """The grants of one object (`GET …/grants?object=<kind>/<id>`)."""
 
@@ -3815,6 +3822,7 @@ __all__ = [
     "NotebookTicketRequest",
     "ObjectAuthor",
     "ObjectDiff",
+    "ObjectExport",
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
@@ -4115,6 +4123,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "export_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}/export"),
+    "export_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/export"),
+    "export_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/export"),
     "find_principals": ("GET", "/api/v1/w/{ws}/principals"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_agent_limits": ("GET", "/api/v1/w/{ws}/agents/{agent}/limits"),
