@@ -33,7 +33,7 @@ use super::{
 use crate::connections::routes::{Asked, ListQuery, changed};
 use crate::connections::{ROUND, ROUNDS, Right, db_failed, internal, store_failed};
 use crate::context::paging::Paging;
-use crate::context::store::Author;
+use crate::context::store::{Author, Tenant};
 
 /// A new storage credential.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
@@ -251,9 +251,17 @@ impl Storage {
         let mut rows: Vec<CredentialRow> = Vec::new();
         let mut more = true;
         'rounds: for _ in 0..ROUNDS {
-            let round = store::credentials(&mut tx, after.as_ref(), ROUND)
-                .await
-                .map_err(db_failed)?;
+            let round = store::credentials(
+                &mut tx,
+                Tenant {
+                    org_id: caller.org_id,
+                    workspace_id,
+                },
+                after.as_ref(),
+                ROUND,
+            )
+            .await
+            .map_err(db_failed)?;
             let last = i64::try_from(round.len()).unwrap_or(i64::MAX) < ROUND;
             for row in round {
                 let seen =
@@ -290,7 +298,16 @@ impl Storage {
     ) -> Result<StorageCredential, ApiError> {
         let mut tx = self.begin(caller, workspace_id).await?;
         let view = self.view(&mut tx, caller, workspace_id).await?;
-        let row = store::credential(&mut tx, id).await.map_err(db_failed)?;
+        let row = store::credential(
+            &mut tx,
+            Tenant {
+                org_id: caller.org_id,
+                workspace_id,
+            },
+            id,
+        )
+        .await
+        .map_err(db_failed)?;
         tx.rollback().await.map_err(store_failed)?;
         let row = row
             .filter(|r| view.credential(r.id, r.owner_id, CredentialNeed::Use) != Right::Hidden)
@@ -378,7 +395,7 @@ impl Storage {
             .held_view(tx, asked.caller, asked.workspace_id)
             .await
             .map_err(HttpError)?;
-        let row = store::lock_credential(tx, id)
+        let row = store::lock_credential(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?
             .ok_or_else(|| HttpError(ApiError::not_found()))?;
@@ -430,7 +447,7 @@ impl Storage {
         if edits.is_empty() {
             return shown(view.as_ref(), old).map_err(HttpError);
         }
-        let row = store::update_credential(tx, id, &new)
+        let row = store::update_credential(tx, asked.tenant(), id, &new)
             .await
             .map_err(|e| HttpError(write_failed(e, TAKEN)))?;
         let id = StorageCredentialId::from_uuid(id).to_string();
@@ -473,7 +490,7 @@ impl Storage {
         if_match: &IfMatch,
     ) -> Result<(), HttpError> {
         let (old, view) = self.locked_credential(tx, asked, id, if_match).await?;
-        let locations = store::locations_of(tx, id)
+        let locations = store::locations_of(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?;
         if !locations.is_empty() {
@@ -497,7 +514,7 @@ impl Storage {
             .purge(tx, org, asked.workspace_id, StorageKind::Credential, id)
             .await
             .map_err(|e| HttpError(store_failed(e)))?;
-        store::delete_credential(tx, id)
+        store::delete_credential(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?;
         let id = StorageCredentialId::from_uuid(id).to_string();

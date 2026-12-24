@@ -27,6 +27,7 @@ use krishiv_platform_catalog::connections::store::{self as rows, ConnectionRow};
 use krishiv_platform_catalog::connections::{
     ConnectionRights, Need, Right, RightsFuture, RightsView,
 };
+use krishiv_platform_catalog::context::store::Tenant;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{ConnectionId, PlatformId as _};
 use sqlx::PgConnection;
@@ -161,7 +162,15 @@ async fn read_row(
     id: Uuid,
 ) -> Result<Option<ConnectionRow>, StoreError> {
     let mut tx = store.workspace(org, workspace).await?;
-    let row = rows::get(&mut tx, id).await?;
+    let row = rows::get(
+        &mut tx,
+        Tenant {
+            org_id: org,
+            workspace_id: workspace,
+        },
+        id,
+    )
+    .await?;
     tx.commit().await?;
     Ok(row)
 }
@@ -241,7 +250,17 @@ impl ObjectPath for ConnectionObject {
             let mut listed = Vec::with_capacity(ids.len());
             for id in ids {
                 let row = match Uuid::parse_str(id) {
-                    Ok(id) => rows::get(&mut tx, id).await?,
+                    Ok(id) => {
+                        rows::get(
+                            &mut tx,
+                            Tenant {
+                                org_id: org,
+                                workspace_id: workspace,
+                            },
+                            id,
+                        )
+                        .await?
+                    }
                     Err(_) => None,
                 };
                 listed.push(row.map(|row| Listed {

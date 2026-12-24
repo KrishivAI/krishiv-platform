@@ -33,7 +33,7 @@ use super::{
 use crate::connections::routes::{Asked, ListQuery, changed};
 use crate::connections::{ROUND, ROUNDS, Right, db_failed, field, internal, store_failed};
 use crate::context::paging::Paging;
-use crate::context::store::Author;
+use crate::context::store::{Author, Tenant};
 
 /// A new external location.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
@@ -267,11 +267,12 @@ fn edits(old: &LocationRow, new: &NewLocation) -> Edits {
 /// Refuses a folder that overlaps another location. The answer names only what the caller may see.
 async fn no_overlap(
     tx: &mut TenantTx,
+    tenant: Tenant,
     view: &dyn StorageView,
     new: &NewLocation,
     except: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    let others = store::overlapping(tx, &new.url, except)
+    let others = store::overlapping(tx, tenant, &new.url, except)
         .await
         .map_err(db_failed)?;
     if others.is_empty() {
@@ -296,11 +297,14 @@ async fn no_overlap(
 /// Refuses while a catalog uses the location.
 async fn no_catalogs(
     tx: &mut TenantTx,
+    tenant: Tenant,
     view: &dyn StorageView,
     id: Uuid,
     text: &str,
 ) -> Result<(), ApiError> {
-    let catalogs = store::catalogs_of(tx, id).await.map_err(db_failed)?;
+    let catalogs = store::catalogs_of(tx, tenant, id)
+        .await
+        .map_err(db_failed)?;
     if catalogs.is_empty() {
         return Ok(());
     }
@@ -321,11 +325,12 @@ async fn no_catalogs(
 /// problem of the field when they named it, and a missing right when they did not.
 async fn may_locate(
     tx: &mut TenantTx,
+    tenant: Tenant,
     view: &dyn StorageView,
     credential_id: Uuid,
     named: bool,
 ) -> Result<(), ApiError> {
-    let right = store::credential(tx, credential_id)
+    let right = store::credential(tx, tenant, credential_id)
         .await
         .map_err(db_failed)?
         .map_or(Right::Hidden, |row| {
@@ -357,9 +362,17 @@ impl Storage {
         let mut rows: Vec<LocationRow> = Vec::new();
         let mut more = true;
         'rounds: for _ in 0..ROUNDS {
-            let round = store::locations(&mut tx, after.as_ref(), ROUND)
-                .await
-                .map_err(db_failed)?;
+            let round = store::locations(
+                &mut tx,
+                Tenant {
+                    org_id: caller.org_id,
+                    workspace_id,
+                },
+                after.as_ref(),
+                ROUND,
+            )
+            .await
+            .map_err(db_failed)?;
             let last = i64::try_from(round.len()).unwrap_or(i64::MAX) < ROUND;
             for row in round {
                 let seen = view.location(row.id, row.owner_id, LocationNeed::Use) != Right::Hidden;
@@ -395,7 +408,16 @@ impl Storage {
     ) -> Result<ExternalLocation, ApiError> {
         let mut tx = self.begin(caller, workspace_id).await?;
         let view = self.view(&mut tx, caller, workspace_id).await?;
-        let row = store::location(&mut tx, id).await.map_err(db_failed)?;
+        let row = store::location(
+            &mut tx,
+            Tenant {
+                org_id: caller.org_id,
+                workspace_id,
+            },
+            id,
+        )
+        .await
+        .map_err(db_failed)?;
         tx.rollback().await.map_err(store_failed)?;
         let row = row
             .filter(|r| view.location(r.id, r.owner_id, LocationNeed::Use) != Right::Hidden)
@@ -444,10 +466,10 @@ impl Storage {
             .held_view(tx, caller, workspace_id)
             .await
             .map_err(HttpError)?;
-        may_locate(tx, view.as_ref(), new.credential_id, true)
+        may_locate(tx, asked.tenant(), view.as_ref(), new.credential_id, true)
             .await
             .map_err(HttpError)?;
-        no_overlap(tx, view.as_ref(), new, None)
+        no_overlap(tx, asked.tenant(), view.as_ref(), new, None)
             .await
             .map_err(HttpError)?;
         let author = Author {
@@ -490,7 +512,7 @@ impl Storage {
             .held_view(tx, asked.caller, asked.workspace_id)
             .await
             .map_err(HttpError)?;
-        let row = store::lock_location(tx, id)
+        let row = store::lock_location(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?
             .ok_or_else(|| HttpError(ApiError::not_found()))?;
@@ -555,20 +577,26 @@ impl Storage {
         let moved = edits.iter().any(|(name, _, _)| *name == "url");
         let other_credential = new.credential_id != old.credential_id;
         if moved || other_credential || (old.read_only && !new.read_only) {
-            may_locate(tx, view.as_ref(), new.credential_id, other_credential)
-                .await
-                .map_err(HttpError)?;
+            may_locate(
+                tx,
+                asked.tenant(),
+                view.as_ref(),
+                new.credential_id,
+                other_credential,
+            )
+            .await
+            .map_err(HttpError)?;
         }
         if moved {
             let text = "A catalog keeps its tables in this external location, so its folder cannot change.";
-            no_catalogs(tx, view.as_ref(), id, text)
+            no_catalogs(tx, asked.tenant(), view.as_ref(), id, text)
                 .await
                 .map_err(HttpError)?;
-            no_overlap(tx, view.as_ref(), &new, Some(id))
+            no_overlap(tx, asked.tenant(), view.as_ref(), &new, Some(id))
                 .await
                 .map_err(HttpError)?;
         }
-        let row = store::update_location(tx, id, &new)
+        let row = store::update_location(tx, asked.tenant(), id, &new)
             .await
             .map_err(|e| HttpError(write_failed(e, TAKEN)))?;
         let id = ExternalLocationId::from_uuid(id).to_string();
@@ -612,7 +640,7 @@ impl Storage {
     ) -> Result<(), HttpError> {
         let (old, view) = self.locked_location(tx, asked, id, if_match).await?;
         let text = "A catalog keeps its tables in this external location. Delete the catalog for good first.";
-        no_catalogs(tx, view.as_ref(), id, text)
+        no_catalogs(tx, asked.tenant(), view.as_ref(), id, text)
             .await
             .map_err(HttpError)?;
         let org = asked.caller.org_id;
@@ -620,7 +648,7 @@ impl Storage {
             .purge(tx, org, asked.workspace_id, StorageKind::Location, id)
             .await
             .map_err(|e| HttpError(store_failed(e)))?;
-        store::delete_location(tx, id)
+        store::delete_location(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?;
         let id = ExternalLocationId::from_uuid(id).to_string();

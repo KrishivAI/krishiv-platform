@@ -7,7 +7,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::check::{CheckedCredential, StorageIdentity};
-use crate::context::store::{Author, Position};
+use crate::context::store::{Author, Position, Tenant};
 use crate::location::Location;
 use crate::names::Name;
 
@@ -155,6 +155,7 @@ macro_rules! location_columns {
 /// The store failed.
 pub async fn credentials(
     conn: &mut PgConnection,
+    tenant: Tenant,
     after: Option<&Position>,
     limit: i64,
 ) -> Result<Vec<CredentialRow>, sqlx::Error> {
@@ -162,13 +163,16 @@ pub async fn credentials(
         "SELECT ",
         credential_columns!(),
         " FROM storage_credentials \
-         WHERE ($1::text IS NULL OR name_key COLLATE \"C\" > $1 COLLATE \"C\" \
+         WHERE org_id = $4 AND workspace_id = $5 \
+           AND ($1::text IS NULL OR name_key COLLATE \"C\" > $1 COLLATE \"C\" \
                 OR (name_key COLLATE \"C\" = $1 COLLATE \"C\" AND id > $2)) \
          ORDER BY name_key COLLATE \"C\", id LIMIT $3"
     ))
     .bind(after.map(|p| p.name_key.as_str()))
     .bind(after.map(|p| p.id))
     .bind(limit)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_all(&mut *conn)
     .await
 }
@@ -179,14 +183,17 @@ pub async fn credentials(
 /// The store failed.
 pub async fn credential(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
 ) -> Result<Option<CredentialRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT ",
         credential_columns!(),
-        " FROM storage_credentials WHERE id = $1"
+        " FROM storage_credentials WHERE id = $1 AND org_id = $2 AND workspace_id = $3"
     ))
     .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_optional(&mut *conn)
     .await
 }
@@ -198,15 +205,16 @@ pub async fn credential(
 /// The store failed.
 pub async fn lock_credential(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
 ) -> Result<Option<CredentialRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT ",
         credential_columns!(),
-        " FROM storage_credentials WHERE id = $1 FOR UPDATE OF storage_credentials"
+        " FROM storage_credentials WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR UPDATE OF storage_credentials"
     ))
     .bind(id)
-    .fetch_optional(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_optional(&mut *conn)
     .await
 }
 
@@ -242,19 +250,22 @@ pub async fn insert_credential(
 /// As [`insert_credential`].
 pub async fn update_credential(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
     new: &CheckedCredential,
 ) -> Result<CredentialRow, sqlx::Error> {
     sqlx::query_as(concat!(
         "UPDATE storage_credentials SET name = $2, name_key = $3, identity = $4, \
            version = version + 1, updated_at = now() \
-         WHERE id = $1 RETURNING ",
+         WHERE id = $1 AND org_id = $5 AND workspace_id = $6 RETURNING ",
         credential_columns!()
     ))
     .bind(id)
     .bind(&new.name.name)
     .bind(&new.name.key)
     .bind(sqlx::types::Json(&new.identity))
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_one(&mut *conn)
     .await
 }
@@ -263,11 +274,19 @@ pub async fn update_credential(
 ///
 /// # Errors
 /// The store failed; a foreign key violation when a location uses it.
-pub async fn delete_credential(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM storage_credentials WHERE id = $1")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
+pub async fn delete_credential(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM storage_credentials WHERE id = $1 AND org_id = $2 AND workspace_id = $3",
+    )
+    .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -277,6 +296,7 @@ pub async fn delete_credential(conn: &mut PgConnection, id: Uuid) -> Result<(), 
 /// The store failed.
 pub async fn locations(
     conn: &mut PgConnection,
+    tenant: Tenant,
     after: Option<&Position>,
     limit: i64,
 ) -> Result<Vec<LocationRow>, sqlx::Error> {
@@ -284,13 +304,16 @@ pub async fn locations(
         "SELECT ",
         location_columns!(),
         " FROM external_locations \
-         WHERE ($1::text IS NULL OR name_key COLLATE \"C\" > $1 COLLATE \"C\" \
+         WHERE org_id = $4 AND workspace_id = $5 \
+           AND ($1::text IS NULL OR name_key COLLATE \"C\" > $1 COLLATE \"C\" \
                 OR (name_key COLLATE \"C\" = $1 COLLATE \"C\" AND id > $2)) \
          ORDER BY name_key COLLATE \"C\", id LIMIT $3"
     ))
     .bind(after.map(|p| p.name_key.as_str()))
     .bind(after.map(|p| p.id))
     .bind(limit)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_all(&mut *conn)
     .await
 }
@@ -301,14 +324,17 @@ pub async fn locations(
 /// The store failed.
 pub async fn location(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
 ) -> Result<Option<LocationRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT ",
         location_columns!(),
-        " FROM external_locations WHERE id = $1"
+        " FROM external_locations WHERE id = $1 AND org_id = $2 AND workspace_id = $3"
     ))
     .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_optional(&mut *conn)
     .await
 }
@@ -319,15 +345,16 @@ pub async fn location(
 /// The store failed.
 pub async fn lock_location(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
 ) -> Result<Option<LocationRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT ",
         location_columns!(),
-        " FROM external_locations WHERE id = $1 FOR UPDATE OF external_locations"
+        " FROM external_locations WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR UPDATE OF external_locations"
     ))
     .bind(id)
-    .fetch_optional(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_optional(&mut *conn)
     .await
 }
 
@@ -366,13 +393,14 @@ pub async fn insert_location(
 /// As [`insert_location`].
 pub async fn update_location(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
     new: &NewLocation,
 ) -> Result<LocationRow, sqlx::Error> {
     sqlx::query_as(concat!(
         "UPDATE external_locations SET name = $2, name_key = $3, url = $4, credential_id = $5, read_only = $6, \
            version = version + 1, updated_at = now() \
-         WHERE id = $1 RETURNING ",
+         WHERE id = $1 AND org_id = $7 AND workspace_id = $8 RETURNING ",
         location_columns!()
     ))
     .bind(id)
@@ -381,7 +409,7 @@ pub async fn update_location(
     .bind(new.url.as_str())
     .bind(new.credential_id)
     .bind(new.read_only)
-    .fetch_one(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_one(&mut *conn)
     .await
 }
 
@@ -389,11 +417,19 @@ pub async fn update_location(
 ///
 /// # Errors
 /// The store failed.
-pub async fn delete_location(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM external_locations WHERE id = $1")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
+pub async fn delete_location(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM external_locations WHERE id = $1 AND org_id = $2 AND workspace_id = $3",
+    )
+    .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -415,17 +451,21 @@ pub struct Other {
 /// The store failed.
 pub async fn overlapping(
     conn: &mut PgConnection,
+    tenant: Tenant,
     url: &Location,
     except: Option<Uuid>,
 ) -> Result<Vec<Other>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, owner_id, name FROM external_locations \
-         WHERE (starts_with(url || '/', $1 || '/') OR starts_with($1 || '/', url || '/')) \
+         WHERE org_id = $3 AND workspace_id = $4 \
+           AND (starts_with(url || '/', $1 || '/') OR starts_with($1 || '/', url || '/')) \
            AND id IS DISTINCT FROM $2 \
          ORDER BY name_key COLLATE \"C\", id",
     )
     .bind(url.as_str())
     .bind(except)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_all(&mut *conn)
     .await
 }
@@ -436,14 +476,15 @@ pub async fn overlapping(
 /// The store failed.
 pub async fn locations_of(
     conn: &mut PgConnection,
+    tenant: Tenant,
     credential: Uuid,
 ) -> Result<Vec<Other>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, owner_id, name FROM external_locations WHERE credential_id = $1 \
+        "SELECT id, owner_id, name FROM external_locations WHERE credential_id = $1 AND org_id = $2 AND workspace_id = $3 \
          ORDER BY name_key COLLATE \"C\", id",
     )
     .bind(credential)
-    .fetch_all(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_all(&mut *conn)
     .await
 }
 
@@ -454,12 +495,14 @@ pub async fn locations_of(
 /// The store failed.
 pub async fn catalogs_of(
     conn: &mut PgConnection,
+    tenant: Tenant,
     location: Uuid,
 ) -> Result<Vec<Other>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, owner_id, name FROM catalogs WHERE location_id = $1 ORDER BY name_key COLLATE \"C\", id",
+        "SELECT id, owner_id, name FROM catalogs WHERE location_id = $1 AND org_id = $2 AND workspace_id = $3 \
+         ORDER BY name_key COLLATE \"C\", id",
     )
     .bind(location)
-    .fetch_all(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_all(&mut *conn)
     .await
 }

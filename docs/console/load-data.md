@@ -156,8 +156,7 @@ who manage it also see the user and the read limits.
 | `read.parallel_on_primary` | `false` | Whether a table is read in parts from the primary too, and not only from a replica |
 | `read.large_scan_hint` | `managers` | Who is told to import a table in place of reading it whole: `managers` or `everyone` |
 
-The console asks for the name, host, port, database, user and secret. The other options are set through the API. This is
-the body of `POST /api/v1/w/{ws}/connections`:
+Create a connection with the API. This is the body of `POST /api/v1/w/{ws}/connections`:
 
 ```json
 {

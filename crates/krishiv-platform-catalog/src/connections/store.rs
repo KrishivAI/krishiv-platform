@@ -10,7 +10,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::check::{Checked, Options};
-use crate::context::store::{Author, Position};
+use crate::context::store::{Author, Position, Tenant};
 
 /// The constraint that lets one connection of a workspace read a database by default.
 pub const READ_DEFAULT_INDEX: &str = "connections_read_default";
@@ -100,6 +100,7 @@ fn connection(row: &sqlx::postgres::PgRow) -> Result<ConnectionRow, sqlx::Error>
 /// The store failed.
 pub async fn list(
     conn: &mut PgConnection,
+    tenant: Tenant,
     after: Option<&Position>,
     limit: i64,
 ) -> Result<Vec<ConnectionRow>, sqlx::Error> {
@@ -107,13 +108,16 @@ pub async fn list(
         "SELECT ",
         columns!(),
         " FROM connections \
-         WHERE ($1::text IS NULL OR name_key COLLATE \"C\" > $1 COLLATE \"C\" \
+         WHERE org_id = $4 AND workspace_id = $5 \
+           AND ($1::text IS NULL OR name_key COLLATE \"C\" > $1 COLLATE \"C\" \
                 OR (name_key COLLATE \"C\" = $1 COLLATE \"C\" AND id > $2)) \
          ORDER BY name_key COLLATE \"C\", id LIMIT $3"
     ))
     .bind(after.map(|p| p.name_key.as_str()))
     .bind(after.map(|p| p.id))
     .bind(limit)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_all(&mut *conn)
     .await?;
     rows.iter().map(connection).collect()
@@ -123,13 +127,19 @@ pub async fn list(
 ///
 /// # Errors
 /// The store failed.
-pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<ConnectionRow>, sqlx::Error> {
+pub async fn get(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    id: Uuid,
+) -> Result<Option<ConnectionRow>, sqlx::Error> {
     let row = sqlx::query(concat!(
         "SELECT ",
         columns!(),
-        " FROM connections WHERE id = $1"
+        " FROM connections WHERE id = $1 AND org_id = $2 AND workspace_id = $3"
     ))
     .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
     .fetch_optional(&mut *conn)
     .await?;
     row.as_ref().map(connection).transpose()
@@ -140,14 +150,18 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<ConnectionR
 ///
 /// # Errors
 /// The store failed.
-pub async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<Option<ConnectionRow>, sqlx::Error> {
+pub async fn lock(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    id: Uuid,
+) -> Result<Option<ConnectionRow>, sqlx::Error> {
     let row = sqlx::query(concat!(
         "SELECT ",
         columns!(),
-        " FROM connections WHERE id = $1 FOR UPDATE OF connections"
+        " FROM connections WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR UPDATE OF connections"
     ))
     .bind(id)
-    .fetch_optional(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_optional(&mut *conn)
     .await?;
     row.as_ref().map(connection).transpose()
 }
@@ -177,7 +191,9 @@ pub async fn insert(
            (org_id, workspace_id, id, name, name_key, kind, options, secret_refs, owner_id, created_by, \
             database_identity, read_default) \
          VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, $6::jsonb, $7::jsonb, $8, $8, $9, \
-                 NOT EXISTS (SELECT 1 FROM connections c WHERE c.database_identity = $9 AND c.read_default)) \
+                 NOT EXISTS (SELECT 1 FROM connections c \
+                              WHERE c.org_id = $1 AND c.workspace_id = $2 \
+                                AND c.database_identity = $9 AND c.read_default)) \
          RETURNING ",
         columns!()
     ))
@@ -202,6 +218,7 @@ pub async fn insert(
 /// As [`insert`].
 pub async fn update(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
     new: &Checked,
     secret_refs: &BTreeMap<String, Uuid>,
@@ -213,9 +230,10 @@ pub async fn update(
            database_identity = COALESCE($6, database_identity), \
            read_default = CASE WHEN $6::text IS NULL THEN read_default \
              ELSE NOT EXISTS (SELECT 1 FROM connections c \
-                               WHERE c.database_identity = $6 AND c.read_default AND c.id <> $1) END, \
+                               WHERE c.org_id = $7 AND c.workspace_id = $8 \
+                                 AND c.database_identity = $6 AND c.read_default AND c.id <> $1) END, \
            version = version + 1, updated_at = now() \
-         WHERE id = $1 RETURNING ",
+         WHERE id = $1 AND org_id = $7 AND workspace_id = $8 RETURNING ",
         columns!()
     ))
     .bind(id)
@@ -224,7 +242,7 @@ pub async fn update(
     .bind(text(&new.options)?)
     .bind(refs(secret_refs)?)
     .bind(identity)
-    .fetch_one(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_one(&mut *conn)
     .await?;
     connection(&row)
 }
@@ -233,9 +251,11 @@ pub async fn update(
 ///
 /// # Errors
 /// The store failed.
-pub async fn delete(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM connections WHERE id = $1")
+pub async fn delete(conn: &mut PgConnection, tenant: Tenant, id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM connections WHERE id = $1 AND org_id = $2 AND workspace_id = $3")
         .bind(id)
+        .bind(tenant.org_id)
+        .bind(tenant.workspace_id)
         .execute(&mut *conn)
         .await?;
     Ok(())
@@ -258,13 +278,15 @@ pub struct ForeignCatalog {
 /// The store failed.
 pub async fn catalogs_of(
     conn: &mut PgConnection,
+    tenant: Tenant,
     id: Uuid,
 ) -> Result<Vec<ForeignCatalog>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, owner_id, name FROM catalogs WHERE connection_id = $1 ORDER BY name_key COLLATE \"C\", id",
+        "SELECT id, owner_id, name FROM catalogs WHERE connection_id = $1 AND org_id = $2 AND workspace_id = $3 \
+         ORDER BY name_key COLLATE \"C\", id",
     )
     .bind(id)
-    .fetch_all(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_all(&mut *conn)
     .await
 }
 
@@ -274,21 +296,23 @@ pub async fn catalogs_of(
 /// The store failed.
 pub async fn secret_named(
     conn: &mut PgConnection,
+    tenant: Tenant,
     [catalog, schema, secret]: [&str; 3],
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT o.id FROM catalogs c \
-           JOIN schemas s ON s.catalog_id = c.id \
-           JOIN objects o ON o.schema_id = s.id \
-           JOIN secrets x ON x.object_id = o.id \
-         WHERE c.name_key = $1 AND s.name_key = $2 AND o.name_key = $3 \
+           JOIN schemas s ON (s.org_id, s.workspace_id, s.catalog_id) = (c.org_id, c.workspace_id, c.id) \
+           JOIN objects o ON (o.org_id, o.workspace_id, o.schema_id) = (s.org_id, s.workspace_id, s.id) \
+           JOIN secrets x ON (x.org_id, x.workspace_id, x.object_id) = (o.org_id, o.workspace_id, o.id) \
+         WHERE c.org_id = $4 AND c.workspace_id = $5 \
+           AND c.name_key = $1 AND s.name_key = $2 AND o.name_key = $3 \
            AND c.deleted_at IS NULL AND s.deleted_at IS NULL AND o.deleted_at IS NULL \
            AND o.kind = 'secret' AND o.state = 'live' AND x.secret_kind = 'generic'",
     )
     .bind(catalog)
     .bind(schema)
     .bind(secret)
-    .fetch_optional(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_optional(&mut *conn)
     .await
 }
 
@@ -298,16 +322,17 @@ pub async fn secret_named(
 /// The store failed.
 pub async fn secret_names(
     conn: &mut PgConnection,
+    tenant: Tenant,
     ids: &[Uuid],
 ) -> Result<BTreeMap<Uuid, [String; 3]>, sqlx::Error> {
     let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
         "SELECT o.id, c.name, s.name, o.name FROM objects o \
-           JOIN schemas s ON s.id = o.schema_id \
-           JOIN catalogs c ON c.id = s.catalog_id \
-         WHERE o.id = ANY($1) AND o.kind = 'secret'",
+           JOIN schemas s ON (s.org_id, s.workspace_id, s.id) = (o.org_id, o.workspace_id, o.schema_id) \
+           JOIN catalogs c ON (c.org_id, c.workspace_id, c.id) = (s.org_id, s.workspace_id, s.catalog_id) \
+         WHERE o.org_id = $2 AND o.workspace_id = $3 AND o.id = ANY($1) AND o.kind = 'secret'",
     )
     .bind(ids)
-    .fetch_all(&mut *conn)
+    .bind(tenant.org_id).bind(tenant.workspace_id).fetch_all(&mut *conn)
     .await?;
     Ok(rows
         .into_iter()

@@ -167,6 +167,25 @@ impl World {
         )
     }
 
+    /// Returns once a transaction of this test's database waits for a lock another one holds.
+    async fn until_one_waits(&self) -> TestResult {
+        for _ in 0..3_000 {
+            let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+                                WHERE NOT l.granted AND a.datname = current_database())",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.rollback().await?;
+            if waits {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Err("no transaction waited for a lock".into())
+    }
+
     async fn send(
         &self,
         who: Uuid,
@@ -595,8 +614,12 @@ async fn a_delete_waits_for_a_catalog_being_made_over_the_connection() -> TestRe
     add_foreign_catalog(&mut tx, (w.org, w.ws), uuid_of(&path)?, "crm", w.maker).await?;
 
     let mut deleting = std::pin::pin!(w.send(w.maker, "DELETE", &path, Some(&tag), None));
-    let early = tokio::time::timeout(Duration::from_millis(500), &mut deleting).await;
-    assert!(early.is_err(), "the delete did not wait");
+    tokio::select! {
+        early = &mut deleting => {
+            return Err(format!("the delete did not wait: {}", early?.status).into());
+        }
+        waited = w.until_one_waits() => waited?,
+    }
     tx.commit().await?;
     let refused = deleting.await?;
     assert_eq!(refused.status, 409, "{}", refused.body);

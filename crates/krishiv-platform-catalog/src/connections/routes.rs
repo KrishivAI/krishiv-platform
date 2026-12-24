@@ -39,7 +39,7 @@ use crate::api::securable::securables;
 use crate::api::wire::SecurableKind;
 use crate::context::paging::Paging;
 use crate::context::reads::{parts, quoted};
-use crate::context::store::Author;
+use crate::context::store::{Author, Tenant};
 use crate::iceberg::store::is_unique_violation;
 use crate::names::Name;
 
@@ -305,6 +305,7 @@ fn allowed(right: Right) -> Result<(), ApiError> {
 /// The live secrets of these ids: the caller's right to `READ` each, and its full name.
 async fn secrets(
     tx: &mut TenantTx,
+    tenant: Tenant,
     view: &dyn RightsView,
     ids: &[Uuid],
 ) -> Result<BTreeMap<Uuid, (Right, String)>, ApiError> {
@@ -314,7 +315,9 @@ async fn secrets(
     let found = securables(tx, SecurableKind::Secret, ids, jiff::Timestamp::now())
         .await
         .map_err(store_failed)?;
-    let names = store::secret_names(tx, ids).await.map_err(db_failed)?;
+    let names = store::secret_names(tx, tenant, ids)
+        .await
+        .map_err(db_failed)?;
     Ok(found
         .into_iter()
         .filter(|(_, secret)| secret.in_trash.is_none())
@@ -329,6 +332,7 @@ async fn secrets(
 /// The secret that a request names, when the caller may read it.
 async fn named_secret(
     tx: &mut TenantTx,
+    tenant: Tenant,
     view: &dyn RightsView,
     text: &str,
 ) -> Result<Uuid, ApiError> {
@@ -345,11 +349,11 @@ async fn named_secret(
     let [Some(catalog), Some(schema), Some(secret)] = &keys else {
         return Err(unknown());
     };
-    let id = store::secret_named(tx, [&catalog.key, &schema.key, &secret.key])
+    let id = store::secret_named(tx, tenant, [&catalog.key, &schema.key, &secret.key])
         .await
         .map_err(db_failed)?
         .ok_or_else(unknown)?;
-    match secrets(tx, view, &[id]).await?.get(&id) {
+    match secrets(tx, tenant, view, &[id]).await?.get(&id) {
         Some((Right::Allowed, _)) => Ok(id),
         Some((Right::Denied, _)) => Err(ApiError::new(
             ErrorCode::PermissionDenied,
@@ -362,6 +366,7 @@ async fn named_secret(
 /// The rows as this caller sees them.
 async fn answered(
     tx: &mut TenantTx,
+    tenant: Tenant,
     view: &dyn RightsView,
     rows: Vec<ConnectionRow>,
 ) -> Result<Vec<Connection>, ApiError> {
@@ -374,7 +379,7 @@ async fn answered(
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    let secrets = secrets(tx, view, &ids).await?;
+    let secrets = secrets(tx, tenant, view, &ids).await?;
     rows.into_iter()
         .map(|row| {
             let (manifest, manages) = (manifest_of(&row)?, manages(&row));
@@ -400,10 +405,11 @@ async fn answered(
 
 async fn answered_one(
     tx: &mut TenantTx,
+    tenant: Tenant,
     view: &dyn RightsView,
     row: ConnectionRow,
 ) -> Result<Connection, ApiError> {
-    let mut shown = answered(tx, view, vec![row]).await?;
+    let mut shown = answered(tx, tenant, view, vec![row]).await?;
     shown.pop().ok_or_else(ApiError::not_found)
 }
 
@@ -454,6 +460,16 @@ pub(crate) struct Asked<'a> {
     pub(crate) recorder: &'a Recorder,
 }
 
+impl Asked<'_> {
+    /// The workspace the request's statements are kept to.
+    pub(crate) fn tenant(&self) -> Tenant {
+        Tenant {
+            org_id: self.caller.org_id,
+            workspace_id: self.workspace_id,
+        }
+    }
+}
+
 impl Connections {
     async fn list(
         &self,
@@ -467,9 +483,17 @@ impl Connections {
         let mut rows: Vec<ConnectionRow> = Vec::new();
         let mut more = true;
         'rounds: for _ in 0..ROUNDS {
-            let round = store::list(&mut tx, after.as_ref(), ROUND)
-                .await
-                .map_err(db_failed)?;
+            let round = store::list(
+                &mut tx,
+                Tenant {
+                    org_id: caller.org_id,
+                    workspace_id,
+                },
+                after.as_ref(),
+                ROUND,
+            )
+            .await
+            .map_err(db_failed)?;
             let last = i64::try_from(round.len()).unwrap_or(i64::MAX) < ROUND;
             for row in round {
                 let seen = view.connection(row.id, row.owner_id, Need::Use) != Right::Hidden;
@@ -487,7 +511,16 @@ impl Connections {
                 break;
             }
         }
-        let items = answered(&mut tx, view.as_ref(), rows).await?;
+        let items = answered(
+            &mut tx,
+            Tenant {
+                org_id: caller.org_id,
+                workspace_id,
+            },
+            view.as_ref(),
+            rows,
+        )
+        .await?;
         tx.rollback().await.map_err(store_failed)?;
         Ok(match after.filter(|_| more) {
             Some(next) => Page::with_next(items, paging.token(&next)),
@@ -502,11 +535,29 @@ impl Connections {
     ) -> Result<Connection, ApiError> {
         let mut tx = self.begin(caller, workspace_id).await?;
         let view = self.view(&mut tx, caller, workspace_id).await?;
-        let row = store::get(&mut tx, id).await.map_err(db_failed)?;
+        let row = store::get(
+            &mut tx,
+            Tenant {
+                org_id: caller.org_id,
+                workspace_id,
+            },
+            id,
+        )
+        .await
+        .map_err(db_failed)?;
         let row = row
             .filter(|row| view.connection(row.id, row.owner_id, Need::Use) != Right::Hidden)
             .ok_or_else(ApiError::not_found)?;
-        let shown = answered_one(&mut tx, view.as_ref(), row).await?;
+        let shown = answered_one(
+            &mut tx,
+            Tenant {
+                org_id: caller.org_id,
+                workspace_id,
+            },
+            view.as_ref(),
+            row,
+        )
+        .await?;
         tx.rollback().await.map_err(store_failed)?;
         Ok(shown)
     }
@@ -552,7 +603,7 @@ impl Connections {
                 "This needs CREATE CONNECTION on the workspace.",
             )));
         }
-        let secret = named_secret(tx, view.as_ref(), secret_ref)
+        let secret = named_secret(tx, asked.tenant(), view.as_ref(), secret_ref)
             .await
             .map_err(HttpError)?;
         let author = Author {
@@ -565,7 +616,7 @@ impl Connections {
             .await
             .map_err(|e| HttpError(write_failed(e)))?;
         let tag = ETag(version_of(&row).map_err(HttpError)?).text();
-        let shown = answered_one(tx, view.as_ref(), row)
+        let shown = answered_one(tx, asked.tenant(), view.as_ref(), row)
             .await
             .map_err(HttpError)?;
         let id = shown.id.to_string();
@@ -596,7 +647,7 @@ impl Connections {
             .held_view(tx, asked.caller, asked.workspace_id)
             .await
             .map_err(HttpError)?;
-        let row = store::lock(tx, id)
+        let row = store::lock(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?
             .ok_or_else(|| HttpError(ApiError::not_found()))?;
@@ -647,13 +698,15 @@ impl Connections {
         let new = check::changed(before, item.name.as_deref(), item.options).map_err(HttpError)?;
         let mut refs = old.secret_refs.clone();
         if let Some(text) = &item.secret_ref {
-            let secret = named_secret(tx, view.as_ref(), text)
+            let secret = named_secret(tx, asked.tenant(), view.as_ref(), text)
                 .await
                 .map_err(HttpError)?;
             refs.insert(manifest.secret_slot.to_owned(), secret);
         } else if manifest.moves_secret(&old.options, &new.options) {
             let ids: Vec<Uuid> = refs.values().copied().collect();
-            let known = secrets(tx, view.as_ref(), &ids).await.map_err(HttpError)?;
+            let known = secrets(tx, asked.tenant(), view.as_ref(), &ids)
+                .await
+                .map_err(HttpError)?;
             let reads = |id| matches!(known.get(id), Some((Right::Allowed, _)));
             if !ids.iter().all(reads) {
                 // One answer for a secret that is gone, hidden or not readable.
@@ -666,12 +719,12 @@ impl Connections {
         }
         let edits = edits(&old, &new, &refs);
         if edits.is_empty() {
-            return answered_one(tx, view.as_ref(), old)
+            return answered_one(tx, asked.tenant(), view.as_ref(), old)
                 .await
                 .map_err(HttpError);
         }
         let moved = manifest.address(&old.options) != manifest.address(&new.options);
-        let row = store::update(tx, id, &new, &refs, moved)
+        let row = store::update(tx, asked.tenant(), id, &new, &refs, moved)
             .await
             .map_err(|e| HttpError(write_failed(e)))?;
         let changes: Vec<Change<'_>> = edits
@@ -686,7 +739,7 @@ impl Connections {
         let id = ConnectionId::from_uuid(id).to_string();
         let on = changed(object(Some(&id), Some(&row.name)), &changes);
         asked.recorder.record(tx, &UPDATE_CONNECTION, &on).await?;
-        answered_one(tx, view.as_ref(), row)
+        answered_one(tx, asked.tenant(), view.as_ref(), row)
             .await
             .map_err(HttpError)
     }
@@ -719,7 +772,7 @@ impl Connections {
         if_match: &IfMatch,
     ) -> Result<(), HttpError> {
         let (old, view) = self.locked(tx, asked, id, if_match).await?;
-        let catalogs = store::catalogs_of(tx, id)
+        let catalogs = store::catalogs_of(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?;
         if !catalogs.is_empty() {
@@ -729,7 +782,7 @@ impl Connections {
             .purge(tx, asked.caller.org_id, asked.workspace_id, id)
             .await
             .map_err(|e| HttpError(store_failed(e)))?;
-        store::delete(tx, id)
+        store::delete(tx, asked.tenant(), id)
             .await
             .map_err(|e| HttpError(db_failed(e)))?;
         let id = ConnectionId::from_uuid(id).to_string();

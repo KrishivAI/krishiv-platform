@@ -24,6 +24,7 @@ use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_access::read::{Read, lock_permissions, lock_principal, read_workspace_in};
 use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::connections::{Right, RightsFuture};
+use krishiv_platform_catalog::context::store::Tenant;
 use krishiv_platform_catalog::storage::store as rows;
 use krishiv_platform_catalog::storage::{
     CredentialNeed, LocationNeed, StorageKind, StorageRights, StorageView,
@@ -156,13 +157,18 @@ struct Found {
     owner: Uuid,
 }
 
-async fn find(tx: &mut TenantTx, kind: StorageKind, id: Uuid) -> Result<Option<Found>, StoreError> {
+async fn find(
+    tx: &mut TenantTx,
+    tenant: Tenant,
+    kind: StorageKind,
+    id: Uuid,
+) -> Result<Option<Found>, StoreError> {
     Ok(match kind {
-        StorageKind::Credential => rows::credential(tx, id).await?.map(|row| Found {
+        StorageKind::Credential => rows::credential(tx, tenant, id).await?.map(|row| Found {
             name: row.name,
             owner: row.owner_id,
         }),
-        StorageKind::Location => rows::location(tx, id).await?.map(|row| Found {
+        StorageKind::Location => rows::location(tx, tenant, id).await?.map(|row| Found {
             name: row.name,
             owner: row.owner_id,
         }),
@@ -176,7 +182,16 @@ async fn read_one(
     id: Uuid,
 ) -> Result<Option<Found>, StoreError> {
     let mut tx = store.workspace(org, workspace).await?;
-    let found = find(&mut tx, kind, id).await?;
+    let found = find(
+        &mut tx,
+        Tenant {
+            org_id: org,
+            workspace_id: workspace,
+        },
+        kind,
+        id,
+    )
+    .await?;
     tx.commit().await?;
     Ok(found)
 }
@@ -300,7 +315,17 @@ impl ObjectPath for StorageObject {
             let mut listed = Vec::with_capacity(ids.len());
             for text in ids {
                 let found = match Uuid::parse_str(text) {
-                    Ok(id) => find(&mut tx, self.0, id).await?.map(|f| (id, f)),
+                    Ok(id) => find(
+                        &mut tx,
+                        Tenant {
+                            org_id: org,
+                            workspace_id: workspace,
+                        },
+                        self.0,
+                        id,
+                    )
+                    .await?
+                    .map(|f| (id, f)),
                     Err(_) => None,
                 };
                 listed.push(found.map(|(id, f)| Listed {

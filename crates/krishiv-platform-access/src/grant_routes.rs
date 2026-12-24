@@ -639,6 +639,7 @@ impl GrantRoutes {
         let written = write::grant_write(
             tx,
             &GrantWrite {
+                org: call.caller.org_id,
                 workspace: call.workspace,
                 kind: call.kind,
                 object_id: &call.object.node.id,
