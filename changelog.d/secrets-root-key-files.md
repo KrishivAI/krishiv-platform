@@ -4,4 +4,5 @@
   file up apart from the database.
 - Added: the metric `krishiv_platform_secrets_rotation_failures_total`, for alerts on key rotations that fail.
 - Fixed: one stored secret or organization key that does not open no longer stops the others from moving to a new key.
-  It stays under the old key, and the log names it once in each run of `platformd`.
+  It stays under the old key, and the log names a secret once in each run of `platformd`,
+  and an organization key in every pass while secrets are still under it.

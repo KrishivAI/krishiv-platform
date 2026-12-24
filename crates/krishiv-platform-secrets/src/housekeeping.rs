@@ -151,6 +151,7 @@ impl Rotations {
             (*org, *from) != (organization, version) || workspaces.contains(workspace)
         });
         for workspace in workspaces {
+            let mut closed = false;
             let mut after = None;
             let mut left = BTreeSet::new();
             let mut whole = true;
@@ -169,7 +170,15 @@ impl Rotations {
                     }
                     Err(e) => {
                         let mut failure = failed(e);
-                        failure.workspace = Some(workspace);
+                        // The organization's key, not this workspace: every other workspace would fail the same.
+                        closed = matches!(
+                            failure.error,
+                            SecretError::Unreadable {
+                                level: Level::OrganizationKey,
+                                ..
+                            }
+                        );
+                        failure.workspace = (!closed).then_some(workspace);
                         if matches!(failure.error, SecretError::RewrapMismatch { .. }) {
                             failure.repeated = self.mismatched.contains(&(organization, workspace));
                             mismatched.insert((organization, workspace));
@@ -182,7 +191,11 @@ impl Rotations {
                     }
                 }
             }
-            self.leave_behind((organization, workspace, version), left, whole, pass);
+            let under = (organization, workspace, version);
+            self.leave_behind(secrets, under, left, whole, pass).await;
+            if closed {
+                break;
+            }
         }
         // False while a row, or anything ever sealed, is under it.
         match secrets.retire_key(organization, version).await {
@@ -193,8 +206,9 @@ impl Rotations {
 
     /// Reports the secret versions of a workspace that stay under a replaced key, when one of them is new. `whole`:
     /// the pass read all of them, so the ones it did not see are gone.
-    fn leave_behind(
+    async fn leave_behind<R: RootKey>(
         &mut self,
+        secrets: &Secrets<R>,
         under: Under,
         left: BTreeSet<(Uuid, i64)>,
         whole: bool,
@@ -223,6 +237,7 @@ impl Rotations {
             let mut failure = Failure::of(Some(organization), Some(from), error);
             failure.workspace = Some(workspace);
             failure.left = left.len();
+            failure.to = secrets.active_version(organization).await.ok().flatten();
             pass.failures.push(failure);
         }
         if whole {

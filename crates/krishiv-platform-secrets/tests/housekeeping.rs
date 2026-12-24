@@ -213,7 +213,10 @@ async fn a_data_key_that_does_not_open_is_left_behind_and_said_once() -> TestRes
 async fn an_organization_key_that_does_not_open_does_not_hold_back_the_others() -> TestResult {
     let f = Fixture::new().await?;
     let at = f.place(None).await?;
+    // Two workspaces under the key: it is one failure, not one for each.
+    let second = f.place(Some(at.org)).await?;
     f.create(at, G, "under the first").await?;
+    f.create(second, G, "under the first too").await?;
     assert!(f.secrets.rotate_from(at.org, 1).await?);
     let kept = f.create(at, G, "under the second").await?;
     sqlx::query(
@@ -232,14 +235,21 @@ async fn an_organization_key_that_does_not_open_does_not_hold_back_the_others() 
     // A process that has not opened the first key before.
     let fresh = f.fresh();
     let mut rotations = Rotations::default();
-    for (moved, said) in [(1, 1), (0, 0)] {
+    // Moving it to the new root is said once. That the secrets under it cannot move is said in every pass.
+    for (moved, said) in [(1, 2), (0, 1)] {
         let pass = rotations.pass(&fresh, std::slice::from_ref(&old)).await;
         assert_eq!(pass.root_moved, moved);
-        let of_the_key = pass
-            .failures
-            .iter()
-            .filter(|f| f.workspace.is_none() && f.from == Some(1));
-        assert_eq!(of_the_key.count(), said, "{:?}", pass.failures);
+        assert_eq!(pass.failures.len(), said, "{:?}", pass.failures);
+        assert!(pass.failures.iter().all(|f| {
+            (f.organization, f.workspace, f.from) == (Some(at.org), None, Some(1))
+                && matches!(
+                    f.error,
+                    SecretError::Unreadable {
+                        level: Level::OrganizationKey,
+                        ..
+                    }
+                )
+        }));
         assert!(
             pass.roots_done.is_empty(),
             "the old root is still needed to look into the key"
