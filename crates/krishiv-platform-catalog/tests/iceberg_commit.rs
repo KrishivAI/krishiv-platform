@@ -168,6 +168,7 @@ impl Ws {
             tracking_epoch: None,
             removed: RemovedSnapshots::default(),
             stats: None,
+            reshaped: false,
         }
     }
 

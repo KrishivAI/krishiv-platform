@@ -5,10 +5,12 @@
 use std::sync::Arc;
 
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
+use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
 use krishiv_platform_access::decision::Kind;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
@@ -46,6 +48,11 @@ pub(crate) fn access_routes(
     let router = mount_tag_assignments(
         router,
         &TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
+    )?;
+    let router = mount_tag_policies(router, &TagPolicyRoutes::new(TagRoutes::new(store.clone())))?;
+    let router = mount_certifications(
+        router,
+        &CertificationRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
     )?;
     let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
