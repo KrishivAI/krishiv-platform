@@ -744,7 +744,9 @@ fn close_enum(map: &mut Map<String, Value>, known: &BTreeMap<String, Value>) {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Method, OPEN_MARK, changes_one, mark_open};
+    use super::{
+        Method, OPEN_MARK, SchemaFn, Schemas, changes_one, mark_open, request_schema, schema,
+    };
 
     #[test]
     fn a_restore_takes_if_match_and_a_create_does_not() {

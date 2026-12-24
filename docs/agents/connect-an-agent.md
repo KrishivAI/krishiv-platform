@@ -4,8 +4,8 @@ description: "Connect an MCP client such as Claude Code, Codex or Cursor to the 
 
 # Connect an agent
 
-> In this release a person signs in, and the client works as that person. An agent with credentials of its own cannot
-> sign in yet. Text marked *(design)* is not served yet. Release 0.1 serves no MCP endpoint.
+> A person signs in and the client works as that person, or an agent signs in with a credential of its own. Text marked
+> *(design)* is not served yet. Release 0.1 serves no MCP endpoint.
 
 The platform MCP is an MCP server for one workspace. A client connects over MCP's streamable HTTP transport and
 signs in with OAuth; there is no stdio server, and no step asks you to paste a token.
@@ -69,7 +69,7 @@ flags are not fixed yet)*.
 ## Signing in
 
 Every request carries `Authorization: Bearer <token>`. A person signs in in the browser with OAuth 2.1 and PKCE;
-an [agent principal](index.md) uses its client credentials *(design)*. The token's audience must be exactly
+an [agent](index.md) uses [one of its credentials](#an-agent-signs-in). The token's audience must be exactly
 `krishiv:ws:<workspace id>:mcp`, and its workspace must be the one in the address.
 
 A request with no token, or a bad one, gets `401` with a `WWW-Authenticate` header that points at the protected
@@ -82,6 +82,22 @@ GET /.well-known/oauth-protected-resource/w/{workspace}/mcp/c/{compute}
 
 A client can register itself only with a loopback redirect address, and the consent page says that the client is
 not verified.
+
+### An agent signs in
+
+An agent trades a [credential](index.md) for a token of one workspace's MCP address. The agent must be admitted to that
+workspace. Send a form; `resource` is the address the token is for:
+
+```http
+POST /api/v1/auth/mcp-token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=<credential id>&client_secret=<secret>&resource=http://localhost:8470/w/default/mcp
+```
+
+The answer has `access_token` and `expires_in`, at most 900 seconds and never past the credential's own end. There is no
+refresh token: sign in again when it ends. A wrong secret, an ended credential, a suspended agent and a workspace the
+agent is not in all answer `400` with `invalid_grant`, which does not say which it was.
 
 ## Sessions and protocol
 

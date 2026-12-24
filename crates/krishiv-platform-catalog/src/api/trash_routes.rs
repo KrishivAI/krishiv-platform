@@ -413,6 +413,7 @@ impl TrashRoutes {
             workspace: request.workspace,
             action: action(request.entry),
             privilege: Some(privilege),
+            policies: &[],
             party,
             kind: kind.word(),
             id: &request.id.to_string(),

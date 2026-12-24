@@ -25,7 +25,9 @@ use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
-use krishiv_platform_catalog::iceberg::gate::{Gate, Kind, Object, Verb, View, ViewFuture};
+use krishiv_platform_catalog::iceberg::gate::{
+    Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
+};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, router as iceberg};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::table_loads::route::{TableLoads, entries, mount_table_loads};
@@ -48,9 +50,12 @@ mod common;
 
 use common::{TestResult, Vol, volume};
 
-/// Sees everything and holds `verbs`.
+/// The policies on every table, which a test may set once its table is there.
+type Policies = Arc<Mutex<Vec<Uuid>>>;
+
+/// Sees everything and holds the verbs, under the policies.
 #[derive(Debug, Clone)]
-struct Holds(Vec<Verb>);
+struct Holds(Vec<Verb>, Policies);
 
 impl View for Holds {
     fn sees(&self, _: Object<'_>) -> bool {
@@ -70,6 +75,17 @@ impl Gate for Holds {
     fn view<'a>(&'a self, _: &'a Caller, _: Uuid) -> ViewFuture<'a> {
         let view = Box::new(self.clone()) as Box<dyn View>;
         Box::pin(async move { Ok(Some(view)) })
+    }
+
+    fn policed<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Caller,
+        _: Uuid,
+        _: Object<'a>,
+    ) -> PolicedFuture<'a> {
+        let policies = self.1.lock().map(|held| held.clone()).unwrap_or_default();
+        Box::pin(async move { Ok(policies) })
     }
 }
 
@@ -404,13 +420,14 @@ struct Catalog {
     caller: Caller,
     ws: Uuid,
     catalog: Uuid,
+    policies: Policies,
 }
 
 impl Catalog {
     fn state(&self, verbs: Vec<Verb>) -> IcebergState {
         IcebergState::new(
             self.store.clone(),
-            Arc::new(Holds(verbs)),
+            Arc::new(Holds(verbs, self.policies.clone())),
             Arc::new(self.memory.clone()),
         )
     }
@@ -540,6 +557,7 @@ impl Bench {
             caller,
             ws: v.ws,
             catalog,
+            policies: Policies::default(),
         };
         let engine = Engine {
             at: at.clone(),
@@ -1028,6 +1046,26 @@ async fn a_caller_who_may_not_is_refused_and_recorded() -> TestResult {
         assert_eq!(b.audited().await?, ["denied"], "{what}");
         assert!(b.engine.asked.lock().map_err(|e| e.to_string())?.is_empty());
     }
+    Ok(())
+}
+
+/// The engine's commit would be refused where a policy shapes the caller's reads, so the load is refused before it.
+#[tokio::test]
+async fn an_append_to_a_table_with_a_policy_is_refused_before_the_engine() -> TestResult {
+    let b = with_table(Setup::of(Writes::Load, Ends::Succeeded)).await?;
+    let before = b.count("operations").await?;
+    b.at.policies
+        .lock()
+        .map_err(|e| e.to_string())?
+        .push(Uuid::new_v4());
+    let (status, body) = b.send(&b.body("append", "t"), Some("k2")).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(b.count("operations").await?, before);
+    assert_eq!(
+        b.audited().await?.last().map(String::as_str),
+        Some("denied")
+    );
+    assert!(b.engine.asked.lock().map_err(|e| e.to_string())?.is_empty());
     Ok(())
 }
 

@@ -278,6 +278,7 @@ impl TableLoads {
                 workspace,
                 action: "table.load",
                 privilege,
+                policies: &[],
                 party: &(id, kind),
                 kind: VolumeId::KIND.name,
                 id: &VolumeId::from_uuid(asked.load.volume).to_string(),

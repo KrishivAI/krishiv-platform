@@ -404,6 +404,7 @@ pub(crate) async fn run(
             tracking_epoch: passed.tracking_epoch,
             removed: RemovedSnapshots::new(&old, &new),
             stats: stats::of(&old, &new),
+            reshaped: old.current_shape() != new.current_shape(),
         }],
     };
     let task = tokio::spawn(write_and_swap(
@@ -444,6 +445,11 @@ async fn resolve(
     let schema = scope.schema(namespace).await?;
     let (table, stage) = match scope.table(&schema, name).await {
         Ok(table) => {
+            let asked = Asked {
+                act: Act::CommitTable,
+                verb: Verb::Write,
+                subject: Subject::table(&scope.catalog, &schema, &table),
+            };
             if let Err(no) = scope.require(
                 Verb::Write,
                 Object::Table {
@@ -453,13 +459,12 @@ async fn resolve(
                 },
                 "committing to this table",
             ) {
-                let asked = Asked {
-                    act: Act::CommitTable,
-                    verb: Verb::Write,
-                    subject: Subject::table(&scope.catalog, &schema, &table),
-                };
                 return Err(scope.refused(state, support_id, &asked, no).await);
             }
+            // The answer to a commit is the table's metadata, as a load's is.
+            scope = scope
+                .unpoliced(state, &caller, support_id, &asked, (&schema, &table))
+                .await?;
             (table, None)
         }
         // A branch holds the tables of its cut: none is created through it.

@@ -13,6 +13,8 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::ErrorCode;
 use uuid::Uuid;
 
+use crate::iceberg::trace::policy_ids;
+
 /// One refusal.
 pub(crate) struct Refusal<'a> {
     pub(crate) org: Uuid,
@@ -21,6 +23,8 @@ pub(crate) struct Refusal<'a> {
     pub(crate) action: &'static str,
     /// The right the caller lacks; `None` when no single right would let it through.
     pub(crate) privilege: Option<&'static str>,
+    /// The policies that made it, when the caller has the right.
+    pub(crate) policies: &'a [Uuid],
     /// The caller's wire id and kind.
     pub(crate) party: &'a (String, PrincipalKind),
     /// What it was refused on: its kind as the record writes it, and its id.
@@ -54,6 +58,11 @@ impl Refusal<'_> {
             name: None,
         });
         record.privilege = self.privilege;
+        let policies = policy_ids(self.policies);
+        let details = [("policies", policies.as_str())];
+        if !policies.is_empty() {
+            record.details = &details;
+        }
         self.recorder.fill(&mut record);
         let denial = Denial::Data {
             principal_id: &self.party.0,

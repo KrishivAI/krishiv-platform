@@ -192,14 +192,18 @@ pub(super) async fn may_append(
         schema: &schema,
         table: &table,
     };
+    let asked = Asked {
+        act: Act::CommitTable,
+        verb: Verb::Write,
+        subject: Subject::table(&scope.catalog, &schema, &table),
+    };
     if let Err(no) = scope.require(Verb::Write, object, "writing to this table") {
-        let asked = Asked {
-            act: Act::CommitTable,
-            verb: Verb::Write,
-            subject: Subject::table(&scope.catalog, &schema, &table),
-        };
         return Err(scope.refused(state, support_id, &asked, no).await);
     }
+    // The engine commits as the caller, and that commit is refused where a policy applies to their reads.
+    scope = scope
+        .unpoliced(state, &caller, support_id, &asked, (&schema, &table))
+        .await?;
     if scope.catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
