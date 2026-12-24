@@ -166,10 +166,12 @@ test("Save does not replace a description written meanwhile until the person has
   overrides[`GET ${path}`] = { json: theirs };
   // The list cannot be read again at first, so it does not show their description: Save again is refused too.
   overrides[`GET ${W}/tags`] = { status: 403, json: ERROR("permission_denied") };
-  const reads = () => sentTo(stubs, "GET", path).length;
+  const reads = () => [path, `${W}/tags`].map((p) => sentTo(stubs, "GET", p).length);
+  const [, lists = 0] = reads();
   for (const tries of [1, 2]) {
     await form.getByRole("button", { name: "Save tag" }).click();
-    await expect.poll(reads).toBe(tries);
+    // The list's read too: until then the alert can be the last try's, and this try would read the list set below.
+    await expect.poll(reads).toEqual([tries, lists + tries]);
     await expect(form.getByRole("alert")).toContainText("someone else changed the tag sensitivity");
   }
   overrides[`GET ${W}/tags`] = { json: { items: [theirs, TEAM] } };
