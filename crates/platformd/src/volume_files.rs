@@ -651,6 +651,7 @@ fn storage_cause(storage: &StorageError) -> String {
         } => format!("the store's answer to {operation} cannot be read: {reason}"),
         StorageError::Io { source, .. } => format!("the store: {}", source.kind()),
         StorageError::WriteTimeout { .. } => "the store did not answer in time".to_owned(),
+        StorageError::KeyTimeout { .. } => "a key for the store was not cut in time".to_owned(),
         StorageError::SourceChanged { .. } => "its staging object was changed".to_owned(),
         StorageError::TooManyCuts { .. } => "too many new keys were asked for at once".to_owned(),
         StorageError::NotRecorded { .. } => "the key's record could not be written".to_owned(),

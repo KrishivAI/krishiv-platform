@@ -10,7 +10,7 @@ description: "What a one-machine install starts, where its computes run, and wha
 |---|---|
 | `platformd` | The platform: console and API on `127.0.0.1:8470`, health and metrics on `127.0.0.1:8471` |
 | `postgres` | The platform's own database |
-| `minio` | An object store on `127.0.0.1:8473`. It holds the files of volumes; tables are not in it |
+| `minio` | An object store on `127.0.0.1:8473`. It holds the files of volumes; by default, tables are not in it |
 
 A fourth, `migrate`, runs once before each start and ends.
 
@@ -159,8 +159,8 @@ KRISHIV_STORAGE_ROOT=s3://<bucket>/<prefix>/
 
 - The bucket must be the one `KRISHIV_OBJECT_STORE_BUCKET` names, and the `KRISHIV_OBJECT_STORE_*` settings give its
   address and keys. `platformd` does not start with another bucket, or without those settings.
-- The prefix may be left out. It is made of letters, digits, `.`, `_`, `-` and `/`, and cannot start with `o/`, where
-  the files of volumes are.
+- The prefix may be left out. It is made of letters, digits, `.`, `_`, `-` and `/`, and cannot be `o` or start with
+  `o/`, where the files of volumes are.
 - With `KRISHIV_OBJECT_STORE_KEY_MODE=sts`, each commit writes under a key cut for its one table. Commits are refused
   until the store's STS has answered; the log word is `table_keys_not_ready`, and the system health shows storage as
   failing. With `KRISHIV_OBJECT_STORE_STS_DIALECT=minio` such a key could also overwrite files of that table, because
