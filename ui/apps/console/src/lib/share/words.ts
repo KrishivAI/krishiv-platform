@@ -41,7 +41,15 @@ const KINDS: Record<string, () => string> = {
   workspace: m.kindWorkspace,
 };
 export const SHARED_KINDS: readonly string[] = Object.keys(KINDS);
-export const kindName = (kind: string): string => KINDS[kind]?.() ?? kind;
+/** Kinds that take access requests before the lists of shares know them. */
+const REQUESTED: Record<string, () => string> = {
+  file: m.kindFile,
+  notebook: m.kindNotebook,
+  dashboard: m.kindDashboard,
+  saved_query: m.kindSavedQuery,
+  job: m.kindJob,
+};
+export const kindName = (kind: string): string => (KINDS[kind] ?? REQUESTED[kind])?.() ?? kind;
 
 /** Kinds with no page of their own in the catalog. */
 const PAGELESS = ["secret", "tag", "workspace"];

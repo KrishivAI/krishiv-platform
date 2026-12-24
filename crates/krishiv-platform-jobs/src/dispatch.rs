@@ -166,8 +166,8 @@ struct Candidate {
 enum Unplaced {
     /// Not now: the reason and what holds it.
     Wait(WaitReason, String),
-    /// The run-as identity may not run it; what refused it.
-    NotAllowed(String),
+    /// The run-as identity is refused it, and the run ends: which rule, and what refused it.
+    Refused(outcome::Refusal, String),
 }
 
 /// Where a run executes: its compute, and the rule that chose it when that is decided now.
@@ -391,7 +391,12 @@ impl Dispatch<'_> {
                     places.insert(run_id, Err(Unplaced::Wait(reason, holder)));
                 }
                 Ok(Placement::NotAllowed { holder }) => {
-                    places.insert(run_id, Err(Unplaced::NotAllowed(holder)));
+                    let why = outcome::Refusal::RunAs;
+                    places.insert(run_id, Err(Unplaced::Refused(why, holder)));
+                }
+                Ok(Placement::OverPolicy { holder }) => {
+                    let why = outcome::Refusal::ComputePolicy;
+                    places.insert(run_id, Err(Unplaced::Refused(why, holder)));
                 }
                 Err(error) => failed.push((*holder, Failure::Placement { run_id, error })),
             }
@@ -450,10 +455,11 @@ impl Dispatch<'_> {
             }
             // Ahead of what would make it wait: no wait ends a refusal. A run that has a compute keeps it.
             if run.compute_id.is_none()
-                && let Some(Err(Unplaced::NotAllowed(by))) = places.get(&key.run_id)
+                && let Some(Err(Unplaced::Refused(why, by))) = places.get(&key.run_id)
             {
                 if ended.insert(key.run_id) {
-                    let end = outcome::end_refused(&mut tx, holder, ACTOR, key.run_id, by).await?;
+                    let end =
+                        outcome::end_refused(&mut tx, holder, ACTOR, key.run_id, *why, by).await?;
                     made.run_ends.extend(end);
                 }
                 continue;
@@ -481,7 +487,7 @@ impl Dispatch<'_> {
                     continue;
                 }
                 // Ended above.
-                (None, Some(Err(Unplaced::NotAllowed(_)))) => continue,
+                (None, Some(Err(Unplaced::Refused(..)))) => continue,
                 // Held when the search read it, or its question failed: the next pass asks.
                 (None, None) => continue,
             };

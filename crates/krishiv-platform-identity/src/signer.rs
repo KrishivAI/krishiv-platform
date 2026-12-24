@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The `platform` issuer's token signer, key-file form, and the mints that use it: the compute-internal token of a
-//! compute's member (the internal-token row), the compute token and the two of a sandbox, a person's MCP access token
+//! compute's member (the internal-token row), the compute token and the two of a sandbox, an MCP access token
 //! ([`Signer::mcp_token`]) and the notebook ticket.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
@@ -24,8 +24,11 @@
 //! [`Signer::notebook_ticket`] signs what a browser or a client shows the notebook relay: audience
 //! [`NOTEBOOK_RELAY_AUDIENCE`] alone, so no other listener takes it, and no `kind`, so it is no internal token.
 //!
+//! The statement assertion and the statement token (C-6) are [`statement`]'s.
+//!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -39,7 +42,9 @@ use krishiv_platform_api::internal::{
     Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims, Profile,
 };
 use krishiv_platform_api::workspace_token::{KIND_SANDBOX, SandboxRun, Subject, WorkspaceClaims};
-use krishiv_platform_types::{ComputeId, McpClientId, PlatformId as _, Secret, WorkspaceId};
+use krishiv_platform_types::{
+    AgentCredentialId, ComputeId, McpClientId, PlatformId as _, Secret, WorkspaceId,
+};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
@@ -54,6 +59,7 @@ use crate::authority::{
 };
 
 pub mod rotate;
+pub mod statement;
 
 /// The signer's file in the authority directory.
 pub const SIGNER_FILE: &str = "platform-signer.json";
@@ -79,6 +85,38 @@ pub const KIND_COMPUTE: &str = "compute";
 
 const TEMP_PREFIX: &str = ".platform-signer.json.";
 
+/// Who holds an MCP access token: a registered client a person signed in with, or an agent by one of its credentials.
+/// As text and in the token it is the id alone, whose prefix names the kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum McpHolder {
+    /// A registered client.
+    Client(McpClientId),
+    /// An agent's credential.
+    Agent(AgentCredentialId),
+}
+
+impl fmt::Display for McpHolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Client(id) => id.fmt(f),
+            Self::Agent(id) => id.fmt(f),
+        }
+    }
+}
+
+impl From<McpClientId> for McpHolder {
+    fn from(id: McpClientId) -> Self {
+        Self::Client(id)
+    }
+}
+
+impl From<AgentCredentialId> for McpHolder {
+    fn from(id: AgentCredentialId) -> Self {
+        Self::Agent(id)
+    }
+}
+
 /// For whom, where and to which client an MCP access token is issued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpSubject {
@@ -89,7 +127,7 @@ pub struct McpSubject {
     /// The principal it acts as.
     pub principal_id: Uuid,
     /// The client that holds it.
-    pub client_id: McpClientId,
+    pub client_id: McpHolder,
 }
 
 /// The claims of an MCP access token (RFC 9068's, without its `typ`).
@@ -106,7 +144,7 @@ pub struct McpClaims {
     /// The workspace.
     pub workspace_id: Uuid,
     /// The client.
-    pub client_id: McpClientId,
+    pub client_id: McpHolder,
     /// The token's id; the token is good while `mcp_token_ids` holds it.
     pub jti: String,
     /// When it was issued, unix seconds.
@@ -301,7 +339,12 @@ fn coordinates(key: &VerifyingKey) -> Result<(String, String), AuthorityError> {
 /// [`AuthorityError::Build`] when `public_key` is no P-256 public key.
 pub fn jwk(kid: &str, public_key: &[u8]) -> Result<Value, AuthorityError> {
     let key = VerifyingKey::from_sec1_bytes(public_key).map_err(build_err)?;
-    let (x, y) = coordinates(&key)?;
+    key_jwk(kid, &key)
+}
+
+/// [`jwk`] of a decoded key.
+pub(crate) fn key_jwk(kid: &str, key: &VerifyingKey) -> Result<Value, AuthorityError> {
+    let (x, y) = coordinates(key)?;
     Ok(json!({
         "kty": "EC",
         "crv": "P-256",
@@ -390,13 +433,14 @@ fn internal_claims(
     workspace: Uuid,
     sub: Uuid,
     now: SystemTime,
+    life: Duration,
 ) -> InternalClaims {
     let iat = unix_secs(now);
     let registered = [
         ("iss", Value::from(PLATFORM_ISSUER)),
         ("sub", Value::from(sub.to_string())),
         ("iat", Value::from(iat)),
-        ("exp", Value::from(iat + COMPUTE_TOKEN_LIFE.as_secs())),
+        ("exp", Value::from(iat + life.as_secs())),
         ("jti", Value::from(Uuid::new_v4().to_string())),
     ];
     InternalClaims {
@@ -409,6 +453,8 @@ fn internal_claims(
         profile: None,
         workload: None,
         person_id: None,
+        statement_id: None,
+        principal_id: None,
         other: registered
             .map(|(name, value)| (name.to_owned(), value))
             .into(),
@@ -589,7 +635,12 @@ impl Signer {
 
     /// A compact JWS of `claims` under this key.
     fn sign(&self, claims: &Value) -> Result<String, AuthorityError> {
-        let header = json!({ "alg": "ES256", "kid": self.current.kid, "typ": "JWT" });
+        self.sign_typed("JWT", claims)
+    }
+
+    /// [`Self::sign`] with the header's `typ` given: `JWT` for every token but the statement assertion's `at+jwt`.
+    fn sign_typed(&self, typ: &str, claims: &Value) -> Result<String, AuthorityError> {
+        let header = json!({ "alg": "ES256", "kid": self.current.kid, "typ": typ });
         let input = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(header.to_string()),
@@ -606,7 +657,8 @@ impl Signer {
         ))
     }
 
-    /// The MCP access token `jti` of `subject`, issued at `now` for [`MCP_TOKEN_LIFE`]. The caller writes its live row.
+    /// The MCP access token `jti` of `subject`, issued at `now` for [`MCP_TOKEN_LIFE`], or until `ends_by` when
+    /// that is sooner. The caller writes its live row.
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
@@ -615,8 +667,10 @@ impl Signer {
         subject: &McpSubject,
         jti: Uuid,
         now: SystemTime,
-    ) -> Result<String, AuthorityError> {
+        ends_by: Option<Timestamp>,
+    ) -> Result<Minted, AuthorityError> {
         let iat = unix_secs(now);
+        let exp = iat + capped_life(MCP_TOKEN_LIFE, now, ends_by).as_secs();
         let claims = McpClaims {
             iss: PLATFORM_ISSUER.to_owned(),
             aud: mcp_audience(subject.workspace_id),
@@ -626,9 +680,16 @@ impl Signer {
             client_id: subject.client_id,
             jti: jti.to_string(),
             iat,
-            exp: iat + MCP_TOKEN_LIFE.as_secs(),
+            exp,
         };
-        self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
+        let token = self.sign(&serde_json::to_value(&claims).map_err(build_err)?)?;
+        let expires_at = i64::try_from(exp)
+            .map_err(build_err)
+            .and_then(|s| Timestamp::from_second(s).map_err(build_err))?;
+        Ok(Minted {
+            token: Secret::new(token),
+            expires_at,
+        })
     }
 
     /// The compute-internal token of member `member` of a compute of workspace `workspace` in organisation `org`,
@@ -646,7 +707,14 @@ impl Signer {
     ) -> Result<String, AuthorityError> {
         let claims = InternalClaims {
             member_id: Some(member),
-            ..internal_claims(KIND_COMPUTE, org, workspace, member, now)
+            ..internal_claims(
+                KIND_COMPUTE,
+                org,
+                workspace,
+                member,
+                now,
+                COMPUTE_TOKEN_LIFE,
+            )
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
     }
@@ -667,7 +735,14 @@ impl Signer {
         let claims = InternalClaims {
             sandbox_id: Some(sandbox),
             profile: Some(Profile::Task.as_str().to_owned()),
-            ..internal_claims(KIND_SANDBOX, org, workspace, sandbox, now)
+            ..internal_claims(
+                KIND_SANDBOX,
+                org,
+                workspace,
+                sandbox,
+                now,
+                COMPUTE_TOKEN_LIFE,
+            )
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
     }

@@ -3,7 +3,7 @@
 //! Grants, roles, governed tags and the members of a workspace.
 
 use axum::http::StatusCode;
-use krishiv_platform_types::{PlatformId, TagId};
+use krishiv_platform_types::{PlatformId, TagId, TagPolicyId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -14,30 +14,28 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/me/capabilities", Class::Workspace),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
-    (
-        "/api/v1/w/{ws}/members",
-        Class::NotServed("workspace members, ID1-5"),
-    ),
-    (
-        "/api/v1/w/{ws}/principals",
-        Class::NotServed("workspace principals, ID1-5"),
-    ),
+    ("/api/v1/w/{ws}/members", Class::Workspace),
+    ("/api/v1/w/{ws}/principals", Class::Workspace),
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
+    ("/api/v1/w/{ws}/certifications", Class::Workspace),
     ("/api/v1/w/{ws}/tags", Class::Workspace),
     ("/api/v1/w/{ws}/tags/{tag}", Class::Tag),
     ("/api/v1/w/{ws}/tags/{tag}/assignments", Class::Tag),
+    ("/api/v1/w/{ws}/tags/{tag}/policies", Class::Tag),
 ];
 
 /// A governed tag of the other organization, by id: `404` as an absent one, to a read, a change, its assignments'
-/// list, an assignment, an unassignment and a delete, in the caller's own workspace and in the other side's; an assignment names the caller's own table, so the
-/// tag alone makes the `404`. The caller's list holds its own tag and not the other side's, and the other side's tag
+/// list, an assignment, an unassignment, its policies' list, a policy's create and delete, and a delete, in the
+/// caller's own workspace and in the other side's; an assignment names the caller's own table, so the tag alone
+/// makes the `404`. The caller's list holds its own tag and not the other side's, and the other side's tag
 /// stays.
 #[tokio::test]
 async fn the_other_organizations_tags_are_absent() -> TestResult {
     let w = world().await?;
     let absent = TagId::from_uuid(Uuid::new_v4()).to_string();
+    let policy = TagPolicyId::from_uuid(Uuid::new_v4());
     let mut tags = Vec::new();
     for (side, key) in [(&w.a, "tag_of_a"), (&w.b, "tag_of_b")] {
         let uri = format!("/api/v1/w/{}/tags", side.ws_id());
@@ -58,6 +56,13 @@ async fn the_other_organizations_tags_are_absent() -> TestResult {
                     ("GET", format!("{one}/assignments"), None),
                     ("PUT", on.clone(), Some(json!({"value": "x"}))),
                     ("DELETE", on, None),
+                    ("GET", format!("{one}/policies"), None),
+                    (
+                        "POST",
+                        format!("{one}/policies"),
+                        Some(json!({"kind": "mask", "expression": "NULL"})),
+                    ),
+                    ("DELETE", format!("{one}/policies/{policy}"), None),
                     ("DELETE", one, None),
                 ]
             };

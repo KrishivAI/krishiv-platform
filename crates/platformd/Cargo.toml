@@ -25,6 +25,7 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
+krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
 krishiv-platform-collector = { workspace = true }
@@ -72,7 +73,7 @@ krishiv-platform-types = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tower = { workspace = true, features = ["util"] }
 url = { workspace = true }

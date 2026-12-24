@@ -80,6 +80,25 @@ From the time you set, new requests are refused and the grant is no longer liste
 What the grantee made in the meantime stays theirs. An edit that sends the `ETag` it read before the end can get one
 `412` after it: read the grants again.
 
+### Tags and their policies
+
+A tag (`/api/v1/w/{ws}/tags`) goes on catalogs, schemas, tables and other objects, or on a column. A grant of `READ`
+on the tag reads every object that carries it; on a tag that only a column carries it gives nothing. A tag also holds
+policies, at `/api/v1/w/{ws}/tags/{tag}/policies`:
+
+| Kind | Applies to | The expression |
+|---|---|---|
+| `mask` | every column that carries the tag | the value shown in place of the column's, which it calls `col` |
+| `row_filter` | every table that carries the tag, its own or from its schema or catalog | whether a row is shown |
+
+A policy with a `value` applies only where the tag has that value. The teams in `except_teams` are left out; nobody else
+is, owners and admins included. Row filters on one table are joined with `OR`, and two masks on one column refuse the
+read. Seeing a tag's policies takes `USE` on the tag, making or deleting one `MANAGE`. A tag holds up to 100.
+
+No engine applies policies yet. Until one does, a table that a policy applies to is refused with `403`
+`KRISHIV_POLICY_REQUIRES_ENGINE`, for reads and commits through the catalog and for its statistics. A storage key that
+was already handed out works to its own end, at most 15 minutes later.
+
 ## Roles
 
 A role is a named set of grants. A role has no end: it holds until someone changes or removes it.
@@ -98,6 +117,13 @@ its id, and remove one with `DELETE /api/v1/w/{ws}/members/{principal}`.
 Removing a member also removes the grants, the roles and the preferences they hold in that workspace, at once. Adding
 them again does not bring those back. What they hold in other workspaces, or through a team that is still a member,
 stays.
+
+Any member can look up who to share with, at `GET /api/v1/w/{ws}/principals?q=`. It answers the id, the kind and the
+name of at most 20 active members whose name or address starts with `q`, and the address of a person; `kind` narrows
+it to people, teams or service principals. People who joined through a team are found too. An admin of the workspace
+adds `scope=organization` to search everyone in the organization; any other member gets `403` with the class
+`KRISHIV_ADMIN_ONLY`. A principal can search 120 times in a minute, then gets `429`;
+`Retry-After` says how long to wait. Spaces at the ends of `q` are ignored, and it is at most 320 characters.
 
 ## What you can see
 

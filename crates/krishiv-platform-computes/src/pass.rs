@@ -29,6 +29,7 @@ use crate::claims::{
     LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER, Turn,
 };
 use crate::compute_state::{DesiredState, StopReason};
+use crate::customer_code::ActAsPath;
 use crate::local::users::UserRange;
 use crate::member::{
     ComputeEffect, IntervalEffect, MemberEvent, MemberState, StateReason, Transition, transition,
@@ -36,8 +37,11 @@ use crate::member::{
 use crate::operations::{self, OperationEnd, OperationKind};
 use crate::reconcile::{self, Action, Plan, Policy};
 use crate::refusal::{RefusalCauses, start_refusal};
+use crate::resource_groups::MemberGroups;
 use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
+
+mod groups;
 
 /// How long the pass waits for a member's activity answer before it reads the poll as failed: under a pass timer
 /// ([`crate::claims::TIMER`]), so a loaded engine delays its compute's pass by at most this much. The same bound
@@ -55,6 +59,15 @@ pub trait Specs: Send + Sync {
         compute: &ComputeRow,
         member: &MemberRow,
     ) -> impl Future<Output = Result<MemberSpec, BackendError>> + Send;
+
+    /// The act-as path ([`ActAsPath`]) of a member whose object the pass is about to create: written to its row with
+    /// the object's reference and kept for the member's life, so a member whose object exists keeps the path its
+    /// engine was started with. It comes from this `platformd`'s configuration alone (its engine and wiring), never
+    /// from anything a member sends. The default, [`ActAsPath::MemberToken`], is the path of every engine without
+    /// the signed act-as assertion.
+    fn act_as_path(&self) -> ActAsPath {
+        ActAsPath::MemberToken
+    }
 
     /// The start-refusal causes that live outside the compute row (the admin run state, the organisation's
     /// certificate). The pass sets `deleted` and `stop_reason` itself.
@@ -111,6 +124,38 @@ pub trait Specs: Send + Sync {
         compute: &ComputeRow,
         member: &MemberRow,
     ) -> impl Future<Output = Result<TrustMaterial, BackendError>> + Send;
+
+    /// The resource-group document a `running` member of this compute must hold now (T8 RT2-c,
+    /// [`crate::resource_groups`]): the compute's limits in force and the agents' groups. `None` when the compute's
+    /// backend takes no document ([`crate::resource_groups::writes_groups`]). Asked on every pass of a running member
+    /// with an object, so it reads the store and nothing else; bounded by [`ACTIVITY_BOUND`]. An error leaves the
+    /// member as it is until the next pass.
+    fn resource_groups(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> impl Future<Output = Result<Option<MemberGroups>, BackendError>> + Send {
+        let _ = (key, compute, member);
+        std::future::ready(Ok(None))
+    }
+
+    /// Writes `document` to the member: reads the document it holds with its etag and replaces it, unless the member
+    /// already holds the same content ([`crate::resource_groups::in_force`]). Asked only when the document's version
+    /// is not the member's stored one; bounded by [`ACTIVITY_BOUND`]; an error is tried again on the next pass.
+    fn apply_groups(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+        document: &serde_json::Value,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send {
+        let _ = (key, compute, member, document);
+        std::future::ready(Err(BackendError::NotSupported {
+            backend: "this platform's",
+            operation: "resource groups",
+        }))
+    }
 
     /// The engine version a member started now would run: the compute's channel and pin, resolved. Asked only when
     /// the router is on ([`crate::reconcile::Policy::router_on`]), to find a serving member that runs another
@@ -508,6 +553,10 @@ where
                 Some(m) => self.renew_trust(claim, snap, m).await,
                 None => Ok(Step::Next),
             },
+            Action::ApplyGroups(id) => match member(id) {
+                Some(m) => self.apply_groups(claim, snap, m).await,
+                None => Ok(Step::Next),
+            },
             Action::TimeOut(id) => match member(id) {
                 Some(m) => self.time_out(claim, snap, m).await,
                 None => Ok(Step::Next),
@@ -810,6 +859,12 @@ where
         snap: &Snapshot,
         m: &MemberRow,
     ) -> Result<Step, StoreError> {
+        // The path is chosen when the object is made; one already made keeps the stored path it was made with.
+        let chosen = m.backend_ref.is_none().then(|| MemberRow {
+            act_as_path: self.specs.act_as_path(),
+            ..m.clone()
+        });
+        let m = chosen.as_ref().unwrap_or(m);
         let spec = self.specs.member_spec(&claim.key, &snap.compute, m);
         let Some(spec) = self.guarded(claim, spec).await? else {
             return Ok(Step::Lost);
@@ -1791,6 +1846,7 @@ mod tests {
             address: None,
             engine_version: None,
             backend_ref: None,
+            act_as_path: ActAsPath::MemberToken,
             client_endpoints: crate::backend::ClientEndpoints::default(),
             started_at: Some(Timestamp::UNIX_EPOCH),
             ready_at: Some(Timestamp::UNIX_EPOCH),
@@ -1798,6 +1854,7 @@ mod tests {
             idle_since: None,
             token_minted_at: None,
             trust_version: None,
+            groups_version: None,
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,

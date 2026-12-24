@@ -64,6 +64,7 @@ pub(super) async fn read_url<T: S3Transport>(
     expires_secs: u32,
 ) -> Result<ReadUrl, StorageError> {
     check_read_url(request, key)?;
+    store.gives_urls(key)?;
     match backend.cut_key(request).await? {
         KeyGrant::Key(vended) => store.object_url(&vended, key, file_name, expires_secs),
         KeyGrant::None => Err(StorageError::Config {

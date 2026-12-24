@@ -8,6 +8,7 @@
 pub mod config;
 pub mod errors;
 pub mod internal;
+pub mod proposals;
 pub mod protocol;
 /// The secret matcher, shared with the project deployments (which refuse a secret-looking parameter).
 pub use krishiv_platform_types::secret_match as secret;
@@ -20,6 +21,7 @@ pub mod token;
 pub mod vocabulary;
 
 pub use config::{ConfigError, McpConfig};
+pub use proposals::{McpProposals, ProposeRequest};
 pub use reads::{McpReads, Read, ReadAnswer, ReadRequest};
 pub use server::McpService;
 pub use setup::{AgentClient, McpAddress, SetupError, SetupStep};

@@ -427,13 +427,23 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let viewer = w.session(viewer).await?;
     let outsider = w.person("outsider").await?;
     let outsider = w.session(outsider).await?;
+    // The whole organization is searched by an admin of the workspace only.
+    let everyone = format!(
+        "/api/v1/w/{}/principals?q=a&scope=organization",
+        WorkspaceId::from_uuid(w.ws)
+    );
+    for (who, want) in [(&member, 403), (&viewer, 403), (&outsider, 404)] {
+        let (status, answer) = w.send("GET", &everyone, who, "", &Value::Null).await?;
+        assert_eq!(status, want, "{answer}");
+    }
     let operations = operations()?;
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.
     all.sort_by_key(|(id, e)| {
-        // A tag is taken off its object while both are there.
-        let removes =
-            (e.method.as_str() == "DELETE" && *id != "unassign_tag") || id.starts_with("purge");
+        // A tag is taken off its object while both are there, and a policy off its tag.
+        let removes = (e.method.as_str() == "DELETE"
+            && !["unassign_tag", "delete_tag_policy"].contains(id))
+            || id.starts_with("purge");
         (*id == "revoke_my_sessions", removes, *id)
     });
     // These three change nothing but what is their own, so they walk at the same time. The admin, who changes and

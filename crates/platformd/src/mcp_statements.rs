@@ -5,12 +5,13 @@
 //!
 //! - [`StoreTokens`]: the live `mcp_token_ids` row (all of organization, workspace, `jti`, principal and OAuth
 //!   client compared; live is a row whose `expires_at` is still ahead, a revoked token's row is deleted).
-//! - [`StoreComputes`]: persons only; every other kind of principal is refused before a compute is looked up.
+//! - [`StoreComputes`]: persons and agents; every other kind of principal is refused before a compute is looked up.
 //!   `resolve` finds the compute the address names, by id or by name, among the workspace's live computes; with none
-//!   named, the workspace's `default_mcp_compute_id` (`workspace_agent_settings`), else `KRISHIV_MCP_NO_COMPUTE`.
+//!   named, the agent's own default there (`agent_workspace_limits`), then the workspace's `default_mcp_compute_id`
+//!   (`workspace_agent_settings`), else `KRISHIV_MCP_NO_COMPUTE`.
 //!   `may_run` is the decision the public statement routes ask (`RUN` on the compute, `crate::statement_access`),
-//!   without its record: [`StoreAudit`]'s carries the chain. A default compute the person may not see is a `404`
-//!   that says it is the workspace's default, without its name. `run` is the computes crate's read-only runner
+//!   without its record: [`StoreAudit`]'s carries the chain. A default compute the principal may not see is a
+//!   `404` that says it is a default, without its name. `run` is the computes crate's read-only runner
 //!   ([`run_read_only`]). **Fail closed:** an engine that does not confirm the read-only session runs nothing
 //!   (`KRISHIV_MCP_READ_ONLY_UNAVAILABLE`); no statement is ever run in a writable session.
 //! - [`StoreAudit`]: one `mcp_statement.run` workspace record per statement: `succeeded` is `allowed` with
@@ -81,7 +82,7 @@ fn tenant(request: &StatementRequest) -> Option<(Uuid, Uuid)> {
 }
 
 /// The principal's row id, its kind as `principals.kind` stores it and its canonical public id; `None` for a kind
-/// that holds no MCP token (a team, an agent until G1) or an id that is not the kind's prefixed form. A bare UUID is
+/// that holds no MCP token (a team) or an id that is not the kind's prefixed form. A bare UUID is
 /// refused here, unlike the tenant's ids: the audit record and `first_query` compare the principal as `usr_…` /
 /// `sp_…` text, so one person must never be written in two forms.
 pub(crate) fn principal_row(
@@ -96,7 +97,12 @@ pub(crate) fn principal_row(
             let id = principal.id.parse::<ServicePrincipalId>().ok()?;
             Some((id.as_uuid(), "service", id.to_string(), AuditKind::Service))
         }
-        PrincipalKind::Team | PrincipalKind::Agent => None,
+        // An agent's id is a service principal's (`sp_…`); its row is of the kind `agent`, which is also its audit kind.
+        PrincipalKind::Agent => {
+            let id = principal.id.parse::<ServicePrincipalId>().ok()?;
+            Some((id.as_uuid(), "agent", id.to_string(), AuditKind::Agent))
+        }
+        PrincipalKind::Team => None,
     }
 }
 
@@ -168,14 +174,14 @@ impl StoreComputes {
     }
 }
 
-/// The person `request` runs as. A service principal or an agent is refused: what one may run through
+/// The person or the agent `request` runs as. A service principal is refused: what one may run through
 /// `run_query` is not decided yet.
-fn person(request: &StatementRequest) -> Result<Uuid, ApiError> {
+fn runs_as(request: &StatementRequest) -> Result<Uuid, ApiError> {
     match principal_row(&request.principal) {
-        Some((id, _, _, AuditKind::Person)) => Ok(id),
+        Some((id, _, _, AuditKind::Person | AuditKind::Agent)) => Ok(id),
         _ => Err(ApiError::new(
             ErrorCode::PermissionDenied,
-            "`run_query` runs for a person only on this server.",
+            "`run_query` runs for a person or an agent only on this server.",
         )),
     }
 }
@@ -208,17 +214,28 @@ async fn named_compute(
     Ok(found)
 }
 
-/// The workspace's default MCP compute, while it is live.
-async fn default_compute(store: &Store, org: Uuid, ws: Uuid) -> Result<Option<Uuid>, ApiError> {
+/// The live compute `principal`'s statements run on when the address names none: an agent's own default, then the
+/// workspace's.
+async fn default_compute(
+    store: &Store,
+    org: Uuid,
+    ws: Uuid,
+    principal: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
     let mut tx = store.workspace(org, ws).await.map_err(store_failed)?;
     let found = sqlx::query_scalar(
-        "SELECT c.id FROM workspace_agent_settings s \
-         JOIN computes c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id \
-          AND c.id = s.default_mcp_compute_id AND c.deleted_at IS NULL \
-         WHERE s.org_id = $1 AND s.workspace_id = $2",
+        "SELECT c.id FROM ( \
+             SELECT 0 AS place, default_compute_id AS id FROM agent_workspace_limits \
+             WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3 \
+             UNION ALL \
+             SELECT 1, default_mcp_compute_id FROM workspace_agent_settings \
+             WHERE org_id = $1 AND workspace_id = $2) d \
+         JOIN computes c ON c.org_id = $1 AND c.workspace_id = $2 AND c.id = d.id AND c.deleted_at IS NULL \
+         ORDER BY d.place LIMIT 1",
     )
     .bind(org)
     .bind(ws)
+    .bind(principal)
     .fetch_optional(&mut *tx)
     .await
     .map_err(store_failed)?;
@@ -266,14 +283,13 @@ impl StatementComputes for StoreComputes {
     fn resolve<'a>(&'a self, request: &'a StatementRequest) -> BackendFuture<'a, ComputeRef> {
         Box::pin(async move {
             // First, so a principal that may run nothing here learns no compute's name.
-            person(request)?;
+            let principal = runs_as(request)?;
             let (org, ws) = tenant(request).ok_or_else(ApiError::not_found)?;
             let found = match request.compute.as_deref() {
                 Some(named) => named_compute(&self.store, org, ws, named)
                     .await?
                     .ok_or_else(ApiError::not_found)?,
-                // No agent runs here, so there is no agent's own default to read before the workspace's.
-                None => default_compute(&self.store, org, ws)
+                None => default_compute(&self.store, org, ws, principal)
                     .await?
                     .ok_or_else(no_compute)?,
             };
@@ -289,9 +305,13 @@ impl StatementComputes for StoreComputes {
         compute: &'a ComputeRef,
     ) -> BackendFuture<'a, ()> {
         Box::pin(async move {
-            let person = person(request)?;
+            let principal = runs_as(request)?;
             let (org, ws, id) = ids(request, compute)?;
-            match self.access.decide_unrecorded(org, person, ws, id).await? {
+            match self
+                .access
+                .decide_unrecorded(org, principal, ws, id)
+                .await?
+            {
                 RunDecision::Allowed { .. } => Ok(()),
                 RunDecision::Denied { chain } => Err(ApiError::permission_denied(
                     "You do not have the privilege RUN on this compute.",
@@ -299,8 +319,8 @@ impl StatementComputes for StoreComputes {
                 )),
                 RunDecision::Hidden if request.compute.is_none() => Err(ApiError::new(
                     ErrorCode::NotFound,
-                    "You have no access to the workspace's default MCP compute. Add `/c/<compute>` to the MCP \
-                     address to name another; a workspace admin can change the default.",
+                    "You have no access to the default MCP compute here. Add `/c/<compute>` to the MCP address to \
+                     name another; a workspace admin can change the default.",
                 )),
                 RunDecision::Hidden => Err(ApiError::not_found()),
             }
@@ -314,7 +334,7 @@ impl StatementComputes for StoreComputes {
         caps: StatementCaps,
     ) -> BackendFuture<'a, StatementRows> {
         Box::pin(async move {
-            let principal = person(request)?;
+            let principal = runs_as(request)?;
             let (org_id, workspace_id, compute_id) = ids(request, compute)?;
             let statement = McpStatement {
                 org_id,
@@ -403,12 +423,12 @@ impl StatementAudit for StoreAudit {
                     "The statement names a malformed organization or workspace.",
                 ));
             };
-            // The canonical id the token check used, never the request's text (finding 1). A team or an agent holds
-            // no MCP token, so no statement of one passes the check and no record of one is made.
+            // The canonical id the token check used, never the request's text (finding 1). A team holds no MCP
+            // token, so no statement of one passes the check and no record of one is made.
             let Some((_, _, principal_id, kind)) = principal_row(&record.principal) else {
                 return Err(ApiError::new(
                     ErrorCode::InvalidRequest,
-                    "Only a person or a service principal runs MCP statements.",
+                    "Only a person, an agent or a service principal runs MCP statements.",
                 ));
             };
             let chain = record.chain.as_ref().map(serde_json::Value::to_string);

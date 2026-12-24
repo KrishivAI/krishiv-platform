@@ -351,6 +351,8 @@ ids! {
     ComputePolicyId => "cpl", "compute policy";
     /// A backfill of a job.
     BackfillId => "bf", "backfill";
+    /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
+    TagPolicyId => "tgp", "tag policy";
 }
 
 #[cfg(test)]
