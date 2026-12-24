@@ -14,7 +14,7 @@
 //!   live and the history row their start. Any other record is counted as stale.
 //!
 //! A live row without a member (the platform wrote it before the submit) gets this one from the first record that
-//! finds it, a stale one too; a query never leaves the member it has. A `Progress` sets no member.
+//! finds it, a stale one, a `Progress` and an end of unknown state too; a query never leaves the member it has.
 //!
 //! **A query the platform submitted** (a console, MCP or load statement, a job's statement): the engine's events name
 //! the engine's own session and the bare id of the user, while the platform's rows name the session `platformd` chose
@@ -24,7 +24,12 @@
 //! left out. A record whose statement is gone (expired) keeps the engine's names.
 //!
 //! The history row's statement text, times and "who" columns come from the live row inside `query_history_end`.
-//! `Progress` writes nothing (the usage fold is O9b's).
+//!
+//! **A running query's samples** (CO-1): a `Progress` keeps its worker's counters in `query_live.progress`, one entry
+//! per worker, the one with the highest record `seq`. It makes no row, changes no state and sends no event, and it is
+//! counted `stale` when it changes nothing: no live row, an ended one, an older or repeated sample, or a worker past
+//! the first [`MAX_WORKERS`]. A worker whose sample is not kept sets `progress_partial`: the sum of the others is too
+//! low to share a member's hour by.
 //!
 //! Every text value is bound with U+0000 replaced by U+FFFD (neither `text` nor `jsonb` holds it, and a user's
 //! statement may carry it), and each record runs under a savepoint: a value the database still refuses (class 22, or a
@@ -111,8 +116,8 @@ pub struct Written {
     pub counts: IngestCounts,
     /// Records that changed a live or history row.
     pub applied: u64,
-    /// Records the seq or ended rule refused, a replayed `Submitted` and `Progress`: state, times and history stay as they
-    /// were. One that finds a live row without a member still sets it.
+    /// Records the seq or ended rule refused, a replayed `Submitted` and a `Progress` that changed nothing: state, times
+    /// and history stay as they were. One that finds a live row without a member still sets it.
     pub stale: u64,
     /// A fill or a replace that found no history row, or a record for a key whose live row housekeeping deleted
     /// (`records_late_total`).
@@ -422,7 +427,7 @@ pub(crate) enum Step {
     Stale,
 }
 
-/// The live state a record sets, `None` for `Progress`.
+/// The live state a record sets, `None` for `Progress`, which sets none.
 fn live_state(body: &Body) -> Option<&'static str> {
     match body {
         Body::Submitted { .. } | Body::Queued => Some("queued"),
@@ -561,20 +566,6 @@ async fn apply(
     now_ms: i64,
     written: &mut Written,
 ) -> Result<(), IngestError> {
-    let Some(state) = live_state(&event.body) else {
-        written.stale += 1;
-        return Ok(());
-    };
-    let end = state == "ended";
-    let history = if end {
-        let Some(h) = history_state(&event.body) else {
-            written.unknown_state += 1;
-            return Ok(());
-        };
-        Some(h)
-    } else {
-        None
-    };
     let mut event = Cow::Borrowed(event);
     let mut who = None;
     if let Some(found) = submitted_by_platform(tx, member, &event).await? {
@@ -587,8 +578,6 @@ async fn apply(
         }
     }
     let (event, who) = (&*event, who.as_ref());
-    let seq = i64::try_from(event.seq).unwrap_or(i64::MAX);
-    let emitted = at(event.emitted_at_ms);
     let (session_id, query_id) = (
         scrub_str(&event.query.session_id),
         scrub_str(&event.query.query_id),
@@ -618,6 +607,29 @@ async fn apply(
         })
     })
     .transpose()?;
+    if live.as_ref().is_some_and(|l| !l.member) {
+        set_member(tx, member, event).await?;
+    }
+    let Some(state) = live_state(&event.body) else {
+        // `decide` has no step for it: a sample changes neither the state nor the row's `seq`.
+        let running = live.as_ref().is_some_and(|l| l.state != "ended");
+        if running && set_progress(tx, member, event).await? {
+            written.applied += 1;
+        } else {
+            written.stale += 1;
+        }
+        return Ok(());
+    };
+    let end = state == "ended";
+    let history = if end {
+        let Some(h) = history_state(&event.body) else {
+            written.unknown_state += 1;
+            return Ok(());
+        };
+        Some(h)
+    } else {
+        None
+    };
     if live.is_none() && event.emitted_at_ms < now_ms.saturating_sub(LIVE_KEPT_MS) {
         // Housekeeping deleted the row (or it never was): a late record, not a new query.
         written.late += 1;
@@ -626,9 +638,8 @@ async fn apply(
         }
         return Ok(());
     }
-    if live.as_ref().is_some_and(|l| !l.member) {
-        set_member(tx, member, event).await?;
-    }
+    let seq = i64::try_from(event.seq).unwrap_or(i64::MAX);
+    let emitted = at(event.emitted_at_ms);
     let submitted = matches!(event.body, Body::Submitted { .. });
     let step = decide(live.as_ref(), state, seq, submitted);
     let mut cols = live_columns(event, state, seq, emitted.as_deref());
@@ -640,6 +651,10 @@ async fn apply(
     let start = run_start(&event.body).filter(|_| live.as_ref().is_none_or(|l| !l.started));
     if let Some(start) = &start {
         cols.push(("started_at", json!(start)));
+    }
+    if end && live.is_some() {
+        // The end's exact usage replaces the samples.
+        cols.push(("progress", Value::Null));
     }
     let start = start.as_deref();
     let shown = event_state(&event.body, state);
@@ -797,6 +812,80 @@ async fn set_member(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// The workers of one query whose samples are kept, so that a member cannot grow a row without end.
+pub const MAX_WORKERS: i64 = 64;
+
+/// The longest worker id a sample is kept for, in bytes.
+const MAX_WORKER_ID: usize = 256;
+
+/// Keeps a `Progress` as its worker's sample when it is newer than the one there; whether it was kept. A worker that
+/// has none and gets none marks the row's samples as partial.
+///
+/// A sample counts from the query's start, so one that is lost, or comes before the query's row, is made good by its
+/// worker's next one; until then the sum is too low. A worker that starts again under the same id counts its samples
+/// from the beginning, and they are stale until they pass the number of the one kept.
+async fn set_progress(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<bool, sqlx::Error> {
+    let Body::Progress { usage, .. } = &event.body else {
+        return Ok(false);
+    };
+    let worker = scrub_str(usage.record_id.worker_id.as_deref().unwrap_or_default());
+    let seq = i64::try_from(usage.record_id.seq).unwrap_or(i64::MAX);
+    let sample = json!({
+        "seq": seq,
+        "at_ms": event.emitted_at_ms,
+        "wall_ns": usage.wall_ns,
+        "cpu_ns": usage.cpu_ns,
+        "bytes_scanned": usage.bytes_scanned,
+        "bytes_written": usage.bytes_written,
+        "spill_bytes": usage.spill_bytes,
+        "peak_memory_bytes": usage.peak_memory_bytes,
+    });
+    let max_workers = if worker.len() > MAX_WORKER_ID {
+        0
+    } else {
+        MAX_WORKERS
+    };
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live \
+         SET progress = coalesce(progress, '{{}}'::jsonb) || jsonb_build_object($6::text, $7::jsonb), \
+             updated_at = now() \
+         WHERE {KEY} AND state <> 'ended' \
+           AND CASE WHEN progress ? $6 THEN (progress -> $6 ->> 'seq')::bigint < $8 \
+                    ELSE (SELECT count(*) FROM jsonb_object_keys(coalesce(progress, '{{}}'::jsonb))) < $9 END"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&*worker)
+    .bind(sample)
+    .bind(seq)
+    .bind(max_workers)
+    .execute(&mut **tx)
+    .await?;
+    if done.rows_affected() > 0 {
+        return Ok(true);
+    }
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live SET progress_partial = true, updated_at = now() \
+         WHERE {KEY} AND state <> 'ended' AND NOT progress_partial AND NOT coalesce(progress ? $6, false)"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&*worker)
+    .execute(&mut **tx)
+    .await?;
+    Ok(false)
 }
 
 /// Raises the live row's `state_seq` by one (the row is locked by this transaction) and answers it.
