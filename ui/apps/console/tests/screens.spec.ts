@@ -6,7 +6,9 @@
 import { expect, test } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED } from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
+import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -31,6 +33,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
@@ -93,6 +96,9 @@ const PAGES: Screen[] = [
   },
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
+  ...(ONBOARDING_SERVED
+    ? [{ name: "workspace-onboarding", path: "/w/acme/onboarding", ready: "Set up with your agent" }]
+    : []),
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
   { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
   {
@@ -122,6 +128,8 @@ const PAGES: Screen[] = [
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
+  { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
+  { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
@@ -153,6 +161,7 @@ const PAGES: Screen[] = [
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
+  ...(BACKUPS_SERVED ? [{ name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW }] : []),
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
   {
@@ -228,7 +237,9 @@ const PAGES: Screen[] = [
     at: NOW,
     overrides: DROPPED_PAGE,
   },
-  { name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW },
+  ...(TABLE_LOADS_SERVED
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    : []),
   {
     name: "catalog-connect",
     path: "/w/acme/catalog/__connect?connection=con_crm",

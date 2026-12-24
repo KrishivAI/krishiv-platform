@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { runSqlCell, type SqlIo, type SqlRun, type Statement } from "./sqlcell.ts";
+import { followStatement, runSqlCell, startsSessionState, type SqlIo, type SqlRun, type Statement } from "./sqlcell.ts";
 
 const st = (state: Statement["state"], extra: Partial<Statement> = {}): Statement => ({
   id: "st_1",
@@ -16,8 +16,8 @@ function io(states: Statement[], fail?: "run" | "result"): SqlIo & { sent: unkno
   let i = 0;
   return {
     sent,
-    run: async (text, compute, session) => {
-      sent.push({ text, compute, session });
+    run: async (text, compute) => {
+      sent.push({ text, compute });
       if (fail === "run") throw new Error("refused");
       return states[i++] as Statement;
     },
@@ -31,13 +31,11 @@ function io(states: Statement[], fail?: "run" | "result"): SqlIo & { sent: unkno
 }
 
 describe("a SQL cell's run", () => {
-  it("sends the notebook session, follows the state and reads the first page", async () => {
+  it("sends the text and the compute, follows the state and reads the first page", async () => {
     const calls = io([st("pending"), st("running"), st("succeeded")]);
     const seen: SqlRun[] = [];
-    const run = await runSqlCell(calls, { text: "SELECT 1", compute: "analytics", session: "cs_1" }, (r) =>
-      seen.push(r),
-    );
-    expect(calls.sent).toEqual([{ text: "SELECT 1", compute: "analytics", session: "cs_1" }]);
+    const run = await runSqlCell(calls, { text: "SELECT 1", compute: "analytics" }, (r) => seen.push(r));
+    expect(calls.sent).toEqual([{ text: "SELECT 1", compute: "analytics" }]);
     expect(seen.map((r) => r.statement?.state)).toEqual(["pending", "running", "succeeded", "succeeded"]);
     expect(run.page?.rows).toEqual([[1]]);
   });
@@ -73,6 +71,28 @@ describe("a SQL cell's run", () => {
     );
     expect(seen).toHaveLength(1);
   });
+
+  it("follows a statement another visit sent, without sending it again", async () => {
+    const calls = io([st("running"), st("succeeded")]);
+    const run = await followStatement(calls, "st_1", () => {});
+    expect(calls.sent).toEqual([]);
+    expect(run.page?.rows).toEqual([[1]]);
+  });
 });
 
-const req = { text: "SELECT 1", compute: "analytics", session: "cs_1" };
+describe("a cell that sets what ends with its own statement", () => {
+  it.each([
+    "USE samples",
+    "set spark.sql.ansi.enabled = false",
+    "-- a note\n/* and\nanother */ SET x = 1",
+    "CREATE OR REPLACE TEMP VIEW v AS SELECT 1",
+    "create global temporary view v as select 1",
+  ])("is told: %s", (s) => expect(startsSessionState(s)).toBe(true));
+
+  it.each(["SELECT 1", "CREATE VIEW v AS SELECT 1", "-- USE samples\nSELECT 1", "SETTLE", "", "UPDATE t SET x = 1"])(
+    "is not: %s",
+    (s) => expect(startsSessionState(s)).toBe(false),
+  );
+});
+
+const req = { text: "SELECT 1", compute: "analytics" };
