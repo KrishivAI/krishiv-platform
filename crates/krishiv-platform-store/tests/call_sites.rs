@@ -120,6 +120,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/webhook_sender.rs",
         ".cross_organization()",
     ),
+    // Test code only: the unit tests of the run-log retention step open the transaction the housekeeping loop hands the
+    // step in production. The step itself (`retention.rs`) opens none.
+    (
+        "crates/platformd/src/task_logs/tests.rs",
+        ".cross_organization()",
+    ),
     // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
     // touch text, `&'static str` constants the modules register at compile time (catalog's and computes'
     // `OWNED_KINDS`); every value is a `$n` placeholder, never text in the statement.
