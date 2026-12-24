@@ -83,6 +83,7 @@ pub fn store_work() -> Vec<Arc<dyn Work>> {
         ),
         Arc::new(crate::webhooks::DeliveriesRemoval),
         Arc::new(crate::table_stats::StatsRetention::default()),
+        Arc::new(crate::table_stats::ScanStatsRetention::default()),
     ]
 }
 
