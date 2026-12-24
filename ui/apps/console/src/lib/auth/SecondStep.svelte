@@ -7,9 +7,11 @@
      "Use a recovery code", one of the ten recovery codes (letters and digits, `abcd-efgh-…`, which the server takes in
      any case, with or without the dashes): someone who lost their phone must be able to type one on a phone.
      A refused recovery code has its own sentence, and the page says who helps when both are gone. While this
-     release serves no one-time codes (`served.ts`), only the passkey is offered (a browser without passkeys is told
-     to use one that has them), and the foot says how to get back in after a lost passkey. -->
+     release serves no authenticator app (`served.ts`), the passkey is offered, the recovery-code field opens on
+     "Use a recovery code" (a browser without passkeys is also told to use one that has them), and the foot says how
+     to get back in after a lost passkey. -->
 <script lang="ts">
+  import { tick } from "svelte";
   import { api, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/auth.ts";
   import Icon from "#lib/ui/Icon.svelte";
@@ -17,7 +19,7 @@
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
   import type { SignIn } from "./flow";
-  import { ONE_TIME_CODES_SERVED } from "./served";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "./served";
   import { passkeysAvailable } from "./webauthn";
 
   let { onStep }: { onStep: (step: SignIn) => void } = $props();
@@ -55,7 +57,8 @@
     recovery = !recovery;
     code = "";
     error = undefined;
-    field?.focus();
+    // Without app codes the field appears only now.
+    void tick().then(() => field?.focus());
   }
 
   function usePasskey() {
@@ -67,7 +70,7 @@
   <h1>{m.secondTitle()}</h1>
   <p class="muted">{m.secondBody()}</p>
 </div>
-{#if !passkey && !ONE_TIME_CODES_SERVED}
+{#if !passkey && !AUTHENTICATOR_APP_SERVED}
   <p role="alert">{m.passkeyRequired()}</p>
 {/if}
 {#if passkey}
@@ -75,7 +78,7 @@
     <Icon name="lock" />{m.usePasskey()}
   </button>
 {/if}
-{#if ONE_TIME_CODES_SERVED}<form class="stack" onsubmit={submitCode}>
+{#if AUTHENTICATOR_APP_SERVED || recovery}<form class="stack" onsubmit={submitCode}>
     <div class="k-field">
       <label for="second-code">{recovery ? m.recoveryLabel() : m.codeLabel()}</label>
       <input
@@ -91,12 +94,18 @@
         required
       />
     </div>
-    <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
-      {recovery ? m.useAppCode() : m.useRecovery()}
-    </button>
+    {#if AUTHENTICATOR_APP_SERVED}
+      <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
+        {recovery ? m.useAppCode() : m.useRecovery()}
+      </button>
+    {/if}
     <button class={["k-btn", !passkey && "k-btn--primary"]} disabled={busy}>{m.next()}</button>
-  </form>{/if}
+  </form>{:else if RECOVERY_CODES_SERVED}
+  <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
+    {m.useRecovery()}
+  </button>
+{/if}
 {#if error !== undefined}<FormError {error} credential={failedWith} />{/if}
 <div class="auth-foot">
-  <p>{ONE_TIME_CODES_SERVED ? m.noRecovery() : m.recoverHow()}</p>
+  <p>{AUTHENTICATOR_APP_SERVED ? m.noRecovery() : m.recoverHow()}</p>
 </div>

@@ -22,6 +22,7 @@ pub(super) fn identity_routes(
     let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
+    let router = krishiv_platform_identity::recovery_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
     let router = krishiv_platform_identity::statement_token::mount(router)?;
     Ok(router)
@@ -41,6 +42,7 @@ pub(super) fn identity_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
+    entries.extend(krishiv_platform_identity::recovery_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_identity::statement_token::entries());
     entries

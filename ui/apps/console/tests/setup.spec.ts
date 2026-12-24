@@ -44,7 +44,7 @@ test("says when the link expires as a local time, never the host or the build", 
   await expect(main).not.toContainText("krishiv.internal.example.com");
   await expect(main).not.toContainText("0.1.0");
   await expect(main).not.toContainText("minutes");
-  // 0.1 serves no one-time codes (`served.ts`): a passkey is the second step, so there is nothing to choose.
+  // No authenticator app yet (`served.ts`): a passkey is the second step, so there is nothing to choose.
   await expect(page.getByRole("radio")).toHaveCount(0);
   await expect(main).not.toContainText("recovery codes");
 });
@@ -118,7 +118,7 @@ test("one call makes the first person, then a passkey and Home, each page naming
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
   await open(page);
   const step = page.locator(".auth-step");
-  await expect(step).toHaveText("Step 1 of 2: your account");
+  await expect(step).toHaveText("Step 1 of 3: your account");
   await fill(page, "a long enough password");
   const [setup] = await Promise.all([
     page.waitForRequest((r) => r.url().endsWith("/api/v1/auth/setup")),
@@ -126,8 +126,7 @@ test("one call makes the first person, then a passkey and Home, each page naming
   ]);
   // The passkey prompt needs a click of its own (a browser asks for a fresh user gesture).
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up two-step sign-in");
-  await expect(step).toHaveText("Step 2 of 2: your passkey");
-  // No recovery codes are promised (nothing takes them in 0.1): the page says how to get back in instead.
+  await expect(step).toHaveText("Step 2 of 3: two-step sign-in");
   await expect(page.locator("main")).toContainText(
     "Lost your passkey? Whoever runs the Krishiv server can make you a recovery link with “krishiv admin init --recover”",
   );
@@ -146,7 +145,9 @@ test("one call makes the first person, then a passkey and Home, each page naming
     challenge_id: "ch-passkey",
     credential: { id: "new-passkey", type: "public-key" },
   });
-  // The server's ten codes are not shown: nothing in 0.1 takes them.
+  // The server's ten codes are shown once.
+  await expect(step).toHaveText("Step 3 of 3: recovery codes");
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
   // What the old install's sign-in left here is forgotten: Home may open the setup page again.
@@ -430,8 +431,9 @@ test("a recovery link opens the form without the organization, then a passkey an
     email: "asha.again@example.com",
     password: "a long enough password",
   });
-  await expect(page.locator(".auth-step")).toHaveText("Step 2 of 2: your passkey");
+  await expect(page.locator(".auth-step")).toHaveText("Step 2 of 3: two-step sign-in");
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 

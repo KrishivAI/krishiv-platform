@@ -19,7 +19,7 @@
   import { begin, enrolPasskey, otpauthUri, SessionEnded } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
-  import { ONE_TIME_CODES_SERVED } from "./served";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "./served";
   import { passkeysAvailable } from "./webauthn";
 
   type Kind = "passkey" | "totp";
@@ -36,9 +36,9 @@
   const canPasskey = passkeysAvailable();
   // A page passes `passkey` when the person chose it (only offered where the browser can) or when the install allows
   // nothing else (`passkey_only`, rule 3). On a browser without passkeys the second case cannot go on: say so.
-  const passkeyNeeded = (untrack(() => chosen) === "passkey" || !ONE_TIME_CODES_SERVED) && !canPasskey;
+  const passkeyNeeded = (untrack(() => chosen) === "passkey" || !AUTHENTICATOR_APP_SERVED) && !canPasskey;
   let kind: Kind = $state(
-    ONE_TIME_CODES_SERVED && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey",
+    AUTHENTICATOR_APP_SERVED && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey",
   );
   let stage: "choose" | "code" | "codes" = $state("choose");
   let enrolment: Enrolment | undefined = $state();
@@ -72,7 +72,7 @@
   }
 
   function enrolled(done: Enrolled) {
-    codes = ONE_TIME_CODES_SERVED ? done.recovery_codes : [];
+    codes = RECOVERY_CODES_SERVED ? done.recovery_codes : [];
     if (codes.length) stage = "codes";
     else onDone();
   }
@@ -153,19 +153,19 @@
   </form>
 {:else if passkeyNeeded}
   <div>
-    {#if steps}<p class="auth-step">{ONE_TIME_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()}</p>{/if}
+    {#if steps}<p class="auth-step">{RECOVERY_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()}</p>{/if}
     <h1>{m.enrolTitle()}</h1>
-    <p role="alert">{ONE_TIME_CODES_SERVED ? m.passkeyNeeded() : m.passkeyRequired()}</p>
+    <p role="alert">{AUTHENTICATOR_APP_SERVED ? m.passkeyNeeded() : m.passkeyRequired()}</p>
   </div>
 {:else}
   <div>
-    {#if steps}<p class="auth-step">{ONE_TIME_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()}</p>{/if}
+    {#if steps}<p class="auth-step">{RECOVERY_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()}</p>{/if}
     <h1>{m.enrolTitle()}</h1>
-    <p class="muted">{ONE_TIME_CODES_SERVED ? m.enrolBody() : m.enrolPasskeyBody()}</p>
-    {#if !ONE_TIME_CODES_SERVED}<p class="muted">{m.recoverHow()}</p>{/if}
+    <p class="muted">{AUTHENTICATOR_APP_SERVED ? m.enrolBody() : m.enrolPasskeyBody()}</p>
+    {#if !AUTHENTICATOR_APP_SERVED}<p class="muted">{m.recoverHow()}</p>{/if}
   </div>
   <form class="stack" onsubmit={start}>
-    {#if !chosen && canPasskey && ONE_TIME_CODES_SERVED}
+    {#if !chosen && canPasskey && AUTHENTICATOR_APP_SERVED}
       <fieldset class="auth-choice">
         <legend class="k-label">{m.enrolLegend()}</legend>
         <label class="k-check">
