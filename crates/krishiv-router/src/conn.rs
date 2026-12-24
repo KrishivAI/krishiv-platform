@@ -505,19 +505,29 @@ mod tests {
             let _sent = client.write_all(&header).await;
             (client, task)
         };
-        let (_first, waiting) = open("198.51.100.7:1000").await;
-        while config.hellos.total() != 1 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        // Waits for the header to be read: the copy's place alone is taken before it.
+        let named = async |ip: &str| {
+            while config.hellos.held(ip.parse().unwrap()) != 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let (first, waiting) = open("198.51.100.7:1000").await;
+        named("198.51.100.7").await;
         // Same client, a second connection: closed. Another client of the same balancer: kept.
         let (_second, capped) = open("198.51.100.7:1001").await;
         assert_eq!(capped.await.unwrap().label(), "hello_cap_source");
-        let (_third, other) = open("198.51.100.8:1000").await;
-        while config.hellos.total() != 2 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (third, other) = open("198.51.100.8:1000").await;
+        named("198.51.100.8").await;
+        assert_eq!(config.hellos.total(), 2);
         assert!(!waiting.is_finished() && !other.is_finished());
+        // Both places of each come back with their connections.
+        drop((first, third));
+        assert_eq!(waiting.await.unwrap(), Outcome::ClientGone);
+        assert_eq!(other.await.unwrap(), Outcome::ClientGone);
+        assert_eq!(config.hellos.total(), 0);
+        for ip in ["198.51.100.7", "198.51.100.8"] {
+            assert_eq!(config.hellos.held(ip.parse().unwrap()), 0);
+        }
     }
 
     /// A client that gives one chunk per read, then the end; what is written to it is dropped.

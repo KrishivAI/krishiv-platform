@@ -130,6 +130,17 @@ impl Hellos {
         })
     }
 
+    /// The places `source` holds now.
+    #[cfg(test)]
+    pub(crate) fn held(&self, source: IpAddr) -> usize {
+        let counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        counts
+            .per_source
+            .get(&network(source))
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// Connections without a hello now.
     #[must_use]
     pub fn total(&self) -> usize {

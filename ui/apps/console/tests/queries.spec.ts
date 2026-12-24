@@ -165,16 +165,18 @@ test("a query's page shows its tag, and a query without one shows none", async (
 
 test("a query's tag shows in the list and on its page, and the longest one fits every screen", async ({ page }) => {
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
-  // The longest a tag can be, in one word.
-  const tag = "nightly-".repeat(16);
+  // The longest a tag can be, with no place to break at.
+  const tag = "nightly_".repeat(16);
   const tagged = { ...cx, query_tag: tag };
+  const running = { ...QUERIES.find((r) => r.query_id === "q_run1"), query_tag: tag };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [tagged], next_page_token: null } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [running, tagged], next_page_token: null } },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: tagged },
   });
   await page.goto("/w/acme/queries");
-  await expect(page.getByText(`Tag: ${tag}`).first()).toBeVisible();
+  // The running one in the live list, the finished one in the table.
+  await expect(page.getByText(`Tag: ${tag}`)).toHaveCount(2);
   await fitsEverywhere(page, page.locator(".k-page"));
   await page.goto("/w/acme/queries/q_cx1");
   await expect(page.getByText(`Tag: ${tag}`)).toBeVisible();
