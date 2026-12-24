@@ -745,7 +745,7 @@ pub static VOLUME_CREATE: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/schemas/{sch}/volumes",
     WS_USE,
-    Audit::Action("volume.create"),
+    Audit::Action("object.create"),
 )
 .phase(2)
 .doc(Doc {

@@ -1349,6 +1349,18 @@ async fn a_volume_is_created_with_the_create_right_and_a_taken_name_is_a_conflic
             &json!("landing")
         )
     );
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let (kind, location, versions): (String, String, bool) =
+        sqlx::query_as("SELECT kind, location, versions FROM volumes")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!((kind.as_str(), versions), ("managed", true));
+    let prefix = format!("o/{}/w/{}/c/{}/v/", w.org, w.ws, w.catalog);
+    assert!(
+        location.starts_with(&prefix) && location.ends_with('/'),
+        "{location}"
+    );
     let again = w
         .write(w.reader, "POST", &path, None, Some(&json!({"name": "raw"})))
         .await?;
@@ -1366,9 +1378,9 @@ async fn a_volume_is_created_with_the_create_right_and_a_taken_name_is_a_conflic
     assert_eq!(
         w.traces().await?,
         [
-            "volume.create allowed",
-            "volume.create denied",
-            "volume.created 1"
+            "object.create allowed",
+            "object.create denied",
+            "object.created 1"
         ]
     );
     Ok(())

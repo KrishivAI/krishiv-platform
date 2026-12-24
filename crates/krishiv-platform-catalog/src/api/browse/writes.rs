@@ -393,7 +393,7 @@ impl BrowseRoutes {
             &mut tx,
             write,
             Traced {
-                event: "volume.created",
+                event: "object.created",
                 kind: SecurableKind::Volume,
                 id: volume.id,
                 full_name: &full_name,
