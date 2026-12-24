@@ -12,6 +12,7 @@
 
 pub mod api;
 pub mod backfill;
+pub mod condition;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
