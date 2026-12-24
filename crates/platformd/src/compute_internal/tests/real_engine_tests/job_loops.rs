@@ -13,6 +13,8 @@ use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_collector::buffer::{Buffer, DEFAULT_CAPACITY};
+use krishiv_platform_collector::run::{Collector, DEFAULT_BATCH_LINES, Step};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, ComputeRules};
 use krishiv_platform_computes::settings::{IdleRange, WorkspaceDefaults};
@@ -22,9 +24,11 @@ use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ROLE_STATEMENTS;
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
+use krishiv_platform_records::serve::{InProcess, IngestService};
+use krishiv_platform_records::write::Member;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{PlatformId as _, RunId, WorkspaceId};
+use krishiv_platform_types::{JobId, PlatformId as _, RunId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -163,28 +167,54 @@ fn over(state: &str) -> bool {
     matches!(state, "succeeded" | "failed" | "cancelled")
 }
 
-/// The query of `run`'s statement is its job's in the records, and the engine's events name the same query of the
-/// same session, so what ingest reads from them lands on that row.
+/// The member's event file, read by its collector into records ingest, ends the query of `run`'s statement on a row
+/// that names the job: what usage reads.
 async fn metered(lab: &Lab, run: Uuid) -> TestResult {
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
-    let (query_id, session_id, task_key): (String, String, String) = sqlx::query_as(
-        "SELECT query_id, session_id, task_key FROM query_history WHERE job_run_id = $1",
-    )
-    .bind(RunId::from_uuid(run).to_string())
-    .fetch_one(&mut *tx)
-    .await?;
+    let (compute,): (Uuid,) =
+        sqlx::query_as("SELECT compute_id FROM compute_members WHERE id = $1")
+            .bind(lab.member)
+            .fetch_one(&mut *tx)
+            .await?;
+    let (job_id,): (Uuid,) = sqlx::query_as("SELECT job_id FROM runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await?;
     tx.rollback().await?;
-    assert_eq!(task_key, "t");
-    let folder = lab.base.0.join("engine/events");
-    let mut seen = false;
-    for segment in std::fs::read_dir(folder)? {
-        for line in std::fs::read_to_string(segment?.path())?.lines() {
-            let event: Value = serde_json::from_str(line)?;
-            seen |= event["query"]["query_id"] == json!(query_id)
-                && event["query"]["session_id"] == json!(session_id);
+
+    let member = Member {
+        org_id: lab.org,
+        workspace_id: lab.ws,
+        compute_id: compute.to_string(),
+        member_id: lab.member.to_string(),
+    };
+    let service = IngestService::new(lab.db.store.clone(), Arc::default());
+    let post = InProcess::new(service, member, tokio::runtime::Handle::current());
+    let buffer = Buffer::open(lab.base.0.join("records.buffer"), DEFAULT_CAPACITY)?;
+    let prefix = lab.base.0.join("engine/events/ev");
+    let mut collector = Collector::new(prefix, buffer, post, DEFAULT_BATCH_LINES);
+    tokio::task::spawn_blocking(move || {
+        for _ in 0..100 {
+            let now = jiff::Timestamp::now().as_microsecond();
+            match collector.finish(now).map_err(|e| e.to_string())? {
+                Step::Finished => return Ok(()),
+                Step::Retry { .. } => std::thread::sleep(Duration::from_millis(100)),
+                _ => {}
+            }
         }
-    }
-    assert!(seen, "no event of {query_id} in session {session_id}");
+        Err("the event file was not read to its end".to_owned())
+    })
+    .await??;
+
+    let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
+    let rows: Vec<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT job_id, task_key FROM query_history WHERE job_run_id = $1")
+            .bind(RunId::from_uuid(run).to_string())
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    let job = JobId::from_uuid(job_id).to_string();
+    assert_eq!(rows, [(Some(job), Some("t".to_owned()))]);
     Ok(())
 }
 
