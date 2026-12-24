@@ -25,6 +25,7 @@ use platformd::serve::{
     APP_URL_FILE, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeConfig, ServeError, XORG_URL_FILE,
     start,
 };
+use platformd::settings_file::JobSettings;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -61,6 +62,7 @@ fn config(db: &TestDb, root_key: RootKeyFiles) -> ServeConfig {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     }
