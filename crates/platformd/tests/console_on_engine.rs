@@ -21,6 +21,7 @@ use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
 use platformd::init::{self, parse_args};
 use platformd::serve::{ServeConfig, start};
+use platformd::settings_file::JobSettings;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -106,6 +107,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     };
