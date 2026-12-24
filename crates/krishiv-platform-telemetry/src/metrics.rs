@@ -196,6 +196,24 @@ pub fn snapshot_count_unreadable() {
     UNREADABLE_COUNTS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Iceberg commits refused because the table had changed.
+pub static ICEBERG_COMMIT_CONFLICTS: MetricDef = MetricDef {
+    name: "krishiv_platform_iceberg_commit_conflicts_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Iceberg commits refused because the table had changed since the writer read it: a requirement of the \
+           commit was not met, or another commit came first. The writer reads the table again and retries. A commit \
+           that failed because the object store did not answer is not counted.",
+};
+
+/// The process's count of them: the commit path holds no [`Metrics`].
+static COMMIT_CONFLICTS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a commit refused because the table had changed.
+pub fn iceberg_commit_conflict() {
+    COMMIT_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+}
+
 /// The limit on computes that start at once.
 pub static START_SLOTS: MetricDef = MetricDef {
     name: "krishiv_platform_admission_start_slots",
@@ -408,6 +426,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &RECORDS_BATCHES,
     &RECORDS_INGESTED,
     &RECORDS_OUT_OF_WINDOW,
+    &ICEBERG_COMMIT_CONFLICTS,
     &START_SLOTS,
     &STARTS_QUEUED,
     &START_WAIT,
@@ -748,6 +767,12 @@ impl Metrics {
             let def = &SNAPSHOT_COUNTS_UNREADABLE;
             header(&mut out, def);
             let _ = writeln!(out, "{} {unreadable}", def.name);
+        }
+        let conflicts = COMMIT_CONFLICTS.load(Ordering::Relaxed);
+        if conflicts > 0 {
+            let def = &ICEBERG_COMMIT_CONFLICTS;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {conflicts}", def.name);
         }
 
         let records = *self.records.lock().unwrap_or_else(PoisonError::into_inner);
