@@ -29,7 +29,9 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{StoreError, TenantTx};
-use krishiv_platform_types::{ErrorCode, PersonId, PlatformId, ServicePrincipalId, WorkspaceId};
+use krishiv_platform_types::{
+    ErrorCode, PersonId, PlatformId, ServicePrincipalId, TagPolicyId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -292,17 +294,29 @@ pub(crate) async fn done_by(
     Ok(())
 }
 
-/// The record of a refusal at `now`, committed: `tx` has changed nothing.
+/// The ids of `policies` as a record's detail `policies` holds them.
+pub(crate) fn policy_ids(policies: &[Uuid]) -> String {
+    let ids: Vec<String> = policies
+        .iter()
+        .map(|id| TagPolicyId::from_uuid(*id).to_string())
+        .collect();
+    ids.join(",")
+}
+
+/// The record of a refusal at `now`, committed: `tx` has changed nothing. `policies` are the ones that made it, if
+/// any did.
 pub(crate) async fn denied(
     mut tx: TenantTx,
     by: By<'_>,
     act: Act,
     subject: &Subject,
     privilege: &str,
+    policies: &[Uuid],
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let table = RecordTable::Workspace;
-    write_denied(&mut tx, table, &by, act, subject, privilege, now).await?;
+    let why = (privilege, policies);
+    write_denied(&mut tx, table, &by, act, subject, why, now).await?;
     tx.commit().await
 }
 
@@ -320,7 +334,8 @@ pub(crate) async fn unseen(
 ) -> Result<(), StoreError> {
     let there = hidden.is_some();
     let subject = hidden.unwrap_or_else(Subject::nothing);
-    write_denied(&mut tx, table, &by, act, &subject, privilege, now).await?;
+    let why = (privilege, &[][..]);
+    write_denied(&mut tx, table, &by, act, &subject, why, now).await?;
     if there {
         tx.commit().await
     } else {
@@ -328,14 +343,14 @@ pub(crate) async fn unseen(
     }
 }
 
-/// Counts a refusal and, within the caps, writes its record.
+/// Counts a refusal and, within the caps, writes its record. It is for want of `privilege`, or made by `policies`.
 async fn write_denied(
     tx: &mut TenantTx,
     table: RecordTable,
     by: &By<'_>,
     act: Act,
     subject: &Subject,
-    privilege: &str,
+    (privilege, policies): (&str, &[Uuid]),
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let (kind, party) = party(tx, by.writer.principal).await?;
@@ -362,6 +377,11 @@ async fn write_denied(
         name: Some(&subject.full_name),
     });
     record.privilege = Some(privilege);
+    let policies = policy_ids(policies);
+    let details = [("policies", policies.as_str())];
+    if !policies.is_empty() {
+        record.details = &details;
+    }
     by.fill(&mut record, token.as_deref());
     let denial = match table {
         RecordTable::Workspace => Denial::Data {

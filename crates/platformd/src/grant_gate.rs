@@ -16,18 +16,23 @@
 //! the organization's workspaces) serves workspace management, and the role "gives no data right", so the view
 //! decides as if the caller did not hold it.
 //!
+//! **Policies.** The row filters and column masks that apply to a read come from
+//! [`krishiv_platform_access::policy::read`], for the same path. Nobody is above them: an admin or an owner is
+//! excepted only through a team the policy names.
+//!
 //! **No view** when the caller does not see the workspace itself: not `active` (rule 1), no membership, role or
 //! grant there, or the workspace is deleted or another organization's. The routes answer it as an absent
 //! warehouse. A token's scope and workspace limit are the routes' own (`krishiv_platform_catalog::iceberg::cap`).
 
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as AccessVerb};
+use krishiv_platform_access::policy::read::applied;
 use krishiv_platform_access::read::{Children as Held, Read, read_workspace};
 use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::iceberg::gate::{
-    Children, Gate, Kind, Object, Verb, View, ViewFuture,
+    Children, Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
 };
 use krishiv_platform_catalog::iceberg::store::CatalogRow;
-use krishiv_platform_store::Store;
+use krishiv_platform_store::{Store, TenantTx};
 use uuid::Uuid;
 
 /// The gate: reads the caller's grants in the workspace once per request.
@@ -61,8 +66,21 @@ impl Gate for GrantGate {
                 read,
                 workspace: workspace_id,
             };
-            let root = [view.workspace_node()];
+            let root = [workspace_node(workspace_id)];
             Ok(view.visible(&root).then(|| Box::new(view) as Box<dyn View>))
+        })
+    }
+
+    fn policed<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        object: Object<'a>,
+    ) -> PolicedFuture<'a> {
+        Box::pin(async move {
+            let path = path(workspace_id, object);
+            Ok(applied(tx, workspace_id, caller.principal_id, &path).await?)
         })
     }
 }
@@ -75,50 +93,6 @@ struct GrantView {
 }
 
 impl GrantView {
-    fn workspace_node(&self) -> Node {
-        Node {
-            kind: NodeKind::Workspace,
-            id: self.workspace.to_string(),
-            owner: None,
-        }
-    }
-
-    /// The object's path from the workspace down.
-    fn path(&self, object: Object<'_>) -> Vec<Node> {
-        let catalog = |row: &CatalogRow| Node {
-            kind: if row.kind == "foreign" {
-                NodeKind::ForeignCatalog
-            } else {
-                NodeKind::Catalog
-            },
-            id: row.id.to_string(),
-            owner: Some(row.owner_id),
-        };
-        let node = |kind, id: Uuid, owner: Uuid| Node {
-            kind,
-            id: id.to_string(),
-            owner: Some(owner),
-        };
-        let mut path = vec![self.workspace_node()];
-        match object {
-            Object::Catalog(row) => path.push(catalog(row)),
-            Object::Schema { catalog: c, schema } => {
-                path.push(catalog(c));
-                path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
-            }
-            Object::Table {
-                catalog: c,
-                schema,
-                table,
-            } => {
-                path.push(catalog(c));
-                path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
-                path.push(node(NodeKind::Table, table.id, table.owner_id));
-            }
-        }
-        path
-    }
-
     /// Whether the last node of `path` is visible: a decision on it is `Allowed` or `Denied`, never `Hidden` or
     /// `Inactive` (rule 7; the verb asked does not change visibility).
     fn visible(&self, path: &[Node]) -> bool {
@@ -129,6 +103,51 @@ impl GrantView {
             Outcome::Allowed | Outcome::Denied
         )
     }
+}
+
+/// The node every path starts at.
+fn workspace_node(workspace: Uuid) -> Node {
+    Node {
+        kind: NodeKind::Workspace,
+        id: workspace.to_string(),
+        owner: None,
+    }
+}
+
+/// The object's path from the workspace down.
+fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
+    let catalog = |row: &CatalogRow| Node {
+        kind: if row.kind == "foreign" {
+            NodeKind::ForeignCatalog
+        } else {
+            NodeKind::Catalog
+        },
+        id: row.id.to_string(),
+        owner: Some(row.owner_id),
+    };
+    let node = |kind, id: Uuid, owner: Uuid| Node {
+        kind,
+        id: id.to_string(),
+        owner: Some(owner),
+    };
+    let mut path = vec![workspace_node(workspace)];
+    match object {
+        Object::Catalog(row) => path.push(catalog(row)),
+        Object::Schema { catalog: c, schema } => {
+            path.push(catalog(c));
+            path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
+        }
+        Object::Table {
+            catalog: c,
+            schema,
+            table,
+        } => {
+            path.push(catalog(c));
+            path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
+            path.push(node(NodeKind::Table, table.id, table.owner_id));
+        }
+    }
+    path
 }
 
 /// The access model's verb of a route's verb.
@@ -145,12 +164,16 @@ fn access_verb(verb: Verb) -> AccessVerb {
 
 impl View for GrantView {
     fn sees(&self, object: Object<'_>) -> bool {
-        self.visible(&self.path(object))
+        self.visible(&path(self.workspace, object))
     }
 
     fn may(&self, verb: Verb, object: Object<'_>) -> bool {
         self.read
-            .decide(self.workspace, &self.path(object), access_verb(verb))
+            .decide(
+                self.workspace,
+                &path(self.workspace, object),
+                access_verb(verb),
+            )
             .outcome
             == Outcome::Allowed
     }
@@ -161,7 +184,8 @@ impl View for GrantView {
             Object::Schema { .. } => NodeKind::Table,
             Object::Table { .. } => return Children::None,
         };
-        match self.read.children(self.workspace, &self.path(parent), kind) {
+        let path = path(self.workspace, parent);
+        match self.read.children(self.workspace, &path, kind) {
             Held::All => Children::All,
             Held::None => Children::None,
             // An id that is not a uuid names no row of these lists.

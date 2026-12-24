@@ -252,6 +252,19 @@ impl Row {
         Ok(rights.may(need, &self.path()?, self.c_kind == "foreign"))
     }
 
+    /// The row filters and column masks that apply to the caller's read of it.
+    async fn policed(
+        &self,
+        gate: &dyn TrashGate,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        workspace: Uuid,
+    ) -> Result<Vec<Uuid>, Stop> {
+        let path = self.path()?;
+        let foreign = self.c_kind == "foreign";
+        Ok(gate.policed(tx, caller, workspace, &path, foreign).await?)
+    }
+
     fn full_name(&self) -> String {
         let parts: Vec<String> = std::iter::once(&self.c_name)
             .chain(&self.s_name)
@@ -380,6 +393,8 @@ pub(super) enum Stop {
         message: &'static str,
         action: &'static str,
         privilege: &'static str,
+        /// The policies that made it, when the caller has the right.
+        policies: Vec<Uuid>,
         party: (String, PrincipalKind),
         /// The refused object's kind word ([`Refusal::kind`]).
         kind: &'static str,
@@ -399,6 +414,26 @@ impl Stop {
             message,
             action,
             privilege,
+            policies: Vec::new(),
+            party: (id.to_owned(), principal),
+            kind: kind.word(),
+        }
+    }
+
+    /// The refusal of a caller who may read the object, but not past the row filters and column masks `policies`.
+    fn policed(
+        rights: &dyn TrashRights,
+        kind: SecurableKind,
+        action: &'static str,
+        privilege: &'static str,
+        policies: Vec<Uuid>,
+    ) -> Self {
+        let (id, principal) = rights.party();
+        Self::Denied {
+            message: "A row filter or a column mask applies to your reads of this table, so its statistics are not shown.",
+            action,
+            privilege,
+            policies,
             party: (id.to_owned(), principal),
             kind: kind.word(),
         }
@@ -862,6 +897,7 @@ impl BrowseRoutes {
                 message,
                 action,
                 privilege,
+                policies,
                 party,
                 kind,
             }) => {
@@ -870,6 +906,7 @@ impl BrowseRoutes {
                     workspace,
                     action,
                     privilege,
+                    policies: &policies,
                     party: &party,
                     kind,
                     id: &id.to_string(),
@@ -878,9 +915,13 @@ impl BrowseRoutes {
                 .record(&self.store, self.clock.now())
                 .await
                 .map_err(|e| HttpError(failure(&e)))?;
+                let hint = if policies.is_empty() {
+                    format!("Ask its owner for {privilege} on it.")
+                } else {
+                    "Ask who manages the tag's policy to except one of your teams.".to_owned()
+                };
                 Err(HttpError(
-                    ApiError::new(ErrorCode::PermissionDenied, message)
-                        .with_hint(format!("Ask its owner for {privilege} on it.")),
+                    ApiError::new(ErrorCode::PermissionDenied, message).with_hint(hint),
                 ))
             }
         }
