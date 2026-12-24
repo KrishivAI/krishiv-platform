@@ -7,7 +7,7 @@ use krishiv_platform_catalog::volumes::api::{FileRead, UploadAnswer};
 use krishiv_platform_ext::storage::{PartUrl, checksum};
 use krishiv_platform_ext_tests::http::{get_from, put_to};
 use krishiv_platform_ext_tests::minio::{ENDPOINT_VAR, Minio, REGION};
-use platformd::object_store::ObjectStoreConfig;
+use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use serde_json::json;
 
 use super::common::{Install, Step, pending};
@@ -31,6 +31,7 @@ async fn s02_the_file_is_readable() -> Step {
         bucket: minio.bucket().to_owned(),
         make_bucket: false,
         region: REGION.to_owned(),
+        keys: StoreKeys::Static,
         access_key_id: minio.root_key().access_key_id.clone(),
         secret_access_key: minio.root_key().secret_access_key.clone(),
     }))

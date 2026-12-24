@@ -3,7 +3,8 @@
 //! The catalog module (layer 3, wired into `platformd`): catalogs, schemas and the objects in them, over the store
 //! crate and the access checker. This first part holds the names, the trash of ([`trash`]), the Iceberg REST surface
 //! of without keys ([`iceberg`]) and the storage location rules and paths of managed storage; the tables.1 are the
-//! store's migration `catalog_store`. The sample data's tables and their first snapshot are [`samples`].
+//! store's migration `catalog_store`. The sample data's tables and their first snapshot are [`samples`]. The record of every storage key is
+//! [`vended_keys`].
 
 pub mod api;
 pub mod branches;
@@ -19,6 +20,7 @@ pub mod proposals;
 pub mod quota;
 pub mod samples;
 pub mod trash;
+pub mod vended_keys;
 pub mod volumes;
 pub mod workspace_names;
 
