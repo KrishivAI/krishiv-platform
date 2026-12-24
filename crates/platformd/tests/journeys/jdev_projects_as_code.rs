@@ -1,8 +1,67 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! J-DEV: a developer keeps a project as code and deploys it: init, dev, test, plan, deploy, rollback, then the same on a branch. The branch steps wait for CR-2. Checkpoint: Sat 01-16.
+//! The numbered steps are the command line's. The test without a number runs what those commands will call that
+//! `platformd serve` answers today: the upload of a bundle, a plan of it and the reads of the target and its
+//! deployments. No route deploys yet, so there is no deployment to read, and no module brings a kind of object, so
+//! the plan declares no resource.
 
-use super::common::{Step, pending};
+use axum::http::{Method, StatusCode};
+use krishiv_platform_projects::bundles::hash;
+use krishiv_platform_projects::reads::version_text;
+use serde_json::json;
+
+use super::common::{Install, Step, pending};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_uploaded_project_is_planned_and_read_back() -> Step {
+    let install = Install::start().await?;
+    let projects = format!("/api/v1/w/{}/projects", install.ws);
+    let sales = format!("{projects}/sales");
+    let bundle = b"the tar of a project";
+    let version = version_text(&hash(bundle));
+    install
+        .put_bytes(
+            &install.admin,
+            // `:` in a path's last segment starts an action, so a client sends it encoded.
+            &format!("{sales}/bundles/{}", version.replace(':', "%3A")),
+            "application/x-tar",
+            bundle,
+        )
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+
+    let target = format!("{sales}/targets/prod");
+    let plan = install
+        .admin(
+            Method::POST,
+            &format!("{target}/deployments:plan"),
+            Some(&json!({ "bundle": version, "params": {}, "resources": [] })),
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(plan["version"], version);
+    assert_eq!(plan["base"], json!(null));
+    assert_eq!(plan["changes"], json!([]));
+
+    let listed = install
+        .admin(Method::GET, &projects, None)
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(listed["items"][0]["project"], "sales", "{listed}");
+    assert_eq!(listed["items"][0]["target"], "prod", "{listed}");
+    let read = install
+        .admin(Method::GET, &target, None)
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(read["current"], json!(null), "{read}");
+    let deployments = install
+        .admin(Method::GET, &format!("{target}/deployments"), None)
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(deployments["items"], json!([]), "{deployments}");
+    install.stop().await
+}
 
 #[test]
 #[ignore = "cli"]
