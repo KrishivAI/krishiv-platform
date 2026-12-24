@@ -1166,6 +1166,36 @@ async fn a_loss_without_a_record_stays_open_until_the_next_one() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_refusal_after_a_closed_loss_of_the_same_segment_is_still_marked() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    send(&f, empty(1, 1, Some(us(t - 8000)), None)).await?;
+    let first = submitted(1, t - 3000);
+    send(
+        &f,
+        after_loss(3, std::slice::from_ref(&first), Some(us(t - 2000))),
+    )
+    .await?;
+    let closed = gaps(&mut admin).await?;
+    assert!(matches!(closed.as_slice(), [(3, _, Some(_))]), "{closed:?}");
+    let other = first.replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
+    let refused = send(&f, after_loss(3, &[other], Some(us(t - 1000)))).await;
+    assert!(
+        matches!(
+            refused,
+            Err(IngestError::Refused(Refusal::OtherMember { .. }))
+        ),
+        "{refused:?}"
+    );
+    let mut want = closed;
+    want.push((4, Some(us(t - 2000)), None));
+    assert_eq!(gaps(&mut admin).await?, want);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_refused_batch_leaves_the_rest_of_the_member_unread() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;

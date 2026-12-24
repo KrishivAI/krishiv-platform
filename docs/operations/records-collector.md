@@ -29,10 +29,16 @@ All are required.
 
 When ingest is away, the collector retries and writes one line to its log, and one more when ingest is back. When
 the buffer is full it stops reading until lines are accepted. On SIGTERM or SIGINT it keeps posting until the
-final batch is accepted, so give the container time to stop. 
+final batch is accepted, so give the container time to stop.
+
 A batch that ingest refuses for good (a record names another compute, or the records are out of order) is not
 retried. The collector writes the reason to its log, reads no further and ends with an error when it is stopped.
-The platform marks the rest of the member's time as not read, so it does not count as idle.
+When ingest itself refused the
+records, the platform marks the rest of the member's time as not read, so it does not count as idle. A request
+refused before that (a token of the wrong kind, a body that does not read) leaves no mark.
+
+One post holds at most 500 lines and 1,000,000 bytes. A line too long for one post is counted as not an event and
+left out.
 
 ## What is counted
 

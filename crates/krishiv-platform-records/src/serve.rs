@@ -59,9 +59,9 @@ pub struct IngestTotals {
     pub duplicates: u64,
     /// Records the seq or ended rule refused.
     pub stale: u64,
-    /// A fill or a replace that found no history row, or a record for a deleted live row (`records_late_total`).
+    /// A fill or a replace that found no history row, or a record for a deleted live row.
     pub late: u64,
-    /// Of `late`, the ends for a deleted live row (`records_late_total{kind="query_end"}`).
+    /// Of `late`, the ends for a deleted live row.
     pub late_ends: u64,
     /// Records whose values the database refused, rolled back alone.
     pub rejected: u64,

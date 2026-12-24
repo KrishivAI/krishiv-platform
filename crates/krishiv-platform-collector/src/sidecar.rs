@@ -95,6 +95,18 @@ impl Settings {
     }
 }
 
+/// The runtime [`run`] takes. Posts use `Handle::block_on` outside the runtime, so a worker thread has to drive the
+/// sockets and timers: on a current-thread runtime a post never completes.
+///
+/// # Errors
+/// The runtime's build error.
+pub fn runtime() -> std::io::Result<Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+}
+
 /// Collects until SIGTERM or SIGINT, then until the final batch is accepted. `say` takes one line about the run
 /// for the container's log.
 ///

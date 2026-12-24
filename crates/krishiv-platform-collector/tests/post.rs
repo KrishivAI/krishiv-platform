@@ -142,7 +142,7 @@ fn poster(
 
 #[test]
 fn a_batch_carries_the_token_of_the_moment_and_the_status_decides() -> TestResult {
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = sidecar::runtime()?;
     let listener = runtime.block_on(Listener::start())?;
     let dir = tempfile::tempdir()?;
     let token = dir.path().join("token");
@@ -162,7 +162,7 @@ fn a_batch_carries_the_token_of_the_moment_and_the_status_decides() -> TestResul
     for (status, refused) in [
         (400, true),
         (403, true),
-        (404, true),
+        (404, false),
         (401, false),
         (429, false),
         (503, false),
@@ -192,7 +192,7 @@ fn a_batch_carries_the_token_of_the_moment_and_the_status_decides() -> TestResul
 
 #[test]
 fn a_listener_of_another_authority_is_not_posted_to() -> TestResult {
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = sidecar::runtime()?;
     let listener = runtime.block_on(Listener::start())?;
     let dir = tempfile::tempdir()?;
     let token = dir.path().join("token");
@@ -209,7 +209,7 @@ fn a_listener_of_another_authority_is_not_posted_to() -> TestResult {
 
 #[test]
 fn only_an_https_address_and_a_ca_file_with_a_certificate_are_taken() -> TestResult {
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = sidecar::runtime()?;
     let dir = tempfile::tempdir()?;
     let ca = dir.path().join("ca.pem");
     std::fs::write(&ca, "no certificate here")?;

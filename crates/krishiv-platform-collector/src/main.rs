@@ -12,13 +12,10 @@ fn say(line: &str) {
 
 fn start() -> Result<(), SidecarError> {
     let settings = Settings::read(|name| std::env::var(name).ok())?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|source| SidecarError::Io {
-            what: "runtime",
-            source,
-        })?;
+    let runtime = sidecar::runtime().map_err(|source| SidecarError::Io {
+        what: "runtime",
+        source,
+    })?;
     sidecar::run(&settings, &runtime, &say)
 }
 

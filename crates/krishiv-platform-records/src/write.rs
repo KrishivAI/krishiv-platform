@@ -306,7 +306,8 @@ async fn put_position(
 }
 
 /// Marks that nothing of the member is read from here on: an open gap, after the member's position row (the start of
-/// the file before its first batch, which no line is at or below).
+/// the file before its first batch, which no line is at or below). That row has no `read_through` and is not final, so the job
+/// sweeper waits its full wait for the member's events, as for one that is behind, not as for one with no reader.
 async fn mark_refused(
     tx: &mut CrossOrgTx,
     member: &Member,
@@ -324,18 +325,22 @@ async fn mark_refused(
     .bind(json!({"generation": 0, "line": 0}))
     .execute(&mut **tx)
     .await?;
-    open_gap(tx, member, generation, read_before).await
+    if !open_gap(tx, member, generation, read_before.clone()).await? {
+        // A loss sent before holds this segment's row, which may be closed: the stretch goes under the next one.
+        open_gap(tx, member, generation.saturating_add(1), read_before).await?;
+    }
+    Ok(())
 }
 
 /// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
-/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before.
+/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before, and answers `false` when there is one.
 async fn open_gap(
     tx: &mut CrossOrgTx,
     member: &Member,
     generation: u64,
     read_before: Option<String>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<bool, sqlx::Error> {
+    let written = sqlx::query(
         "INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation, lost_from) \
          VALUES ($1, $2, $3, $4, $5, $6::timestamptz) ON CONFLICT DO NOTHING",
     )
@@ -347,7 +352,7 @@ async fn open_gap(
     .bind(read_before)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(written.rows_affected() > 0)
 }
 
 /// Ends the member's open stretches at the time of `first`, the batch's first record.

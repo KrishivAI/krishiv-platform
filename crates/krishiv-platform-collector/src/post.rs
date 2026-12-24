@@ -6,8 +6,8 @@
 //! - The token file is renewed while the member runs, so it is read for every batch.
 //! - The listener's certificate is the installation's own, so only the given CA is trusted, and only `https` is
 //!   requested. The listener's name may be a cluster address: it is the one private host the client reaches.
-//! - The batch is refused for good on `400`, `403` and `404` (its records, its token's kind or its member). Every
-//!   other failure is retried: a `401` is a token about to be renewed.
+//! - The batch is refused for good on `400` and `403` (its records or its token's kind). Every other failure is
+//!   retried: a `401` is a token about to be renewed, a `404` a member whose row is not there yet.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -174,9 +174,7 @@ fn verdict(status: StatusCode) -> Result<(), PostError> {
     let said = || format!("ingest answered {}", status.as_u16());
     match status {
         StatusCode::OK => Ok(()),
-        StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-            Err(PostError::Refused(said()))
-        }
+        StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN => Err(PostError::Refused(said())),
         _ => Err(PostError::Unavailable(said())),
     }
 }
