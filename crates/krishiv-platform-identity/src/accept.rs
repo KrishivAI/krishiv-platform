@@ -17,6 +17,10 @@
 //! code is for, answer the same `404`, as `GET /auth/invitations/{code}` does. The route is public and limited per
 //! client address. A refused password (`400`) leaves the code live.
 //!
+//! **A reset of only the second step** (`:reset-second-step`) keeps the password, so its `reset` code asks for that
+//! password and does not change it ([`crate::person::reset_second_step`]); the full reset deletes the password, so
+//! its codes set a new one.
+//!
 //! **Twice at once.** The password is hashed outside any transaction; then one transaction locks the
 //! person's row and the code's, in the order a new code does, and uses the code up. So of two requests with one code
 //! the second finds none and answers `404`, and a code replaced meanwhile opens nothing.
@@ -87,6 +91,13 @@ pub(crate) async fn accept(
     let mut tx = organization(&api, org_id).await?;
     let coded = live(&mut tx, org_id, &code).await.map_err(database)?;
     let method = methods(&mut tx, org_id).await.map_err(database)?;
+    let kept = match &coded {
+        Some(coded) if coded.kind == "reset" => password_of(&mut tx, org_id, coded.person)
+            .await
+            .map_err(database)?
+            .map(|phc| (coded.person, phc)),
+        _ => None,
+    };
     tx.rollback().await.map_err(|e| store_failure(&e))?;
     if coded.is_none() {
         return Err(not_found());
@@ -106,6 +117,9 @@ pub(crate) async fn accept(
                 "Choose a password to finish.",
             ));
         };
+        if let Some((person, phc)) = kept {
+            return accepting.keeping_password(new.expose(), person, &phc).await;
+        }
         return accepting.by_password(new.expose()).await;
     }
     if body.password.is_some() {
@@ -187,6 +201,62 @@ impl Accepting<'_> {
             .await
             .map_err(database)?;
         self.enrol(tx, &Coded { person, kind }, "password").await
+    }
+
+    /// A reset of only the second step: the code and the current password together open the enrolment window. The
+    /// password is checked, not changed, and a wrong one leaves the code unused.
+    async fn keeping_password(
+        &self,
+        given: &str,
+        person: Uuid,
+        phc: &str,
+    ) -> Result<Response, HttpError> {
+        let tried = PersonId::from_uuid(person).to_string();
+        if let Err(refused) = self.api.limits().address(auth::ACCEPT.path, &tried) {
+            return Ok(refused.into_response());
+        }
+        let right = password::verify_in_slot(given, phc)
+            .await
+            .map_err(|_| internal("the password did not verify"))?;
+        if !right {
+            return Err(field(
+                "password",
+                "is not the current password",
+                "Enter the password you sign in with.",
+            ));
+        }
+        let mut tx = self.begin(PASSWORD_METHOD).await?;
+        let coded = self.locked(&mut tx).await?;
+        // The password may have changed since it was read, outside this transaction.
+        let now = password_of(&mut tx, self.org_id, coded.person)
+            .await
+            .map_err(database)?;
+        if now.as_deref() != Some(phc) {
+            return Err(not_found());
+        }
+        sqlx::query(
+            "UPDATE invitations SET used_at = clock_timestamp() WHERE org_id = $1 AND hash = $2",
+        )
+        .bind(self.org_id)
+        .bind(hash(self.code).as_slice())
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        sqlx::query(
+            "UPDATE principals SET version = version + 1, \
+                    enrol_until = clock_timestamp() + make_interval(hours => $3) \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(self.org_id)
+        .bind(coded.person)
+        .bind(ENROL_WINDOW_HOURS)
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        session::end_enrol(&mut tx, self.org_id, coded.person)
+            .await
+            .map_err(database)?;
+        self.enrol(tx, &coded, "password").await
     }
 
     /// Opens a restricted session; the passkey's registration does the rest.
@@ -352,6 +422,22 @@ async fn live(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|(person, kind)| Coded { person, kind }))
+}
+
+/// The person's password hash, if they have a password.
+async fn password_of(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    person: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let secret: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT secret FROM credentials WHERE org_id = $1 AND principal_id = $2 AND kind = 'password'",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_optional(conn)
+    .await?;
+    Ok(secret.and_then(|bytes| String::from_utf8(bytes).ok()))
 }
 
 async fn organization(api: &AuthApi, org_id: Uuid) -> Result<TenantTx, HttpError> {

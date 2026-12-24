@@ -329,6 +329,36 @@ pub async fn reset(conn: &mut PgConnection, org_id: Uuid, id: Uuid) -> Result<()
     .await
 }
 
+/// An admin's reset of a lost second step (`:reset-second-step`): deletes the passkeys, the authenticator app and
+/// the recovery codes, keeps the password, and ends every session, half-finished sign-in, approved device request
+/// and MCP sign-in. API tokens stay. It closes any open enrolment window, so the password alone enrols nothing: the
+/// reset code made in the same transaction does, together with the password. The caller holds the row lock.
+///
+/// # Errors
+/// The database.
+pub async fn reset_second_step(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    for &statement in &[
+        "SELECT id FROM credentials WHERE org_id = $1 AND principal_id = $2 ORDER BY id FOR UPDATE",
+        "DELETE FROM credentials WHERE org_id = $1 AND principal_id = $2 AND kind <> 'password'",
+        "DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2",
+        "DELETE FROM sign_in_steps WHERE org_id = $1 AND principal_id = $2",
+        "UPDATE device_requests SET state = 'denied', decided_at = clock_timestamp() \
+         WHERE org_id = $1 AND principal_id = $2 AND state = 'approved'",
+        "UPDATE principals SET enrol_until = NULL WHERE org_id = $1 AND id = $2",
+    ] {
+        sqlx::query(statement)
+            .bind(org_id)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    crate::mcp_sign_in::end_all(conn, org_id, id).await
+}
+
 /// The objects `owner` owns in every live workspace of the organization (a deleted workspace is as the trash: its
 /// objects keep their owner, and are listed and moved again once it is restored), each with its workspace, by workspace id, then
 /// kind and id ([`owned::owned`] in each workspace, the setting put back after).
