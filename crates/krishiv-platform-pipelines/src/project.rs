@@ -293,6 +293,11 @@ fn not_settable(text: &str, key: &str) -> ApiError {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "tests: a failed unwrap is the test failing"
+    )]
+
     use super::*;
 
     fn project(text: &str) -> Files {

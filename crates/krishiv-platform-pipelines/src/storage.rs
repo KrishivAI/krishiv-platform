@@ -122,6 +122,11 @@ fn azure(host: &str) -> Result<String, StorageProblem> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "tests: a failed unwrap is the test failing"
+    )]
+
     use super::*;
 
     fn read(text: &str) -> String {

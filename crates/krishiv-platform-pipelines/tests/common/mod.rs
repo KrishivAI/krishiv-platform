@@ -23,10 +23,10 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-pub type Fallible<T = ()> = Result<T, Box<dyn Error>>;
+pub(crate) type Fallible<T = ()> = Result<T, Box<dyn Error>>;
 
 /// Every verb on a pipeline.
-pub const ALL: &[&str] = &["read", "write", "manage"];
+pub(crate) const ALL: &[&str] = &["read", "write", "manage"];
 
 struct Allow;
 
@@ -88,40 +88,40 @@ impl Storage for Folders {
 
 /// One answer of the API.
 #[derive(Debug)]
-pub struct Answer {
-    pub status: StatusCode,
-    pub etag: Option<String>,
-    pub location: Option<String>,
-    pub body: Value,
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) etag: Option<String>,
+    pub(crate) location: Option<String>,
+    pub(crate) body: Value,
 }
 
 impl Answer {
-    pub fn text(&self, field: &str) -> Fallible<String> {
+    pub(crate) fn text(&self, field: &str) -> Fallible<String> {
         Ok(self.body[field]
             .as_str()
             .ok_or_else(|| format!("no `{field}` in {}", self.body))?
             .to_owned())
     }
 
-    pub fn class(&self) -> &str {
+    pub(crate) fn class(&self) -> &str {
         self.body["error"]["class"].as_str().unwrap_or_default()
     }
 
-    pub fn message(&self) -> &str {
+    pub(crate) fn message(&self) -> &str {
         self.body["error"]["message"].as_str().unwrap_or_default()
     }
 }
 
 /// One workspace of one organization.
 #[derive(Debug, Clone, Copy)]
-pub struct Workspace {
-    pub org: Uuid,
-    pub ws: Uuid,
+pub(crate) struct Workspace {
+    pub(crate) org: Uuid,
+    pub(crate) ws: Uuid,
 }
 
 impl Workspace {
     /// An organization with one workspace.
-    pub async fn make(db: &TestDb, label: &str) -> Fallible<Self> {
+    pub(crate) async fn make(db: &TestDb, label: &str) -> Fallible<Self> {
         let org = Uuid::now_v7();
         let mut tx = db.store.organization(org).await?;
         sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, $2, $2)")
@@ -134,7 +134,7 @@ impl Workspace {
     }
 
     /// One more workspace of `org`.
-    pub async fn beside(db: &TestDb, org: Uuid, label: &str) -> Fallible<Self> {
+    pub(crate) async fn beside(db: &TestDb, org: Uuid, label: &str) -> Fallible<Self> {
         let ws = Uuid::now_v7();
         let mut tx = db.store.organization(org).await?;
         sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
@@ -154,7 +154,7 @@ impl Workspace {
         Ok(Self { org, ws })
     }
 
-    pub fn person(&self) -> Caller {
+    pub(crate) fn person(&self) -> Caller {
         Caller {
             org_id: self.org,
             principal_id: Uuid::new_v4(),
@@ -162,7 +162,7 @@ impl Workspace {
     }
 
     /// The path of the workspace's pipelines, with `rest` after it.
-    pub fn path(&self, rest: &str) -> String {
+    pub(crate) fn path(&self, rest: &str) -> String {
         format!(
             "/api/v1/w/{}/pipelines{rest}",
             WorkspaceId::from_uuid(self.ws)
@@ -170,7 +170,7 @@ impl Workspace {
     }
 
     /// The rows of a one-column query, read as the workspace.
-    pub async fn texts(&self, db: &TestDb, query: &'static str) -> Fallible<Vec<String>> {
+    pub(crate) async fn texts(&self, db: &TestDb, query: &'static str) -> Fallible<Vec<String>> {
         let mut tx = db.store.workspace(self.org, self.ws).await?;
         let rows = sqlx::query_scalar(query).fetch_all(&mut *tx).await?;
         tx.rollback().await?;
@@ -179,11 +179,11 @@ impl Workspace {
 }
 
 /// How the routes are put together for one caller.
-pub struct Setup {
-    pub holds: &'static [&'static str],
-    pub managed: bool,
-    pub most_stored: Option<i64>,
-    pub keys: Option<Idempotency>,
+pub(crate) struct Setup {
+    pub(crate) holds: &'static [&'static str],
+    pub(crate) managed: bool,
+    pub(crate) most_stored: Option<i64>,
+    pub(crate) keys: Option<Idempotency>,
 }
 
 impl Default for Setup {
@@ -198,7 +198,7 @@ impl Default for Setup {
 }
 
 /// The routes as `caller` meets them.
-pub fn app(db: &TestDb, caller: Caller, setup: Setup) -> Fallible<Router> {
+pub(crate) fn app(db: &TestDb, caller: Caller, setup: Setup) -> Fallible<Router> {
     let mut pipelines = Pipelines::new(
         db.store.clone(),
         Arc::new(Holds(setup.holds)),
@@ -221,7 +221,11 @@ pub fn app(db: &TestDb, caller: Caller, setup: Setup) -> Fallible<Router> {
 }
 
 /// The routes for someone who holds `verbs` on every pipeline.
-pub fn app_with(db: &TestDb, caller: Caller, holds: &'static [&'static str]) -> Fallible<Router> {
+pub(crate) fn app_with(
+    db: &TestDb,
+    caller: Caller,
+    holds: &'static [&'static str],
+) -> Fallible<Router> {
     app(
         db,
         caller,
@@ -233,7 +237,7 @@ pub fn app_with(db: &TestDb, caller: Caller, holds: &'static [&'static str]) -> 
 }
 
 /// Sends one call, with these headers.
-pub async fn send_with(
+pub(crate) async fn send_with(
     app: &Router,
     method: &str,
     uri: &str,
@@ -278,10 +282,15 @@ pub async fn send_with(
     })
 }
 
-pub async fn send(app: &Router, method: &str, uri: &str, body: Option<&Value>) -> Fallible<Answer> {
+pub(crate) async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    body: Option<&Value>,
+) -> Fallible<Answer> {
     send_with(app, method, uri, body, &[]).await
 }
 
-pub async fn get(app: &Router, uri: &str) -> Fallible<Answer> {
+pub(crate) async fn get(app: &Router, uri: &str) -> Fallible<Answer> {
     send(app, "GET", uri, None).await
 }
