@@ -13,6 +13,7 @@
 //! |---|---|---|
 //! | `compute.default` | a compute id, or `null` | `null` (console section 2.13) |
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
+//! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
 //! | `package_hosts` | a list of `{name, port}`, at most 100 | `[]` (`sandboxes.md`) |
 //!
 //! `compute.default` is checked for an id's form only; that the compute exists is the reader's to check (a
@@ -45,7 +46,10 @@ use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_sandbox_backend::AllowedHost;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
-use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
+use krishiv_platform_store::settings::{
+    DEFAULT_DOWNLOAD_MAX_ROWS, DEFAULT_PERSONAL_QUOTA_BYTES, DOWNLOAD_MAX_ROWS_KEY,
+    PERSONAL_QUOTA_KEY,
+};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
 use serde_json::{Value, json};
@@ -61,6 +65,8 @@ pub enum Shape {
     ComputeOrNull,
     /// A byte count `>= 0`, or `null`.
     BytesOrNull,
+    /// A count `>= 1`.
+    Count,
     /// A list of [`AllowedHost`].
     Hosts,
 }
@@ -83,6 +89,11 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         PERSONAL_QUOTA_KEY,
         Shape::BytesOrNull,
         Initial::Int(DEFAULT_PERSONAL_QUOTA_BYTES),
+    ),
+    (
+        DOWNLOAD_MAX_ROWS_KEY,
+        Shape::Count,
+        Initial::Int(DEFAULT_DOWNLOAD_MAX_ROWS),
     ),
     ("package_hosts", Shape::Hosts, Initial::EmptyList),
 ];
@@ -128,6 +139,10 @@ fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
         Shape::BytesOrNull => (
             value.is_null() || value.as_i64().is_some_and(|n| n >= 0),
             "a whole number of bytes, 0 or more, or null",
+        ),
+        Shape::Count => (
+            value.as_i64().is_some_and(|n| n >= 1),
+            "a whole number, 1 or more",
         ),
         Shape::Hosts => {
             hosts = AllowedHost::list(value).err().map(|p| p.to_string());
@@ -418,6 +433,10 @@ mod tests {
             default_of(PERSONAL_QUOTA_KEY),
             Some(json!(100_000_000_000_i64))
         );
+        assert_eq!(
+            default_of(DOWNLOAD_MAX_ROWS_KEY),
+            Some(json!(DEFAULT_DOWNLOAD_MAX_ROWS))
+        );
         assert_eq!(default_of("COMPUTE.DEFAULT"), None);
         for (key, shape, _) in KEYS {
             let default = default_of(key).unwrap_or_default();
@@ -441,6 +460,8 @@ mod tests {
         assert!(check_value(Shape::BytesOrNull, &json!(0)).is_ok());
         assert!(check_value(Shape::BytesOrNull, &json!(1.5)).is_err());
         assert!(check_value(Shape::BytesOrNull, &json!(true)).is_err());
+        assert!(check_value(Shape::Count, &json!(0)).is_err());
+        assert!(check_value(Shape::Count, &json!(1)).is_ok());
         assert!(check_value(Shape::Hosts, &json!([{"name": "pypi.org"}])).is_ok());
         assert!(check_value(Shape::Hosts, &json!(["pypi.org"])).is_err());
         assert!(check_value(Shape::Hosts, &Value::Null).is_err());

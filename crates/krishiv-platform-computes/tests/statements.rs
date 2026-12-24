@@ -887,15 +887,25 @@ impl Reattach for Stops {
 #[tokio::test]
 async fn an_mcp_row_left_open_is_ended_and_stopped_after_its_life_and_never_followed() -> TestResult
 {
+    let origin = Origin::Mcp {
+        jti: "j".to_owned(),
+    };
+    left_open_is_ended_after_its_life("mcplife", origin).await
+}
+
+#[tokio::test]
+async fn a_lineage_row_left_open_is_ended_as_an_mcp_row_is() -> TestResult {
+    left_open_is_ended_after_its_life("lineagelife", Origin::Lineage).await
+}
+
+async fn left_open_is_ended_after_its_life(label: &str, origin: Origin) -> TestResult {
     let db = TestDb::new().await?;
-    let k = compute(&db, "mcplife").await?;
+    let k = compute(&db, label).await?;
     let o = owner(&k, Uuid::new_v4());
     let m = member(&db, &k, "running").await?;
     let t0 = at(0)?;
     let mcp = |key: &str| NewStatement {
-        origin: Origin::Mcp {
-            jti: "j".to_owned(),
-        },
+        origin: origin.clone(),
         ..new_statement(&k, key, 1, t0)
     };
     let (waiting, submitting, running, ended) = (
@@ -1481,6 +1491,32 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
         0,
         "a finished end queues no diagnosis"
     );
+    Ok(())
+}
+
+/// The look at a view is the platform's own query: its failure is nobody's history and is not diagnosed.
+#[tokio::test]
+async fn the_end_of_the_platforms_own_look_at_a_view_writes_no_history_and_no_diagnosis()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "h2").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let m = member(&db, &k, "running").await?;
+    let t0 = at(0)?;
+    let look = NewStatement {
+        origin: Origin::Lineage,
+        ..new_statement(&k, "f", 1, t0)
+    };
+    statements::insert(&db.store, &o, &look).await?;
+    statements::submitted(&db.store, &o, look.id, m, None, t0).await?;
+    let end = End::Failed {
+        class: "DIVIDE_BY_ZERO".to_owned(),
+        error: None,
+    };
+    assert!(statements::finish(&db.store, &o, look.id, &end, t0).await?);
+    let (rows, live) = history_of(&db, &k, &look).await?;
+    assert!(rows.is_empty() && live.is_none());
+    assert_eq!(due_of(&db, &k, &look).await?, 0);
     Ok(())
 }
 

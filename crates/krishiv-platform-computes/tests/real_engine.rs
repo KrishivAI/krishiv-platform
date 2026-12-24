@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! [`ConnectEngine`] against a real `krishiv server`: mutual TLS, act-as, and the engine's own answers. Ignored by
-//! default (CI has no engine binary); run it with the `openssl` command on the path and
+//! default; nightly's `real-engine` job runs it. By hand, run it with the `openssl` command on the path and
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run --run-ignored only -E 'binary(real_engine)'`.
 
 use std::error::Error;
@@ -915,7 +915,17 @@ async fn parameters_are_bound_as_values() -> TestResult {
     let shown = format!("{rows:?}");
     assert!(shown.contains("\"a\"") && shown.contains("true"), "{shown}");
 
-    // The session that may write binds them the same way.
+    let unbound = submission(&server, "SELECT :missing");
+    let outcome = run(&engine, &unbound).await?;
+    assert_eq!(outcome.class(), "UNBOUND_SQL_PARAMETER", "{outcome:?}");
+    Ok(())
+}
+
+/// The session that may write binds them the same way.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn parameters_are_bound_as_values_in_a_session_that_writes() -> TestResult {
+    let (server, engine) = start().await?;
     let writing = Submission {
         parameters: Parameters::Positional(vec![ParamValue::String("DROP TABLE t".to_owned())]),
         ..submission_in(&server, SessionMode::Write, "SELECT ? AS s")
@@ -926,7 +936,7 @@ async fn parameters_are_bound_as_values() -> TestResult {
     let shown = format!("{rows:?}");
     assert!(shown.contains("DROP TABLE t"), "{shown}");
 
-    let unbound = submission(&server, "SELECT :missing");
+    let unbound = submission_in(&server, SessionMode::Write, "SELECT :missing");
     let outcome = run(&engine, &unbound).await?;
     assert_eq!(outcome.class(), "UNBOUND_SQL_PARAMETER", "{outcome:?}");
     Ok(())

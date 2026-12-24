@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // Workspace settings: the two keys the page edits, each as the text of its field, and the fields' checks. Sizes are
-// typed in GB of 10^9 bytes, as tenancy counts them.
+// typed in GB of 10^9 bytes, as tenancy counts them. `results.download_max_rows` limits a result download and is set
+// through the API only.
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/settings.ts";

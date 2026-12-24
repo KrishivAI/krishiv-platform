@@ -13,6 +13,8 @@ import {
   cellText,
   columnWidth,
   dataBytes,
+  downloadHref,
+  downloadName,
   durationText,
   editorPosition,
   elapsedMs,
@@ -347,5 +349,20 @@ describe("reading a result while it runs", () => {
     expect(nextPageRead({ ...at, problem: "failed" })).toBe("none");
     expect(nextPageRead({ ...at, problem: "gone" })).toBe("none");
     expect(nextPageRead({ ...at, hasNext: false, problem: "wait", lastPageRows: undefined })).toBe("soon");
+  });
+});
+
+describe("download", () => {
+  it("asks the rows path for the whole result in the format, names encoded", () => {
+    expect(downloadHref("acme", "st-1", "csv")).toBe("/api/v1/w/acme/statements/st-1/result?download=csv");
+    expect(downloadHref("a b", "st/2", "parquet")).toBe("/api/v1/w/a%20b/statements/st%2F2/result?download=parquet");
+  });
+
+  it("names the file after the query file, or result for a new query", () => {
+    expect(downloadName("q/late devices.sql", "csv")).toBe("late devices.csv");
+    expect(downloadName("Untitled 2.SQL", "parquet")).toBe("Untitled 2.parquet");
+    expect(downloadName("notes.txt", "csv")).toBe("notes.txt.csv");
+    expect(downloadName(undefined, "csv")).toBe("result.csv");
+    expect(downloadName("q/.sql", "csv")).toBe("result.csv");
   });
 });

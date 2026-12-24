@@ -35,8 +35,8 @@
 //! - a function not owned by the migration owner, or whose `search_path` is not exactly `pg_catalog, public,
 //!   pg_temp`; one that
 //!   is `SECURITY DEFINER` and not on [`DEFINER_FUNCTIONS`] (matched by signature), or whose `EXECUTE` holders
-//!   differ from its entry, or an entry with no function; any other function of ours that a role may execute; a
-//!   leakproof one;
+//!   differ from its entry, or an entry with no function; the same for the plain functions of [`INVOKER_HELPERS`];
+//!   any other function of ours that a role may execute; a leakproof one;
 //! - a policy `TO` a role other than the application and cross-organization roles (but the position role's pair on
 //!   a table of [`POSITIONED`], the policies of [`INSTALL_POLICIES`] and [`OWNER_POLICIES`], and the owner's
 //!   [`OWNER_READ_POLICY`] on a table of [`OWNER_READ`]);
@@ -210,7 +210,7 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
     InstallWide {
         table: "lineage_writers",
         row_security: false,
-        grants: &[(APP, "INSERT"), (APP, "SELECT")],
+        grants: &[(APP, "INSERT"), (APP, "SELECT"), (XORG, "INSERT")],
     },
     // The router table's version (`tenancy.md` section 5's row `router_table_version`; `router.md` section 4): one
     // number, taken by the application role's state changes and the reconcile loop's (CM-T4); its step is held by
@@ -697,6 +697,11 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ),
     ("lineage_edges", &["org_id", "workspace_id"]),
     ("lineage_view_edges", &["org_id", "workspace_id"]),
+    // The lineage loop's search for views that are due.
+    (
+        "lineage_views",
+        &["org_id", "workspace_id", "view_id", "next_attempt_at"],
+    ),
     // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
     // behind the others.
     (
@@ -862,6 +867,14 @@ pub const DEFINER_TRIGGERS: &[&str] = &[
     "grants_lapsed_key()",
     "principals_lapsed_grants()",
     "usage_late_record()",
+];
+
+/// The functions that run with their caller's rights and that trigger functions call, by signature, and the one role
+/// that may execute each. A trigger function runs as the writer, so the writer needs `EXECUTE` on what it calls; the
+/// function gives the role nothing that its own grants and the row policies don't.
+pub const INVOKER_HELPERS: &[(&str, &str)] = &[
+    ("lineage_mark_name(uuid,uuid,text,text,text)", APP),
+    ("lineage_mark_views(uuid,uuid,uuid[],text)", APP),
 ];
 
 /// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each.
@@ -1609,6 +1622,14 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
                     ));
                 }
             }
+            None if let Some((listed, role)) = INVOKER_HELPERS.iter().find(|(n, _)| *n == name) => {
+                seen.insert(*listed);
+                if definer || holders != [(*role).to_owned()] {
+                    found.push(format!(
+                        "{name}: definer {definer}, EXECUTE {holders:?}; the list says its caller's rights, {role} only"
+                    ));
+                }
+            }
             None if definer => found.push(format!("{name}: SECURITY DEFINER and not on the list")),
             None if !holders.is_empty() => {
                 found.push(format!("{name}: EXECUTE held by {holders:?}"));
@@ -1616,10 +1637,13 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
             None => {}
         }
     }
-    let functions = DEFINER_FUNCTIONS.iter().map(|(listed, _)| listed);
+    let functions = DEFINER_FUNCTIONS
+        .iter()
+        .chain(INVOKER_HELPERS)
+        .map(|(listed, _)| listed);
     for listed in functions.chain(DEFINER_TRIGGERS) {
         if !seen.contains(listed) {
-            found.push(format!("{listed}: a listed definer function is missing"));
+            found.push(format!("{listed}: a listed function is missing"));
         }
     }
     Ok(())

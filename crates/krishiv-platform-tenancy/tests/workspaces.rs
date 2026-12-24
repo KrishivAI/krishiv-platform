@@ -985,7 +985,6 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         "run_code",
         "kernel_secrets",
         "kernel_internet",
-        "results.download_max_rows",
         "statement.read_threshold_bytes",
     ] {
         for (method, body) in [("GET", None), ("PUT", Some(json!({"value": 1000})))] {

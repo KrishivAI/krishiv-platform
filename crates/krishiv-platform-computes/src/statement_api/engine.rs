@@ -14,6 +14,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use arrow_array::RecordBatch;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
@@ -255,6 +256,9 @@ pub struct Page {
     pub oversized_row: bool,
     /// The result's types, when this page read the result's schema (the first page): kept for the later pages.
     pub types: Option<ResultTypes>,
+    /// The same rows as the engine's record batches, in order, for a download; a result without rows keeps one empty
+    /// batch, which has its schema.
+    pub arrow: Vec<RecordBatch>,
 }
 
 impl std::fmt::Debug for Page {

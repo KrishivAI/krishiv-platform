@@ -25,3 +25,23 @@ pub async fn personal_quota(conn: &mut PgConnection) -> Result<Option<i64>, sqlx
     .await?;
     Ok(set.unwrap_or(Some(DEFAULT_PERSONAL_QUOTA_BYTES)))
 }
+
+/// The key of the most rows one download of a result has.
+pub const DOWNLOAD_MAX_ROWS_KEY: &str = "results.download_max_rows";
+
+/// [`DOWNLOAD_MAX_ROWS_KEY`] where a workspace has not set it.
+pub const DEFAULT_DOWNLOAD_MAX_ROWS: i64 = 1_000_000;
+
+/// The most rows a download of a result has in the transaction's workspace.
+///
+/// # Errors
+/// The database failed, or the stored value is not a row count.
+pub async fn download_max_rows(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    let set: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT (value::jsonb #>> '{}')::bigint FROM workspace_settings WHERE key = $1",
+    )
+    .bind(DOWNLOAD_MAX_ROWS_KEY)
+    .fetch_optional(conn)
+    .await?;
+    Ok(set.flatten().unwrap_or(DEFAULT_DOWNLOAD_MAX_ROWS))
+}

@@ -3698,7 +3698,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it). */
+        /** One page of a succeeded statement's result, or the whole result as a file, read from its compute and never kept (temporary: the statements API replaces it). */
         get: operations["get_statement_result"];
         put?: never;
         post?: never;
@@ -23233,6 +23233,8 @@ export interface operations {
             query?: {
                 /** @description The previous page's `next_page_token`; none for the first page. */
                 page_token?: string;
+                /** @description Answers the whole result as one file instead of a page; not together with `page_token`. */
+                download?: "csv" | "parquet";
             };
             header?: never;
             path: {
@@ -23245,7 +23247,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The page. */
+            /** @description The page. With `download=csv`, the file. With `download=parquet`, the file. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -23254,6 +23256,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResultPage"];
+                    "application/vnd.apache.parquet": string;
+                    "text/csv": string;
                 };
             };
             /** @description An error: `code` is what a program branches on. */

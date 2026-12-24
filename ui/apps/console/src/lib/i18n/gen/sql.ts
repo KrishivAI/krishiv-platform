@@ -49,6 +49,12 @@ export const expiredTitle = (): string => msg("sql", "expiredTitle", "This resul
 export const expiredBody = (): string => msg("sql", "expiredBody", "A result is kept for an hour after its last page was read. Run the statement again to see it.");
 export const truncated = (values: { rows: string | number }): string => msg("sql", "truncated", "Showing the first {rows} rows, the most the console holds; the rest of the result was not read.", values);
 export const oversizedRow = (): string => msg("sql", "oversizedRow", "One row of this result is larger than 16 MiB and is shown alone.");
+export const download = (): string => msg("sql", "download", "Download");
+export const downloadCsv = (): string => msg("sql", "downloadCsv", "CSV");
+export const downloadParquet = (): string => msg("sql", "downloadParquet", "Parquet");
+export const downloadAll = (): string => msg("sql", "downloadAll", "Download all as CSV");
+export const downloadAllRefused = (): string => msg("sql", "downloadAllRefused", "If the download fails, run the statement again and download the result before you scroll.");
+export const downloadKept = (): string => msg("sql", "downloadKept", "A result can be downloaded for an hour after its last page was read; after that, run the statement again.");
 export const loadingMore = (): string => msg("sql", "loadingMore", "Loading more rows");
 export const rowsSoFar = (): string => msg("sql", "rowsSoFar", "These are the rows so far. More are read as you scroll.");
 export const truncatedRunning = (): string => msg("sql", "truncatedRunning", "Cancel the statement if these are enough.");

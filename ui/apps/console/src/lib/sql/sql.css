@@ -150,6 +150,13 @@
 .sqlx-progress .k-badge {
   flex: none;
 }
+.sqlx-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
+}
 .sqlx-progress .sqlx-why {
   display: block;
   padding-top: 0;

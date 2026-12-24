@@ -38,8 +38,10 @@ in review, or the design; its note says which, and values that are only design a
 - [Access model](reference/identity/access.md): verbs, grants, roles, and finding out why you cannot do something.
 - [SQL tasks](reference/jobs/sql-tasks.md): how a job's SQL statements run, what a retry repeats, and outcomes that are not known.
 - [What an install starts](reference/install.md): the containers, where computes run and what is not separated.
+- [What the platform sends](privacy.md): where the platform connects, which setting sends it there, and what checks it.
 - [Behind a reverse proxy](reference/reverse-proxy.md): the settings that give `platformd` the caller's address, and why sign-in needs them.
 - [Organizations and workspaces](reference/tenancy/index.md): what each owns, naming rules, deleting and restoring.
 - [`system.ai.agent_activity`](reference/system/agent-activity.md): one row per platform MCP tool call.
+- [`system.lineage.tables`](reference/system/lineage-tables.md): one row per run, table read and table written.
 
 The Krishiv engine has its own docs. Platform pages link to the engine's SQL reference and never copy it.

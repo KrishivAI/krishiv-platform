@@ -75,8 +75,8 @@ fn history_state(state: &str) -> Option<&'static str> {
 fn source(origin: &str) -> &'static str {
     match origin {
         "mcp" => "agent",
-        // A table load: no client of the list ran it.
-        "load" => "other",
+        // A table load, or the platform's look at a view: no client of the list ran it.
+        "load" | "lineage" => "other",
         _ => "sql_editor",
     }
 }
@@ -94,7 +94,8 @@ pub(crate) enum Ends<'a> {
     Classed(&'a [Classed]),
 }
 
-/// The ended rows' read, with `$class` as its error class column: final, with a member, among `$3`.
+/// The ended rows' read, with `$class` as its error class column: final, with a member, among `$3`. The
+/// platform's own look at a view (`lineage`) is no query of a user: it gets no history row, and so no diagnosis.
 macro_rules! select_ended {
     ($class:literal) => {
         concat!(
@@ -112,6 +113,7 @@ macro_rules! select_ended {
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.id = ANY($3) \
                AND s.member_id IS NOT NULL AND s.finished_at IS NOT NULL \
                AND s.state IN ('succeeded', 'failed', 'cancelled') \
+               AND s.origin <> 'lineage' \
              ORDER BY s.id"
         )
     };
@@ -252,6 +254,7 @@ mod tests {
     fn the_console_is_the_sql_editor_the_mcp_an_agent_and_a_load_no_client() {
         assert_eq!(source("console"), "sql_editor");
         assert_eq!(source("load"), "other");
+        assert_eq!(source("lineage"), "other");
         assert_eq!(source("mcp"), "agent");
     }
 }
