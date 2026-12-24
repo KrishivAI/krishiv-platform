@@ -610,6 +610,8 @@ fn compare(op: Op, a: &Value, b: &Value) -> Result<bool, EvalError> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "tests")]
+
     use std::collections::HashMap;
 
     use serde_json::json;

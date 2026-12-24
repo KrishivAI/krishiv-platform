@@ -759,7 +759,9 @@ fn due(
                 .collect();
             ups.map(|ups| {
                 let state = match first_state(task.run_if, &ups) {
-                    AttemptState::Pending if !on_branch(task, branches) => AttemptState::Excluded,
+                    AttemptState::Pending if !on_branch(task, branches, last) => {
+                        AttemptState::Excluded
+                    }
                     state => state,
                 };
                 (*i, state)
@@ -794,11 +796,17 @@ fn first_state(run_if: RunIf, ups: &[AttemptState]) -> AttemptState {
     }
 }
 
-/// Whether every condition the task's `when` names was decided, and as it asks.
-fn on_branch(task: &TaskDefinition, branches: &HashMap<String, bool>) -> bool {
-    task.when
-        .iter()
-        .all(|(condition, want)| branches.get(condition) == Some(want))
+/// Whether every condition the task's `when` names succeeded, with the result it asks for. A repair pass may end a
+/// condition without deciding it again, and its earlier result then takes no branch.
+fn on_branch(
+    task: &TaskDefinition,
+    branches: &HashMap<String, bool>,
+    last: &HashMap<String, Last>,
+) -> bool {
+    task.when.iter().all(|(condition, want)| {
+        let state = last.get(condition).and_then(|l| l.state);
+        state == Some(AttemptState::Succeeded) && branches.get(condition) == Some(want)
+    })
 }
 
 /// The results of the run's condition tasks, of those whose last attempt succeeded: a condition a repair pass excluded
@@ -893,8 +901,16 @@ async fn decide<T: HeldTx>(
     .await?;
     let mut values: HashMap<String, HashMap<String, Value>> = HashMap::new();
     for row in rows {
+        let task: String = row.try_get("task_key")?;
+        // A task that did not succeed may still hold the values of an earlier pass.
+        let succeeded = last
+            .get(&task)
+            .is_some_and(|l| l.state == Some(AttemptState::Succeeded));
+        if !succeeded {
+            continue;
+        }
         values
-            .entry(row.try_get("task_key")?)
+            .entry(task)
             .or_default()
             .insert(row.try_get("name")?, row.try_get("value")?);
     }
@@ -1183,6 +1199,31 @@ mod tests {
             due(&job, None, 0, &mut last, &branches),
             [(1, AttemptState::Pending), (2, AttemptState::Excluded)]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_condition_that_did_not_succeed_takes_no_branch() -> Result<(), serde_json::Error> {
+        let job: JobDefinition = serde_json::from_value(json!({ "tasks": [
+            { "key": "gate", "kind": "condition", "expression": "true", "after": ["load"] },
+            { "key": "yes", "kind": "sql", "statements": ["SELECT 1"], "after": ["gate"],
+              "run_if": "all_done", "when": { "gate": true } },
+            { "key": "load", "kind": "sql", "statements": ["SELECT 1"] },
+        ] }))?;
+        // The result an earlier pass left behind.
+        let branches = HashMap::from([("gate".to_owned(), true)]);
+        for state in [AttemptState::UpstreamFailed, AttemptState::Excluded] {
+            let gate = Last {
+                pass: 1,
+                state: Some(state),
+            };
+            let mut last = HashMap::from([("gate".to_owned(), gate)]);
+            let set = ["gate".to_owned(), "yes".to_owned()];
+            assert_eq!(
+                due(&job, Some(&set), 1, &mut last, &branches),
+                [(1, AttemptState::Excluded)]
+            );
+        }
         Ok(())
     }
 
