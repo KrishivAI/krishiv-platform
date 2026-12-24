@@ -338,10 +338,11 @@ const fn starting(
 
 /// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
 /// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
-/// Iceberg REST catalog's creates and registers (`object.create`, `object.register`), `table.*` and `view.read`. Its
-/// drops, renames, view replaces and namespace writes share the actions of the REST API's routes (`object.drop`,
-/// `object.rename`, `object.update`, `schema.*`). The token route (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for
-/// the token-exchange grant; a route names one action, so `token.exchange` names no operation.
+/// Iceberg REST catalog's creates and registers (`object.create`, `object.register`), `table.commit`, `table.read` and
+/// `view.read`. Its drops, renames, view replaces and namespace writes share the actions of the REST API's routes
+/// (`object.drop`, `object.rename`, `object.update`, `schema.*`). The token route
+/// (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for the token-exchange grant; a
+/// route names one action, so `token.exchange` names no operation.
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),

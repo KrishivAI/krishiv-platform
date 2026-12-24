@@ -187,6 +187,7 @@ pub async fn read_view(conn: &mut PgConnection, id: Uuid) -> Result<Option<Store
 /// [`read_view`] with both of its rows locked until the transaction ends, so that changes of one view follow each
 /// other and each sees the one before. `None` also when `view` has another name or schema by now: the caller's rights
 /// were checked where it was.
+/// A grant revoked or a catalog made read-only between that check and the lock is not seen here, as for tables.
 ///
 /// # Errors
 /// As [`read_view`].
