@@ -11,9 +11,12 @@
 //! Through a branch's warehouse the answer is the table's stored metadata with the branch's head as `main`
 //! ([`crate::branches::view::as_main`]).
 //!
+//! A table that a row filter or column mask applies to for the caller is `403` `KRISHIV_POLICY_REQUIRES_ENGINE`,
+//! before the `ETag` is compared: its files hold the rows and values the policy keeps from the caller.
+//!
 //! **Not here yet:** vended keys and `loadCredentials` (CT-T3b: the answer's `config` stays empty and the `ETag`'s
-//! key bucket `None`, whatever `X-Iceberg-Access-Delegation` asks); the refusal of a table with a row filter or
-//! column mask to a client that is not our engine (with the policies' module); the audited read (AU-T4b).
+//! key bucket `None`, whatever `X-Iceberg-Access-Delegation` asks); the audited read (AU-T4b); a compute's own load of
+//! a table with a policy, which is refused as everyone's is until the engine applies policies (ID2-4b).
 
 use std::collections::BTreeSet;
 
@@ -132,6 +135,11 @@ async fn load(
     let mut scope = open_any(state, caller, &cap, &prefix).await?;
     let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
     let table = scope.table(&schema, &name).await?;
+    let asked = Asked {
+        act: Act::LoadTable,
+        verb: Verb::Read,
+        subject: Subject::table(&scope.catalog, &schema, &table),
+    };
     if let Err(no) = scope.require(
         Verb::Read,
         Object::Table {
@@ -141,13 +149,11 @@ async fn load(
         },
         "loading this table",
     ) {
-        let asked = Asked {
-            act: Act::LoadTable,
-            verb: Verb::Read,
-            subject: Subject::table(&scope.catalog, &schema, &table),
-        };
         return Err(scope.refused(state, support_id, &asked, no).await);
     }
+    let mut scope = scope
+        .unpoliced(state, &caller, support_id, &asked, (&schema, &table))
+        .await?;
     let permission_version = scope.permission_version();
     let held = scope.held(&table).await?;
     let workspace_id = scope.writer.workspace_id;
