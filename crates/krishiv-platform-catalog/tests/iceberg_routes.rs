@@ -47,6 +47,8 @@ use uuid::Uuid;
 mod branch_warehouse;
 #[path = "iceberg_routes/hidden_refusals.rs"]
 mod hidden_refusals;
+#[path = "iceberg_routes/transaction.rs"]
+mod transaction;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -117,6 +119,8 @@ struct Memory {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     read_error: Option<ReadError>,
     write_error: Option<WriteError>,
+    /// Only a write under this address fails with `write_error`; every write without it.
+    fails_under: Option<String>,
     /// The metadata pointer another commit sets while step 6a writes.
     race: Option<(krishiv_platform_store::Store, Uuid, Uuid)>,
     /// Step 6a says it began, then waits until it is let go.
@@ -189,7 +193,12 @@ impl TableFiles for Memory {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             }
-            if let Some(error) = &self.write_error {
+            if let Some(error) = &self.write_error
+                && self
+                    .fails_under
+                    .as_ref()
+                    .is_none_or(|under| path.starts_with(under.as_str()))
+            {
                 return Err(error.clone());
             }
             if let Some((store, org, ws)) = &self.race {
