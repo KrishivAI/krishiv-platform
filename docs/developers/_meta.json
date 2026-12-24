@@ -1,3 +1,4 @@
 {
-  "orchestrators": "Airflow, Dagster and Prefect"
+  "orchestrators": "Airflow, Dagster and Prefect",
+  "projects": "Projects as code"
 }
