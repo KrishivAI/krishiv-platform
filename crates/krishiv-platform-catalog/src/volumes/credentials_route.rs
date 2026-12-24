@@ -11,7 +11,7 @@
 //!   What a key writes afterwards is not capped: a policy cannot count bytes.
 //! - **What is kept.** The store's recorder writes one `vended_keys` row before the key goes out. The key is in no
 //!   audit record or log, and the answer is not stored under an `Idempotency-Key`: a repeat asks again.
-//! - **A refusal** leaves a `denied` record ([`records::denied`]). So does a prefix that is no path of a volume. A body that is
+//! - **A refusal** leaves a `denied` record (`records::denied`). So does a prefix that is no path of a volume. A body that is
 //!   not the request's shape and a `404` leave none.
 //!
 //! Only a store in key mode `sts` cuts keys for clients: the other modes' key is the install's own.
