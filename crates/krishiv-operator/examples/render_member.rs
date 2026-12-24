@@ -17,7 +17,7 @@ use krishiv_operator::settings::{ENGINE_CONF_KEY, Settings, conf_args};
 use krishiv_platform_compute_kubernetes::crd::{
     EnvironmentRef, INSTALL_LABEL, KrishivCompute, KrishivComputeSpec, Size, TrustRefs,
 };
-use krishiv_platform_identity::authority::Authority;
+use krishiv_platform_identity::authority::{AdminTrust, Authority};
 
 /// The operator's configuration for namespace `{ns}`.
 fn config(ns: &str) -> String {
@@ -86,7 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The ConfigMap `platformd` writes for every member: its trust settings (`Authority::member_trust`, the
     // `spiffe://` principal keys included) as one `engine.conf`. The smoke test dry-runs it with the Pod, so the
     // API server checks its key.
-    let trust = Authority::create("sk8", SystemTime::now())?.member_trust("statements")?;
+    let trust = Authority::create("sk8", SystemTime::now())?.member_trust(AdminTrust::Both);
     let text = krishiv_platform_compute_kubernetes::settings::engine_conf(&trust.settings);
     let data = BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), text)]);
     let configmap = serde_json::json!({

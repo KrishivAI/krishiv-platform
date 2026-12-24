@@ -63,7 +63,6 @@
 //! in the role `platform-mcp`: the MCP role of the same process or container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -124,7 +123,7 @@ use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
-use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
+use krishiv_platform_identity::authority::{AuthorityError, StatementsCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
@@ -159,16 +158,18 @@ use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use reports::{log_diagnoses_failure, memory_of_size};
+use routes::{identity_entries, identity_routes};
+use sizes::{size_cores, size_rates};
+use storage::ManagedStorage;
 
 mod events;
 mod listeners;
 mod reports;
 mod routes;
+mod sizes;
 mod storage;
 use listeners::published_on_loopback;
 pub use listeners::{check_plain_listener, listen_loopback};
-use routes::{identity_entries, identity_routes};
-use storage::ManagedStorage;
 
 use crate::access_check::SessionAccess;
 use crate::access_mount::access_routes;
@@ -213,6 +214,7 @@ use crate::statement_access::DecisionStatements;
 use crate::system_health::{CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
+use crate::view_lineage::ViewLineage;
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -821,6 +823,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The loop that finds out what the views read.
+    view_lineage: ViewLineage,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
 }
@@ -933,7 +937,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
-        match authority.program_certificate().await {
+        match authority.certificates().await {
             Ok(_) => {}
             // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
             // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.
@@ -1108,6 +1112,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
+    // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
+    let view_lineage = ViewLineage::over(&store, &statements, &clock);
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     let task_logs = VolumeLogs::open(&store, volumes.as_ref());
     let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
@@ -1331,6 +1337,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ingest,
         admission: config.admission,
         job_loops,
+        view_lineage,
         run_logs,
     })
 }
@@ -1472,30 +1479,6 @@ async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
         .map_err(|source| ServeError::Bind { addr, source })
 }
 
-/// The cores of each size of the operator's list, on all its machines, for the usage split. A size too large for the
-/// column is left out, as one that is in no list.
-fn size_cores() -> BTreeMap<String, i32> {
-    SizeList::open_default()
-        .all()
-        .iter()
-        .filter_map(|s| {
-            Some((
-                s.name.clone(),
-                s.cpu.checked_mul(s.machines)?.try_into().ok()?,
-            ))
-        })
-        .collect()
-}
-
-/// The operator's cost of an hour of each size that has one, for the usage answer.
-fn size_rates() -> BTreeMap<String, u64> {
-    SizeList::open_default()
-        .all()
-        .iter()
-        .filter_map(|s| Some((s.name.clone(), s.cost_per_hour?)))
-        .collect()
-}
-
 impl Started {
     /// The ops listener's bound address.
     ///
@@ -1530,14 +1513,16 @@ impl Started {
         self.programs.is_some()
     }
 
-    /// `platformd`'s program certificate for the engine calls ([`AUTHORITY_DIR`]); `None` without the directory or
+    /// `platformd`'s statements certificate for the engine calls ([`AUTHORITY_DIR`]); `None` without the directory or
     /// before `init`. Read at the first call after `init` when the start found no install, then kept.
     ///
     /// # Errors
-    /// As [`InstallAuthority::program_certificate`].
-    pub async fn program_certificate(&self) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
+    /// As [`InstallAuthority::statements_certificate`].
+    pub async fn statements_certificate(
+        &self,
+    ) -> Result<Option<Arc<StatementsCertificate>>, ServeError> {
         match &self.authority {
-            Some(authority) => authority.program_certificate().await,
+            Some(authority) => authority.statements_certificate().await,
             None => Ok(None),
         }
     }
@@ -1791,6 +1776,7 @@ impl Started {
                 }
             }
         });
+        let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1857,6 +1843,9 @@ impl Started {
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut view_lineage).await {
+            log("view_lineage_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
