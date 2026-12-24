@@ -1113,7 +1113,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             }
         }
     }
-    assert_eq!(tested, 10, "the organization and own GETs served");
+    assert_eq!(tested, 11, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(
