@@ -110,9 +110,10 @@ class Catalog:
     def advertises(self, operation: str) -> bool:
         """A server without an `endpoints` list advertises the spec's default set (spec: config `endpoints`)."""
         if self.endpoints is None:
-            return operation not in {
-                "planTableScan", "fetchPlanningResult", "cancelPlanning", "fetchScanTasks", "registerView",
-                "listFunctions", "loadFunction", "signRequest", "unregisterTable", "loadCredentials",
+            return operation in {  # the 14 defaults of iceberg-core 1.12.0's RESTSessionCatalog.DEFAULT_ENDPOINTS
+                "listNamespaces", "loadNamespaceMetadata", "createNamespace", "updateProperties", "dropNamespace",
+                "listTables", "loadTable", "createTable", "updateTable", "dropTable", "renameTable", "registerTable",
+                "reportMetrics", "commitTransaction",
             }
         return ENDPOINTS[operation] in self.endpoints
 

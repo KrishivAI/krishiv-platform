@@ -1217,11 +1217,19 @@ async fn a_written_token_answers_about_no_row_of_another_list() -> TestResult {
         (format!("catalogs/{}/schemas", w.catalog), w.schema, 200),
     ] {
         let filters = krishiv_platform_api::page::filters_of(None);
-        let key = vec![Value::Null, id.to_string().into()];
+        let key = vec!["bytes".into(), Value::Null, id.to_string().into()];
         let token = krishiv_platform_api::page::encode(key, &filters, now);
         let path = format!("{list}?page_token={}", token.as_str());
         assert_eq!(w.get(w.reader, &path).await?.0, status, "{path}");
     }
+    // A token from before the lists went by the bytes of the names.
+    let old = vec![Value::Null, own.to_string().into()];
+    let filters = krishiv_platform_api::page::filters_of(None);
+    let token = krishiv_platform_api::page::encode(old, &filters, now);
+    let path = format!("schemas/{}/objects?page_token={}", w.schema, token.as_str());
+    let (status, _, body) = w.get(w.reader, &path).await?;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("no longer valid"), "{body}");
     Ok(())
 }
 
