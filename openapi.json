@@ -163,6 +163,201 @@
         "pattern": "^agc_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
+      "AgentLimits": {
+        "additionalProperties": false,
+        "description": "`PUT /w/{ws}/agents/{agent}/limits`, the whole state, with `If-Match`.",
+        "properties": {
+          "allow_trigger_run": {
+            "description": "Whether its `RUN` on a job lets the tools `trigger_run` and `cancel_run` use it.",
+            "type": "boolean"
+          },
+          "default_compute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeId",
+                "description": "The compute its tools use when a call names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limits": {
+            "additionalProperties": false,
+            "description": "The limits of an agent, or a workspace's defaults. `None`: not set here.",
+            "properties": {
+              "agent_memory_bytes": {
+                "description": "Memory of the agent's queries together; past it new ones wait.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_calls_at_once": {
+                "description": "Tool calls at once.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_concurrent": {
+                "description": "Queries at once on one compute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_query_seconds": {
+                "description": "Seconds one query may run. The session cannot raise it.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_queued": {
+                "description": "Queries that may wait on one compute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_result_bytes": {
+                "description": "Bytes one query may return, over every protocol.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_result_rows": {
+                "description": "Rows one query may return, over every protocol.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_scan_bytes": {
+                "description": "Bytes one query may scan.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "per_query_memory_bytes": {
+                "description": "Memory of one query.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scan_budget_bytes": {
+                "description": "Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scan_budget_period": {
+                "oneOf": [
+                  {
+                    "description": "The budget's period; set exactly when the budget is.",
+                    "enum": [
+                      "hour",
+                      "day"
+                    ],
+                    "type": "string",
+                    "x-krishiv-open": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tool_calls_per_minute": {
+                "description": "Tool calls a minute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "limits"
+        ],
+        "type": "object"
+      },
+      "AgentLimitsAnswer": {
+        "description": "`GET /w/{ws}/agents/{agent}/limits`.",
+        "properties": {
+          "allow_trigger_run": {
+            "description": "Whether its `RUN` on a job lets the tools `trigger_run` and `cancel_run` use it.",
+            "type": "boolean"
+          },
+          "default_compute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeId",
+                "description": "The compute its tools use when a call names none; null: the workspace's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "in_force": {
+            "$ref": "#/components/schemas/Limits",
+            "description": "What holds, with the defaults filled in."
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits",
+            "description": "The agent's own numbers; a null one is the workspace's default."
+          },
+          "pending_computes": {
+            "description": "Computes that do not hold these limits yet. The agent cannot open a session on one of them.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeId"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "For `If-Match`; 0 while nothing was set.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limits",
+          "allow_trigger_run",
+          "in_force",
+          "pending_computes",
+          "version"
+        ],
+        "type": "object"
+      },
       "AgentOwner": {
         "additionalProperties": false,
         "description": "The owner a request names: an agent owns nothing, so only a person or a team.",
@@ -190,6 +385,255 @@
         ],
         "type": "string",
         "x-krishiv-open": true
+      },
+      "AgentSettings": {
+        "additionalProperties": false,
+        "description": "`PUT /w/{ws}/settings/agents`, the whole state, with `If-Match`.",
+        "properties": {
+          "approval_expiry_seconds": {
+            "description": "How long a proposal waits for a person.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "default_mcp_compute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeId",
+                "description": "The compute of a call that names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaults": {
+            "additionalProperties": false,
+            "description": "The limits of an agent, or a workspace's defaults. `None`: not set here.",
+            "properties": {
+              "agent_memory_bytes": {
+                "description": "Memory of the agent's queries together; past it new ones wait.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_calls_at_once": {
+                "description": "Tool calls at once.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_concurrent": {
+                "description": "Queries at once on one compute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_query_seconds": {
+                "description": "Seconds one query may run. The session cannot raise it.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_queued": {
+                "description": "Queries that may wait on one compute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_result_bytes": {
+                "description": "Bytes one query may return, over every protocol.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_result_rows": {
+                "description": "Rows one query may return, over every protocol.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_scan_bytes": {
+                "description": "Bytes one query may scan.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "per_query_memory_bytes": {
+                "description": "Memory of one query.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scan_budget_bytes": {
+                "description": "Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scan_budget_period": {
+                "oneOf": [
+                  {
+                    "description": "The budget's period; set exactly when the budget is.",
+                    "enum": [
+                      "hour",
+                      "day"
+                    ],
+                    "type": "string",
+                    "x-krishiv-open": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tool_calls_per_minute": {
+                "description": "Tool calls a minute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "mcp_data_tools": {
+            "description": "Which data tools it serves.",
+            "enum": [
+              "on",
+              "metadata_only",
+              "off"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "mcp_enabled": {
+            "description": "Whether the workspace's MCP address answers at all.",
+            "type": "boolean"
+          },
+          "person_max_calls_at_once": {
+            "description": "A person's tool calls at once.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "person_tool_calls_per_minute": {
+            "description": "A person's tool calls a minute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mcp_enabled",
+          "mcp_data_tools",
+          "approval_expiry_seconds",
+          "defaults"
+        ],
+        "type": "object"
+      },
+      "AgentSettingsAnswer": {
+        "description": "`GET /w/{ws}/settings/agents`.",
+        "properties": {
+          "approval_expiry_seconds": {
+            "description": "How long a proposal waits for a person.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "default_mcp_compute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeId",
+                "description": "The compute of a call that names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/Limits",
+            "description": "The defaults of every agent of the workspace."
+          },
+          "mcp_data_tools": {
+            "$ref": "#/components/schemas/McpDataTools",
+            "description": "Which data tools it serves."
+          },
+          "mcp_enabled": {
+            "description": "Whether the workspace's MCP address answers at all.",
+            "type": "boolean"
+          },
+          "person_max_calls_at_once": {
+            "description": "A person's tool calls at once.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "person_tool_calls_per_minute": {
+            "description": "A person's tool calls a minute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "For `If-Match`; 0 while nothing was set.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mcp_enabled",
+          "mcp_data_tools",
+          "approval_expiry_seconds",
+          "defaults",
+          "version"
+        ],
+        "type": "object"
       },
       "AgentState": {
         "anyOf": [
@@ -1551,6 +1995,22 @@
         },
         "type": "object"
       },
+      "BudgetPeriod": {
+        "anyOf": [
+          {
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The period of a scan budget.",
+        "x-krishiv-open": true
+      },
       "BudgetScope": {
         "description": "What a budget counts.",
         "oneOf": [
@@ -1994,6 +2454,126 @@
           "version"
         ],
         "type": "object"
+      },
+      "Certification": {
+        "description": "The certification of one object.",
+        "properties": {
+          "certified_at": {
+            "description": "When it was set.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "certified_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who set it."
+          },
+          "changed_since": {
+            "description": "When the object first changed after that (its schema, owner or view definition); absent while it has not.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "The object's id, the list's second order key.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The object's full name, as the reader may see it.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why, in the words of whoever set it.",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object, `<kind>/<id>`.",
+            "type": "string"
+          },
+          "replacement": {
+            "description": "The object to use instead, `<kind>/<id>`; absent when none was named, or when the reader may not see it.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CertificationStatus",
+            "description": "Certified or deprecated."
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "status",
+          "note",
+          "certified_by",
+          "certified_at"
+        ],
+        "type": "object"
+      },
+      "CertificationBody": {
+        "additionalProperties": false,
+        "description": "The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/certification`.",
+        "properties": {
+          "note": {
+            "description": "Why (1 to 2,000 characters).",
+            "type": "string"
+          },
+          "replacement": {
+            "description": "The object to use instead, `<kind>/<id>`: a table, view, materialized view or streaming table that the caller\nsees.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Certified or deprecated.",
+            "enum": [
+              "certified",
+              "deprecated"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          }
+        },
+        "required": [
+          "status",
+          "note"
+        ],
+        "type": "object"
+      },
+      "CertificationPage": {
+        "description": "One page of `GET /api/v1/w/{ws}/certifications`: only the objects the caller sees.",
+        "properties": {
+          "items": {
+            "description": "The certifications, by when they were set.",
+            "items": {
+              "$ref": "#/components/schemas/Certification"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The token for the next page; absent on the last, and when `truncated`."
+          },
+          "truncated": {
+            "description": "The scan stopped at its bound (1,000 certifications) before the page was full: the list ends here.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CertificationStatus": {
+        "anyOf": [
+          {
+            "enum": [
+              "certified",
+              "deprecated"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether an object is certified or deprecated.",
+        "x-krishiv-open": true
       },
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
@@ -2855,6 +3435,14 @@
           "items"
         ],
         "type": "object"
+      },
+      "ComputeId": {
+        "description": "A compute id.",
+        "examples": [
+          "cmp_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^cmp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
       },
       "ComputeLimits": {
         "additionalProperties": false,
@@ -6661,6 +7249,123 @@
         },
         "type": "object"
       },
+      "Limits": {
+        "additionalProperties": false,
+        "description": "The limits of an agent, or a workspace's defaults. `None`: not set here.",
+        "properties": {
+          "agent_memory_bytes": {
+            "description": "Memory of the agent's queries together; past it new ones wait.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_calls_at_once": {
+            "description": "Tool calls at once.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_concurrent": {
+            "description": "Queries at once on one compute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_query_seconds": {
+            "description": "Seconds one query may run. The session cannot raise it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_queued": {
+            "description": "Queries that may wait on one compute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_result_bytes": {
+            "description": "Bytes one query may return, over every protocol.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_result_rows": {
+            "description": "Rows one query may return, over every protocol.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_scan_bytes": {
+            "description": "Bytes one query may scan.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "per_query_memory_bytes": {
+            "description": "Memory of one query.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scan_budget_bytes": {
+            "description": "Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scan_budget_period": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetPeriod",
+                "description": "The budget's period; set exactly when the budget is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tool_calls_per_minute": {
+            "description": "Tool calls a minute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "LineKind": {
         "anyOf": [
           {
@@ -6772,6 +7477,23 @@
         "pattern": "^mcpc_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
+      "McpDataTools": {
+        "anyOf": [
+          {
+            "enum": [
+              "on",
+              "metadata_only",
+              "off"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Which data tools the platform MCP serves.",
+        "x-krishiv-open": true
+      },
       "McpToken": {
         "description": "An MCP client's tokens (RFC 6749 section 5.1).",
         "properties": {
@@ -6787,7 +7509,7 @@
           },
           "refresh_token": {
             "$ref": "#/components/schemas/Secret",
-            "description": "Buys the next pair, once."
+            "description": "Buys the next pair, once. Absent for `client_credentials`: an agent asks again with its secret."
           },
           "token_type": {
             "description": "`Bearer`.",
@@ -6797,8 +7519,7 @@
         "required": [
           "access_token",
           "token_type",
-          "expires_in",
-          "refresh_token"
+          "expires_in"
         ],
         "type": "object"
       },
@@ -6821,11 +7542,15 @@
         "type": "object"
       },
       "McpTokenRequest": {
-        "description": "`POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that\na missing one is answered as the RFC says; a field not named here is ignored.",
+        "description": "`POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3, 4.4 and 6, RFC 8707). Every field may be missing here, so\nthat a missing one is answered as the RFC says; a field not named here is ignored.",
         "properties": {
           "client_id": {
-            "description": "The client's id, as registered.",
+            "description": "The client's id, as registered. For `client_credentials`: the client id of an agent's credential.",
             "type": "string"
+          },
+          "client_secret": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "For `client_credentials`: the secret of the agent's credential."
           },
           "code": {
             "$ref": "#/components/schemas/Secret",
@@ -6836,7 +7561,7 @@
             "description": "For `authorization_code`: the PKCE verifier."
           },
           "grant_type": {
-            "description": "`authorization_code` or `refresh_token`.",
+            "description": "`authorization_code`, `refresh_token` or `client_credentials`.",
             "type": "string"
           },
           "redirect_uri": {
@@ -7733,6 +8458,41 @@
         },
         "required": [
           "key"
+        ],
+        "type": "object"
+      },
+      "NewTagPolicy": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/tags/{tag}/policies`.",
+        "properties": {
+          "except_teams": {
+            "description": "The teams it does not apply to (`team_…`), at most 100; none by default.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "SQL of at most 4,000 characters, checked when it is saved: literals, operators, `CASE`, `CAST` and the\ndeterministic built-in functions. A mask names the column's value `col` and gives the value to show; a row\nfilter is a condition over the table's columns, and a row is shown when it is true. `:groups` is the list\nof the reader's teams. Subqueries, other tables, windows and aggregates are refused.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "A mask or a row filter.",
+            "enum": [
+              "mask",
+              "row_filter"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "value": {
+            "description": "One of the tag's allowed values; absent for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "expression"
         ],
         "type": "object"
       },
@@ -11159,7 +11919,8 @@
                   "trust rule",
                   "tag",
                   "tag assignment",
-                  "compute policy"
+                  "compute policy",
+                  "tag policy"
                 ],
                 "type": "string"
               },
@@ -12935,7 +13696,7 @@
         "description": "The body of `PATCH /api/v1/w/{ws}/tags/{tag}`: the fields to change; an absent one is kept.",
         "properties": {
           "allowed_values": {
-            "description": "Every allowed value after the call. A value in use by an assignment cannot be removed, and a\ntag that is assigned without a value cannot be given its first values (`409`).",
+            "description": "Every allowed value after the call. A value in use by an assignment, a grant or a policy cannot be removed,\nand a tag that is assigned without a value cannot be given its first values (`409`).",
             "items": {
               "type": "string"
             },
@@ -12947,6 +13708,86 @@
           }
         },
         "type": "object"
+      },
+      "TagPolicy": {
+        "description": "A policy of a tag: what a compute shows of what carries it.",
+        "properties": {
+          "created_at": {
+            "description": "When.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who made it."
+          },
+          "except_teams": {
+            "description": "The teams it does not apply to; one deleted since is left out.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "Its SQL.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TagPolicyId",
+            "description": "The policy's id (`tgp_…`)."
+          },
+          "key": {
+            "description": "The tag's key.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TagPolicyKind",
+            "description": "A mask or a row filter."
+          },
+          "tag": {
+            "description": "The tag (`tag_…`).",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value it is for; absent when it is for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tag",
+          "key",
+          "kind",
+          "expression",
+          "except_teams",
+          "created_by",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TagPolicyId": {
+        "description": "A tag policy id.",
+        "examples": [
+          "tgp_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^tgp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "TagPolicyKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "mask",
+              "row_filter"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a tag's policy does.",
+        "x-krishiv-open": true
       },
       "Team": {
         "description": "A team.",
@@ -15090,7 +15931,7 @@
             }
           }
         },
-        "summary": "Redeems an MCP client's code, or its refresh token, for an access token of one workspace's MCP address. A refresh token is good once; a second use ends the sign-in."
+        "summary": "Redeems an MCP client's code, its refresh token or an agent's credential for an access token of one workspace's MCP address. A refresh token is good once; a second use ends the sign-in."
       }
     },
     "/api/v1/auth/methods": {
@@ -20749,7 +21590,7 @@
             }
           }
         },
-        "summary": "Makes a deactivated person active again; one who never accepted their invitation is `pending` again (reinvite them).",
+        "summary": "Makes a deactivated person active again; one who never accepted their invitation is `pending` again (reinvite them). An organization admin with no credential that `sign_in.methods` accepts is `409 admins_would_lose_access`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -24383,6 +25224,185 @@
         }
       }
     },
+    "/api/v1/w/{ws}/agents/{agent}/limits": {
+      "get": {
+        "operationId": "get_agent_limits",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLimitsAnswer"
+                }
+              }
+            },
+            "description": "The agent's limits.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What an agent may use in the workspace: its own limits and those in force. For a workspace admin, the agent's owner and an organization admin.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "put": {
+        "operationId": "update_agent_limits",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentLimits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLimitsAnswer"
+                }
+              }
+            },
+            "description": "The agent's limits as they are now.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sets everything an agent may use in the workspace. A limit left out is the workspace's default.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/alert-rules": {
       "get": {
         "operationId": "list_alert_rules",
@@ -27785,6 +28805,105 @@
           }
         },
         "summary": "UNDROP of a catalog with the tree dropped with it; grants come back unchanged.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/certifications": {
+      "get": {
+        "operationId": "list_certifications",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order certified_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only `certified` or only `deprecated` objects.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only objects that changed after they were certified; `false`: only those that did not.",
+            "in": "query",
+            "name": "changed",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationPage"
+                }
+              }
+            },
+            "description": "A page of certifications.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the certifications of the objects the caller sees.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -34869,6 +35988,183 @@
         }
       }
     },
+    "/api/v1/w/{ws}/objects/{type}/{id}/certification": {
+      "delete": {
+        "operationId": "remove_certification",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Removes an object's certification; the same rights as setting it.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "put": {
+        "operationId": "set_certification",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Certification"
+                }
+              }
+            },
+            "description": "The certification.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Certifies or deprecates an object; a person only, with `WRITE` on the tag `krishiv.certification` and `SELECT` on the object.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}": {
       "delete": {
         "operationId": "unassign_tag",
@@ -39417,6 +40713,167 @@
         }
       }
     },
+    "/api/v1/w/{ws}/settings/agents": {
+      "get": {
+        "operationId": "get_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's settings for agents and MCP.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "update_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings as they are now.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/settings/{key}": {
       "get": {
         "operationId": "get_workspace_setting",
@@ -40772,7 +42229,7 @@
             }
           }
         },
-        "summary": "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it. `If-Match` takes the `version` the caller read.",
+        "summary": "Deletes a tag with its assignments, grants and policies, in one change; needs `MANAGE` on it. `If-Match` takes the `version` the caller read.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -40961,7 +42418,7 @@
             }
           }
         },
-        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on.",
+        "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value that an assignment, a grant or a policy uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -41052,6 +42509,293 @@
           }
         },
         "summary": "The objects and columns a tag is on; needs `USE` on the tag. Objects the caller cannot see are left out.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/policies": {
+      "get": {
+        "operationId": "list_tag_policies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/TagPolicy"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The masks and row filters of a tag; needs `USE` on the tag.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTagPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagPolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives a tag a mask for the columns that carry it, or a row filter for the tables that do; needs `MANAGE` on the tag. A table that a policy applies to is read through a compute only.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/policies/{id}": {
+      "delete": {
+        "operationId": "delete_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a policy of a tag; needs `MANAGE` on the tag.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

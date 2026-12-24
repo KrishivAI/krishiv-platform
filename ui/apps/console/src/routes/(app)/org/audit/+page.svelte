@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The organization's Audit: the records that belong to no workspace (K6), and beside them the
-     installation's, which belong to no organization (F-29). The address holds the trail and the search. -->
+     installation's, which belong to no organization. The address holds the trail and the search. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";

@@ -558,7 +558,8 @@ entry!(
     /// `POST /api/v1/org/people/{person}:reactivate`.
     PERSON_REACTIVATE, Post, "/api/v1/org/people/{person}:reactivate", Audit::Action("person.reactivate"),
     doc("reactivate_person", "Makes a deactivated person active again; one who never accepted their invitation is `pending` again \
-         (reinvite them).", None,
+         (reinvite them). An organization admin with no credential that `sign_in.methods` accepts is \
+         `409 admins_would_lose_access`.", None,
         &[Answer::json(200, "The person.", schema::<Person>)])
 );
 entry!(

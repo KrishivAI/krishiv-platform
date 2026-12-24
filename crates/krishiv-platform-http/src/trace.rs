@@ -87,7 +87,7 @@ tokio::task_local! {
 }
 
 /// The trace of the request this code answers; `None` outside one. A spawned task is outside: it takes the value
-/// before it leaves the request.
+/// before it leaves the request, or is spawned with [`carry`].
 #[must_use]
 pub fn current() -> Option<TraceContext> {
     CURRENT.try_with(|c| *c).ok()
@@ -96,6 +96,18 @@ pub fn current() -> Option<TraceContext> {
 /// Answers a request with `context` as its [`current`] trace.
 pub async fn within<F: Future>(context: TraceContext, answer: F) -> F::Output {
     CURRENT.scope(context, answer).await
+}
+
+/// `work` with the [`current`] trace of the code that calls this, for work that a request spawns: a spawned task
+/// does not inherit the trace. Outside a request the work has none.
+pub fn carry<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    let context = current();
+    async move {
+        match context {
+            Some(context) => within(context, work).await,
+            None => work.await,
+        }
+    }
 }
 
 /// Our trace context of one request: its trace id (the support id) and the request span's id. In the request's
@@ -374,6 +386,16 @@ mod tests {
         .await;
         assert_eq!(inside, Some(context));
         assert!(matches!(spawned, Ok(None)), "a task of its own is outside");
+        let carried = within(context, async {
+            tokio::spawn(carry(async { current() })).await
+        })
+        .await;
+        assert!(
+            matches!(carried, Ok(Some(c)) if c == context),
+            "unless it carries the trace"
+        );
+        let carried = tokio::spawn(carry(async { current() })).await;
+        assert!(matches!(carried, Ok(None)), "none to carry");
         assert_eq!(current(), None);
         Ok(())
     }

@@ -12,7 +12,7 @@ use std::time::Duration;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
-use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
+use krishiv_platform_api::{ApiJson, ApiQuery, HttpError, trace};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
@@ -623,7 +623,8 @@ pub(super) async fn cancel(
 ) -> Result<ApiJson<StatementBody>, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
     // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
-    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder).await })
+    let work = async move { cancel_one(&api, &owner, id, &recorder).await };
+    tokio::spawn(trace::carry(work))
         .await
         .map_err(|e| {
             internal(if e.is_panic() {

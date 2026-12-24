@@ -26,7 +26,9 @@ use krishiv_platform_api::statement_read::{
 use krishiv_platform_api::statement_start::{
     StartStatement, StartStatements, StatementStarts as _,
 };
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_api::{
+    ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable, TraceContext, trace,
+};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
@@ -43,7 +45,9 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::Clock as _;
-use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, PlatformId, StatementId, SupportId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -84,6 +88,8 @@ struct Script {
     refuse_writes_that_only_read: bool,
     submitted: Vec<Submission>,
     cancelled: Vec<Target>,
+    /// The trace each cancel was asked in.
+    cancel_traces: Vec<Option<TraceContext>>,
     released: Vec<Target>,
     page_cursors: Vec<Option<String>>,
     /// The result types each page read was given.
@@ -198,6 +204,7 @@ impl StatementEngine for Engine {
             let (answer, hold) = {
                 let mut script = self.script();
                 script.cancelled.push(target.clone());
+                script.cancel_traces.push(trace::current());
                 (script.cancel, script.hold_cancel.clone())
             };
             if let Some((has_it, answers)) = hold {
@@ -1741,6 +1748,33 @@ async fn a_known_operation_is_reattached_and_an_abandoned_one_is_unknown() -> Te
     Ok(())
 }
 
+/// The cancel runs in a task of its own: the engine is still asked in the cancel's own trace, not in the one of the
+/// request that started the statement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_has_the_trace_of_its_request() -> TestResult {
+    let w = World::new("stmtapicanceltrace").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let id = id_of(&body)?;
+    w.state_until(&id, |b| b["state"] == "running").await?;
+
+    w.engine.script().cancel = Some(CancelAnswer::Cancelled);
+    let request = Request::post(format!("/api/v1/w/{}/statements/{id}:cancel", w.ws()))
+        .header("x-test-org", w.key.org_id.to_string())
+        .header("x-test-principal", w.principal.to_string())
+        .body(Body::empty())?;
+    let response = w.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let support_id = response.headers()["x-request-id"].to_str()?.to_owned();
+
+    let asked: Vec<_> = (w.engine.script().cancel_traces.iter())
+        .map(|t| t.map(|t| t.trace_id.to_string()))
+        .collect();
+    assert_eq!(asked, [Some(support_id)]);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel() -> TestResult {
     let w = World::new("stmtapicancel").await?;
@@ -2427,12 +2461,14 @@ async fn a_read_past_its_time_is_cancelled() -> TestResult {
         script.progress = Some(Progress::Running);
         script.cancel = Some(CancelAnswer::Cancelled);
     }
-    let answer = read(&w, Duration::from_secs(2)).await?;
+    let asked = TraceContext::root(SupportId::from_bytes([7; 16])?);
+    let answer = trace::within(asked, read(&w, Duration::from_secs(2))).await?;
     assert_eq!(answer.outcome, ReadOutcome::TimedOut);
     w.state_until(&answer.statement_id.to_string(), |b| {
         b["state"] == "cancelled"
     })
     .await?;
+    assert_eq!(w.engine.script().cancel_traces, [Some(asked)]);
     Ok(())
 }
 
