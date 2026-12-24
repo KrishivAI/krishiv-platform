@@ -13,6 +13,11 @@ use. Something you have no access to is not shown, and opening its address says 
 Open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under **Go to**,
 for example `main.sales.orders`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/table-dark.png">
+  <img src="../assets/console/catalog/table-light.png" alt="The page of the table samples.tpch.customer on its Columns tab, with the name and type of eight columns. The other tabs are Sample, Details, History, Branches and Grants.">
+</picture>
+
 An object opens on these tabs. Each kind of object has only the tabs that apply to it.
 
 | Tab | For | What it shows |
@@ -53,6 +58,13 @@ it does not run it. A restore is a new commit, so you can undo it the same way.
 Access is only ever granted. There are no rules that deny it. A grant gives a person, team or service principal one
 verb on one object and on everything inside it. The [access model](../reference/identity/access.md) lists the verbs
 and roles.
+
+**Access** lists the members of the workspace and the role each has there. Only workspace admins see the page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
+  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its Members tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
+</picture>
 
 To let someone read a table, they need two things:
 
