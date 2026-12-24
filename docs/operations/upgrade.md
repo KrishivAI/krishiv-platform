@@ -90,14 +90,14 @@ The `.tar.gz` files belong to `root`, so deleting them later needs `sudo`.
 
 The PostgreSQL image changes as well. The server version and the data volume stay as they are, and no dump is needed.
 
+These steps change `compose.yml` only. The installer's record in `.install.json` and the `krishiv` script in the
+folder stay those of 0.1. So `./krishiv status --json` can name version 0.1.0 while the platform does not answer, and a
+later `install.sh --reuse` of 0.2 refuses the folder.
+
 ### If the migration fails on service principal names
 
 [Go back](#going-back) from the backup, rename or delete one of the two principals in 0.1, and start again from
 [Before you start](#before-you-start).
-
-These steps change `compose.yml` only. The installer's record in `.install.json` and the `krishiv` script in the
-folder stay those of 0.1. So `./krishiv status` can name version 0.1.0 while the platform does not answer, and a
-later `install.sh --reuse` of 0.2 refuses the folder.
 
 ## Check
 
