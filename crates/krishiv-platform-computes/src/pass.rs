@@ -71,8 +71,8 @@ pub trait Specs: Send + Sync {
     }
 
     /// The program certificates ([`AdminTrust`]) an engine started now takes, from the settings
-    /// [`member`](Self::member) gives it: written with the member's row, before its object exists, and kept for its
-    /// life. With the router on, a member with a lesser one is replaced like one of an older engine. The default
+    /// [`member_spec`](Self::member_spec) gives it: written with the member's row, before its object exists, and kept
+    /// for its life. With the router on, a member with a lesser one is replaced like one of an older engine. The default
     /// records none.
     fn admin_trust(&self) -> Option<AdminTrust> {
         None
