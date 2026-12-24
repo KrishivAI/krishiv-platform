@@ -4883,6 +4883,83 @@
         ],
         "type": "object"
       },
+      "CredentialsAnswer": {
+        "description": "A short-lived key of the object store. It works until `expires_at`, also when the caller's access is taken away\nbefore.",
+        "properties": {
+          "access_key_id": {
+            "description": "The access key's id.",
+            "type": "string"
+          },
+          "bucket": {
+            "description": "The bucket.",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "The object store's address.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the key stops working.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "prefix": {
+            "description": "The prefix in the bucket the key covers: everything below it when it ends in `/`, one exact key otherwise.",
+            "type": "string"
+          },
+          "region": {
+            "description": "The region to sign for.",
+            "type": "string"
+          },
+          "secret_access_key": {
+            "description": "The secret key.",
+            "type": "string"
+          },
+          "session_token": {
+            "description": "The session token, sent with every request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "region",
+          "bucket",
+          "prefix",
+          "access_key_id",
+          "secret_access_key",
+          "session_token",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "CredentialsMode": {
+        "description": "What a key of a volume may do.",
+        "enum": [
+          "read",
+          "write_files",
+          "delete_files"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "CredentialsRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}:credentials`.",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CredentialsMode",
+            "description": "What the key may do."
+          },
+          "prefix": {
+            "description": "The place in the volume: a folder when it ends in `/`, one exact file otherwise; empty or absent for the whole\nvolume.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
       "Dashboard": {
         "additionalProperties": false,
         "description": "A dashboard definition.",
@@ -44404,6 +44481,119 @@
         "x-krishiv-needs": {
           "resource_kind": "volume",
           "verb": "write"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}:credentials": {
+      "post": {
+        "operationId": "get_volume_credentials",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsAnswer"
+                }
+              }
+            },
+            "description": "The key.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This install's object store gives no keys to clients.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives a short-lived key of the object store for one folder or file of a volume. A key that writes or deletes needs `write` on the volume.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
         }
       }
     },
