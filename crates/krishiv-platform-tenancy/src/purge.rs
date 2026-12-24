@@ -3,7 +3,7 @@
 //! The removal of a deleted workspace's rows once its grace period has ended (`tenancy.md` section 6):
 //! housekeeping work `tenancy.workspace_purge`. An unlifted legal hold, a compute or sandbox that still runs, or a
 //! compute's hour of usage that is not final yet holds the whole workspace. An object with files stays, with its
-//! schema, its catalog and the rows that locate the files, until a folder purge exists, and so do the rows of
+//! schema, its catalog and the rows that locate the files, until this purge deletes files too, and so do the rows of
 //! [`WITH_FILES`]; every other row goes. Audit and usage records stay ([`KEPT`]), and so does the `workspaces`
 //! row, which their retention reads.
 
@@ -159,7 +159,7 @@ pub const KEPT: [&str; 9] = [
     "system_exports",
 ];
 
-/// The tables whose rows name stored files and are in no object: left until a folder purge exists.
+/// The tables whose rows name stored files and are in no object: left until this purge deletes files too.
 pub const WITH_FILES: [&str; 1] = ["notebook_snapshots"];
 
 /// Each table the purge deletes from with its statement, in the order it does.
@@ -330,7 +330,7 @@ impl WorkspacePurge {
         .await?;
         if snapshots {
             (self.report)(&format!(
-                "workspace {workspace} of {org} keeps its notebook snapshots: there is no folder purge yet"
+                "workspace {workspace} of {org} keeps its notebook snapshots: this purge deletes no files yet"
             ));
         }
         if !files {
@@ -348,7 +348,7 @@ impl WorkspacePurge {
         .execute(&mut **tx)
         .await?;
         (self.report)(&format!(
-            "workspace {workspace} of {org} keeps its objects with files: there is no folder purge yet"
+            "workspace {workspace} of {org} keeps its objects with files: this purge deletes no files yet"
         ));
         Ok(false)
     }

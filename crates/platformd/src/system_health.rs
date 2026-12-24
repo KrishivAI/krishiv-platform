@@ -311,6 +311,13 @@ const fn errno_dquot() -> i32 {
 /// Checks the kept root on this thread (call it on the blocking pool): identity, owner and mode, then the probe.
 #[must_use]
 pub fn check_storage(root: &KeptRoot) -> Option<StorageFault> {
+    check_identity(root).or_else(|| probe(&root.folder).err().map(|e| write_fault(&e)))
+}
+
+/// The part of [`check_storage`] that writes nothing: whether the root is still the folder `serve` started with,
+/// with its owner and mode. It passes on a full disk.
+#[must_use]
+pub fn check_identity(root: &KeptRoot) -> Option<StorageFault> {
     let meta = match std::fs::symlink_metadata(&root.folder) {
         Ok(meta) => meta,
         // Gone: a lost mount whose mount point went too, or a moved folder.
@@ -326,7 +333,7 @@ pub fn check_storage(root: &KeptRoot) -> Option<StorageFault> {
     if meta.uid() != root.uid || meta.mode() & 0o777 != 0o700 {
         return Some(StorageFault::NotWritable);
     }
-    probe(&root.folder).err().map(|e| write_fault(&e))
+    None
 }
 
 /// Makes `<folder>/.health/probe-<uuid>` (create-new), writes and syncs one byte, removes it; removes leftovers

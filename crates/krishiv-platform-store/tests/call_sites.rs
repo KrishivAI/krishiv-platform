@@ -136,6 +136,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/serve/events.rs",
         ".cross_organization()",
     ),
+    // `platformd purge held | release` counts the dropped tables and volumes of the whole install that the safety stop
+    // holds, and writes the install-wide setting that releases them; it changes no tenant row.
+    (
+        "crates/platformd/src/purge_release.rs",
+        ".cross_organization()",
+    ),
     // `platformd init` writes the install identity and the one setup or recover link (TN0-2, ID1-1): install-wide
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.

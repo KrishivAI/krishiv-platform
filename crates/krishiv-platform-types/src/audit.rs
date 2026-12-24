@@ -486,6 +486,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("proposal.expire", &[]),
     action("proposal.reject", &["reject_proposal"]),
     action("proposal.withdraw", &["withdraw_proposal"]),
+    action("purge.release", &[]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),

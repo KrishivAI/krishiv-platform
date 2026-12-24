@@ -184,7 +184,7 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
-use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
+use krishiv_platform_catalog::trash::{FolderPurge, HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use sqlx::postgres::PgConnectOptions;
@@ -195,6 +195,7 @@ use uuid::Uuid;
 use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
+use crate::folder_purge::{FolderPurges, TemporaryFiles};
 use crate::install_authority::InstallAuthority;
 use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
@@ -800,6 +801,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Deletes the files of purged tables and volumes; `None` without a store for either.
+    purge_files: Option<Arc<dyn FolderPurge>>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
@@ -1201,6 +1204,21 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let router = mount_system_health(router, &system_health)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
+    let root = config.storage_root.as_ref().zip(kept_root.clone());
+    let object_store = volumes.as_ref().and_then(VolumeStore::object_store);
+    let purge_files = (root.is_some() || object_store.is_some()).then(|| {
+        Arc::new(FolderPurges::new(
+            root.clone(),
+            object_store,
+            Arc::new(|line: &str| log("trash_purge_files", line)),
+        )) as Arc<dyn FolderPurge>
+    });
+    let temporary_files = root.map(|(root, _)| {
+        Arc::new(TemporaryFiles::new(
+            root,
+            Arc::new(|line: &str| log("storage_temporary_files", line)),
+        )) as Arc<dyn Work>
+    });
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
@@ -1319,6 +1337,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(temporary_files);
     extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
         store,
@@ -1337,6 +1356,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        purge_files,
         signer,
         ingest,
         admission: config.admission,
@@ -1603,9 +1623,11 @@ impl Started {
             ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
-            .chain([Arc::new(crate::trash::trash_purge(|held| {
-                log("trash_purge_held", held)
-            })) as _])
+            .chain([
+                Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
+                    log("trash_purge_held", held)
+                })) as _,
+            ])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(removal_work(
                 &self.store,

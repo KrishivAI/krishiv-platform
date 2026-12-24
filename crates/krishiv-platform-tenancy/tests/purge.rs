@@ -290,7 +290,7 @@ async fn an_object_with_files_stays_with_its_schema_and_catalog() -> TestResult 
     for table in ["objects", "schemas", "catalogs"] {
         assert_eq!(f.count(ws, table).await?, 1, "{table}");
     }
-    assert!(said(&held)[0].contains("folder purge"));
+    assert!(said(&held)[0].contains("deletes no files yet"));
     Ok(())
 }
 

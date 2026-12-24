@@ -137,6 +137,16 @@ impl VolumeStore {
         }))
     }
 
+    /// The object store with its own key, when the volumes are in one: the purge deletes their files with it, in
+    /// both key modes.
+    #[must_use]
+    pub fn object_store(&self) -> Option<Arc<StaticBackend<StoreTransport>>> {
+        match self {
+            Self::Bucket { store, .. } => Some(Arc::new(StaticBackend::new((**store).clone()))),
+            Self::Folder { .. } => None,
+        }
+    }
+
     /// Mounts the files routes over this store, and makes the worker that must run beside them.
     ///
     /// # Errors
@@ -628,7 +638,7 @@ fn cause(error: Option<&CopyError>) -> String {
 }
 
 /// The store's failure, in words that hold no key of it.
-fn storage_cause(storage: &StorageError) -> String {
+pub(crate) fn storage_cause(storage: &StorageError) -> String {
     let storage = match storage {
         StorageError::WriteUnknown { source, .. } => source,
         other => other,

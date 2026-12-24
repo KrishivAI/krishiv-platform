@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The purge deletes the files of a dropped managed table or volume, from the storage root and from the object store
+//! (a missing MinIO fails the `minio_` tests, never skips them), and leaves every other file alone.
+
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_ext::storage::{Prefix, StaticBackend, StorageBackend as _};
+use krishiv_platform_ext_tests::{http::TcpTransport, minio::Minio};
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
+use krishiv_platform_testkit::TestDb;
+use platformd::folder_purge::{FolderPurges, TemporaryFiles};
+use platformd::managed::StorageRoot;
+use platformd::system_health::KeptRoot;
+use platformd::trash::{trash, trash_purge};
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+type Purges = FolderPurges<StaticBackend<TcpTransport>>;
+
+struct World {
+    db: TestDb,
+    org: Uuid,
+    ws: Uuid,
+    owner: Uuid,
+    schema: Uuid,
+    lines: Arc<Mutex<Vec<String>>>,
+}
+
+async fn world() -> Result<World, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let (org, ws, owner) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (catalog, schema) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.organization(org).await?;
+    for (sql, ids) in [
+        (
+            "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')",
+            vec![org],
+        ),
+        (
+            "INSERT INTO endpoint_labels (region, label) VALUES ('local', $1::text)",
+            vec![ws],
+        ),
+        (
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'a', 'a', $2::text, 'local')",
+            vec![org, ws],
+        ),
+        (
+            "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'service', 'p', 'p')",
+            vec![org, owner],
+        ),
+    ] {
+        let mut query = sqlx::query(sql);
+        for id in ids {
+            query = query.bind(id);
+        }
+        query.execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'main', 'main', 'managed', $4, $4)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(catalog)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(schema)
+    .bind(catalog)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(World {
+        db,
+        org,
+        ws,
+        owner,
+        schema,
+        lines: Arc::default(),
+    })
+}
+
+impl World {
+    /// Where an object of this workspace has its files: `kind` is `t` or `v`.
+    fn path(&self, kind: char, id: Uuid) -> String {
+        format!(
+            "o/{}/w/{}/c/{}/{kind}/{id}/",
+            self.org, self.ws, self.schema
+        )
+    }
+
+    /// A table or volume dropped two days ago with a day in the trash.
+    async fn dropped(&self, kind: &str, id: Uuid, managed: bool, location: &str) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, $3, $4, $5, CASE $5 WHEN 'table' THEN 'relation' ELSE $5 END, $3::text, $3::text, $6, \
+                     $6)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(self.schema)
+        .bind(kind)
+        .bind(self.owner)
+        .execute(&mut *tx)
+        .await?;
+        let row = if kind == "table" {
+            "INSERT INTO tables (org_id, workspace_id, object_id, format, managed, location, created_by) \
+             VALUES ($1, $2, $3, 'iceberg', $4, $5, $6)"
+        } else {
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
+             VALUES ($1, $2, $3, CASE WHEN $4 THEN 'managed' ELSE 'external' END, $5, $6)"
+        };
+        sqlx::query(row)
+            .bind(self.org)
+            .bind(self.ws)
+            .bind(id)
+            .bind(managed)
+            .bind(location)
+            .bind(self.owner)
+            .execute(&mut *tx)
+            .await?;
+        trash()
+            .drop_object(
+                &mut tx,
+                id,
+                self.owner,
+                Timestamp::now() - SignedDuration::from_hours(48),
+                SignedDuration::from_hours(24),
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    fn purges(
+        &self,
+        root: Option<&StorageRoot>,
+        minio: Option<&Minio>,
+    ) -> Result<Purges, Box<dyn Error>> {
+        let root = root
+            .map(|root| KeptRoot::at_start(root.folder()).map(|kept| (root, kept)))
+            .transpose()?;
+        let bucket = minio
+            .map(|m| m.static_backend().map_err(|e| e.to_string()))
+            .transpose()?
+            .map(Arc::new);
+        let lines = Arc::clone(&self.lines);
+        Ok(FolderPurges::new(
+            root,
+            bucket,
+            Arc::new(move |line: &str| {
+                if let Ok(mut lines) = lines.lock() {
+                    lines.push(line.to_owned());
+                }
+            }),
+        ))
+    }
+
+    /// Runs the purge until its run is done: the steps it took.
+    async fn purge(&self, work: &dyn Work) -> Result<usize, Box<dyn Error>> {
+        let now = Timestamp::now();
+        work.begin();
+        for steps in 1..50 {
+            let mut tx = self.db.store.cross_organization().await?;
+            let step = work.run(&mut tx, now).await?;
+            tx.commit().await?;
+            if step == Step::Done {
+                return Ok(steps);
+            }
+        }
+        Err("the purge did not end".into())
+    }
+
+    /// The objects still there, of `ids`.
+    async fn left(&self, ids: &[Uuid]) -> Result<Vec<bool>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let mut left = Vec::new();
+        for id in ids {
+            left.push(
+                sqlx::query_scalar("SELECT EXISTS (SELECT FROM objects WHERE id = $1)")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await?,
+            );
+        }
+        Ok(left)
+    }
+
+    fn logged(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(self.lines.lock().map_err(|_| "poisoned")?.clone())
+    }
+}
+
+fn write(root: &Path, folder: &str, names: &[&str]) -> TestResult {
+    for name in names {
+        let file = root.join(folder).join(name);
+        fs::create_dir_all(file.parent().ok_or("no parent")?)?;
+        fs::write(file, b"x")?;
+    }
+    Ok(())
+}
+
+fn root_in(dir: &Path) -> Result<StorageRoot, Box<dyn Error>> {
+    let folder = dir.join("lake");
+    let root = StorageRoot::parse(folder.to_str().ok_or("not UTF-8")?)?;
+    root.prepare()?;
+    Ok(root)
+}
+
+#[tokio::test]
+async fn the_purge_deletes_the_files_of_managed_objects_only() -> TestResult {
+    let w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    let [
+        table,
+        volume,
+        external,
+        external_volume,
+        live,
+        wrong,
+        elsewhere,
+    ] = [(); 7].map(|()| Uuid::new_v4());
+    let url = |path: &str| format!("{}{}", root.url(), path.trim_end_matches('/'));
+
+    write(
+        root.folder(),
+        &w.path('t', table),
+        &["metadata/v1.json", "data/a=1/b.parquet"],
+    )?;
+    w.dropped("table", table, true, &url(&w.path('t', table)))
+        .await?;
+    write(
+        root.folder(),
+        &w.path('v', volume),
+        &["a.csv", "deep/b.csv"],
+    )?;
+    w.dropped("volume", volume, true, &w.path('v', volume))
+        .await?;
+    // External objects, even with files below the root.
+    write(root.folder(), &w.path('t', external), &["a.parquet"])?;
+    w.dropped("table", external, false, &url(&w.path('t', external)))
+        .await?;
+    write(root.folder(), &w.path('v', external_volume), &["a.csv"])?;
+    w.dropped(
+        "volume",
+        external_volume,
+        false,
+        &w.path('v', external_volume),
+    )
+    .await?;
+    // Rows that name another object's folder, and a folder outside the root.
+    write(root.folder(), &w.path('t', live), &["a.parquet"])?;
+    w.dropped("table", wrong, true, &url(&w.path('t', live)))
+        .await?;
+    let outside = format!("file:///elsewhere/{}", w.path('t', elsewhere));
+    w.dropped("table", elsewhere, true, &outside).await?;
+
+    let work = trash_purge(Some(Arc::new(w.purges(Some(&root), None)?)), |_| {});
+    w.purge(&work).await?;
+    w.purge(&work).await?;
+    assert_eq!(
+        w.left(&[table, volume, external, external_volume, wrong, elsewhere])
+            .await?,
+        [false, false, false, false, true, true]
+    );
+    let there = |kind, id| root.folder().join(w.path(kind, id)).exists();
+    assert!(!there('t', table) && !there('v', volume));
+    assert!(there('t', external) && there('v', external_volume) && there('t', live));
+    let mut logged = w.logged()?;
+    logged.sort();
+    let mut expected = [wrong, elsewhere].map(|id| {
+        format!(
+            "the files of dropped object {id} cannot be deleted: its location is not its own folder below the \
+             managed storage root"
+        )
+    });
+    expected.sort();
+    assert_eq!(logged, expected, "one line each, not one a run");
+    Ok(())
+}
+
+/// A disk that is not mounted is an empty folder: nothing in it is taken for deleted.
+#[tokio::test]
+async fn a_replaced_storage_root_holds_its_objects() -> TestResult {
+    let w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    let (table, external) = (Uuid::new_v4(), Uuid::new_v4());
+    let path = w.path('t', table);
+    write(root.folder(), &path, &["a.parquet"])?;
+    w.dropped("table", table, true, &format!("{}{path}", root.url()))
+        .await?;
+    w.dropped("table", external, false, "s3://theirs/t").await?;
+    let work = trash_purge(Some(Arc::new(w.purges(Some(&root), None)?)), |_| {});
+
+    let away = dir.path().join("away");
+    fs::rename(root.folder(), &away)?;
+    fs::create_dir(root.folder())?;
+    fs::set_permissions(root.folder(), fs::Permissions::from_mode(0o700))?;
+    w.purge(&work).await?;
+    w.purge(&work).await?;
+    assert_eq!(w.left(&[table, external]).await?, [true, false]);
+    assert_eq!(
+        w.logged()?,
+        [format!(
+            "the files of dropped object {table} cannot be deleted: the managed storage root is not the folder this \
+             process started with"
+        )]
+    );
+
+    fs::remove_dir(root.folder())?;
+    fs::rename(&away, root.folder())?;
+    w.purge(&work).await?;
+    assert_eq!(w.left(&[table]).await?, [false]);
+    assert!(!root.folder().join(path).exists());
+    Ok(())
+}
+
+/// A volume's files are in the object store, and below the storage root when the install got its store later. One
+/// that takes longer than its time goes on in the run's next step.
+#[tokio::test]
+async fn minio_the_purge_deletes_a_volumes_files_in_both_stores() -> TestResult {
+    let w = world().await?;
+    let minio = Minio::new().await.map_err(|e| e.to_string())?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    let (volume, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let (path, kept) = (w.path('v', volume), w.path('v', other));
+    for key in (0..40)
+        .map(|n| format!("{path}d{}/{n}.csv", n % 3))
+        .chain([format!("{kept}a.csv")])
+    {
+        let status = minio
+            .put_with(minio.root_key(), &key, b"x")
+            .await
+            .map_err(|e| e.to_string())?;
+        assert_eq!(status, 200);
+    }
+    write(root.folder(), &path, &["old.csv"])?;
+    w.dropped("volume", volume, true, &path).await?;
+
+    let purges = w
+        .purges(Some(&root), Some(&minio))?
+        .with_object_time(Duration::ZERO);
+    let work = trash_purge(Some(Arc::new(purges)), |_| {});
+    let steps = w.purge(&work).await?;
+    assert!(steps > 1, "{steps}");
+    assert_eq!(w.left(&[volume]).await?, [false]);
+    let store = minio.static_backend().map_err(|e| e.to_string())?;
+    assert_eq!(store.list(&Prefix::folder(&path)?).await?.len(), 0);
+    assert_eq!(store.list(&Prefix::folder(&kept)?).await?.len(), 1);
+    assert!(!root.folder().join(&path).exists());
+    assert_eq!(w.logged()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweep_removes_old_temporary_files() -> TestResult {
+    let w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    let path = w.path('t', Uuid::new_v4());
+    write(root.folder(), &path, &[".krishiv-copy-1-2-3", "a.parquet"])?;
+    let lines = Arc::clone(&w.lines);
+    let work = TemporaryFiles::new(
+        &root,
+        Arc::new(move |line: &str| {
+            if let Ok(mut lines) = lines.lock() {
+                lines.push(line.to_owned());
+            }
+        }),
+    );
+    let mut tx = w.db.store.cross_organization().await?;
+    let later = Timestamp::now() + SignedDuration::from_hours(25);
+    assert_eq!(work.run(&mut tx, later).await?, Step::Done);
+    tx.commit().await?;
+    // The sweep runs beside the step.
+    for _ in 0..100 {
+        if !w.logged()?.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        w.logged()?,
+        [
+            "1 temporary files older than a day removed from the managed storage root, 0 names skipped"
+        ]
+    );
+    let folder = root.folder().join(path);
+    assert!(!folder.join(".krishiv-copy-1-2-3").exists() && folder.join("a.parquet").exists());
+    Ok(())
+}
