@@ -90,5 +90,6 @@ krishiv import dashboard/revenue -t prod   # add it to krishiv.yaml
 - `import` needs a target that everyone shares, not one with `isolate: per-user`.
 - A text that holds `${` cannot be exported: a project reads it as a parameter.
 
-The routes behind it are `GET /api/v1/w/{ws}/saved-queries/{name}/export`, and the same under `dashboards` and
-`alerts`.
+The routes behind it are `GET /api/v1/w/{ws}/saved-queries/{id}/export`, and the same under `dashboards` and
+`alerts`. They take the object's id, not its name. The list route of each kind returns the ids, and those of
+saved queries and dashboards take a `name` filter.
