@@ -242,17 +242,17 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'due_at = now()', false, NULL, false, NULL),
         -- The pipelines module: a pipeline and its first version are made together.
         ('pipelines', 'org_id', 'workspace',
-         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), v AS (INSERT INTO pipeline_versio'
-         'ns (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, v,'
-         ' p, 1, ''[]'', ''api'', p FROM n) INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, o'
-         'wner_principal, storage_uri, current_version_id, created_by) SELECT {org}, {ws}, p, ''tp1'', ''tp1'''
+         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), v AS (INSERT INTO '
+         'pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, v,'
+         ' p, 1, ''[]'', ''api'', p FROM n) INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, '
+         'owner_principal, storage_uri, current_version_id, created_by) SELECT {org}, {ws}, p, ''tp1'', ''tp1'''
          ', p, ''s3://t/'' || p, v, p FROM n',
          'version = 2', false, NULL, false, NULL),
         ('pipeline_versions', 'org_id', 'workspace',
-         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), p AS (INSERT INTO pipelines (org_'
-         'id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id, created_by) '
-         'SELECT {org}, {ws}, p, ''tp2'', ''tp2'', p, ''s3://t/'' || p, v, p FROM n) INSERT INTO pipeline_vers'
-         'ions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, '
+         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), p AS (INSERT INTO pipelines ('
+         'org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id, created_by) '
+         'SELECT {org}, {ws}, p, ''tp2'', ''tp2'', p, ''s3://t/'' || p, v, p FROM n) INSERT INTO '
+         'pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, '
          'v, p, 1, ''[]'', ''api'', p FROM n',
          'source = ''renamed''', false, NULL, false, NULL),
         ('pipeline_files', 'org_id', 'workspace',
