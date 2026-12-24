@@ -18,6 +18,7 @@ use krishiv_platform_jobs::dispatch::Failure;
 use krishiv_platform_jobs::loops::{Loops, Observe, Report};
 use krishiv_platform_jobs::scheduler::AttemptKey;
 use krishiv_platform_jobs::sql_task::{SqlRunner, Timing};
+use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
@@ -42,6 +43,8 @@ pub(crate) struct JobLoops {
     pub clock: Arc<dyn Clock>,
     /// Counts what happens.
     pub metrics: Arc<Metrics>,
+    /// Where the tasks' logs go; `None` without a store for the volumes.
+    pub logs: Option<Arc<dyn LogStore>>,
 }
 
 impl JobLoops {
@@ -68,6 +71,7 @@ impl JobLoops {
             &self.clock,
             &self.metrics,
             engine,
+            self.logs,
         )
         .serve(stop)
         .await;
@@ -81,6 +85,7 @@ pub(crate) fn loops(
     clock: &Arc<dyn Clock>,
     metrics: &Arc<Metrics>,
     engine: ConnectEngine,
+    logs: Option<Arc<dyn LogStore>>,
 ) -> Loops {
     let copy = Uuid::new_v4();
     let access = DecisionStatements::new(store.clone(), Arc::clone(clock));
@@ -91,6 +96,7 @@ pub(crate) fn loops(
         sessions: Arc::new(sessions),
         timing: Timing::default(),
         metrics: Arc::clone(metrics),
+        logs,
     };
     Loops::new(
         copy,

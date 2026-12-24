@@ -533,6 +533,32 @@ fn path_key(name: &str) -> Option<String> {
     (!name.contains('\0')).then(|| names::name_key(name))
 }
 
+/// The `job` filter of a list: a job by its id or its name. A name no job has matches nothing, as an unknown id does.
+pub(crate) struct JobFilter {
+    pub(crate) id: Option<Uuid>,
+    /// `None` beside an id, and for a name no job can have.
+    pub(crate) name_key: Option<String>,
+}
+
+impl JobFilter {
+    /// Reads the id first, as a path does; text in the form of another kind's id is refused.
+    pub(crate) fn parse(text: &str) -> Result<Self, ApiError> {
+        if let Ok(id) = text.parse::<JobId>() {
+            return Ok(Self {
+                id: Some(id.as_uuid()),
+                name_key: None,
+            });
+        }
+        if text.is_empty() || has_id_form(text) {
+            return Err(bad_field("job", "is a job's id (`job_…`) or its name"));
+        }
+        Ok(Self {
+            id: None,
+            name_key: path_key(text),
+        })
+    }
+}
+
 /// The database's time: what decides a trigger's next fire. This copy's own clock may be ahead, and
 /// a fire it takes for past would be lost.
 async fn database_now(tx: &mut TenantTx) -> Result<jiff::Timestamp, ApiError> {

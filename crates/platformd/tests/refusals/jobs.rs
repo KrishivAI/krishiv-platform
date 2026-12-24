@@ -25,6 +25,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_job", [404, 404, 404, 200]),
     ("get_run", [404, 404, 404, 200]),
     ("list_backfills", [404, 404, 404, 200]),
+    ("get_run_logs", [404, 404, 404, 503]),
     ("list_job_fires", [200, 200, 404, 200]),
     ("list_job_versions", [404, 404, 404, 200]),
     ("list_jobs", [200, 200, 404, 200]),
@@ -69,6 +70,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
 /// See [`Area::query`].
 fn query(_: &World, operation: &str) -> Option<String> {
     Some(match operation {
+        "get_run_logs" => "?task=load".to_owned(),
         "list_job_fires" => "?from=2030-01-01T00:00:00Z&to=2030-01-02T00:00:00Z".to_owned(),
         "preview_job_fires" => "?expression=0%202%20%2A%20%2A%20%2A&time_zone=UTC".to_owned(),
         _ => return None,

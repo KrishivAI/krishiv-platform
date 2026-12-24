@@ -1518,214 +1518,6 @@
         ],
         "type": "object"
       },
-      "Backfill": {
-        "description": "One backfill.",
-        "properties": {
-          "created_at": {
-            "description": "When it was accepted.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "end": {
-            "description": "The instant it stops before.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "ended_at": {
-            "description": "When it ended.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "id": {
-            "description": "Its id (`bf_...`).",
-            "type": "string"
-          },
-          "job_id": {
-            "description": "The job.",
-            "type": "string"
-          },
-          "max_concurrency": {
-            "description": "Runs at once.",
-            "format": "int32",
-            "type": "integer"
-          },
-          "operation_id": {
-            "description": "The operation that follows it.",
-            "type": "string"
-          },
-          "runs": {
-            "$ref": "#/components/schemas/BackfillRuns",
-            "description": "Its runs."
-          },
-          "skip_succeeded": {
-            "description": "Whether succeeded steps were left out.",
-            "type": "boolean"
-          },
-          "start": {
-            "description": "The first instant.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "started_at": {
-            "description": "When its first run was made.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "state": {
-            "description": "`creating`, `running`, `stopping`, `stopped`, `finished` or `unknown`.",
-            "type": "string"
-          },
-          "step": {
-            "description": "How long one step is.",
-            "type": "string"
-          },
-          "succeeded_steps": {
-            "description": "How many were.",
-            "format": "int32",
-            "type": "integer"
-          },
-          "time_zone": {
-            "description": "The zone the steps are cut in.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "job_id",
-          "state",
-          "start",
-          "end",
-          "step",
-          "time_zone",
-          "max_concurrency",
-          "skip_succeeded",
-          "succeeded_steps",
-          "runs",
-          "created_at",
-          "operation_id"
-        ],
-        "type": "object"
-      },
-      "BackfillEstimate": {
-        "description": "A guess at a backfill's duration.",
-        "properties": {
-          "basis_runs": {
-            "description": "The succeeded runs the median comes from.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "duration_seconds": {
-            "description": "The median run time times the runs, over the concurrency.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "duration_seconds",
-          "basis_runs"
-        ],
-        "type": "object"
-      },
-      "BackfillPlan": {
-        "description": "What a dry run answers.",
-        "properties": {
-          "estimate": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/BackfillEstimate",
-                "description": "How long it may take, when the job has run before."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "fire_match": {
-            "description": "`used`, `no_cron` or `skipped_too_many_fires`.",
-            "type": "string"
-          },
-          "runs": {
-            "description": "The runs that would start.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "steps_total": {
-            "description": "The steps of the range.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "steps_without_fire": {
-            "description": "Steps the job's cron would not have fired in; they are not left out.",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "succeeded_step_starts": {
-            "description": "Where they start, the first 1,000.",
-            "items": {
-              "format": "date-time",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "succeeded_steps": {
-            "description": "Steps that already succeeded and would be left out.",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "runs",
-          "steps_total",
-          "succeeded_steps",
-          "succeeded_step_starts",
-          "steps_without_fire",
-          "fire_match",
-          "estimate"
-        ],
-        "type": "object"
-      },
-      "BackfillRuns": {
-        "description": "The runs a backfill has made, by where they are.",
-        "properties": {
-          "cancelled": {
-            "description": "Cancelled or skipped.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "failed": {
-            "description": "Ended badly.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "queued": {
-            "description": "Not started yet.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "running": {
-            "description": "Started, not over.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "succeeded": {
-            "description": "Ended well.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "queued",
-          "running",
-          "succeeded",
-          "failed",
-          "cancelled"
-        ],
-        "type": "object"
-      },
       "BeaconBatch": {
         "additionalProperties": false,
         "description": "The console's events.",
@@ -2477,17 +2269,6 @@
         ],
         "description": "The unit of a budget's amounts.",
         "x-krishiv-open": true
-      },
-      "CancelBackfill": {
-        "additionalProperties": false,
-        "description": "What `POST /backfills/{backfill}:cancel` takes.",
-        "properties": {
-          "force": {
-            "description": "Cancel the running runs too.",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
       },
       "CapabilityReport": {
         "description": "What the caller may do in a workspace.",
@@ -7595,6 +7376,68 @@
         ],
         "description": "A kernel of the workspace's list."
       },
+      "LogLine": {
+        "description": "One line of a log.",
+        "properties": {
+          "line": {
+            "description": "The line as it was stored, a JSON object as text.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "The offset after it: where the next line starts.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "line"
+        ],
+        "type": "object"
+      },
+      "LogPage": {
+        "description": "`GET /runs/{run}/logs` without `follow`.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended": {
+            "description": "The attempt has ended and no line follows.",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "The lines, in the order of the log.",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            },
+            "type": "array"
+          },
+          "next_after": {
+            "description": "The `after` of the next page.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt whose log it is.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "next_after",
+          "repair_pass",
+          "attempt",
+          "ended"
+        ],
+        "type": "object"
+      },
       "LookupAnswer": {
         "description": "`GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name\nspace) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is\n`404`, never an empty list.",
         "properties": {
@@ -11830,7 +11673,6 @@
                   "tag",
                   "tag assignment",
                   "compute policy",
-                  "backfill",
                   "tag policy"
                 ],
                 "type": "string"
@@ -12143,17 +11985,6 @@
           "trigger_kind": {
             "description": "What started it ([`crate::model::TriggerKind`]).",
             "type": "string"
-          },
-          "trigger_ref": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/TriggerRef",
-                "description": "The ended runs an event trigger started it for (or, `skipped`, whose end was missed); `None` for other\ntriggers, and for what a newer release wrote."
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "wait_reason": {
             "description": "Why it waits, when it does ([`crate::model::WaitReason`]).",
@@ -13049,52 +12880,6 @@
         ],
         "description": "As whom somebody suspends or resumes an agent. An organization admin who also owns it acts as an admin.",
         "x-krishiv-open": true
-      },
-      "StartBackfill": {
-        "additionalProperties": false,
-        "description": "What `POST /jobs/{job}:backfill` takes.",
-        "properties": {
-          "dry_run": {
-            "description": "Only say what would start.",
-            "type": "boolean"
-          },
-          "end": {
-            "description": "The instant it stops before (RFC 3339).",
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "max_concurrency": {
-            "description": "Runs at once, 1 to 50; 2 when absent.",
-            "format": "int32",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "skip_succeeded": {
-            "description": "Leave out the steps that already succeeded.",
-            "type": "boolean"
-          },
-          "start": {
-            "description": "The first instant (RFC 3339).",
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "step": {
-            "description": "How long one step is: `<n>d`, `<n>h` or `<n>m`, at least a minute. `1d` when absent.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "start",
-          "end"
-        ],
-        "type": "object"
       },
       "StatementBody": {
         "description": "A statement as the routes answer it.",
@@ -14052,49 +13837,6 @@
         },
         "required": [
           "owner"
-        ],
-        "type": "object"
-      },
-      "TriggerRef": {
-        "description": "What an event trigger's run was started for: the ended runs, or the files. What came while the run had not\nstarted joined it.",
-        "properties": {
-          "before": {
-            "description": "The time before which events were removed unread (a `skipped` run with the reason `events_removed`).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "file_count": {
-            "description": "How many files arrived.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "files": {
-            "description": "The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page\nnames them, to who may read the volume.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "more": {
-            "description": "How many more runs or files there were.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "runs": {
-            "description": "`run_…`, at most 100, in the order they ended.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "runs",
-          "more"
         ],
         "type": "object"
       },
@@ -26448,177 +26190,6 @@
         }
       }
     },
-    "/api/v1/w/{ws}/backfills/{backfill}": {
-      "get": {
-        "operationId": "get_backfill",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "backfill",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Backfill"
-                }
-              }
-            },
-            "description": "The backfill",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "One backfill.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/backfills/{backfill}:cancel": {
-      "post": {
-        "operationId": "cancel_backfill",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "backfill",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CancelBackfill"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Backfill"
-                }
-              }
-            },
-            "description": "The backfill",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
     "/api/v1/w/{ws}/branches": {
       "get": {
         "operationId": "list_branches",
@@ -33083,7 +32654,7 @@
             }
           },
           {
-            "description": "Only this job's fires: `job_…`.",
+            "description": "Only this job's fires: its id (`job_…`) or its name.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -33498,113 +33069,6 @@
         }
       }
     },
-    "/api/v1/w/{ws}/jobs/{job}/backfills": {
-      "get": {
-        "operationId": "list_backfills",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "job",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Items on the page (default 50).",
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id.",
-            "in": "query",
-            "name": "page_token",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "description": "One page of a list answer.",
-                  "properties": {
-                    "items": {
-                      "description": "The items, in the list's stated total order.",
-                      "items": {
-                        "$ref": "#/components/schemas/Backfill"
-                      },
-                      "type": "array"
-                    },
-                    "next_page_token": {
-                      "$ref": "#/components/schemas/PageToken",
-                      "description": "The token for the next page; absent on the last."
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "A page of backfills",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "The job's backfills, newest first.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
     "/api/v1/w/{ws}/jobs/{job}/versions": {
       "get": {
         "operationId": "list_job_versions",
@@ -33706,126 +33170,6 @@
           }
         },
         "summary": "A job's versions, newest first.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/jobs/{job}:backfill": {
-      "post": {
-        "operationId": "backfill_job",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "job",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StartBackfill"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackfillPlan"
-                }
-              }
-            },
-            "description": "What a dry run found",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Operation"
-                }
-              }
-            },
-            "description": "The operation that follows the backfill",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -38483,18 +37827,9 @@
             }
           },
           {
-            "description": "Only this job's runs: `job_…`.",
+            "description": "Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id.",
             "in": "query",
             "name": "job",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Only this backfill's runs: `bf_…`.",
-            "in": "query",
-            "name": "backfill",
             "required": false,
             "schema": {
               "type": "string"
@@ -38529,10 +37864,7 @@
             "schema": {
               "enum": [
                 "cron",
-                "manual",
-                "job_finished",
-                "file_arrived",
-                "backfill"
+                "manual"
               ],
               "type": "string",
               "x-krishiv-open": true
@@ -38596,7 +37928,7 @@
             }
           }
         },
-        "summary": "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`, `backfill` (a `bf_…` id).",
+        "summary": "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -38774,6 +38106,121 @@
           }
         },
         "summary": "A run's timeline, oldest first: one row per move of the run or of a task attempt.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/logs": {
+      "get": {
+        "operationId": "get_run_logs",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The task's key. Needed: a run has one log for each attempt.",
+            "in": "query",
+            "name": "task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "repair_pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The offset to read from: `0`, a line's `offset` or a page's `next_after`.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` answers `text/event-stream` and goes on until the attempt has ended.",
+            "in": "query",
+            "name": "follow",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            },
+            "description": "Lines of the log.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The log of one task attempt, as a page of lines. With `follow=true` it is a stream of server-sent events: `line` (its id is the line's offset, and `Last-Event-ID` resumes there) and a last `end` with the reason `final`, `idle` or `max_age` and, after `final`, the retry that follows.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
