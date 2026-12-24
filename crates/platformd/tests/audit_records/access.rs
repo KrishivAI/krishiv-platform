@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 
-//! Grants, roles, members and governed tags.
+//! Grants, roles, members, governed tags and certification marks.
 
 use std::error::Error;
 
@@ -23,13 +23,14 @@ pub(crate) const AREA: Area = Area {
 fn each_operation_leaves_its_records() -> TestResult {
     leaves_its_records(&AREA, async |run| {
         tags(run).await?;
+        certification(run).await?;
         let home = run.w.home();
         walk(run, &home).await
     })
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 17] = [
+const OPERATIONS: [&str; 21] = [
     "add_grants",
     "add_member",
     "add_org_grants",
@@ -37,12 +38,16 @@ const OPERATIONS: [&str; 17] = [
     "assign_tag",
     "create_access_request",
     "create_tag",
+    "create_tag_policy",
     "decline_access_request",
     "delete_tag",
+    "delete_tag_policy",
     "explain_access",
+    "remove_certification",
     "remove_grants",
     "remove_member",
     "remove_org_grants",
+    "set_certification",
     "set_org_role_binding",
     "set_role_binding",
     "unassign_tag",
@@ -50,15 +55,24 @@ const OPERATIONS: [&str; 17] = [
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 5] = [
+const WITHOUT_FAILED: [&str; 9] = [
     // `400` for a value the tag does not take, before the write begins; else only an error of ours.
     "assign_tag",
+    // `400` for a value, an expression or a team that is not good, and `409` for one policy too many: the access
+    // crate's `tag_routes` tests.
+    "create_tag_policy",
     // `404` for a tag that is not there or hidden; else only an error of ours.
     "delete_tag",
+    // `404` for a policy that is not there; else only an error of ours.
+    "delete_tag_policy",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
     "explain_access",
+    // `404` for an object with no mark; else only an error of ours.
+    "remove_certification",
     // `404` for one who is not a member; else only an error of ours.
     "remove_member",
+    // `400` for a note or a replacement that is not good, before the write begins; else only an error of ours.
+    "set_certification",
     // `404` for a tag that is not on the object; else only an error of ours.
     "unassign_tag",
 ];
@@ -84,6 +98,10 @@ async fn tags(run: &mut Run<'_>) -> TestResult {
     .await?;
     run.made("unassign_tag", to(&on)).await?;
     requests(run, &tag).await?;
+    let mask = json!({"kind": "mask", "expression": "NULL"});
+    let policy = run.made("create_tag_policy", with(&tag, mask)).await?;
+    let policy = format!("{tag}/{}", text(&policy, "id")?);
+    run.made("delete_tag_policy", to(&policy)).await?;
     run.made("delete_tag", to(&tag)).await?;
     Ok(())
 }
@@ -124,6 +142,44 @@ async fn requests(run: &mut Run<'_>, tag: &str) -> TestResult {
     run.made("decline_access_request", to(&request)).await?;
     run.fails("decline_access_request", to(&request)).await?;
     Ok(())
+}
+
+/// A mark on a table, set and removed.
+async fn certification(run: &mut Run<'_>) -> TestResult {
+    let on = format!("table/{}", certified_table(run.w).await?);
+    let body = json!({"status": "certified", "note": "Checked."});
+    run.made("set_certification", with(&on, body)).await?;
+    run.made("remove_certification", to(&on)).await?;
+    Ok(())
+}
+
+/// A table of the caller's, to certify.
+async fn certified_table(w: &World) -> Result<Uuid, Box<dyn Error>> {
+    let (catalog, schema, table) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    for sql in [
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $4, 'certified', 'certified', 'managed', $3, $3)",
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $5, $4, 'sales', 'sales', $3, $3)",
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $6, $5, 'table', 'relation', 'orders', 'orders', $3, $3)",
+        "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+         VALUES ($1, $2, $6, 'iceberg', 's3://b/certified', true, $3)",
+    ] {
+        sqlx::query(sql)
+            .bind(w.org)
+            .bind(w.ws)
+            .bind(w.person)
+            .bind(catalog)
+            .bind(schema)
+            .bind(table)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(table)
 }
 
 /// Who may do what, for Ravi and the team Data, neither of them in the workspace.

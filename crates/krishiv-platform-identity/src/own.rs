@@ -31,7 +31,7 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_store::records::audit::{Object, RecordTable};
+use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, SessionId, TokenId,
@@ -257,6 +257,21 @@ impl Context {
         self.recorder
             .record(tx, entry, &changed_in_workspace(object, details))
             .await
+    }
+
+    /// [`Context::record_in_workspace`] of a change of fields: each one's value before and after.
+    pub(crate) async fn record_changes_in_workspace(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        changes: &[Change<'_>],
+    ) -> Result<(), HttpError> {
+        let changed = Changed {
+            changes,
+            ..changed_in_workspace(object, &[])
+        };
+        self.recorder.record(tx, entry, &changed).await
     }
 
     /// [`Context::end`] of a change in a workspace, whose audit table takes the failed record.
