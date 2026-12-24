@@ -513,7 +513,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "state_seq",
         ],
         why: "the ingest loop's upsert and the statement housekeeping's platform end of a statement's query, every \
-              column but updated_at (AU-T2, J6-D)",
+              column but updated_at and a running query's samples (AU-T2, J6-D)",
     },
     XorgColumnGrant {
         table: "query_live",
@@ -541,9 +541,11 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "updated_at",
             "submitted_seen",
             "state_seq",
+            "progress",
+            "progress_partial",
         ],
-        why: "the upsert's update, the late Submitted's and Started's fills, and the member of a row that has none; never \
-              the key (audit section 4, AU-T2, CO-1)",
+        why: "the upsert's update, the late Submitted's and Started's fills, the member of a row that has none and a running \
+              query's samples; never the key (audit section 4, AU-T2, CO-1)",
     },
     XorgColumnGrant {
         table: "ingest_positions",
@@ -660,6 +662,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "member_id",
             // Whether a start was read: a late `Started` and the end record fill only a missing one (CO-1).
             "started_at",
+            // The samples there are: a worker's older one is not written over its newer one (CO-1).
+            "progress",
+            "progress_partial",
         ],
     ),
     // The split's job finds the hours that are not final; housekeeping deletes by the hour (CO-1).
