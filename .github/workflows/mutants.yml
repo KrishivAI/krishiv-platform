@@ -104,6 +104,7 @@ jobs:
         run: |
           if [ -n "${PG_CONTAINER:-}" ]; then docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true; fi
           if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+          if [ -n "${KEYCLOAK_CONTAINER:-}" ]; then docker rm -f "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true; fi
 
   issues:
     needs: mutants
