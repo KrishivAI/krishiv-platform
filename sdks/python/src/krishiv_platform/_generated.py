@@ -1669,6 +1669,23 @@ class ListedKernel(Kernel):
     session_id: Required[str]
 
 
+class LogLine(TypedDict):
+    """One line of a log."""
+
+    line: Required[str]
+    offset: Required[int]
+
+
+class LogPage(TypedDict):
+    """`GET /runs/{run}/logs` without `follow`."""
+
+    attempt: Required[int]
+    ended: Required[bool]
+    items: Required[list["LogLine"]]
+    next_after: Required[int]
+    repair_pass: Required[int]
+
+
 class LookupAnswer(TypedDict):
     """`GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
     space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
@@ -3761,6 +3778,8 @@ __all__ = [
     "Limits",
     "LineKind",
     "ListedKernel",
+    "LogLine",
+    "LogPage",
     "LookupAnswer",
     "LookupItem",
     "McpClientId",
@@ -4141,6 +4160,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_proposal": ("GET", "/api/v1/w/{ws}/proposals/{proposal}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
+    "get_run_logs": ("GET", "/api/v1/w/{ws}/runs/{run}/logs"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
