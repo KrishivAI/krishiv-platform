@@ -605,7 +605,7 @@ impl World {
             "record",
             "aud_20261212_00000000-0000-0000-0000-000000000000",
         );
-        self.name("key", "run_code");
+        self.name("key", "schema.personal_quota_bytes");
         self.name("vol", VolumeId::from_uuid(Uuid::new_v4()));
         self.name("path", "data/a.csv");
         self.name("handle", FileWriteHandleId::from_uuid(Uuid::new_v4()));

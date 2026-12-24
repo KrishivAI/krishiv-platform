@@ -5,7 +5,8 @@
 //! 1. From a trusted load balancer, a PROXY v2 header first ([`crate::proxy`]); its address is the client's.
 //!    From any other peer, the peer is the client and no header is read.
 //! 2. Up to 16 KiB or 5 s (counted from the accept, header included) for a complete ClientHello; its server
-//!    name only ([`crate::hello`]).
+//!    name only ([`crate::hello`]). The connections waiting here are capped ([`crate::source`]): past a cap it
+//!    closes with nothing read.
 //! 3. The name's [`Route`] from the table ([`Shared::route`]).
 //! 4. The allowlist (section 6) is RT-T3's; nothing is checked here yet.
 //! 5. Running: connect to the target; to one marked `proxy_protocol` a PROXY v2 header with the client's
@@ -40,6 +41,7 @@ use crate::follow::{Route, Shared};
 use crate::hello::{self, Hello, MAX_HELLO_BYTES};
 use crate::hold::{Ask, HoldEnd, Waker};
 use crate::proxy::{self, Header, Path, ProxyRefusal};
+use crate::source::{HelloRefusal, Hellos};
 use crate::table::Close;
 
 /// Idle time before the first keepalive probe.
@@ -124,6 +126,8 @@ pub struct ConnConfig {
     /// Wakes and holds (section 5); without it a connection that would wake or be held closes (`wake_pending`).
     /// A router always has one ([`crate::config::RouterConfig::conn`]); with no `router_id` it only holds.
     pub wake: Option<Arc<Waker>>,
+    /// The connections that have not sent their hello yet; one per router, shared by its listeners.
+    pub hellos: Hellos,
 }
 
 impl Default for ConnConfig {
@@ -134,6 +138,7 @@ impl Default for ConnConfig {
             trusted_balancers: Vec::new(),
             path: Path::Public,
             wake: None,
+            hellos: Hellos::default(),
         }
     }
 }
@@ -158,6 +163,8 @@ pub enum Outcome {
     Proxy(ProxyRefusal),
     /// The hello is refused.
     Hello(hello::Refusal),
+    /// Too many connections without a hello ([`crate::source`]).
+    HelloCap(HelloRefusal),
     /// The header and hello did not come within the timeout.
     TooSlow,
     /// The client closed before a complete hello.
@@ -182,6 +189,7 @@ impl Outcome {
             Self::Passed { .. } => "passed",
             Self::Proxy(r) => r.label(),
             Self::Hello(r) => r.label(),
+            Self::HelloCap(r) => r.label(),
             Self::TooSlow => "too_slow",
             Self::ClientGone => "client_gone",
             Self::Closed(c) => c.label(),
@@ -238,6 +246,11 @@ where
         .trusted_balancers
         .iter()
         .any(|t| t.to_canonical() == peer.ip());
+    // Given back when this returns: with the hello, or with the close.
+    let _waiting = match config.hellos.admit((!trusted).then_some(peer.ip())) {
+        Ok(waiting) => waiting,
+        Err(refusal) => return Front::End(Outcome::HelloCap(refusal)),
+    };
     if trusted {
         let header = fill(client, &mut buf, deadline, |b| match proxy::read(b) {
             Header::Incomplete => None,
@@ -418,6 +431,49 @@ mod tests {
             connect_timeout: Duration::from_millis(500),
             ..ConnConfig::default()
         }
+    }
+
+    #[tokio::test]
+    async fn connections_without_a_hello_are_capped_and_a_passed_one_holds_no_place() {
+        let (port, _member) = member().await;
+        let shared = Arc::new(shared(vec![row("a.k", State::Running, port, false)]));
+        let config = Arc::new(ConnConfig {
+            hello_timeout: Duration::from_secs(20),
+            hellos: Hellos::with(8, 1),
+            ..ConnConfig::default()
+        });
+        let open = || {
+            let (client, server) = duplex(64 * 1024);
+            let (shared, config) = (Arc::clone(&shared), Arc::clone(&config));
+            let task =
+                tokio::spawn(
+                    async move { handle(server, peer(), local(), &shared, &config).await },
+                );
+            (client, task)
+        };
+        let until = async |n: usize| {
+            while config.hellos.total() != n {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let (mut first, passed) = open();
+        until(1).await;
+        // The second from the same source, its hello sent: closed unread while the first has its place.
+        let (mut second, capped) = open();
+        let _sent = second.write_all(&hello_for(b"a.k")).await;
+        let outcome = capped.await.unwrap();
+        assert_eq!(outcome.label(), "hello_cap_source");
+        // The first sends its hello: it goes on and its place is free while it is still open.
+        first.write_all(&hello_for(b"a.k")).await.unwrap();
+        until(0).await;
+        assert!(!passed.is_finished());
+        let (third, gone) = open();
+        until(1).await;
+        drop(third);
+        assert_eq!(gone.await.unwrap(), Outcome::ClientGone);
+        assert_eq!(config.hellos.total(), 0);
+        first.shutdown().await.unwrap();
+        assert_eq!(passed.await.unwrap().label(), "passed");
     }
 
     /// A client that gives one chunk per read, then the end; what is written to it is dropped.
