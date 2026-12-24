@@ -33,6 +33,8 @@ todo = "deny"
 # comes in as one pinned git revision, added with the first crate that needs
 # it, together with the `engine-pins` check that will refuse a second one.
 [workspace.dependencies]
+# The one cipher of the secrets' store (krishiv-platform-secrets).
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 # Password hashing: argon2id, OWASP minimum read 2026-11-30. Result pages of the statement path: Arrow IPC
 # from the member's Spark Connect, read into JSON rows. At the engine's Arrow major (krishiv-engine's
 # workspace).

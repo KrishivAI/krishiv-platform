@@ -110,6 +110,10 @@ spec:
             # the database recorded, stops (never a new one), so it lives as long as the database does.
             - name: KRISHIV_AUTHORITY_DIR
               value: /var/lib/krishiv/authority
+            # The root key of the stored secrets, on the data volume too: `init` makes the file. Back it up
+            # apart from the database; without it no stored secret can be read again.
+            - name: KRISHIV_ROOT_KEY_FILE
+              value: /var/lib/krishiv/root.key
           ports:
             - name: public
               containerPort: 8470
@@ -141,8 +145,8 @@ spec:
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-platformd-data
 ---
-# platformd's state: the install authority. Kept on `helm uninstall` (`resource-policy: keep`): the database keeps
-# the authority's record, and a reinstall over the same database refuses to start without the same directory.
+# platformd's state: the install authority and the secrets' root key. Kept on `helm uninstall` (`resource-policy:
+# keep`): the database keeps a record of both, and a reinstall over the same database refuses to start without them.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

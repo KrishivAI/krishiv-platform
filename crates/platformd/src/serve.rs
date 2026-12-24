@@ -150,6 +150,8 @@ use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_records::serve::IngestService;
+use krishiv_platform_secrets::SecretError;
+use krishiv_platform_secrets::file_root::RootFileError;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
@@ -210,6 +212,7 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
+use crate::root_key::{RootKeyFiles, RootKeys};
 use crate::settings_file::{JobSettings, Settings};
 use crate::statement_access::DecisionStatements;
 use crate::system_health::{
@@ -402,6 +405,24 @@ pub enum ServeError {
         /// The directory's root fingerprint.
         found: String,
     },
+    /// A root key's file does not read ([`crate::root_key`]).
+    #[error("{0}")]
+    RootKeyFile(#[from] RootFileError),
+    /// A root key is not the one the database was sealed under, or the check could not run.
+    #[error("{0}")]
+    RootKey(#[from] SecretError),
+    /// The current root key's file is gone; never made anew, since nothing sealed would open.
+    #[error(
+        "no root key at {}, and the database's secrets are under {}: put its file back",
+        path.display(),
+        sealed_under.join(", ")
+    )]
+    RootKeyMissing {
+        /// The current root key's file.
+        path: PathBuf,
+        /// The root keys the database was sealed under.
+        sealed_under: Vec<String>,
+    },
 }
 
 fn describe(schema: Option<SchemaCompat>) -> String {
@@ -449,6 +470,8 @@ pub struct ServeConfig {
     pub compute_internal: Option<SocketAddr>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
+    /// The root key files of the install's secrets; none, no secrets store.
+    pub root_key: Option<RootKeyFiles>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
     pub computes: Option<Computes>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
@@ -480,6 +503,7 @@ impl fmt::Debug for ServeConfig {
             .field("programs_socket", &self.programs_socket)
             .field("compute_internal", &self.compute_internal)
             .field("authority_dir", &self.authority_dir)
+            .field("root_key", &self.root_key)
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
@@ -544,6 +568,7 @@ impl ServeConfig {
                 None => None,
             },
             authority_dir,
+            root_key: RootKeyFiles::from_vars(&var).map_err(ServeError::Config)?,
             computes,
             storage_root: var(STORAGE_ROOT)
                 .filter(|root| !root.is_empty())
@@ -806,6 +831,7 @@ pub struct Started {
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
     copies: Option<VolumeCopies>,
     authority: Option<Arc<InstallAuthority>>,
+    root_keys: Option<Arc<RootKeys>>,
     /// The product events' queue and where `run` writes it; `None` without a place to write.
     events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
     engine: Arc<dyn StatementEngine>,
@@ -944,6 +970,13 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             }
             Err(e) => return Err(e),
         }
+    }
+    let root_keys = config
+        .root_key
+        .clone()
+        .map(|files| Arc::new(RootKeys::new(store.clone(), files, Arc::clone(&metrics))));
+    if let Some(root_keys) = &root_keys {
+        root_keys.check().await?;
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     // The `platform` signer, set by the compute loop, for compute tokens and for act-as assertions (their issuer: below).
@@ -1357,6 +1390,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         extra_work,
         copies,
         authority,
+        root_keys,
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
@@ -1611,6 +1645,7 @@ impl Started {
                 log("trash_purge_held", held)
             })) as _])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+            .chain(self.root_keys.as_ref().map(|r| r.rotation_work()))
             .chain(removal_work(
                 &self.store,
                 &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
@@ -1735,6 +1770,17 @@ impl Started {
             async move {
                 match authority {
                     Some(authority) => authority.keep(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
+        // The secrets' rotations, asked for and stopped the same way.
+        let mut rotations = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let root_keys = self.root_keys.clone();
+            async move {
+                match root_keys {
+                    Some(root_keys) => root_keys.keep(stop).await,
                     None => stop.await,
                 }
             }
@@ -1877,6 +1923,9 @@ impl Started {
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut rotations).await {
+            log("secret_rotations_ended", &e.to_string());
         }
         if let Err(e) = (&mut events).await {
             log("product_events_failed", &e.to_string());

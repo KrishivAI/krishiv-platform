@@ -3,7 +3,8 @@ extend-exclude = ["*.lock", ".sqlx/", "openapi.json"]
 
 [default]
 # RFC 4648 section 10 test vector `(b"fo", "Zm8")` (base64 of "fo") in krishiv-platform-ext's root_key tests.
-extend-ignore-re = ['\(b"fo", "Zm8"\)']
+# Long hex test vectors (the AES-256-GCM known answers in krishiv-platform-secrets).
+extend-ignore-re = ['\(b"fo", "Zm8"\)', '\b[0-9a-f]{24,}\b']
 
 [default.extend-words]
 # `setpriv --inh-caps`: the inheritable capability set.

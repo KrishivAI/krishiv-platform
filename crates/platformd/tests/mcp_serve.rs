@@ -110,6 +110,7 @@ fn config(
         programs_socket: None,
         compute_internal: None,
         authority_dir: Some(base.join("authority")),
+        root_key: None,
         admission: Admission::default(),
         jobs: JobSettings::default(),
         computes: Some(Computes::Local(LocalComputes {
