@@ -26,6 +26,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Approvals](agents/approvals.md): proposals, who approves them and their states.
 - [Run jobs from an orchestrator](developers/orchestrators.md): start, follow and cancel a job from Airflow, Dagster or Prefect.
 - [Projects as code](developers/projects.md): krishiv.yaml, targets, plans and deployments, and exporting from the console.
+- [Upgrading from 0.1](operations/upgrade.md): before, the steps, the check and going back, for a one-machine install.
 - [Grafana](operations/grafana.md): what works today over Flight SQL; not a supported client.
 - [API overview](reference/api/index.md): the API's roots, errors, paging, idempotency, operations and versions.
 - [Deprecations and compatibility](reference/api/compatibility.md): what a client can rely on between releases.

@@ -1,0 +1,138 @@
+---
+description: "Moving a one-machine install from 0.1 to 0.2: what to do before, the steps, how to check the result and how to go back."
+---
+
+# Upgrading from 0.1
+
+**Draft.** 0.2 is not released, and these steps have not been run on a 0.2 release. They follow the files of the
+current development code. They will be tried on a 0.1.0 install before the release.
+
+This page is for the install that `install.sh` makes with Docker Compose, in the folder `~/krishiv` unless you chose
+another. The commands below are run in that folder.
+
+**Do not use the installer to upgrade.** `install.sh --reuse` refuses an install of another version. `install.sh
+--replace` **deletes the install and its data**.
+
+## Before you start
+
+Do these while 0.1 still runs.
+
+**Copy old audit records if you need them.** After the upgrade, audit records older than 90 days are removed, unless a
+legal hold or a longer period set for the organization or workspace keeps them. These commands write every record to
+a file:
+
+```sh
+docker compose exec -T postgres psql -U krishiv -d krishiv -c '\copy (SELECT * FROM audit_records) TO STDOUT CSV HEADER' > audit_records.csv
+docker compose exec -T postgres psql -U krishiv -d krishiv -c '\copy (SELECT * FROM org_audit_records) TO STDOUT CSV HEADER' > org_audit_records.csv
+```
+
+The files hold names, addresses of callers and what each did. Keep them as you keep the backup.
+
+**Look for two service principals with the same name.** 0.2 requires a service principal's name to be unique in its
+organization, whatever the letter case, and the database migration fails while two share one.
+
+```sh
+docker compose exec -T postgres psql -U krishiv -d krishiv -c "SELECT org_id, name_key, count(*) FROM principals WHERE kind = 'service' GROUP BY 1, 2 HAVING count(*) > 1"
+```
+
+It should list no rows. If it lists one, rename or delete one of the two first.
+
+**Check your scripts that make teams or service principals.** In 0.2 a new name is 1 to 63 ASCII letters, digits,
+`-` and `_`, begins with a letter, and is not a reserved name such as `admin` or `default`. Names already stored keep
+working.
+
+**Free port 8473.** The object store now listens on `127.0.0.1:8473`.
+
+## Back up
+
+There is no way to undo the upgrade in place, so take a backup. It needs the platform stopped, and room for a second
+copy of its data.
+
+```sh
+docker compose stop
+mkdir -m 700 ~/krishiv-backup
+cp -a . ~/krishiv-backup/install
+for v in platformd postgres minio; do
+  docker run --rm -v "krishiv_krishiv-$v":/data:ro -v ~/krishiv-backup:/backup debian:stable-slim \
+    tar -C /data --numeric-owner -czf "/backup/$v.tar.gz" .
+done
+```
+
+The backup holds the passwords in `secrets/` and all your data. Keep it where only you can read it.
+
+## Steps
+
+1. Download `compose.yml` and `SHA256SUMS` of the 0.2 release, and check the file against the sum:
+
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS
+   ```
+
+   If you have `cosign`, check the release signature too.
+
+2. Put the new `compose.yml` in place of the old one. If you edited the old file, for example for a reverse proxy,
+   make the same edits in the new one. Behind a reverse proxy, uploads to and downloads from volumes also need the
+   settings named at the top of the new file.
+
+3. Stop the platform, migrate the database, and start it:
+
+   ```sh
+   docker compose stop platformd
+   docker compose run --rm --no-deps -T migrate
+   docker compose up -d --wait
+   ```
+
+   Computes run inside the `platformd` container, so all of them stop here and are started again by the new version.
+   Running queries are lost.
+
+The PostgreSQL image changes as well. The server version and the data volume stay as they are, and no dump is needed.
+
+### If the migration fails on service principal names
+
+[Go back](#going-back) from the backup, rename or delete one of the two principals in 0.1, and start again from
+[Before you start](#before-you-start).
+
+## Check
+
+```sh
+docker compose ps
+docker compose exec platformd platformd --version
+curl -fsS http://127.0.0.1:8471/readyz
+```
+
+Then, in the console: sign in as before, check that the `default` compute starts, and run a query on a table you made
+before the upgrade. Try a token that a script or a driver uses.
+
+**Confirm your compute limits.** 0.1 stored limits of computes without applying them. They still do not apply until an
+admin confirms each one. This lists them:
+
+```sh
+docker compose exec platformd platformd upgrade-check
+```
+
+To confirm a limit, send a `PATCH` of the compute that names it in `limits`, also with the same value. `null` removes
+it.
+
+`platform-signer.json` gets a new version. An older `platformd` does not start with it, which is one reason why going
+back means restoring the backup.
+
+Workspaces that were deleted and are past their grace period are purged once the new version runs.
+
+## Going back
+
+Restore the backup. **Everything done since the backup is lost.** These commands empty the three data volumes before
+filling them, so check first that the three files are in the backup:
+
+```sh
+ls -l ~/krishiv-backup/*.tar.gz
+```
+
+```sh
+docker compose stop
+for v in platformd postgres minio; do
+  docker run --rm -v "krishiv_krishiv-$v":/data -v ~/krishiv-backup:/backup:ro debian:stable-slim \
+    sh -ec "test -s /backup/$v.tar.gz; tar -tzf /backup/$v.tar.gz >/dev/null; find /data -mindepth 1 -delete; tar -C /data --numeric-owner -xzf /backup/$v.tar.gz"
+done
+cp ~/krishiv-backup/install/compose.yml .
+docker compose up -d --wait
+```
