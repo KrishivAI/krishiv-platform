@@ -20,6 +20,8 @@
 //! created compute stays `stopped` until the executor is mounted, and a `:start` or `:restart` answers `202` with
 //! an operation that stays `running` until then (Fable b3a6c1fb3 nit).
 
+use std::collections::HashSet;
+
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck;
@@ -283,6 +285,18 @@ impl ComputeAccess for RoleComputes {
         })
     }
 
+    fn agents<'a>(
+        &'a self,
+        org_id: Uuid,
+        principals: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashSet<Uuid>, ApiError>> {
+        Box::pin(async move {
+            read_agents(&self.store, org_id, principals)
+                .await
+                .map_err(|e| failure(&e))
+        })
+    }
+
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
         Box::pin(async move {
             let operations = read_operations(&self.store, caller.org_id)
@@ -314,6 +328,27 @@ async fn read_principal(
             .map_err(StoreError::Database)?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// Which of `principals` are agents of the organization.
+async fn read_agents(
+    store: &Store,
+    org_id: Uuid,
+    principals: &[Uuid],
+) -> Result<HashSet<Uuid>, StoreError> {
+    if principals.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut tx = store.organization(org_id).await?;
+    let agents: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM agents WHERE org_id = $1 AND id = ANY($2)")
+            .bind(org_id)
+            .bind(principals)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(agents.into_iter().collect())
 }
 
 /// Whether the organization is the operations organization.

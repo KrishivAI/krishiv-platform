@@ -11,7 +11,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use krishiv_platform_collector::post::{HttpPost, INGEST_PATH};
-use krishiv_platform_collector::run::{IngestBatch, Position, Post as _, PostError};
+use krishiv_platform_collector::reader::Position;
+use krishiv_platform_collector::run::{IngestBatch, Post as _, PostError};
 use krishiv_platform_collector::sidecar::{self, Settings, SidecarError};
 use krishiv_platform_outbound::client::DialFuture;
 use krishiv_platform_outbound::{Dial, Resolve, ResolveFuture};
@@ -181,7 +182,11 @@ fn a_batch_carries_the_token_of_the_moment_and_the_status_decides() -> TestResul
     assert!(first.starts_with(&format!("POST {INGEST_PATH} HTTP/1.1\r\n")));
     assert!(first.contains("authorization: Bearer first\r\n"));
     assert!(first.ends_with(&serde_json::to_string(&empty_batch())?));
-    assert!(requests.last().is_some_and(|r| r.contains("Bearer second\r\n")));
+    assert!(
+        requests
+            .last()
+            .is_some_and(|r| r.contains("Bearer second\r\n"))
+    );
     Ok(())
 }
 
@@ -235,9 +240,6 @@ fn the_settings_come_from_the_variables_and_name_the_missing_one() -> TestResult
         std::path::PathBuf::from(format!("/x/{}/token", sidecar::TOKEN_DIR))
     );
     let missing = Settings::read(|name| all(name).filter(|_| name != sidecar::EVENTS));
-    assert!(matches!(
-        missing,
-        Err(SidecarError::Unset(sidecar::EVENTS))
-    ));
+    assert!(matches!(missing, Err(SidecarError::Unset(sidecar::EVENTS))));
     Ok(())
 }

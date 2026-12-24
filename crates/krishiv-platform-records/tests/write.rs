@@ -1172,7 +1172,11 @@ async fn a_refused_batch_leaves_the_rest_of_the_member_unread() -> TestResult {
     let mut admin = f.db.connect_admin().await?;
     send(&f, empty(1, 1, Some(us(t - 8000)), None)).await?;
     let other = submitted(1, t - 3000).replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
-    let refused = send(&f, after_loss(3, std::slice::from_ref(&other), Some(us(t - 1000)))).await;
+    let refused = send(
+        &f,
+        after_loss(3, std::slice::from_ref(&other), Some(us(t - 1000))),
+    )
+    .await;
     assert!(
         matches!(
             refused,
@@ -1187,7 +1191,10 @@ async fn a_refused_batch_leaves_the_rest_of_the_member_unread() -> TestResult {
     sqlx::query("DELETE FROM ingest_positions WHERE member_id = 'm1'")
         .execute(&mut admin)
         .await?;
-    send(&f, after_loss(3, &[other], None)).await.err().ok_or("taken")?;
+    send(&f, after_loss(3, &[other], None))
+        .await
+        .err()
+        .ok_or("taken")?;
     assert_eq!(gaps(&mut admin).await?, [(3, None, None)]);
     let taken = send(&f, batch(1, &[submitted(1, t)], false)).await?;
     assert_eq!(taken.counts.duplicates, 0, "{taken:?}");

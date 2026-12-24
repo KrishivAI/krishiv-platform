@@ -100,11 +100,7 @@ impl Settings {
 ///
 /// # Errors
 /// [`SidecarError`] when the program cannot start or go on.
-pub fn run(
-    settings: &Settings,
-    runtime: &Runtime,
-    say: &dyn Fn(&str),
-) -> Result<(), SidecarError> {
+pub fn run(settings: &Settings, runtime: &Runtime, say: &dyn Fn(&str)) -> Result<(), SidecarError> {
     let io = |what| move |source| SidecarError::Io { what, source };
     let (mut term, mut int) = {
         let _inside = runtime.enter();
@@ -178,7 +174,10 @@ fn drive(
         // One line when ingest goes away and one when it is back, not one per attempt.
         if let Step::Retry(_) = step {
             if !away {
-                say(collector.post_ref().last_error().unwrap_or("ingest is away"));
+                say(collector
+                    .post_ref()
+                    .last_error()
+                    .unwrap_or("ingest is away"));
                 away = true;
             }
         } else if away && matches!(step, Step::Posted(_)) {
