@@ -810,10 +810,9 @@ mod tests {
         ] {
             let mut schemas = Schemas::default();
             write(&mut schemas);
-            let form = serde_json::to_value(&schemas.by_name["Form"]).expect("a schema");
-            let forms = form["oneOf"].as_array().expect("two forms");
-            assert_eq!(forms.len(), 2, "{form}");
-            for one in forms {
+            let form = json!(&schemas.by_name["Form"]);
+            assert_eq!(form["oneOf"].as_array().map(Vec::len), Some(2), "{form}");
+            for one in [&form["oneOf"][0], &form["oneOf"][1]] {
                 assert_eq!(
                     one.get("additionalProperties").and_then(Value::as_bool),
                     closed,

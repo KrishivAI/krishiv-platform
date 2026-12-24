@@ -52,6 +52,7 @@ pub mod statement_exchange;
 pub mod status;
 pub mod system_health;
 pub mod table_loads;
+mod task_logs;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;

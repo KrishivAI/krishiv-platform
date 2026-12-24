@@ -43,6 +43,7 @@ use krishiv_platform_types::{
 use platformd::mcp_proposals::StoreProposals;
 use platformd::mcp_statements::{StoreAudit, StoreComputes, StoreTokens};
 use platformd::serve::{ServeConfig, ServeError, start};
+use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
@@ -925,6 +926,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
