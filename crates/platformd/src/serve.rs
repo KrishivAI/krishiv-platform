@@ -40,7 +40,7 @@
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
-//! with [`PublicCheck`]: the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
+//! with [`crate::volume_access::PublicCheck`]: the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
 //! checker for every other kind ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
@@ -85,36 +85,23 @@ use axum::http::HeaderValue;
 use events::product_events;
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::access::AccessCheck;
-use krishiv_platform_api::console::{Console, ConsoleError};
-use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::console::ConsoleError;
 use krishiv_platform_api::forwarded::Forwarded;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
-use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::limits::RequestLimits;
-use krishiv_platform_api::operation_routes::{Operations, mount_operations};
+use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
 };
-use krishiv_platform_api::system_health::{
-    SystemHealth, mount_system_health, system_health_entries,
-};
+use krishiv_platform_api::system_health::system_health_entries;
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
-    ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteEntry, RouteProblem,
-    RouteTable, VERSION, frame_entries,
+    ApiRouter, FrameConfig, Listener, Metrics, MountError, RouteEntry, RouteProblem, RouteTable,
+    VERSION, frame_entries,
 };
-use krishiv_platform_catalog::context::ContextItems;
-use krishiv_platform_catalog::context::routes::mount_context;
-use krishiv_platform_catalog::iceberg::commit::route::Commits;
-use krishiv_platform_catalog::iceberg::routes::{
-    BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
-    frame_error,
-};
-use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
@@ -129,24 +116,18 @@ use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
-use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
-use krishiv_platform_identity::credential::passkey::Party;
-use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
-use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
-use krishiv_platform_jobs::jobs::Jobs;
-use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
+use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
-use krishiv_platform_projects::room::Limits;
-use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
+use krishiv_platform_projects::routes::project_entries;
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::Diagnoses;
@@ -169,30 +150,29 @@ use reports::{log_diagnoses_failure, memory_of_size};
 
 mod events;
 mod listeners;
+mod parts;
 mod reports;
 mod routes;
-use listeners::{browser_origin, forwarded, published_on_loopback};
 pub use listeners::{check_plain_listener, listen_loopback};
-use routes::{frame_routes, identity_entries, identity_routes};
+use listeners::{forwarded, published_on_loopback};
+use parts::{
+    api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
+    proposal_routes, with_console,
+};
+use routes::identity_entries;
 
 use crate::access_check::SessionAccess;
-use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
-use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
+use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::mcp_mount;
 use crate::object_store::ObjectStoreConfig;
-use krishiv_platform_catalog::api::branch_routes::mount_branches;
-use krishiv_platform_catalog::api::browse::mount_browse;
-use krishiv_platform_catalog::api::trash_routes::mount_trash;
 use krishiv_platform_catalog::branches::bases::BranchBases;
 use krishiv_platform_catalog::branches::cleanup::BranchCleanup;
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::branches::strays::StrayRefs;
-use krishiv_platform_catalog::samples::bundle::DirBundle;
-use krishiv_platform_catalog::samples::install::SampleData;
-use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
+use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -203,7 +183,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::compute_loop::{self, Computes, SignerReaders};
-use crate::computes_mount::{self, RoleComputes, SetupComputes};
+use crate::computes_mount::{self, RoleComputes};
 use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::job_loops::JobLoops;
@@ -216,13 +196,8 @@ use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::settings_file::{JobSettings, Settings};
-use crate::statement_access::DecisionStatements;
-use crate::system_health::{
-    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
-};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
-use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
 
@@ -960,50 +935,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         .clone()
         .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
     // Setup's redeem also makes the compute `default` (I12).
-    let auth = AuthApi::new(
-        store.clone(),
-        sign_in_host(&config.console_url),
-        env!("CARGO_PKG_VERSION"),
-    )
-    .with_clock(Arc::clone(&clock))
-    .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
-    .with_mcp_signer(signer.clone())
-    .with_compute_tokens(
-        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
-        signer.clone(),
-    )
-    .with_statement_tokens(
-        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
-        signer.clone(),
-    )
-    .with_workspace_admin(Arc::new(
-        krishiv_platform_access::workspace_admin::LockedManage,
-    ))
-    .with_origin(config.console_url.as_str())
-    // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
-    .with_owned_kinds(
-        krishiv_platform_catalog::OWNED_KINDS
-            .iter()
-            .chain(krishiv_platform_computes::OWNED_KINDS)
-            .chain(krishiv_platform_jobs::OWNED_KINDS)
-            .copied(),
-    );
-    // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
-    // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
-    let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
-        Ok(party) => auth.with_passkeys(party),
-        Err(e) => {
-            log("passkeys", &format!("off: {e}"));
-            auth
-        }
-    };
-    // The token exchange (ID2-1) fetches an issuer's keys through the same egress policy, `https` only.
-    let exchange_keys =
-        OutboundExchangeKeys::for_install(config.egress.clone(), Arc::clone(&clock))
-            .map_err(|e| ServeError::Config(format!("the token exchange's key client: {e}")))?;
-    let auth = auth
-        .with_oidc(oidc)
-        .with_exchange_keys(Arc::new(exchange_keys));
+    let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -1012,33 +944,18 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ..FrameConfig::default()
     };
     let events = product_events(config, ext, &store, &metrics).await?;
-    // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
-    let access: Arc<dyn AccessCheck> = Arc::new(PublicCheck::new(&store));
-    let router = ApiRouter::new(public_table, Listener::Public)
-        .authenticate(axum::middleware::from_fn_with_state(
-            auth.clone(),
-            authenticate,
-        ))
-        .access(Arc::clone(&access))
-        .denials(
-            Denials::new(store.clone(), Arc::clone(&clock)).settings(
-                krishiv_platform_tenancy::settings::KEYS
-                    .iter()
-                    .map(|(key, ..)| *key)
-                    .chain(krishiv_platform_identity::org_setting_routes::KEYS),
-            ),
-        )
-        .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
-        // Before the mounts: only what is mounted after it is recorded.
-        .events(events.as_ref().map(|(events, ..)| Arc::clone(events)));
-    // Plain functions: what they move stays off this future's stack frame, which every start pays for.
-    let router = frame_routes(router, &store, config.limits)?;
-    let router = identity_routes(router)?;
-    let router = access_routes(router, &store, access)?;
-    let router = ext.tenancy.mount(router, &store)?;
-    let router = krishiv_platform_computes::statement_api::mount(router)?;
-    // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
-    let router = krishiv_platform_computes::compute_api::mount(router)?;
+    // Plain functions from here on (`parts`): what they move stays off this future's stack frame, which every start
+    // pays for.
+    let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
+    let router = api_routes(
+        public_table,
+        &auth,
+        &store,
+        &clock,
+        config.limits,
+        recorder,
+        ext,
+    )?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -1080,62 +997,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             None
         }
     };
-    let jobs = Jobs::new(
-        store.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
-        Arc::clone(&metrics),
-    );
-    let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
-    let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
-    // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
-    let projects = Projects::new(
-        store.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
-        Limits::default(),
-    );
-    let router = mount_projects(router, &projects)?;
-    // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
-    // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
-    let mut kept_root = None;
-    let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
-        match (&config.storage_root, &config.samples_dir) {
-            (Some(root), samples_dir) => {
-                root.prepare()
-                    .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
-                log("storage", &format!("managed root {root:?}"));
-                // The system health's storage part checks later that the root is still this folder.
-                kept_root = Some(
-                    KeptRoot::at_start(root.folder())
-                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
-                );
-                let commits = ManagedCommits::new(root);
-                let bundle: Arc<dyn SampleData> = match samples_dir {
-                    Some(dir) => {
-                        let bundle = DirBundle::open(dir, Arc::new(commits.writes()))
-                            .map_err(|e| ServeError::Config(format!("{SAMPLES_DIR}: {e}")))?;
-                        log("samples", &format!("bundle {}", dir.display()));
-                        Arc::new(bundle)
-                    }
-                    None => {
-                        log("samples", &format!("no bundle ({SAMPLES_DIR} unset)"));
-                        Arc::new(mounts::NoBundle)
-                    }
-                };
-                (Arc::new(commits), bundle)
-            }
-            (None, Some(_)) => {
-                return Err(ServeError::Config(format!(
-                    "{SAMPLES_DIR} is set without {STORAGE_ROOT}: the samples need managed storage"
-                )));
-            }
-            (None, None) => {
-                log(
-                    "storage",
-                    &format!("no managed root ({STORAGE_ROOT} unset): Iceberg commits are refused"),
-                );
-                (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
-            }
-        };
+    let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
+    let (kept_root, commits, bundle) = managed_storage(config)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work: Vec<Arc<dyn Work>> = vec![
@@ -1159,22 +1022,15 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         );
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
-    let router = mount_samples(router, &samples)?;
-    // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
-    let disk_folders = kept_root
-        .as_ref()
-        .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
-        .into_iter()
-        .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
-    let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
-        .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
-        .part(Arc::new(StoragePart::new(kept_root.clone())))
-        .part(Arc::new(SigningKeyPart::new(authority.clone())))
-        .part(Arc::new(CollectorPart))
-        .part(Arc::new(DiskPart::new(disk_folders)));
-    let router = mount_system_health(router, &system_health)?;
-    let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
-    let router = mount_browse(router, &browse)?;
+    let router = catalog_routes(
+        router,
+        config,
+        &store,
+        kept_root,
+        authority.as_ref(),
+        &samples,
+        &browse,
+    )?;
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
@@ -1192,35 +1048,20 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             (router, None)
         }
     };
-    let router = mount_branches(router, &crate::trash::branch_routes(store.clone()))?;
-    // What the workspace wrote about its tables: the routes, and the MCP tools that read the same items.
-    let context = ContextItems::new(
-        iceberg_state.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
-    );
-    let router = mount_context(router, &context)?;
-    // The inbox of what agents proposed.
-    let proposals = Proposals::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
-    let router = mount_proposals(router, &proposals)?;
+    let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes,
         queries,
         context,
         Arc::new(RoleCheck::new(store.clone())),
     ));
-    let iceberg = Protocol::new(
-        ICEBERG_ROOT,
-        mounts::iceberg(iceberg_state.clone()),
-        frame_error,
-    )
-    .deadline(ICEBERG_DEADLINE)
-    .body_limit(ICEBERG_BODY_LIMIT);
-    // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
-    let router = webhook_routes::mount(router)?;
-    let router = flag_routes::mount(router)?;
-    let public_router = mount_operations(router, &operations)?
-        .protocol(iceberg)?
-        .finish(public_state, frame.clone())?;
+    let public_router = finished_api(
+        router,
+        &operations,
+        &iceberg_state,
+        public_state,
+        frame.clone(),
+    )?;
     let keys = PlatformKeys::new();
     let exchange_metrics = Arc::clone(&metrics);
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
@@ -1235,24 +1076,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Some(mcp) => public_router.merge(mcp),
         None => public_router,
     };
-    let console = match &config.console_dir {
-        Some(dir) => Console::dir(dir)?,
-        None => Console::compiled(CONSOLE_FILES)?,
-    };
-    // The page sends a file's parts to the store itself, at the address their URLs are signed for.
-    let store_origin = config
-        .object_store
-        .as_ref()
-        .and_then(|store| store.public_address(&config.console_url))
-        .and_then(browser_origin);
-    let console = console.connect_to(store_origin.as_slice())?;
-    log("console", &format!("{console:?}"));
-    let public_router = console.serve(public_router);
-    // Outermost, so the console's answers see the same caller address as the API's.
-    let public_router = match config.forwarded.clone() {
-        Some(rule) => rule.apply(public_router),
-        None => public_router,
-    };
+    let public_router = with_console(config, public_router)?;
 
     // One records ingest for the members that post over HTTP and the collectors this process runs.
     let ingest = IngestService::new(store.clone(), Arc::default());
