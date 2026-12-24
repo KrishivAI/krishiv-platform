@@ -3,13 +3,13 @@
 //! The log of one attempt: JSON lines, stored as a row of create-only chunks.
 //!
 //! A chunk is named by the offset of its first byte in the log, so one listing gives the chunks' order and the log's
-//! length, and no writer can change what another one stored. [`TaskLog`] is the writer. A copy that takes an attempt over
+//! length, and no writer can change what another one stored. `TaskLog` is the writer. A copy that takes an attempt over
 //! goes on at the end of what is stored.
 //!
 //! **The log never decides the task.** What cannot be stored is tried again at the next pass and is given up at the
 //! attempt's end: no failure here fails the task, delays its lease or is written on the attempt.
 //!
-//! **The lines come before the end.** A runner calls [`TaskLog::close`] before it writes the attempt's final state, so
+//! **The lines come before the end.** A runner calls `TaskLog::close` before it writes the attempt's final state, so
 //! who reads a final attempt finds its last line, unless the store did not take it in [`CLOSE_WITHIN`].
 
 use std::convert::Infallible;
