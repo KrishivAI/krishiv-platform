@@ -106,5 +106,6 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
+  "POST /api/v1/w/{ws}/volumes/{vol}:credentials",
   "POST /api/v1/w/{ws}/webhooks",
 ]);

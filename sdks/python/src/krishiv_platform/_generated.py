@@ -1027,6 +1027,27 @@ class Credentials(TypedDict):
     items: Required[list["Credential"]]
 
 
+class CredentialsAnswer(TypedDict):
+    """A short-lived key of the object store. It works until `expires_at`, also when the caller's access is taken away
+    before."""
+
+    access_key_id: Required[str]
+    bucket: Required[str]
+    endpoint: Required[str]
+    expires_at: Required[str]
+    prefix: Required[str]
+    region: Required[str]
+    secret_access_key: Required[str]
+    session_token: Required[str]
+
+
+class CredentialsRequest(TypedDict):
+    """`POST /volumes/{vol}:credentials`."""
+
+    mode: Required["CredentialsMode"]
+    prefix: NotRequired[str]
+
+
 class Dashboard(TypedDict):
     """A dashboard definition."""
 
@@ -3456,6 +3477,8 @@ CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
 
+CredentialsMode: TypeAlias = Literal["read", "write_files", "delete_files"]
+
 Edition: TypeAlias = Union[Literal["open", "enterprise", "cloud"], str]
 
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
@@ -3747,6 +3770,9 @@ __all__ = [
     "CredentialKind",
     "CredentialRename",
     "Credentials",
+    "CredentialsAnswer",
+    "CredentialsMode",
+    "CredentialsRequest",
     "Dashboard",
     "DashboardObject",
     "DashboardRun",
@@ -4243,6 +4269,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
+    "get_volume_credentials": ("POST", "/api/v1/w/{ws}/volumes/{vol}:credentials"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
