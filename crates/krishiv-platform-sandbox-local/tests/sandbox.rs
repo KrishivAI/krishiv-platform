@@ -472,7 +472,10 @@ async fn the_checks_for_doctor_say_what_this_machine_lacks_and_change_nothing() 
         .map(|(name, state)| (name.to_owned(), state));
         assert_eq!(doctor(&config, install).await, want);
     }
-    assert!(!config.root.exists(), "the checks make no directory");
+    assert!(
+        !tokio::fs::try_exists(&config.root).await?,
+        "the checks make no directory"
+    );
 
     // A missing program, and a directory that is no cgroup: the backend does not open either.
     config.agent = local.root.path().join("no-such-agent");
@@ -488,7 +491,7 @@ async fn the_checks_for_doctor_say_what_this_machine_lacks_and_change_nothing() 
 
     // A program that no one may run, and a file where the directory is to be.
     let plain = local.root.path().join("plain");
-    std::fs::write(&plain, b"")?;
+    tokio::fs::write(&plain, b"").await?;
     let setup = ("setup".to_owned(), CheckState::Failure);
     for broken in [
         |config: &mut LocalConfig, plain: PathBuf| config.agent = plain,

@@ -89,7 +89,8 @@ impl Check {
 }
 
 /// `text` with every absolute path outside the system's folders replaced. A `/` inside a word, as in an address range
-/// or the name of an image, starts no path. A path ends at white space, a quote or one of `,;:)`.
+/// or the name of an image, starts no path. A path ends at white space, a quote or one of `,;:)`; one that a quote opens ends at
+/// that quote, whatever it holds.
 fn without_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -105,9 +106,13 @@ fn without_paths(text: &str) -> String {
         let starts =
             next == '/' && !before.is_some_and(|c| c.is_alphanumeric() || "/._-".contains(c));
         if starts {
-            let end = rest
-                .find(|c: char| c.is_whitespace() || "'\"`,;:)".contains(c))
-                .unwrap_or(rest.len());
+            let closed = before
+                .filter(|c| "'\"`".contains(*c))
+                .and_then(|quote| rest.find(quote));
+            let end = closed.unwrap_or_else(|| {
+                rest.find(|c: char| c.is_whitespace() || "'\"`,;:)".contains(c))
+                    .unwrap_or(rest.len())
+            });
             let shown = rest
                 .get(..end)
                 .is_some_and(|path| path == "/" || system(path));
@@ -180,6 +185,10 @@ mod tests {
             ("the folder /", "the folder /"),
             ("Überall /home/é", "Überall (a path)"),
             ("no /srv/Team Ada/agent here", "no (a path) here"),
+            (
+                "\"/srv/Team Ada\" cannot be used",
+                "\"(a path)\" cannot be used",
+            ),
             ("/srv/a /etc/hosts", "(a path) /etc/hosts"),
         ] {
             assert_eq!(without_paths(text), shown, "{text}");

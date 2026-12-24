@@ -561,7 +561,7 @@ impl Inner {
 fn usable(config: &LocalConfig) -> Result<(), SandboxError> {
     if !config.root.is_absolute() {
         return Err(invalid(format!(
-            "{} is not an absolute path",
+            "\"{}\" is not an absolute path",
             config.root.display()
         )));
     }
@@ -571,7 +571,7 @@ fn usable(config: &LocalConfig) -> Result<(), SandboxError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         _ => {
             return Err(invalid(format!(
-                "{} cannot be used as a directory",
+                "\"{}\" cannot be used as a directory",
                 config.root.display()
             )));
         }
@@ -580,7 +580,7 @@ fn usable(config: &LocalConfig) -> Result<(), SandboxError> {
     let length = socket.as_os_str().len();
     if length > SOCKET_PATH_MAX {
         return Err(invalid(format!(
-            "the sandbox directory {} is too long: a sandbox's socket path would have {length} bytes, and \
+            "the sandbox directory \"{}\" is too long: a sandbox's socket path would have {length} bytes, and \
              {SOCKET_PATH_MAX} is the most",
             config.root.display()
         )));
@@ -590,7 +590,7 @@ fn usable(config: &LocalConfig) -> Result<(), SandboxError> {
             .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0);
         if !(program.is_absolute() && runs) {
             return Err(invalid(format!(
-                "{} is not the absolute path of a program",
+                "\"{}\" is not the absolute path of a program",
                 program.display()
             )));
         }

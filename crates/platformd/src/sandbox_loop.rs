@@ -450,7 +450,7 @@ mod tests {
     async fn the_manager_starts_once_the_install_is_recorded() -> TestResult {
         let db = TestDb::new().await?;
         let base = std::env::temp_dir().join(format!("sbx-{}", Uuid::now_v7().simple()));
-        std::fs::create_dir(&base)?;
+        tokio::fs::create_dir(&base).await?;
         let dir = base.join("authority");
         let metrics = Arc::new(Metrics::new());
         let deps = Deps {
@@ -466,7 +466,10 @@ mod tests {
         };
         let mut settings = read(&[])?.ok_or("no settings")?;
         assert!(start(&deps, &settings).await?.is_none());
-        assert!(!dir.exists(), "an install that is not there has no key");
+        assert!(
+            !tokio::fs::try_exists(&dir).await?,
+            "an install that is not there has no key"
+        );
         let stopped = run(deps.clone(), settings.clone(), std::future::ready(()));
         tokio::time::timeout(WAIT_INSTALL, stopped).await?;
 
@@ -490,7 +493,7 @@ mod tests {
         settings.helper = program.clone();
         settings.log_writer = program;
         assert!(start(&deps, &settings).await?.is_some());
-        std::fs::remove_dir_all(&base)?;
+        tokio::fs::remove_dir_all(&base).await?;
         Ok(())
     }
 }
