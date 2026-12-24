@@ -1680,6 +1680,14 @@ class Limits(TypedDict):
     tool_calls_per_minute: NotRequired[Union[int, None]]
 
 
+class LimitsBody(TypedDict):
+    """The body of `GET /api/v1/limits`."""
+
+    enabled: Required[bool]
+    organization: NotRequired[Union["PointsBody", None]]
+    principal: NotRequired[Union["PointsBody", None]]
+
+
 class ListedKernel(Kernel):
     """A kernel of the workspace's list."""
 
@@ -2316,6 +2324,14 @@ class PlanRequest(TypedDict):
     resources: NotRequired[Union[list["ResourceBody"], None]]
     rollback: NotRequired[Union[dict[str, Any], None]]
     run_as: NotRequired[Union[str, None]]
+
+
+class PointsBody(TypedDict):
+    """One holder's limit and what is left of it."""
+
+    burst: Required[int]
+    per_minute: Required[int]
+    remaining: Required[int]
 
 
 class PrincipalChoice(TypedDict):
@@ -3809,6 +3825,7 @@ __all__ = [
     "LastFailure",
     "LimitEnforcement",
     "Limits",
+    "LimitsBody",
     "LineKind",
     "ListedKernel",
     "LogLine",
@@ -3898,6 +3915,7 @@ __all__ = [
     "PlanDrift",
     "PlanIdentity",
     "PlanRequest",
+    "PointsBody",
     "PrincipalChoice",
     "PrincipalChoices",
     "PrincipalKind",
@@ -4177,6 +4195,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
+    "get_limits": ("GET", "/api/v1/limits"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),

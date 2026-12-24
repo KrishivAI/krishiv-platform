@@ -311,6 +311,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, gen_random_uuid(), ''x'', decode(repeat(''00'', 32), ''hex''), ''reserved'', '
          'gen_random_uuid(), now())', 'lease_until = now()', false,
          NULL, false, NULL),
+        ('request_budgets', 'org_id', 'organization',
+         'INSERT INTO request_budgets (org_id, holder_id, full_at) VALUES ({org}, gen_random_uuid(), now())',
+         'full_at = now()', false, NULL, false, NULL),
         ('org_operations', 'org_id', 'organization',
          'INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) '
          'VALUES ({org}, gen_random_uuid(), ''x'', ''x'', gen_random_uuid(), gen_random_uuid())',
@@ -946,6 +949,8 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), o, decode(repeat('00', 32), 'hex'), 'reserved', gen_random_uuid(),
            now()
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO request_budgets (org_id, holder_id, full_at)
+    SELECT tap_tests.id(o), gen_random_uuid(), now() FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by)
     SELECT tap_tests.id(o), gen_random_uuid(), o, 'x', gen_random_uuid(), gen_random_uuid()
     FROM unnest(ARRAY['a', 'b']) AS o;

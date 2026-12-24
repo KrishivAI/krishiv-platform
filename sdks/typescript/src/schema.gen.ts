@@ -312,6 +312,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's request limits and how much of them is left. This call costs no points. */
+        get: operations["get_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -7207,6 +7224,13 @@ export interface components {
              */
             tool_calls_per_minute?: number | null;
         };
+        /** @description The body of `GET /api/v1/limits`. */
+        LimitsBody: {
+            /** @description Whether this install limits requests. When it does not, there are no limits to show. */
+            enabled: boolean;
+            organization?: components["schemas"]["PointsBody"] | null;
+            principal?: components["schemas"]["PointsBody"] | null;
+        };
         /** @description What happened to a line. */
         LineKind: ("same" | "added" | "removed") | string;
         /** @description A kernel of the workspace's list. */
@@ -8246,6 +8270,24 @@ export interface components {
             rollback?: Record<string, never> | null;
             /** @description The identity the target's jobs run as: the caller's own id or a service principal's. Absent, the deployer. */
             run_as?: string | null;
+        };
+        /** @description One holder's limit and what is left of it. */
+        PointsBody: {
+            /**
+             * Format: int32
+             * @description The most points there can be at once.
+             */
+            burst: number;
+            /**
+             * Format: int32
+             * @description The points that come back each minute.
+             */
+            per_minute: number;
+            /**
+             * Format: int32
+             * @description The points left now.
+             */
+            remaining: number;
         };
         /** @description One principal the Share picker offers: nothing else of it (no state, credentials or bindings). */
         PrincipalChoice: {
@@ -10882,6 +10924,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuedToken"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limits of the caller and of their organization. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitsBody"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
