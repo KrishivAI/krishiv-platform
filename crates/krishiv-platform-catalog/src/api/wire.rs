@@ -522,6 +522,20 @@ pub struct SchemaCreate {
     pub comment: Option<String>,
 }
 
+/// `POST /schemas/{sch}/volumes` body: a new managed volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeCreate {
+    /// Its name, by the rules of an object's name.
+    pub name: String,
+    /// Its comment, 4,000 characters at most.
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// Keep old versions of its files (`WITH VERSIONS`).
+    #[serde(default)]
+    pub versions: bool,
+}
+
 /// `DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct DropAnswer {

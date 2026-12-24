@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The writes of live securables: `DELETE` of a catalog, a schema and an object, `POST` of a schema, `PATCH` of a
-//! catalog's and a schema's comment and `:rename` of an object (the access rules are in [`super::routes`]).
+//! The writes of live securables: `DELETE` of a catalog, a schema and an object, `POST` of a catalog, a schema
+//! and a volume, `PATCH` of a catalog's and a schema's comment and `:rename` of an object (the access rules are in [`super::routes`]).
 //!
 //! Each runs as the trash's routes do ([`crate::api::trash_routes`]): one transaction under the workspace's
 //! permission lock, the row locked before it is read for the decision, a hidden securable answered as an absent one
@@ -25,13 +25,15 @@ use uuid::Uuid;
 use super::super::trash_gate::Need;
 use super::super::wire::{
     CatalogCreate, DropAnswer, ObjectPatch, RenameRequest, SchemaCreate, SecurableKind,
+    VolumeCreate,
 };
 use super::{BrowseRoutes, LOCK_WAIT, Level, MAX_COMMENT, Rights, Row, Stop, internal, refused};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::{
-    COMMENT_PROPERTY, Writer, catalog_by_id, create_managed_catalog, create_schema,
+    COMMENT_PROPERTY, Writer, catalog_by_id, create_managed_catalog, create_schema, find_schema,
 };
 use crate::trash::{OPEN_EDITION_PERIOD, TrashError};
+use crate::volumes::create::{CreateVolumeError, create_volume};
 use crate::{Name, NameLevel};
 
 /// One write's request, read.
@@ -331,6 +333,80 @@ impl BrowseRoutes {
         stored(tx, write, StatusCode::CREATED, &item).await
     }
 
+    /// `POST /schemas/{sch}/volumes`: a managed volume of the schema, owned by the caller.
+    pub(super) async fn create_volume(
+        &self,
+        write: &Write<'_>,
+        body: VolumeCreate,
+    ) -> Result<Response, Stop> {
+        Name::new(NameLevel::Object, &body.name).map_err(|e| refused("name", &e.to_string()))?;
+        if let Some(text) = &body.comment {
+            checked(text)?;
+        }
+        let (mut tx, rights) = self.locked(write).await?;
+        let row = super::seen(&mut tx, rights.as_ref(), Level::Schema, write.id).await?;
+        if row.c_kind == "system" {
+            return Err(ApiError::new(ErrorCode::PermissionDenied, SYSTEM).into());
+        }
+        let path = row.path()?;
+        if !rights.admin() && !rights.may_create(&path, SecurableKind::Volume) {
+            return Err(Stop::denied(
+                rights.as_ref(),
+                SecurableKind::Schema,
+                write.action(),
+                "CREATE VOLUME",
+                "You may not create a volume in this schema.",
+            ));
+        }
+        let catalog = catalog_by_id(&mut tx, row.c_id)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+        let schema_name = row.s_name.as_deref().ok_or_else(ApiError::not_found)?;
+        let schema = find_schema(&mut tx, catalog.id, schema_name)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+        let writer = Writer {
+            org_id: write.caller.org_id,
+            workspace_id: write.workspace,
+            principal: write.caller.principal_id,
+        };
+        let volume = create_volume(
+            &mut tx,
+            writer,
+            &catalog,
+            &schema,
+            &body.name,
+            body.versions,
+        )
+        .await
+        .map_err(|e| volume_refused(&e))?;
+        if let Some(comment) = &body.comment {
+            sqlx::query("UPDATE objects SET comment = $2 WHERE id = $1")
+                .bind(volume.id)
+                .bind(comment)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let created = super::live(&mut tx, Level::Object, volume.id).await?;
+        let full_name = created.full_name();
+        trace(
+            &mut tx,
+            write,
+            Traced {
+                event: "volume.created",
+                kind: SecurableKind::Volume,
+                id: volume.id,
+                full_name: &full_name,
+                seq: created.version,
+                details: &[],
+                facts: serde_json::json!({}),
+            },
+        )
+        .await?;
+        let item = created.object()?;
+        stored(tx, write, StatusCode::CREATED, &item).await
+    }
+
     /// `PATCH` of a catalog's or a schema's comment.
     pub(super) async fn comment(
         &self,
@@ -575,6 +651,31 @@ fn create_refused(refused: &IcebergError) -> ApiError {
             super::super::trash_routes::busy()
         }
         _ => internal(Cause::new("a catalog's or schema's create failed")),
+    }
+}
+
+fn volume_refused(refusal: &CreateVolumeError) -> ApiError {
+    match refusal {
+        CreateVolumeError::NotManaged(_) => ApiError::new(
+            ErrorCode::InvalidRequest,
+            "This catalog takes no managed volume.",
+        ),
+        CreateVolumeError::BadName(e) => refused("name", &e.to_string()),
+        CreateVolumeError::NoSuchSchema(_) => ApiError::not_found(),
+        CreateVolumeError::Exists(_) => ApiError::new(
+            ErrorCode::Conflict,
+            "A live volume of the schema has this name.",
+        )
+        .with_hint("Choose a free name."),
+        // A lock waited too long, a deadlock: `503`, as every write here.
+        CreateVolumeError::Store(sqlx::Error::Database(db))
+            if matches!(db.code().as_deref(), Some("55P03" | "40P01")) =>
+        {
+            super::super::trash_routes::busy()
+        }
+        CreateVolumeError::NotHiddenSchema(_) | CreateVolumeError::Store(_) => {
+            internal(Cause::new("a volume's create failed"))
+        }
     }
 }
 

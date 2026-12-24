@@ -1328,6 +1328,53 @@ async fn a_schema_is_created_with_the_create_right_and_a_taken_name_is_a_conflic
 }
 
 #[tokio::test]
+async fn a_volume_is_created_with_the_create_right_and_a_taken_name_is_a_conflict() -> TestResult {
+    let w = world().await?;
+    w.enter().await?;
+    let path = format!("schemas/{}/volumes", w.schema);
+    let body = json!({"name": "Raw", "comment": "landing", "versions": true});
+    assert_eq!(
+        w.write(w.reader, "POST", &path, None, Some(&body)).await?.0,
+        403
+    );
+    w.grant_create(w.reader, "volume", "schema", w.schema)
+        .await?;
+    let (status, _, made) = w.write(w.reader, "POST", &path, None, Some(&body)).await?;
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(
+        (&made["kind"], &made["full_name"], &made["comment"]),
+        (
+            &json!("volume"),
+            &json!("main.sales.Raw"),
+            &json!("landing")
+        )
+    );
+    let again = w
+        .write(w.reader, "POST", &path, None, Some(&json!({"name": "raw"})))
+        .await?;
+    assert_eq!(again.0, 409, "{}", again.2);
+    let bad = w
+        .write(
+            w.boss,
+            "POST",
+            &path,
+            None,
+            Some(&json!({"name": "x".repeat(300)})),
+        )
+        .await?;
+    assert_eq!(bad.0, 400, "{}", bad.2);
+    assert_eq!(
+        w.traces().await?,
+        [
+            "volume.create allowed",
+            "volume.create denied",
+            "volume.created 1"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_catalogs_and_a_schemas_comment_change_by_version() -> TestResult {
     let w = world().await?;
     w.enter().await?;

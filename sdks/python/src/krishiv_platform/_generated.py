@@ -3124,6 +3124,14 @@ class VizText(TypedDict):
     type: Required[Literal["text"]]
 
 
+class VolumeCreate(TypedDict):
+    """`POST /schemas/{sch}/volumes` body: a new managed volume."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
+    versions: NotRequired[bool]
+
+
 class WebhookChange(TypedDict):
     """The body of a change; a field left out is kept."""
 
@@ -3800,6 +3808,7 @@ __all__ = [
     "VizNumber",
     "VizTable",
     "VizText",
+    "VolumeCreate",
     "Webhook",
     "WebhookChange",
     "WebhookDelivery",
@@ -3861,6 +3870,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_tag": ("POST", "/api/v1/w/{ws}/tags"),
     "create_team": ("POST", "/api/v1/org/teams"),
     "create_trust_rule": ("POST", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
+    "create_volume": ("POST", "/api/v1/w/{ws}/schemas/{sch}/volumes"),
     "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),

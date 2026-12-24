@@ -1,0 +1,1 @@
+- Added: `POST /api/v1/w/{ws}/schemas/{sch}/volumes` (`CREATE VOLUME`): a managed volume in a schema of a managed catalog, for a caller with `CREATE VOLUME` on the schema (DI1-b1b).

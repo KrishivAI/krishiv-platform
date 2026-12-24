@@ -572,6 +572,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),
     action("trust_rule.delete", &["delete_trust_rule"]),
+    action("volume.create", &["create_volume"]),
     changing("webhook.create", &["create_webhook"], WEBHOOK),
     action("webhook.delete", &["delete_webhook"]),
     changing("webhook.update", &["update_webhook"], WEBHOOK),

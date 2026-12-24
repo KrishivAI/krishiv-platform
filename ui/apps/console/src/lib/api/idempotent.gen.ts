@@ -93,6 +93,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/samples:install",
   "POST /api/v1/w/{ws}/saved-queries",
   "POST /api/v1/w/{ws}/saved-queries/{saved_query}:restore",
+  "POST /api/v1/w/{ws}/schemas/{sch}/volumes",
   "POST /api/v1/w/{ws}/schemas/{sch}:purge",
   "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
   "POST /api/v1/w/{ws}/statements",
