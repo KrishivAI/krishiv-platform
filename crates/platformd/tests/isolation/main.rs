@@ -62,6 +62,7 @@ use krishiv_platform_identity::{
     overview, own, routes, token, workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_store::TenantTx;
@@ -639,7 +640,15 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(RoleCheck::new(db.store.clone())),
         Arc::new(Metrics::new()),
     );
-    let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    let router = krishiv_platform_jobs::mount(
+        router,
+        &jobs,
+        &RunLogs::new(
+            jobs.clone(),
+            Some(Arc::new(jobs::HolderLogs)),
+            FollowLimits::default(),
+        ),
+    )?;
     let projects = Projects::new(
         db.store.clone(),
         Arc::new(RoleCheck::new(db.store.clone())),

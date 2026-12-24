@@ -1638,6 +1638,23 @@ class ListedKernel(Kernel):
     session_id: Required[str]
 
 
+class LogLine(TypedDict):
+    """One line of a log."""
+
+    line: Required[str]
+    offset: Required[int]
+
+
+class LogPage(TypedDict):
+    """`GET /runs/{run}/logs` without `follow`."""
+
+    attempt: Required[int]
+    ended: Required[bool]
+    items: Required[list["LogLine"]]
+    next_after: Required[int]
+    repair_pass: Required[int]
+
+
 class LookupAnswer(TypedDict):
     """`GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
     space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
@@ -1920,6 +1937,13 @@ ObjectDiff = TypedDict(
         "to": "Required[int]",
     },
 )
+
+
+class ObjectExport(TypedDict):
+    """An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing."""
+
+    address: Required[str]
+    spec: Required[dict[str, Any]]
 
 
 class ObjectGrants(TypedDict):
@@ -3809,6 +3833,8 @@ __all__ = [
     "Limits",
     "LineKind",
     "ListedKernel",
+    "LogLine",
+    "LogPage",
     "LookupAnswer",
     "LookupItem",
     "McpClientId",
@@ -3844,6 +3870,7 @@ __all__ = [
     "NotebookTicketRequest",
     "ObjectAuthor",
     "ObjectDiff",
+    "ObjectExport",
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
@@ -4150,6 +4177,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "export_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}/export"),
+    "export_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/export"),
+    "export_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/export"),
     "find_principals": ("GET", "/api/v1/w/{ws}/principals"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_agent_limits": ("GET", "/api/v1/w/{ws}/agents/{agent}/limits"),
@@ -4197,6 +4227,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_proposal": ("GET", "/api/v1/w/{ws}/proposals/{proposal}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
+    "get_run_logs": ("GET", "/api/v1/w/{ws}/runs/{run}/logs"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
