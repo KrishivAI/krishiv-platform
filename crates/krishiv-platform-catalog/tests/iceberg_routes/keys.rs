@@ -383,15 +383,18 @@ async fn the_system_catalog_gives_reading_keys_only() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_table_with_a_row_policy_is_refused_to_every_caller() -> TestResult {
+async fn a_caller_that_a_policy_applies_to_gets_no_table_and_no_key() -> TestResult {
     let mut k = Keyed::new().await?;
-    k.t.exec("UPDATE tables SET policy_version = 1").await?;
+    let policed = || Fixed {
+        policed: vec![Uuid::now_v7()],
+        ..every()
+    };
     for internal in [None, Some(holder(TokenKind::Compute))] {
         k.internal = internal;
         for (path, headers) in [(LOAD, &[][..]), (LOAD, &[DELEGATED]), (CREDENTIALS, &[])] {
-            let got = k.get(every(), path, headers).await?;
+            let got = k.get(policed(), path, headers).await?;
             assert_eq!(got.status, StatusCode::FORBIDDEN, "{}", got.body);
-            assert_eq!(got.class(), "KRISHIV_TABLE_HAS_ROW_POLICY");
+            assert_eq!(got.class(), "KRISHIV_POLICY_REQUIRES_ENGINE");
         }
     }
     assert_eq!(k.records().await?.len(), 6);

@@ -16,7 +16,7 @@ pub mod load;
 pub mod register;
 pub mod routes;
 pub mod store;
-mod trace;
+pub(crate) mod trace;
 pub mod wire;
 
 use std::collections::BTreeMap;

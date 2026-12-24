@@ -79,6 +79,12 @@ pub enum IcebergError {
     /// statements exist.
     #[error("{0}")]
     PrincipalRequired(&'static str),
+    /// A row filter or a column mask applies to the caller's read of this table, and an Iceberg client would get
+    /// its files whole.
+    #[error(
+        "a row filter or a column mask applies to your reads of `{0}`, so its files are not handed out; read it through a compute"
+    )]
+    PolicyRequiresEngine(String),
     /// The admission gate refused the commit.
     #[error("{0}")]
     Admission(#[from] AdmissionRefusal),
@@ -116,9 +122,6 @@ pub enum IcebergError {
     /// `ErrorHandlers.CommitErrorHandler`). The cause goes to the log only.
     #[error("the table's storage did not answer; retry the commit")]
     ObjectStore(String),
-    /// The table has a row filter or a column mask, which nothing here can apply.
-    #[error("this table has a row or column policy, so its files are not given out")]
-    RowPolicy,
     /// The object store or a rule refused a key for the table.
     #[error("the object store does not give a key for this table")]
     KeyRefused,
@@ -184,7 +187,7 @@ impl IcebergError {
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
-            | Self::RowPolicy
+            | Self::PolicyRequiresEngine(_)
             | Self::KeyRefused => 403,
             Self::TooManyKeys { .. } => 429,
             Self::KeysUnavailable(_) => 503,
@@ -227,7 +230,7 @@ impl IcebergError {
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
-            | Self::RowPolicy
+            | Self::PolicyRequiresEngine(_)
             | Self::KeyRefused
             | Self::Hook(_) => "ForbiddenException",
             Self::TooManyKeys { .. } => "TooManyRequestsException",
@@ -256,7 +259,7 @@ impl IcebergError {
             }
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
-            Self::RowPolicy => Some("KRISHIV_TABLE_HAS_ROW_POLICY"),
+            Self::PolicyRequiresEngine(_) => Some("KRISHIV_POLICY_REQUIRES_ENGINE"),
             Self::KeyRefused => Some("KRISHIV_STORAGE_KEY_REFUSED"),
             Self::KeysUnavailable(_) => Some("KRISHIV_STORAGE_KEYS_UNAVAILABLE"),
             _ => None,
@@ -418,7 +421,6 @@ mod tests {
                 "BadRequestException",
             ),
             (IcebergError::ReadOnlyCatalog, 403, "ForbiddenException"),
-            (IcebergError::RowPolicy, 403, "ForbiddenException"),
             (IcebergError::KeyRefused, 403, "ForbiddenException"),
             (
                 IcebergError::KeysUnavailable(Cause::new("x")),
@@ -455,6 +457,11 @@ mod tests {
             (IcebergError::NotAuthorized, 401, "NotAuthorizedException"),
             (
                 IcebergError::Forbidden("no".into()),
+                403,
+                "ForbiddenException",
+            ),
+            (
+                IcebergError::PolicyRequiresEngine("s.t".into()),
                 403,
                 "ForbiddenException",
             ),

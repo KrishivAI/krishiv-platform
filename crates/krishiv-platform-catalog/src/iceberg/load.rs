@@ -11,12 +11,15 @@
 //! Through a branch's warehouse the answer is the table's stored metadata with the branch's head as `main`
 //! ([`crate::branches::view::as_main`]).
 //!
+//! A table that a row filter or column mask applies to for the caller is `403` `KRISHIV_POLICY_REQUIRES_ENGINE`,
+//! before the `ETag` is compared: its files hold the rows and values the policy keeps from the caller.
+//!
 //! **Keys.** A client that asks for them (`X-Iceberg-Access-Delegation: vended-credentials`) gets a storage key for
 //! the table in `config` ([`crate::iceberg::keys`]), cut last, so an answer that fails leaves no key behind. The
-//! `ETag` then names the key's ten minutes too, and a `304` is never given for a key about to end. A table with a row
-//! policy is refused to every caller, keys or not, until reads through our engine apply the policy.
+//! `ETag` then names the key's ten minutes too, and a `304` is never given for a key about to end.
 //!
-//! **Not here yet:** the audited read (AU-T4b).
+//! **Not here yet:** the audited read (AU-T4b); a compute's own load of a table with a policy, which is refused as
+//! everyone's is until the engine applies policies (ID2-4b).
 
 use std::collections::BTreeSet;
 
@@ -34,9 +37,7 @@ use crate::iceberg::commit::route::{defect, stored};
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Object, Verb};
-use crate::iceberg::keys::{
-    Access, KeyAsk, Refusals, TableKey, asks_for_keys, live_buckets, no_row_policy,
-};
+use crate::iceberg::keys::{Access, KeyAsk, Refusals, TableKey, asks_for_keys, live_buckets};
 use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, caller, open_any, path};
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::LoadTableResponse;
@@ -144,17 +145,13 @@ async fn load(
         schema: &schema,
         table: &table,
     };
-    let subject = Subject::table(&scope.catalog, &schema, &table);
-    let allowed = scope
-        .require(Verb::Read, object, "loading this table")
-        .and_then(|()| no_row_policy(&table));
-    if let Err(no) = allowed {
-        let asked = Asked {
-            act: Act::LoadTable,
-            verb: Verb::Read,
-            subject,
-        };
-        return Err(scope.refused(state, support_id, &asked, no).await);
+    let read = Asked {
+        act: Act::LoadTable,
+        verb: Verb::Read,
+        subject: Subject::table(&scope.catalog, &schema, &table),
+    };
+    if let Err(no) = scope.require(Verb::Read, object, "loading this table") {
+        return Err(scope.refused(state, support_id, &read, no).await);
     }
     // An outside client gets one key for what it may do here; our engine asks `loadCredentials` when it writes.
     let writes = !engine
@@ -167,6 +164,9 @@ async fn load(
     } else {
         Access::Read
     };
+    let mut scope = scope
+        .unpoliced(state, &caller, support_id, &read, (&schema, &table))
+        .await?;
     let permission_version = scope.permission_version();
     let held = scope.held(&table).await?;
     let workspace_id = scope.writer.workspace_id;
@@ -236,7 +236,7 @@ async fn load(
                         prefix: &prefix,
                         support_id,
                     };
-                    return Err(refusals.of(subject, access, error).await);
+                    return Err(refusals.of(read.subject, access, error).await);
                 }
             }
         }

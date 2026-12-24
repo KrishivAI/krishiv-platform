@@ -333,20 +333,6 @@ impl Refusals<'_> {
     }
 }
 
-/// Refuses a table with a row filter or a column mask: a key reaches whole files, and the stored metadata holds
-/// column bounds, so neither can go to a client. Nothing applies a policy yet, so our engine is refused too.
-///
-/// `policy_version` stands in for the policies themselves, which have no table yet. It is right only while nothing
-/// moves the version: a version also moves on a grant change and stays above 0 after the last policy is gone. The
-/// policies' module must look the policies up here before anything moves it.
-pub(crate) const fn no_row_policy(table: &TableRow) -> Result<(), IcebergError> {
-    if table.policy_version == 0 {
-        Ok(())
-    } else {
-        Err(IcebergError::RowPolicy)
-    }
-}
-
 pub(crate) async fn load_credentials(
     State(state): State<IcebergState>,
     Call(support_id): Call,
@@ -390,14 +376,18 @@ async fn credentials(
             allowed = Err(IcebergError::ReadOnlyCatalog);
         }
     }
-    if let Err(no) = allowed.and_then(|()| no_row_policy(&table)) {
-        let asked = Asked {
-            act: Act::LoadTable,
-            verb,
-            subject,
-        };
+    let asked = Asked {
+        act: Act::LoadTable,
+        verb,
+        subject,
+    };
+    if let Err(no) = allowed {
         return Err(scope.refused(state, support_id, &asked, no).await);
     }
+    // A key reaches whole files, so a caller that a row filter or a column mask applies to gets none.
+    let scope = scope
+        .unpoliced(state, &caller, support_id, &asked, (&schema, &table))
+        .await?;
     let workspace_id = scope.writer.workspace_id;
     // No transaction is open while the STS is asked.
     scope.tx.rollback().await?;
@@ -426,7 +416,7 @@ async fn credentials(
                 prefix: &prefix,
                 support_id,
             };
-            Err(refusals.of(subject, access, error).await)
+            Err(refusals.of(asked.subject, access, error).await)
         }
     }
 }

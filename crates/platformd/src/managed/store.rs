@@ -765,6 +765,49 @@ mod tests {
     }
 
     #[test]
+    fn a_write_that_may_have_landed_is_never_called_not_written() {
+        let key = || "o/a/w/b/t/metadata/1.metadata.json".to_owned();
+        let refused = |status| StorageError::Refused {
+            operation: "PutObject",
+            key: key(),
+            status,
+            code: String::new(),
+        };
+        let lost = || StorageError::Io {
+            key: key(),
+            source: std::io::Error::other("the connection was closed"),
+        };
+        let may_exist = [
+            StorageError::AlreadyExists { key: key() },
+            StorageError::WriteTimeout { key: key() },
+            StorageError::WriteUnknown {
+                key: key(),
+                source: Box::new(lost()),
+            },
+            StorageError::WriteUnknown {
+                key: key(),
+                source: Box::new(refused(503)),
+            },
+        ];
+        for e in may_exist {
+            assert!(matches!(write_error(&e), WriteError::MayExist(_)), "{e}");
+        }
+        // Refused by the store, or failed before anything was sent to it.
+        let not_written = [
+            refused(403),
+            lost(),
+            StorageError::KeyTimeout { key: key() },
+            StorageError::NotProbed,
+            StorageError::TooManyCuts {
+                retry_after: Duration::from_secs(1),
+            },
+        ];
+        for e in not_written {
+            assert!(matches!(write_error(&e), WriteError::NotWritten(_)), "{e}");
+        }
+    }
+
+    #[test]
     fn the_platforms_own_work_has_the_form_of_an_id() {
         assert_eq!(
             work_id("catalog.branches_2"),

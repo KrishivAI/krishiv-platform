@@ -426,6 +426,48 @@ async fn within_write_timeout(
         })
 }
 
+/// The shape of a key the task-log writes take: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>`,
+/// every segment non-empty and none starting with `.`. `platformd`'s `task_logs` builds it; change the two together.
+fn check_log_chunk(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, task, attempt, chunk]
+            if [org, ws, volume, run, task, attempt, chunk]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one chunk of a task log, o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>",
+        })
+    }
+}
+
+/// The shape of the folder the removal of a run's logs takes: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/`, every segment
+/// non-empty and none starting with `.`, so it reaches the logs of one run and nothing beside them.
+fn check_run_logs(folder: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = folder.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, ""]
+            if [org, ws, volume, run]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && folder.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: folder.to_string(),
+            expected: "the logs of one run, o/<org>/w/<ws>/v/<volume>/jobs/<run>/",
+        })
+    }
+}
+
 /// The check every backend runs first in [`StorageBackend::put_new`], so it holds in the key modes with no lock 1
 /// too: the request's mode is `commit`, `key` is one exact key, and it lies under the `metadata/` folder of the
 /// request's prefix (a folder), which is what a `commit` key covers. The caller is checked by the cut.

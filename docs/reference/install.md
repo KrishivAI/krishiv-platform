@@ -56,6 +56,16 @@ most 5 minutes (the window in which the statement may still be submitted), and a
 A restart or a resize holds its turn until the old server has finished its queries and the new one runs, so a few long
 drains can keep other starts waiting.
 
+The same file sets how long the logs of the jobs' runs are kept:
+
+```toml
+[jobs]
+log_retention_days = 30       # the days a run's logs are kept after it ended (1 to 3650)
+```
+
+Older logs are deleted within about an hour; the run itself stays in the job's history. The logs of an organization with
+a legal hold stay while the hold does.
+
 Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
 range, and its log says which.
 
@@ -182,8 +192,8 @@ one that writes too.
 - **A write key adds files and cannot delete any.** With `KRISHIV_OBJECT_STORE_STS_DIALECT=minio` it can also overwrite
   files of that table, its metadata included, because MinIO's STS refuses the create-only condition. Give `WRITE` there
   only to those you trust with the whole table.
-- **A table with a row policy gets no key and cannot be loaded through the Iceberg catalog**, by anyone and with or
-  without the header: its files hold every row. The answer is `403 KRISHIV_TABLE_HAS_ROW_POLICY`.
+- **A caller that a tag policy applies to gets no key for the table.** Its files hold every row and value, so a load of
+  the table, with or without the header, and `credentials` answer `403 KRISHIV_POLICY_REQUIRES_ENGINE`.
 - **The store needs an address that clients reach.** Without one no keys are offered, a table load answers without them,
   and `platformd` writes `table_keys_unavailable` to its log when it starts. The same holds, without the log line, in the
   `static` mode and for a root in a folder.

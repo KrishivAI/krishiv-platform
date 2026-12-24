@@ -58,6 +58,7 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, SupportId};
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::branches::store::BranchKey;
 use crate::branches::{self, Branch, BranchScope, BranchState, BranchTable};
@@ -693,6 +694,47 @@ impl Scope {
         asked: &Asked,
         refused: IcebergError,
     ) -> IcebergError {
+        self.refused_for(state, support_id, asked, &[], refused)
+            .await
+    }
+
+    /// Refuses `table` when a row filter or a column mask applies to the caller's read of it: the answer would
+    /// hand out its files, which no Iceberg client reads through a policy. The record names the policies.
+    pub(crate) async fn unpoliced(
+        mut self,
+        state: &IcebergState,
+        caller: &Caller,
+        support_id: &str,
+        asked: &Asked,
+        (schema, table): (&SchemaRow, &TableRow),
+    ) -> Result<Self, IcebergError> {
+        let object = Object::Table {
+            catalog: &self.catalog,
+            schema,
+            table,
+        };
+        let workspace = self.writer.workspace_id;
+        let policies = state
+            .gate
+            .policed(&mut self.tx, caller, workspace, object)
+            .await?;
+        if policies.is_empty() {
+            return Ok(self);
+        }
+        let no = IcebergError::PolicyRequiresEngine(format!("{}.{}", schema.name, table.name));
+        Err(self
+            .refused_for(state, support_id, asked, &policies, no)
+            .await)
+    }
+
+    async fn refused_for(
+        self,
+        state: &IcebergState,
+        support_id: &str,
+        asked: &Asked,
+        policies: &[Uuid],
+        refused: IcebergError,
+    ) -> IcebergError {
         let by = self.by(support_id);
         let recorded = trace::denied(
             self.tx,
@@ -700,6 +742,7 @@ impl Scope {
             asked.act,
             &asked.subject,
             verb_name(asked.verb),
+            policies,
             state.clock.now(),
         )
         .await;
