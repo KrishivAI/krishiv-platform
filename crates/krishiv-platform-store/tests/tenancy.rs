@@ -133,6 +133,14 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         .bind(Uuid::new_v4())
         .execute(&mut *tx)
         .await?;
+        // The request points of a principal (PL3).
+        sqlx::query(
+            "INSERT INTO request_budgets (org_id, holder_id, full_at) VALUES ($1, $2, now())",
+        )
+        .bind(org)
+        .bind(principal)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) \
              VALUES ($1, $2, 'test', 'workspace', $3, $4)",
@@ -682,6 +690,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),
+    ("request_budgets", "org_id", "full_at = now()"),
     ("org_operations", "org_id", "kind = 'renamed'"),
     ("operations", "org_id", "kind = 'renamed'"),
     ("principals", "org_id", "name = 'renamed'"),
