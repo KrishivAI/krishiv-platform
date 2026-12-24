@@ -19,6 +19,7 @@ pub mod executor;
 pub mod fires;
 mod held;
 pub mod jobs;
+pub mod logs;
 pub mod loops;
 mod metrics;
 pub mod model;
@@ -31,6 +32,7 @@ pub mod runs;
 pub mod scheduler;
 pub mod sql_task;
 pub mod sweeper;
+pub mod task_log;
 pub mod trigger;
 
 use krishiv_platform_store::owned::OwnedKind;
@@ -53,6 +55,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = jobs::job_entries();
     entries.extend(runs::run_entries());
     entries.extend(fires::fire_entries());
+    entries.extend(logs::log_entries());
     entries
 }
 
@@ -60,11 +63,16 @@ pub fn entries() -> Vec<&'static RouteEntry> {
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
-pub fn mount<S>(router: ApiRouter<S>, jobs: &jobs::Jobs) -> Result<ApiRouter<S>, MountError>
+pub fn mount<S>(
+    router: ApiRouter<S>,
+    jobs: &jobs::Jobs,
+    logs: &logs::RunLogs,
+) -> Result<ApiRouter<S>, MountError>
 where
     S: Clone + Send + Sync + 'static,
 {
     let router = jobs::mount_jobs(router, jobs)?;
     let router = runs::mount_runs(router, jobs)?;
-    fires::mount_fires(router, jobs)
+    let router = fires::mount_fires(router, jobs)?;
+    logs::mount_logs(router, logs)
 }

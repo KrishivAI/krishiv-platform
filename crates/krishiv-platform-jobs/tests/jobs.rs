@@ -822,9 +822,28 @@ async fn a_manual_run_is_queued_with_its_parameters_and_its_first_event()
     )
     .await?;
     assert_eq!(filtered.body["items"].as_array().map(Vec::len), Some(2));
-    let none = send(&owner, "GET", &format!("{runs}?state=running"), None, None).await?;
-    assert_eq!(none.body["items"], json!([]));
-    for bad in ["state=done", "trigger=hourly", "job=nightly"] {
+    // By the job's name too, in any case; a name no job has matches nothing.
+    let job = send(
+        &owner,
+        "GET",
+        &format!("/api/v1/w/{}/jobs/{job_id}", f.ws),
+        None,
+        None,
+    )
+    .await?;
+    let name = job.body["name"].as_str().ok_or("name")?.to_uppercase();
+    let named = send(&owner, "GET", &format!("{runs}?job={name}"), None, None).await?;
+    assert_eq!(named.body["items"], filtered.body["items"]);
+    for empty in ["state=running", "job=no-such-job", "job=a%00b"] {
+        let none = send(&owner, "GET", &format!("{runs}?{empty}"), None, None).await?;
+        assert_eq!(none.body["items"], json!([]), "{empty}");
+    }
+    for bad in [
+        "state=done",
+        "trigger=hourly",
+        "job=",
+        "job=ws_0000000000000000000000000a",
+    ] {
         let refused = send(&owner, "GET", &format!("{runs}?{bad}"), None, None).await?;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{bad}");
     }
@@ -1428,6 +1447,15 @@ async fn fires_are_listed_in_order_for_the_jobs_the_caller_reads() -> Result<(),
     let one = send(&owner, "GET", &uri, None, None).await?;
     assert_eq!(one.body["items"].as_array().map(Vec::len), Some(2));
     assert_eq!(one.body["items"][0]["paused"], true);
+    for (name, fires) in [("Noon", 2), ("no-such-job", 0)] {
+        let uri = fires_uri(&f, 0, 2, &format!("&job={name}"));
+        let named = send(&owner, "GET", &uri, None, None).await?;
+        assert_eq!(
+            named.body["items"].as_array().map(Vec::len),
+            Some(fires),
+            "{name}"
+        );
+    }
     // Someone else's job is absent, not an error; with READ on the workspace every job's fires are there.
     let hidden = send(&other, "GET", &uri, None, None).await?;
     assert_eq!(hidden.body["items"], json!([]));
@@ -1461,7 +1489,7 @@ async fn a_bad_fires_query_is_refused_and_the_preview_needs_no_job() -> Result<(
         let bad = send(&owner, "GET", &format!("{base}{query}"), None, None).await?;
         assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{query}");
     }
-    for more in ["&job=noon", "&page_token=00"] {
+    for more in ["&job=ws_0000000000000000000000000a", "&page_token=00"] {
         let bad = send(&owner, "GET", &fires_uri(&f, 0, 1, more), None, None).await?;
         assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{more}");
     }
@@ -1522,6 +1550,11 @@ fn the_documents_name_every_query_parameter() -> Result<(), Box<dyn Error>> {
             "get /runs job string",
             "get /runs state string",
             "get /runs trigger string",
+            "get /runs/{run}/logs after string",
+            "get /runs/{run}/logs attempt string",
+            "get /runs/{run}/logs follow string",
+            "get /runs/{run}/logs repair_pass string",
+            "get /runs/{run}/logs task string",
         ]
     );
     Ok(())
