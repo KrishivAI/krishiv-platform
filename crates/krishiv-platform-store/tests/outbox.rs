@@ -970,6 +970,64 @@ async fn a_burst_of_appends_is_stamped_in_one_pass_not_one_per_append() -> TestR
     Ok(())
 }
 
+/// Runs a relay of one row a batch over `rows` waiting rows until `enough` rows are stamped or `stop_first`, and
+/// answers the outbox passes' rows and whether each left more. The tick is an hour and nothing is appended while it
+/// runs, so only a pass that left rows can start the next.
+async fn drain(s: &Setup, stop_first: bool) -> Result<Vec<(u64, bool)>, Box<dyn Error>> {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut stop = Some(stop);
+    if stop_first && let Some(stop) = stop.take() {
+        let _ = stop.send(());
+    }
+    let passes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = passes.clone();
+    let run = relay_of(s, 1).run(
+        async {
+            let _ = stopped.await;
+        },
+        move |table, pass| {
+            let Ok(Pass::Stamped { rows, more, .. }) = pass else {
+                return;
+            };
+            if table != relay::Table::Outbox {
+                return;
+            }
+            if let Ok(mut v) = seen.lock() {
+                v.push((rows, more));
+            }
+            if !more && let Some(stop) = stop.take() {
+                let _ = stop.send(());
+            }
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(60), run).await?;
+    let passes = passes.lock().map_err(|_| "poisoned")?.clone();
+    Ok(passes)
+}
+
+#[tokio::test]
+async fn a_backlog_is_stamped_in_bounded_passes_that_follow_at_once_and_a_stop_comes_between()
+-> TestResult {
+    let s = setup().await?;
+    let limit = relay::OUTBOX_BATCHES;
+    for n in 0..2 * limit + 3 {
+        append(
+            &s,
+            s.a,
+            None,
+            &event(None, Uuid::new_v4(), i64::try_from(n)? + 1),
+        )
+        .await?;
+    }
+    // Told to stop: the pass it is in ends at its limit, and the rest of the backlog is left.
+    assert_eq!(drain(&s, true).await?, [(limit, true)]);
+    // Another process's relay takes over after the lease, and goes on to the end without a tick.
+    s.clock.advance(LEASE * 2);
+    assert_eq!(drain(&s, false).await?, [(limit, true), (3, false)]);
+    assert!(positions(&s).await?.iter().all(|r| r.1.is_some()));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_read_outside_its_workspace_or_past_the_newest_event_is_refused_or_reloads() -> TestResult
 {

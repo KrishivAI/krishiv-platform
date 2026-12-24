@@ -105,6 +105,7 @@ const ROWS: [(&str, &str); 75] = tables![
     "sample_installs",
     "lineage_edges" whole,
     "lineage_view_edges" whole,
+    "lineage_views" whole,
     "lineage_events" whole,
     "router_changes",
     "router_rows",

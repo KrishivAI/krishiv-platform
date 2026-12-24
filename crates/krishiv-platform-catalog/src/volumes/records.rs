@@ -3,18 +3,22 @@
 //! The audit records of the file routes. Their object is the file: its id when the change has one, its path when the
 //! request knows it, and the volume in `details.volume`.
 
+use jiff::Timestamp;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
-use krishiv_platform_api::{HttpError, RouteEntry};
+use krishiv_platform_api::{Audit, HttpError, RouteEntry};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
 };
-use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, FileId, PersonId, PlatformId, ServicePrincipalId, VolumeId,
 };
 use uuid::Uuid;
 
 use crate::volumes::route::failed;
+use crate::volumes::upload_route::{Call, internal};
 
 /// The file a record is of.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +51,87 @@ pub(crate) async fn changed(
         )
         .await
         .map_err(|e| e.0)
+}
+
+/// Commits the `denied` record of `entry` on `call`'s volume, whose caller lacks `privilege` or was refused for
+/// `reason`. Repeats within a minute are counted, not written.
+pub(crate) async fn denied(
+    store: &Store,
+    call: &Call,
+    recorder: &Recorder,
+    entry: &'static RouteEntry,
+    privilege: &str,
+    reason: &str,
+) -> Result<(), ApiError> {
+    let Audit::Action(action) = entry.audit else {
+        return Err(internal(Cause::new("a route with no audit action refused")));
+    };
+    let tx = store
+        .workspace(call.caller.org_id, call.workspace_id)
+        .await
+        .map_err(failed)?;
+    write_denied(tx, call, recorder, action, privilege, reason)
+        .await
+        .map_err(failed)
+}
+
+async fn write_denied(
+    mut tx: TenantTx,
+    call: &Call,
+    recorder: &Recorder,
+    action: &'static str,
+    privilege: &str,
+    reason: &str,
+) -> Result<(), StoreError> {
+    let principal_id = call.caller.principal_id;
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
+        .bind(principal_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let service = || ServicePrincipalId::from_uuid(principal_id).to_string();
+    let (kind, party) = match kind.as_deref() {
+        Some("service") => (PrincipalKind::Service, service()),
+        Some("agent") => (PrincipalKind::Agent, service()),
+        _ => (
+            PrincipalKind::Person,
+            PersonId::from_uuid(principal_id).to_string(),
+        ),
+    };
+    let volume = VolumeId::from_uuid(call.volume_id).to_string();
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        action,
+        Outcome::Denied {
+            chain: None,
+            reason_class: Some(reason),
+        },
+    );
+    recorder.fill(&mut record);
+    record.principal = Some(Party {
+        id: &party,
+        name: None,
+        kind,
+    });
+    record.object = Some(Object {
+        kind: "volume",
+        id: Some(&volume),
+        name: None,
+    });
+    record.privilege = Some(privilege);
+    let denial = Denial::Data {
+        principal_id: &party,
+        action: record.action,
+        object_id: &volume,
+        reason_class: reason,
+    };
+    let now = Timestamp::now();
+    let minute =
+        Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now);
+    if count_denial(&mut tx, &denial, minute, record.id).await? != Verdict::CountOnly {
+        write_record(&mut tx, &record).await?;
+    }
+    tx.commit().await
 }
 
 /// Commits the `failed` record of a change that was allowed and then failed with `error`, and gives what to answer

@@ -54,7 +54,8 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The computes' rows (CM-T1), one per workspace `w`: `cm_<w>` a compute, `mb_<w>` its member.
         -- The catalog's rows (CT-T1), one set per workspace `w`: `ca_<w>` a catalog, `sc_<w>` a schema in it,
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
-        -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `mv_<w>`, `mvs_<w>`
+        -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vwl_<w>` a view with
+        -- no lineage state (LI-1e); `mv_<w>`, `mvs_<w>`
         -- the same for a metric view; `vo_<w>`, `vos_<w>`
         -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
         -- The secrets' store's rows: `se_<w>` a secret with its kind row and version 1, `ses_<w>` a secret object
@@ -65,7 +66,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
         -- `brs_<w>` a branch with no table yet (the own insert's).
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
-              FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
+              FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'), ('vwl', '99'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
                            ('pt', '10'), ('pd', '11'),
@@ -310,6 +311,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, gen_random_uuid(), ''x'', decode(repeat(''00'', 32), ''hex''), ''reserved'', '
          'gen_random_uuid(), now())', 'lease_until = now()', false,
          NULL, false, NULL),
+        ('request_budgets', 'org_id', 'organization',
+         'INSERT INTO request_budgets (org_id, holder_id, full_at) VALUES ({org}, gen_random_uuid(), now())',
+         'full_at = now()', false, NULL, false, NULL),
         ('org_operations', 'org_id', 'organization',
          'INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) '
          'VALUES ({org}, gen_random_uuid(), ''x'', ''x'', gen_random_uuid(), gen_random_uuid())',
@@ -685,9 +689,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          '''path:'' || gen_random_uuid(), ''path:b'', ''ingest'', ''path'', ''path'', now(), now(), 1, '
          'gen_random_uuid(), ''p-1'')',
          'source_name = ''renamed''', false, NULL, false, NULL),
+        -- A view's lineage state comes with the view (a trigger); the fixture took the state of `vwl_wa` away again.
+        ('lineage_views', 'org_id', 'workspace',
+         'INSERT INTO lineage_views (org_id, workspace_id, view_id) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000099a1'')',
+         'attempts = 1', false, NULL, false, NULL),
         ('lineage_view_edges', 'org_id', 'workspace',
          'INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) '
-         'VALUES ({org}, {ws}, gen_random_uuid(), 1, ''path:a'', ''path'')',
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000005a1'', 1, ''path:'' || gen_random_uuid(), ''path'')',
          'incomplete = true', false, NULL, false, NULL),
         -- An alert rule, its state and an event (OP-1 piece 5): not positioned.
         ('alert_rules', 'org_id', 'workspace',
@@ -790,7 +799,7 @@ BEGIN
            k.ns, k.p, k.p, gen_random_uuid(), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w),
          (VALUES ('tb', 'table', 'relation'), ('tbs', 'table', 'relation'), ('vw', 'view', 'relation'),
-                 ('vws', 'view', 'relation'), ('fn', 'function', 'function'), ('fns', 'function', 'function'),
+                 ('vws', 'view', 'relation'), ('vwl', 'view', 'relation'), ('fn', 'function', 'function'), ('fns', 'function', 'function'),
                  ('vo', 'volume', 'volume'), ('vos', 'volume', 'volume'), ('se', 'secret', 'secret'),
                  ('ses', 'secret', 'secret'), ('mv', 'metric_view', 'relation'), ('mvs', 'metric_view', 'relation'))
              AS k (p, kind, ns);
@@ -799,8 +808,9 @@ BEGIN
            gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by)
-    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vw_' || w), '{"spark": "SELECT 1"}', gen_random_uuid()
-    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(k.p || '_' || w), '{"spark": "SELECT 1"}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w), (VALUES ('vw'), ('vwl')) AS k (p);
+    DELETE FROM lineage_views WHERE view_id IN (SELECT tap_tests.id('vwl_' || w) FROM (VALUES ('wa'), ('wa2'), ('wb')) AS f (w));
     INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text,
                               resolved_in, parse_options, fields, schema_json, created_by_statement, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mv_' || w), 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}',
@@ -942,6 +952,8 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), o, decode(repeat('00', 32), 'hex'), 'reserved', gen_random_uuid(),
            now()
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO request_budgets (org_id, holder_id, full_at)
+    SELECT tap_tests.id(o), gen_random_uuid(), now() FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by)
     SELECT tap_tests.id(o), gen_random_uuid(), o, 'x', gen_random_uuid(), gen_random_uuid()
     FROM unnest(ARRAY['a', 'b']) AS o;
@@ -1251,7 +1263,7 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
            gen_random_uuid(), 'p-1'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind)
-    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 1, 'path:a', 'path'
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vw_' || w), 1, 'path:a', 'path'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long',

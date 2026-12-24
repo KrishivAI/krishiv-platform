@@ -1,0 +1,111 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.generation, v.attempts, w.version, w.dialects->>'spark' AS query, o.owner_id,\n                  s.name AS schema, c.name AS catalog,\n                  o.state = 'live' AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND c.deleted_at IS NULL\n                      AS \"live!\",\n                  (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS \"now!\"\n           FROM lineage_views v\n           JOIN views w ON w.org_id = v.org_id AND w.workspace_id = v.workspace_id AND w.object_id = v.view_id\n           JOIN objects o ON o.org_id = v.org_id AND o.workspace_id = v.workspace_id AND o.id = v.view_id\n           JOIN schemas s ON s.org_id = v.org_id AND s.workspace_id = v.workspace_id AND s.id = o.schema_id\n           JOIN catalogs c ON c.org_id = v.org_id AND c.workspace_id = v.workspace_id AND c.id = s.catalog_id\n           WHERE v.org_id = $1 AND v.workspace_id = $2 AND v.view_id = $3 AND v.next_attempt_at <= clock_timestamp()\n           FOR UPDATE OF v SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "generation",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "lineage_views",
+            "name": "generation"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lineage_views",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "views",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "query",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "owner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "objects",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "schema",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schemas",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "catalog",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "catalogs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "now!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "91820c3346d74958fa5d3674ac4d4043ec32aab58e1080c037a6b25de8204604"
+}
