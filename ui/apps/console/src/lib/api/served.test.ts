@@ -7,11 +7,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
 import { BACKUPS_SERVED } from "#lib/org/served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
@@ -56,6 +57,8 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
+  // The setup page. `onboarding-served.ts` keeps it out of reach until the server has these.
+  "AO1 server": ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"],
   // Connections to outside databases and their foreign catalogs.
   "PG-1 piece 12": [
     "GET /w/{}/connections",
@@ -68,6 +71,8 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
+  // Table from a file: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
+  "WR1-e2": ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the page out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",
@@ -163,6 +168,11 @@ describe("the routes the console calls", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
   });
 
+  it("lead to the guided setup only when the server answers all of it", () => {
+    // Not "exactly when": the page also waits for the address its agent prompt names (onboarding-served.ts).
+    if (ONBOARDING_SERVED) expect(WAITING["AO1 server"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
+  });
+
   it("lead to Backups only when the server answers all of it", () => {
     // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
     if (BACKUPS_SERVED) expect(WAITING["BKP-1 routes"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
@@ -187,6 +197,12 @@ describe("the routes the console calls", () => {
     const fields = description.components.schemas["CatalogCreate"]?.properties ?? {};
     expect(fields).toHaveProperty("name");
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
+  });
+
+  it("lead to Table from a file exactly when the server loads one", () => {
+    const routes = ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"];
+    expect(routes.filter((c) => !called.has(c))).toEqual([]);
+    expect(TABLE_LOADS_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("belong to no page the menu opens while they wait", () => {
