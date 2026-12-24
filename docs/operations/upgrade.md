@@ -46,7 +46,8 @@ working.
 ## Back up
 
 There is no way to undo the upgrade in place, so take a backup. It needs the platform stopped, and room for a second
-copy of its data.
+copy of its data. `~/krishiv-backup` must not exist yet; move an older backup away first. If the machine will have
+no network at that time, pull `debian:stable-slim` before.
 
 ```sh
 docker compose stop
@@ -59,6 +60,7 @@ done
 ```
 
 The backup holds the passwords in `secrets/` and all your data. Keep it where only you can read it.
+The `.tar.gz` files belong to `root`, so deleting them later needs `sudo`.
 
 ## Steps
 
@@ -78,6 +80,7 @@ The backup holds the passwords in `secrets/` and all your data. Keep it where on
 
    ```sh
    docker compose stop platformd
+   docker compose up -d --wait postgres
    docker compose run --rm --no-deps -T migrate
    docker compose up -d --wait
    ```
@@ -91,6 +94,10 @@ The PostgreSQL image changes as well. The server version and the data volume sta
 
 [Go back](#going-back) from the backup, rename or delete one of the two principals in 0.1, and start again from
 [Before you start](#before-you-start).
+
+These steps change `compose.yml` only. The installer's record in `.install.json` and the `krishiv` script in the
+folder stay those of 0.1. So `./krishiv status` can name version 0.1.0 while the platform does not answer, and a
+later `install.sh --reuse` of 0.2 refuses the folder.
 
 ## Check
 
