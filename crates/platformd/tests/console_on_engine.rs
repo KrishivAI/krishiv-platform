@@ -10,6 +10,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_computes::local::LocalConfig;
@@ -110,6 +111,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
+        limits: RequestLimits::default(),
     };
     let args = parse_args(["--print-link".to_owned()])?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
