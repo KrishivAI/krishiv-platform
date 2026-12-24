@@ -30,6 +30,7 @@ pub mod webhook;
 pub use checks::{checked_roots, install_id};
 pub use error::SecretError;
 pub use keys::{ActiveKey, Secrets};
+pub use rewrap::{Batch, RootMoves};
 pub use seal::{Purpose, Sealed};
 pub use store::{Binding, SecretId, insert_secret, rotate_secret};
 pub use value::{MAX_VALUE_LEN, SecretValue};

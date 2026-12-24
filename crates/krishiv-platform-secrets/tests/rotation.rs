@@ -7,7 +7,7 @@ mod common;
 use std::time::Duration;
 
 use common::{Fixture, INSTALL, SHARED, TestResult, id, read_with, root_ref, value};
-use krishiv_platform_secrets::{Binding, Purpose, SecretError, Secrets, insert_secret};
+use krishiv_platform_secrets::{Batch, Binding, Purpose, SecretError, Secrets, insert_secret};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use uuid::Uuid;
@@ -55,17 +55,23 @@ async fn a_key_retires_once_every_workspace_is_moved() -> TestResult {
     let mut both = vec![one.ws, two.ws];
     both.sort();
     assert_eq!(s.workspaces_under(one.org, 1).await?, both);
-    assert_eq!(s.rewrap_batch(one.org, one.ws, 1, 2).await?, 2);
-    assert_eq!(s.rewrap_batch(one.org, one.ws, 1, 2).await?, 1);
-    assert_eq!(s.rewrap_batch(one.org, one.ws, 1, 2).await?, 0);
+    let first = s.rewrap_batch(one.org, one.ws, 1, None, 2).await?;
+    assert_eq!(first.moved, 2);
+    let rest = s.rewrap_batch(one.org, one.ws, 1, first.last, 2).await?;
+    assert_eq!(rest.moved, 1);
+    let none = s.rewrap_batch(one.org, one.ws, 1, rest.last, 2).await?;
+    assert_eq!(none, Batch::default());
     let (_, wraps, ..) = f.org_key(one.org, 2).await?;
     assert_eq!(wraps, 3, "one for each data key");
     assert_eq!(s.workspaces_under(one.org, 1).await?, [two.ws]);
     assert!(!s.retire_key(one.org, 1).await?, "the other workspace");
-    assert_eq!(s.rewrap_batch(one.org, two.ws, 1, 100).await?, 1);
     assert_eq!(
-        s.rewrap_batch(one.org, two.ws, 2, 100).await?,
-        0,
+        s.rewrap_batch(one.org, two.ws, 1, None, 100).await?.moved,
+        1
+    );
+    assert_eq!(
+        s.rewrap_batch(one.org, two.ws, 2, None, 100).await?,
+        Batch::default(),
         "from the active key"
     );
     assert!(s.retire_key(one.org, 1).await?);
@@ -130,7 +136,13 @@ async fn a_key_at_its_ceiling_is_replaced_once() -> TestResult {
 
     // A rewrap counts as well: the key at its ceiling makes way first.
     set_wraps(&f, at.org, CEILING).await?;
-    assert_eq!(f.secrets.rewrap_batch(at.org, at.ws, 1, 10).await?, 1);
+    assert_eq!(
+        f.secrets
+            .rewrap_batch(at.org, at.ws, 1, None, 10)
+            .await?
+            .moved,
+        1
+    );
     assert_eq!(f.wrapped_under(last).await?, 3);
     Ok(())
 }
@@ -144,14 +156,14 @@ async fn a_rewrap_across_a_second_rotation_ends_under_the_newest_key() -> TestRe
     let worker = f.fresh();
     // The first unwrap is the active key's; the old one's comes after the rows are read.
     let gate = f.root.pause_after(1);
-    let (moved, rotated) = tokio::join!(worker.rewrap_batch(at.org, at.ws, 1, 10), async {
+    let (moved, rotated) = tokio::join!(worker.rewrap_batch(at.org, at.ws, 1, None, 10), async {
         gate.reached.notified().await;
         let rotated = f.secrets.rotate_from(at.org, 2).await;
         gate.go.notify_one();
         rotated
     });
     assert!(rotated?);
-    assert_eq!(moved?, 1);
+    assert_eq!(moved?.moved, 1);
     assert_eq!(f.wrapped_under(secret).await?, 3);
     assert_eq!(f.org_key(at.org, 2).await?.1, 0, "the dropped wraps");
     assert_eq!(f.read(at, secret).await?, "v");
@@ -168,7 +180,7 @@ async fn a_row_deleted_during_a_rewrap_changes_nothing() -> TestResult {
     let mut admin = f.admin().await?;
     let worker = f.fresh();
     let gate = f.root.pause_after(1);
-    let (moved, deleted) = tokio::join!(worker.rewrap_batch(at.org, at.ws, 1, 10), async {
+    let (moved, deleted) = tokio::join!(worker.rewrap_batch(at.org, at.ws, 1, None, 10), async {
         gate.reached.notified().await;
         let deleted = sqlx::query("DELETE FROM secret_versions WHERE secret_id = $1")
             .bind(gone)
@@ -186,7 +198,7 @@ async fn a_row_deleted_during_a_rewrap_changes_nothing() -> TestResult {
     assert_eq!(f.wrapped_under(kept).await?, 1);
     assert!(!f.secrets.retire_key(at.org, 1).await?);
     assert_eq!(
-        worker.rewrap_batch(at.org, at.ws, 1, 10).await?,
+        worker.rewrap_batch(at.org, at.ws, 1, None, 10).await?.moved,
         1,
         "the next pass"
     );
@@ -217,7 +229,7 @@ async fn a_key_that_sealed_never_retires() -> TestResult {
 
     // Its root can change under it.
     f.root.set_current(at.org, "double:rk_next");
-    assert_eq!(f.secrets.rewrap_organization_keys(at.org).await?, 2);
+    assert_eq!(f.secrets.rewrap_organization_keys(at.org).await?.moved, 2);
     let opened = f.fresh().open(at.org, purpose, &fields, &sealed).await?;
     assert_eq!(opened.expose(), b"seed");
     Ok(())
@@ -264,10 +276,10 @@ async fn a_root_goes_once_no_key_is_under_it() -> TestResult {
     assert_eq!(s.organizations_under(&old).await?, both);
     f.root.set_current(a.org, "double:rk_next");
     f.root.set_current(b.org, "double:rk_next");
-    assert_eq!(s.rewrap_organization_keys(a.org).await?, 1);
-    assert_eq!(s.rewrap_organization_keys(a.org).await?, 0);
+    assert_eq!(s.rewrap_organization_keys(a.org).await?.moved, 1);
+    assert_eq!(s.rewrap_organization_keys(a.org).await?.moved, 0);
     assert!(!s.forget_root(&old).await?, "the other organization's key");
-    assert_eq!(s.rewrap_organization_keys(b.org).await?, 1);
+    assert_eq!(s.rewrap_organization_keys(b.org).await?.moved, 1);
     assert!(s.organizations_under(&old).await?.is_empty());
     assert!(s.forget_root(&old).await?);
     assert!(!s.forget_root(&old).await?);

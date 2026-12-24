@@ -383,3 +383,22 @@ async fn the_start_check_refuses_another_root() -> TestResult {
     f.secrets.check_roots(&[]).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_secret_whose_version_row_is_gone_is_unreadable_and_not_missing() -> TestResult {
+    let f = Fixture::new().await?;
+    let at = f.place(None).await?;
+    let secret = f.create(at, &Binding::Generic, "the value").await?;
+    let done = sqlx::query("DELETE FROM secret_versions WHERE secret_id = $1")
+        .bind(secret)
+        .execute(&mut f.admin().await?)
+        .await?;
+    assert_eq!(done.rows_affected(), 1);
+    assert_unreadable("no version row", f.read(at, secret).await, Level::Value);
+    // A secret that never was is still not found.
+    assert!(matches!(
+        f.read(at, Uuid::now_v7()).await,
+        Err(SecretError::NotFound(_))
+    ));
+    Ok(())
+}

@@ -291,7 +291,8 @@ async fn setup(args: &[String]) -> ExitCode {
     }
 }
 
-/// `init --print-link`'s link, or `None` when it failed. Its other lines and its causes are discarded: the link
+/// `init --print-link`'s link, or `None` when it failed. Its other lines are discarded, and its causes but the root
+/// key file's: the link
 /// goes to the opener's argv and nowhere else.
 async fn print_link(var: &impl Fn(&str) -> Option<String>) -> Option<String> {
     use crate::init::{self, InitArgs, LinkOutput};
@@ -302,8 +303,16 @@ async fn print_link(var: &impl Fn(&str) -> Option<String>) -> Option<String> {
         region: None,
         cell: None,
     };
-    if let Some(made) = crate::root_key::make_first(&store, var).await.ok()? {
-        let _ = writeln!(std::io::stderr().lock(), "{made}");
+    // The one failure that is said: without the root key's file every later start fails too.
+    match crate::root_key::make_first(&store, var).await {
+        Ok(None) => {}
+        Ok(Some(made)) => {
+            let _ = writeln!(std::io::stderr().lock(), "{made}");
+        }
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "{e}");
+            return None;
+        }
     }
     let mut link = Vec::new();
     init::run(&store, &args, &console, &mut link, &mut std::io::sink())

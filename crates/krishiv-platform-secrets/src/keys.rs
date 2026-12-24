@@ -90,7 +90,8 @@ impl<R: RootKey> Secrets<R> {
     }
 
     /// The organization's active key, made on first use and replaced at the wrap ceiling. Call it before opening
-    /// the transaction that writes.
+    /// the transaction that writes. The ceiling is read before the write counts, so writes in flight may pass it by
+    /// as many wraps as they make.
     ///
     /// # Errors
     /// The root ([`SecretError::KeyRefused`], [`SecretError::KeyUnavailable`], [`SecretError::Unreadable`]),
@@ -116,6 +117,14 @@ impl<R: RootKey> Secrets<R> {
             });
         }
         Err(SecretError::KeyContention(organization))
+    }
+
+    /// The version of the active key, `None` before the first one. Makes nothing.
+    pub(crate) async fn active_version(
+        &self,
+        organization: Uuid,
+    ) -> Result<Option<i32>, SecretError> {
+        Ok(self.active_row(organization).await?.map(|row| row.version))
     }
 
     async fn active_row(&self, organization: Uuid) -> Result<Option<KeyRow>, SecretError> {
@@ -352,7 +361,16 @@ pub(crate) async fn hold(
     Ok(())
 }
 
-fn unreadable(organization: Uuid, version: i32) -> SecretError {
+/// An organization key its root did not open, or without its bytes, logged by its ids: it means a wrong root key, an
+/// edited row or a bug.
+pub(crate) fn unreadable(organization: Uuid, version: i32) -> SecretError {
+    let cause = Cause::new("organization ")
+        .plain(&organization.to_string())
+        .words(", key version ")
+        .plain(&version.to_string())
+        .words(", at the ")
+        .words(Level::OrganizationKey.name());
+    tracing::error!(cause = %cause, "KRISHIV_SECRET_UNREADABLE: an organization key did not open");
     SecretError::Unreadable {
         subject: organization,
         version: u64::try_from(version).unwrap_or_default(),
@@ -362,6 +380,12 @@ fn unreadable(organization: Uuid, version: i32) -> SecretError {
 
 /// The root's failure, as the store's. The provider's own words go to the log: they hold no key.
 pub(crate) fn root_error(organization: Uuid, version: i32, error: &RootKeyError) -> SecretError {
+    let failed = match error {
+        RootKeyError::Unavailable { .. } => SecretError::KeyUnavailable(organization),
+        RootKeyError::Refused { .. } => SecretError::KeyRefused(organization),
+        // It did answer, and that has its own line.
+        RootKeyError::NotOpened { .. } => return unreadable(organization, version),
+    };
     let cause = Cause::new("organization ")
         .plain(&organization.to_string())
         .words(", key version ")
@@ -369,9 +393,5 @@ pub(crate) fn root_error(organization: Uuid, version: i32, error: &RootKeyError)
         .words(": ")
         .cause(&root_cause(error));
     tracing::warn!(cause = %cause, "an organization key's root did not answer");
-    match error {
-        RootKeyError::Unavailable { .. } => SecretError::KeyUnavailable(organization),
-        RootKeyError::Refused { .. } => SecretError::KeyRefused(organization),
-        RootKeyError::NotOpened { .. } => unreadable(organization, version),
-    }
+    failed
 }

@@ -49,7 +49,8 @@ fn encrypt_with(
     buffer.extend_from_slice(plain);
     Aes256Gcm::new(key.expose().into())
         .encrypt_in_place(&Nonce::from(*nonce), aad, &mut *buffer)
-        .map_err(|_| SecretError::TooLarge { len: plain.len() })?;
+        // The callers checked the length, the only thing the cipher refuses.
+        .map_err(|_| SecretError::BadRow("plain text length"))?;
     Ok(std::mem::take(&mut *buffer))
 }
 

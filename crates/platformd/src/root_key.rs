@@ -242,8 +242,12 @@ impl RootKeys {
                 "secret_rotations",
                 &format!(
                     "organization keys: {} moved to the current root key, {} replaced for their age, {} retired; \
-                     data keys moved: {}",
-                    pass.root_moved, pass.replaced, pass.retired, pass.data_keys_moved
+                     data keys: {} moved, {} left behind unreadable",
+                    pass.root_moved,
+                    pass.replaced,
+                    pass.retired,
+                    pass.data_keys_moved,
+                    pass.left_behind
                 ),
             );
         }
@@ -273,6 +277,10 @@ fn describe(failure: &Failure) -> String {
     part("workspace", failure.workspace.map(|id| id.to_string()));
     part("from key version", failure.from.map(|v| v.to_string()));
     part("to key version", failure.to.map(|v| v.to_string()));
+    part(
+        "data keys left behind",
+        (failure.left > 0).then(|| failure.left.to_string()),
+    );
     text.push_str(&failure.error.to_string());
     text
 }

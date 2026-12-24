@@ -6,15 +6,15 @@
 //! The rows are read with no holder set and written with the holder's two settings. A missing setting or a wrong
 //! policy then changes fewer rows than were read and fails; it never commits an empty batch that looks finished.
 
-use krishiv_platform_ext::{RootKey, RootKeyRef, Wrapped};
+use krishiv_platform_ext::{RootKey, RootKeyError, RootKeyRef, Wrapped};
 use krishiv_platform_types::log::Cause;
 use uuid::Uuid;
 
 use crate::aad::{self, SecretRow};
 use crate::envelope;
-use crate::error::{Level, SecretError};
+use crate::error::SecretError;
 use crate::keys::{ActiveKey, Secrets, TRIES, count_in, hold, root_error};
-use crate::store::{unreadable, version_of, wrapped_of};
+use crate::store::{version_of, wrapped_of};
 
 /// A data key to move: the secret, its version, the nonce and the wrapped key.
 type Candidate = (Uuid, i64, Vec<u8>, Vec<u8>);
@@ -26,6 +26,26 @@ struct Rewrapped {
     versions: Vec<i64>,
     nonces: Vec<Vec<u8>>,
     keys: Vec<Vec<u8>>,
+}
+
+/// What one [`Secrets::rewrap_batch`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Batch {
+    /// The data keys moved.
+    pub moved: usize,
+    /// The secret versions whose data key does not open under the old organization key: they stay where they are.
+    pub unreadable: Vec<(Uuid, i64)>,
+    /// The last secret version read, where the next batch starts after. `None`: nothing was left to read.
+    pub last: Option<(Uuid, i64)>,
+}
+
+/// What [`Secrets::rewrap_organization_keys`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RootMoves {
+    /// The organization keys the current root wraps now.
+    pub moved: usize,
+    /// The versions whose key their root did not open: they stay under it.
+    pub unreadable: Vec<i32>,
 }
 
 impl<R: RootKey> Secrets<R> {
@@ -84,8 +104,10 @@ impl<R: RootKey> Secrets<R> {
         Ok(found)
     }
 
-    /// Moves up to `limit` data keys of one workspace from the organization key `from` to the active one, and
-    /// returns how many. 0: none is left, or `from` is the active key.
+    /// Reads up to `limit` data keys of one workspace under the organization key `from`, in order from the one after
+    /// `after`, and moves them to the active key. One that does not open is passed over and reported, so it holds
+    /// up no other. Call it with the `last` of the batch before until that is `None`; it is `None` at once when
+    /// `from` is the active key.
     ///
     /// # Errors
     /// [`SecretError::RewrapMismatch`] when a row went away meanwhile: nothing is written, and the next pass reads
@@ -95,27 +117,34 @@ impl<R: RootKey> Secrets<R> {
         organization: Uuid,
         workspace: Uuid,
         from: i32,
+        after: Option<(Uuid, i64)>,
         limit: u16,
-    ) -> Result<usize, SecretError> {
+    ) -> Result<Batch, SecretError> {
         for _ in 0..TRIES {
             let active = self.ensure_active(organization).await?;
             if active.version == from {
-                return Ok(0);
+                return Ok(Batch::default());
             }
             let rows = self
-                .candidates(organization, workspace, from, limit)
+                .candidates(organization, workspace, from, after, limit)
                 .await?;
-            if rows.is_empty() {
-                return Ok(0);
-            }
+            let Some((secret, version, ..)) = rows.last() else {
+                return Ok(Batch::default());
+            };
+            let last = Some((*secret, *version));
             let old = ActiveKey {
                 organization,
                 version: from,
                 key: self.load_key(organization, from).await?,
             };
-            let new = rewrap(&old, &active, workspace, &rows)?;
-            if self.write_batch(&active, workspace, from, &new).await? {
-                return Ok(rows.len());
+            let (new, unreadable) = rewrap(&old, &active, workspace, &rows)?;
+            let moved = new.secrets.len();
+            if moved == 0 || self.write_batch(&active, workspace, from, &new).await? {
+                return Ok(Batch {
+                    moved,
+                    unreadable,
+                    last,
+                });
             }
         }
         Err(SecretError::KeyContention(organization))
@@ -126,17 +155,22 @@ impl<R: RootKey> Secrets<R> {
         organization: Uuid,
         workspace: Uuid,
         from: i32,
+        after: Option<(Uuid, i64)>,
         limit: u16,
     ) -> Result<Vec<Candidate>, SecretError> {
         let mut tx = self.store.cross_organization().await?;
         let rows = sqlx::query_as(
             "SELECT secret_id, version, dk_nonce, dk FROM secret_versions \
-             WHERE org_id = $1 AND workspace_id = $2 AND org_key_version = $3 ORDER BY secret_id, version LIMIT $4",
+             WHERE org_id = $1 AND workspace_id = $2 AND org_key_version = $3 \
+             AND ($5::uuid IS NULL OR (secret_id, version) > ($5, $6::bigint)) \
+             ORDER BY secret_id, version LIMIT $4",
         )
         .bind(organization)
         .bind(workspace)
         .bind(from)
         .bind(i64::from(limit))
+        .bind(after.map(|(secret, _)| secret))
+        .bind(after.map(|(_, version)| version))
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -218,12 +252,15 @@ impl<R: RootKey> Secrets<R> {
         Ok(found)
     }
 
-    /// Wraps the organization's keys that another root wrapped by its current one, and returns how many changed.
-    /// The keys stay the same, so no data key and no count changes.
+    /// Wraps the organization's keys that another root wrapped by its current one. The keys stay the same, so no
+    /// data key and no count changes. A key its root does not open is passed over and reported: the others move.
     ///
     /// # Errors
     /// The root or the database; keys already moved stay moved.
-    pub async fn rewrap_organization_keys(&self, organization: Uuid) -> Result<usize, SecretError> {
+    pub async fn rewrap_organization_keys(
+        &self,
+        organization: Uuid,
+    ) -> Result<RootMoves, SecretError> {
         let current = self.root.current(organization);
         let mut tx = self.store.cross_organization().await?;
         let rows: Vec<(i32, String, Vec<u8>)> = sqlx::query_as(
@@ -235,16 +272,19 @@ impl<R: RootKey> Secrets<R> {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let mut moved = 0;
+        let mut done = RootMoves::default();
         for (version, old_ref, wrapped) in rows {
             let old = RootKeyRef::parse(&old_ref).ok_or(SecretError::BadRow("root key ref"))?;
             // Not from memory: what is written next must come from the bytes it replaces.
             let bound = aad::org_key(self.install, organization, version, &old_ref);
-            let key = self
-                .root
-                .unwrap(&old, &bound, &Wrapped::new(wrapped))
-                .await
-                .map_err(|e| root_error(organization, version, &e))?;
+            let key = match self.root.unwrap(&old, &bound, &Wrapped::new(wrapped)).await {
+                Ok(key) => key,
+                Err(RootKeyError::NotOpened { .. }) => {
+                    done.unreadable.push(version);
+                    continue;
+                }
+                Err(e) => return Err(root_error(organization, version, &e)),
+            };
             let bound = aad::org_key(self.install, organization, version, current.as_str());
             let wrapped = self
                 .root
@@ -267,13 +307,16 @@ impl<R: RootKey> Secrets<R> {
             .await?
             .rows_affected();
             tx.commit().await?;
-            moved += usize::from(changed == 1);
+            done.moved += usize::from(changed == 1);
         }
-        Ok(moved)
+        Ok(done)
     }
 
     /// Drops the start check of a root that wraps no organization key any more. `false` while one is left, or
     /// when it had no check.
+    ///
+    /// Only for a root that is no longer the current one of any replica: its check is what a replica started with
+    /// the wrong file fails on. The caller passes the refs of the old files, never the current one.
     ///
     /// # Errors
     /// The database.
@@ -292,13 +335,15 @@ impl<R: RootKey> Secrets<R> {
     }
 }
 
+/// The new wraps of `rows`, and the rows whose data key does not open.
 fn rewrap(
     old: &ActiveKey,
     active: &ActiveKey,
     workspace: Uuid,
     rows: &[Candidate],
-) -> Result<Rewrapped, SecretError> {
+) -> Result<(Rewrapped, Vec<(Uuid, i64)>), SecretError> {
     let mut new = Rewrapped::default();
+    let mut unreadable = Vec::new();
     for (secret, version, nonce, key) in rows {
         let row = SecretRow {
             organization: active.organization,
@@ -306,10 +351,13 @@ fn rewrap(
             secret: *secret,
             version: version_of(*version)?,
         };
-        let stored = wrapped_of(nonce, key)?;
-        let data_key =
+        let opened = wrapped_of(nonce, key).ok().and_then(|stored| {
             envelope::unwrap_data_key(&old.key, &aad::data_key(&row, old.version), &stored)
-                .ok_or_else(|| unreadable(&row, Level::DataKey))?;
+        });
+        let Some(data_key) = opened else {
+            unreadable.push((*secret, *version));
+            continue;
+        };
         let bound = aad::data_key(&row, active.version);
         let wrapped = envelope::wrap_data_key(&active.key, &bound, &data_key)?;
         new.secrets.push(*secret);
@@ -317,5 +365,5 @@ fn rewrap(
         new.nonces.push(wrapped.nonce.to_vec());
         new.keys.push(wrapped.key.to_vec());
     }
-    Ok(new)
+    Ok((new, unreadable))
 }

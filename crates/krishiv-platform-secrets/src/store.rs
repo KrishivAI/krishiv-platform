@@ -197,8 +197,32 @@ impl<R: RootKey> Secrets<R> {
         .bind(secret)
         .fetch_optional(&mut *tx)
         .await?;
+        let Some(stored) = stored else {
+            // One statement again: a secret made since the first one has its version.
+            let lost: Option<i64> = sqlx::query_scalar(
+                "SELECT s.current_version FROM secrets s \
+                 WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.object_id = $3 \
+                 AND NOT EXISTS (SELECT 1 FROM secret_versions v WHERE v.org_id = s.org_id \
+                 AND v.workspace_id = s.workspace_id AND v.secret_id = s.object_id AND v.version = s.current_version)",
+            )
+            .bind(organization)
+            .bind(workspace)
+            .bind(secret)
+            .fetch_optional(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            let Some(version) = lost else {
+                return Err(SecretError::NotFound(secret));
+            };
+            let row = SecretRow {
+                organization,
+                workspace,
+                secret,
+                version: version_of(version)?,
+            };
+            return Err(unreadable(&row, Level::Value));
+        };
         tx.commit().await?;
-        let stored = stored.ok_or(SecretError::NotFound(secret))?;
         if stored.kind != expected.kind() {
             return Err(SecretError::KindMismatch(secret));
         }
