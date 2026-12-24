@@ -339,7 +339,7 @@ test("an address with filters opens the same list", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries?person=everyone&status=failed&compute=etl-m", MONITOR);
   await expect(page.getByLabel("Person")).toHaveValue("everyone");
   await expect(page.getByLabel("Status")).toHaveValue("failed");
-  await expect(page.getByLabel(/^Compute/)).toHaveValue("etl-m");
+  await expect(page.getByRole("combobox", { name: /^Compute/ })).toHaveValue("etl-m");
   // A finished status: no live block.
   await expect(page.getByRole("heading", { name: "Running and queued" })).toHaveCount(0);
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
