@@ -29,13 +29,15 @@ use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, CommitLimits, Commits, TableFiles, WriteError, WriteFuture,
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
-use krishiv_platform_catalog::iceberg::gate::{Gate, Kind, Object, Verb, View, ViewFuture};
+use krishiv_platform_catalog::iceberg::gate::{
+    Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
+};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{BranchId, PlatformId as _, TokenId};
+use krishiv_platform_types::{BranchId, PlatformId as _, TagPolicyId, TokenId};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tower::ServiceExt;
@@ -54,6 +56,8 @@ struct Fixed {
     hidden: BTreeSet<String>,
     verbs: Vec<Verb>,
     permission_version: i64,
+    /// The policies on every table.
+    policed: Vec<Uuid>,
 }
 
 impl View for Fixed {
@@ -83,6 +87,17 @@ impl Gate for Fixed {
     fn view<'a>(&'a self, _caller: &'a Caller, _workspace_id: Uuid) -> ViewFuture<'a> {
         let view = (!self.no_workspace).then(|| Box::new(self.clone()) as Box<dyn View>);
         Box::pin(async move { Ok(view) })
+    }
+
+    fn policed<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Caller,
+        _: Uuid,
+        _: Object<'a>,
+    ) -> PolicedFuture<'a> {
+        let ids = self.policed.clone();
+        Box::pin(async move { Ok(ids) })
     }
 }
 
@@ -1793,6 +1808,50 @@ async fn a_load_needs_read_and_a_known_snapshots_mode() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, _, body) = t.load(readers(0), "?snapshots=refs", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+/// A policy of a tag on the table or its columns needs an engine that applies it, so the metadata, which names the
+/// files, is refused: to a load, also one that holds the current `ETag`, and to a commit, which answers it.
+#[tokio::test]
+async fn a_table_with_a_policy_gives_no_metadata_to_a_load_or_a_commit() -> TestResult {
+    let t = Table::new().await?;
+    let (status, etag, body) = t.load(readers(1), "", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let etag = etag.ok_or("no ETag")?;
+    let (before, _) = t.w.traces().await?;
+    let policy = Uuid::new_v4();
+    let policed = |gate: Fixed| Fixed {
+        policed: vec![policy],
+        ..gate
+    };
+    for held in [None, Some(etag.as_str())] {
+        let (status, _, body) = t.load(policed(readers(1)), "", held).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{held:?}: {body}");
+        assert_eq!(kind(&body), "ForbiddenException");
+        assert!(body.get("metadata").is_none(), "{body}");
+    }
+    let writer = Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    };
+    let (status, body, _) = t.commit(policed(writer), set_property()).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(kind(&body), "ForbiddenException");
+    t.unchanged(&[]).await?;
+    let (records, _) = t.w.traces().await?;
+    let named = format!("{{\"policies\": \"{}\"}}", TagPolicyId::from_uuid(policy));
+    for (action, verb) in [("table.read", "READ"), ("table.commit", "WRITE")] {
+        let start = format!("{action} denied table ");
+        let end = format!(" {verb} {named}");
+        assert!(
+            records
+                .iter()
+                .skip(before.len())
+                .any(|r| r.starts_with(&start) && r.ends_with(&end)),
+            "{action}: {records:?}"
+        );
+    }
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
+import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -63,14 +64,19 @@ describe("entries without a page in this build", () => {
       "queries",
       "monitoring",
       "access",
+      "approvals",
       "audit",
       "usage",
       "settings",
     ]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
-    expect(created).toEqual(["/sql", "/computes/new", "/catalog/__connect"]);
-    // Its page exists; the entry waits until the server can load a file into a table.
-    expect(NEW_PAGES.has("table")).toBe(false);
+    expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
+      "/sql",
+      "/computes/new",
+      "/catalog/__connect",
+    ]);
+    // Its page exists; the entry waits until the server loads a file into a table.
+    expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
   });
 
   // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;

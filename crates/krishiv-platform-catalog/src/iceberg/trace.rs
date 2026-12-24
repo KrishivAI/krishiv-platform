@@ -26,7 +26,7 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{StoreError, TenantTx};
-use krishiv_platform_types::{ErrorCode, PersonId, PlatformId, ServicePrincipalId};
+use krishiv_platform_types::{ErrorCode, PersonId, PlatformId, ServicePrincipalId, TagPolicyId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -263,13 +263,24 @@ pub(crate) async fn done_by(
     Ok(())
 }
 
-/// The record of a refusal at `now`, committed: `tx` has changed nothing.
+/// The ids of `policies` as a record's detail `policies` holds them.
+pub(crate) fn policy_ids(policies: &[Uuid]) -> String {
+    let ids: Vec<String> = policies
+        .iter()
+        .map(|id| TagPolicyId::from_uuid(*id).to_string())
+        .collect();
+    ids.join(",")
+}
+
+/// The record of a refusal at `now`, committed: `tx` has changed nothing. `policies` are the ones that made it, if
+/// any did.
 pub(crate) async fn denied(
     mut tx: TenantTx,
     by: By<'_>,
     act: Act,
     subject: &Subject,
     privilege: &str,
+    policies: &[Uuid],
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let (kind, party) = party(&mut tx, by.writer.principal).await?;
@@ -296,6 +307,11 @@ pub(crate) async fn denied(
         name: Some(&subject.full_name),
     });
     record.privilege = Some(privilege);
+    let policies = policy_ids(policies);
+    let details = [("policies", policies.as_str())];
+    if !policies.is_empty() {
+        record.details = &details;
+    }
     by.fill(&mut record, token.as_deref());
     let denial = Denial::Data {
         principal_id: &party,
