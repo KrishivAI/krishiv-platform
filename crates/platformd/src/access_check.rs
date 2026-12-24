@@ -275,7 +275,7 @@ impl SessionAccess {
         let Some(authority) = &self.authority else {
             return Ok(None);
         };
-        let certificate = authority.program_certificate().await.map_err(|e| {
+        let certificate = authority.statements_certificate().await.map_err(|e| {
             ApiError::new(
                 ErrorCode::Unavailable,
                 "The access check is not available right now; try again.",
