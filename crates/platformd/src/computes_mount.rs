@@ -365,3 +365,23 @@ async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError
     tx.commit().await?;
     Ok(kind.as_deref() == Some("operations"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krishiv_platform_types::log::Cause;
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = failure(&StoreError::Database(sqlx::Error::RowNotFound));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("database: no row where one was expected")
+        );
+    }
+}

@@ -707,4 +707,21 @@ mod tests {
         // The organization admin holds no data right in a workspace.
         assert!(!is_workspace_admin(&facts(true, false, &[])));
     }
+
+    #[test]
+    fn a_database_that_cannot_be_reached_is_unavailable() {
+        for error in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::PoolClosed,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into()),
+        ] {
+            let error = failure(&StoreError::Database(error));
+            assert_eq!(error.code(), ErrorCode::Unavailable);
+            assert_eq!(
+                error.message(),
+                "Krishiv is not available right now. Try again in a minute."
+            );
+            assert!(error.cause().is_some());
+        }
+    }
 }

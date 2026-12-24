@@ -430,4 +430,11 @@ mod tests {
         assert_eq!(ask(Some(0)), None);
         assert_eq!(ask(Some(MAX_WEEKS + 1)), None);
     }
+
+    #[test]
+    fn a_failure_other_than_the_time_limit_is_not_called_slow() {
+        let error = read_error(StoreError::Database(sqlx::Error::RowNotFound));
+        assert_ne!(error.message(), "Counting the failures took too long.");
+        assert!(error.cause().is_some());
+    }
 }

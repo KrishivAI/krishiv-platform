@@ -949,3 +949,25 @@ pub(crate) fn internal(cause: impl Into<Cause>) -> HttpError {
         ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.").with_cause(cause),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_cannot_be_reached_is_unavailable() {
+        for error in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::PoolClosed,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into()),
+        ] {
+            let error = store_failure(&StoreError::Database(error)).0;
+            assert_eq!(error.code(), ErrorCode::Unavailable);
+            assert_eq!(
+                error.message(),
+                "Krishiv is not available right now. Try again in a minute."
+            );
+            assert!(error.cause().is_some());
+        }
+    }
+}

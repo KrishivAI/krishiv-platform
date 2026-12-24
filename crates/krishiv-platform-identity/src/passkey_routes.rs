@@ -608,3 +608,17 @@ pub(crate) fn append_cookie(response: &mut Response, cookie: &str) -> Result<(),
     response.headers_mut().append(SET_COOKIE, value);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_passkey_name_is_a_name_problem() {
+        let HttpError(refused) = refusal(PasskeyError::Name("is empty".to_owned()));
+        assert_eq!(
+            (refused.code(), refused.message()),
+            (ErrorCode::InvalidRequest, "The name is not accepted.")
+        );
+    }
+}

@@ -1115,4 +1115,18 @@ mod tests {
         };
         assert!(Filters::of(&SearchQuery::default(), NOW, Some(&far)).is_err());
     }
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = bad_row();
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("a stored audit record has a time or a change that cannot be read")
+        );
+    }
 }

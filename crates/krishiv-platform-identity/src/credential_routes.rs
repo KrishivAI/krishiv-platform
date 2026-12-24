@@ -349,3 +349,37 @@ async fn change_password(
     limits.succeeded(path, &principal);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_password_change_says_what_to_do() {
+        for (error, code, message) in [
+            (
+                ChangeError::PasswordSignInOff,
+                ErrorCode::PermissionDenied,
+                "Your organization does not sign in with a password. Use the other way to sign in.",
+            ),
+            (
+                ChangeError::WrongPassword,
+                ErrorCode::InvalidRequest,
+                "The current password is wrong.",
+            ),
+            (
+                ChangeError::Credential(CredentialError::PasswordTooShort),
+                ErrorCode::InvalidRequest,
+                "The new password is not accepted.",
+            ),
+            (
+                ChangeError::Credential(CredentialError::PasswordTooLong),
+                ErrorCode::InvalidRequest,
+                "The new password is not accepted.",
+            ),
+        ] {
+            let HttpError(refused) = change_refusal(error);
+            assert_eq!((refused.code(), refused.message()), (code, message));
+        }
+    }
+}
