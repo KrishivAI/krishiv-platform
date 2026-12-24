@@ -37,6 +37,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_table_health", [404, 404, 404, 200]),
     ("get_table_maintenance", [404, 404, 404, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_volume_credentials", [404, 404, 404, 404]),
     ("get_workspace_maintenance", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_branches", [200, 200, 404, 200]),
@@ -162,6 +163,7 @@ fn body(_: &World, operation: &str) -> Option<Value> {
             "name": "Churn", "source": "the data team", "published": true,
             "document": {"kind": "term", "definition": "Customers who left."},
         }),
+        "get_volume_credentials" => json!({"prefix": "", "mode": "read"}),
         "undrop_catalog" | "undrop_schema" | "undrop_object" => json!({}),
         _ => return None,
     })
