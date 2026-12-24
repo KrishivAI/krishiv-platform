@@ -98,9 +98,11 @@ async function typeSql(page: Page, text: string) {
 
 test("a query tag is sent with the run, and a blank one is not", async ({ page }) => {
   const calls = await open(page);
-  const run = page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: /^Run/ });
+  const toolbar = page.getByRole("toolbar", { name: "Query actions" });
+  const run = toolbar.getByRole("button", { name: /^Run/ });
   await typeSql(page, "SELECT 1");
   await page.getByRole("textbox", { name: "Query tag" }).fill(" nightly ");
+  await fitsEverywhere(page, toolbar);
   await run.click();
   await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
   await page.getByRole("textbox", { name: "Query tag" }).fill("  ");
