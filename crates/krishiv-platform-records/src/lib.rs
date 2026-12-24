@@ -32,6 +32,7 @@
 pub mod alert_routes;
 pub mod alerts;
 pub mod audit;
+pub mod claim;
 pub mod collect;
 pub mod diagnoses;
 pub mod diagnosis;
@@ -45,6 +46,9 @@ mod job;
 pub mod late;
 pub mod lineage;
 pub mod queries;
+pub mod report;
+pub mod report_expire;
+pub mod report_route;
 pub mod serve;
 pub mod split;
 pub mod system_lineage;
@@ -60,6 +64,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = queries::query_entries();
     entries.extend(audit::audit_entries());
     entries.extend(ingest::ingest_entries());
+    entries.extend(report_route::report_entries());
     entries.extend(alert_routes::alert_rule_entries());
     entries
 }

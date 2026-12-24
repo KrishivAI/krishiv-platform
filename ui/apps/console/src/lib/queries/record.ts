@@ -22,6 +22,10 @@ export type QueryDetail = {
   plan_pending: boolean;
   title: string | null;
   text: string | null;
+  /** The compute itself reported the query. */
+  reported: boolean;
+  /** The text is kept from the caller, who may not manage the compute that reported it. */
+  text_hidden: boolean;
   person: string | null;
   source: QuerySource;
   source_name: string | null;
@@ -76,6 +80,8 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
     plan_pending: false,
     title: null,
     text: r.statement_text ?? null,
+    reported: r.reported_by === "compute",
+    text_hidden: r.statement_hidden,
     person: r.principal_name ?? r.principal_id ?? null,
     source: (SOURCES.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,

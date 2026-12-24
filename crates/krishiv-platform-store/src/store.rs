@@ -457,6 +457,12 @@ impl Store {
         })
     }
 
+    /// The application role's pool, for the report token's lookup only: it runs before the organization is known, so no
+    /// tenant transaction can hold it.
+    pub(crate) fn app_pool(&self) -> &PgPool {
+        &self.app
+    }
+
     /// The cross-organization pool, for the queue's `LISTEN` connection only.
     pub(crate) fn cross_org_pool(&self) -> &PgPool {
         &self.cross_org

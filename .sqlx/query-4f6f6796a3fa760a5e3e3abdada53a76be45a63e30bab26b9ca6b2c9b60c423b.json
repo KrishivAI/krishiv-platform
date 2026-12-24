@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (extract(epoch FROM last_report_at) * 1000000)::bigint AS last_us, CASE WHEN day = (now() AT TIME ZONE 'UTC')::date THEN rows_today ELSE 0 END AS \"taken!\", CASE WHEN day = (now() AT TIME ZONE 'UTC')::date THEN not_taken ELSE 0 END AS \"not_taken!\" FROM compute_report_state WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "taken!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "not_taken!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4f6f6796a3fa760a5e3e3abdada53a76be45a63e30bab26b9ca6b2c9b60c423b"
+}

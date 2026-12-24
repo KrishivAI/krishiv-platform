@@ -59,6 +59,7 @@
 
   // This tab's code is loaded when it is opened: the page stays inside its size budget (U5).
   const shareActions = () => import("#lib/share/ShareActions.svelte");
+  const reportsPanel = () => import("#lib/computes/ReportsPanel.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
 
   type Tab = DetailTab;
@@ -544,6 +545,14 @@
             </div>
           {/if}
         </section>
+      {/if}
+
+      {#if tab === "settings" && registered && rights(c).manage}
+        <Lazy load={reportsPanel}>
+          {#snippet children(ReportsPanel)}
+            {#key `${ws}/${name}`}<ReportsPanel {ws} compute={name} />{/key}
+          {/snippet}
+        </Lazy>
       {/if}
 
       {#if tab === "settings"}

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"live!\" FROM compute_report_tokens WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "live!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "83f9ba4f95bf33d93dd1217fbc488d5053bafcd72033a8808e96e8b09656108c"
+}

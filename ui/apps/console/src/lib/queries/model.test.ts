@@ -34,6 +34,8 @@ const record = (over: Partial<QueryRecord>): QueryRecord => {
     state: "finished",
     source: "sql_editor",
     statement_text: "SELECT 1",
+    statement_hidden: false,
+    reported_by: "platform",
     principal_id: "usr_asha",
     principal_name: "Asha Rao",
     submitted_at: "2026-12-01T11:00:00Z",
@@ -45,6 +47,14 @@ const IDS = { me: "usr_asha", compute: undefined };
 const row = (over: Partial<QueryRecord>) => summaryOf(record(over), "usr_asha", () => undefined);
 
 describe("summaryOf", () => {
+  it("marks what a compute reported, and a text the caller may not see", () => {
+    expect(row({})).toMatchObject({ reported: false, text_hidden: false });
+    expect(row({ reported_by: "compute", statement_hidden: true, statement_text: null })).toMatchObject({
+      reported: true,
+      text_hidden: true,
+    });
+  });
+
   it("makes a row of a served record: names, milliseconds, mine", () => {
     const r = summaryOf(
       record({ wall_ns: 1_420_000_000, rows_read: 24, bytes_scanned: 512, compute_name: "old-name" }),
@@ -108,22 +118,30 @@ describe("inPhase", () => {
 describe("parseFilters", () => {
   it("defaults to me, any status, the last 24 hours", () => {
     expect(parseFilters(new URLSearchParams(""), true)).toEqual(DEFAULT_FILTERS);
-    expect(DEFAULT_FILTERS).toEqual({ person: "me", status: "", compute: "", source: "", time: "24h" });
+    expect(DEFAULT_FILTERS).toEqual({
+      person: "me",
+      status: "",
+      compute: "",
+      source: "",
+      reported: "",
+      time: "24h",
+    });
   });
 
   it("reads every filter from the address", () => {
-    const p = new URLSearchParams("person=everyone&status=failed&compute=etl-m&source=agent&time=1h");
+    const p = new URLSearchParams("person=everyone&status=failed&compute=etl-m&source=agent&reported=compute&time=1h");
     expect(parseFilters(p, true)).toEqual({
       person: "everyone",
       status: "failed",
       compute: "etl-m",
       source: "agent",
+      reported: "compute",
       time: "1h",
     });
   });
 
   it("drops everyone without Monitor and unknown values", () => {
-    const p = new URLSearchParams("person=everyone&status=lost&source=fax&time=3y");
+    const p = new URLSearchParams("person=everyone&status=lost&source=fax&reported=me&time=3y");
     expect(parseFilters(p, false)).toEqual(DEFAULT_FILTERS);
   });
 });
@@ -137,7 +155,14 @@ describe("filterSearch", () => {
   });
 
   it("round-trips through parseFilters", () => {
-    const f = { person: "everyone", status: "running", compute: "a b", source: "job_run", time: "30d" } as const;
+    const f = {
+      person: "everyone",
+      status: "running",
+      compute: "a b",
+      source: "job_run",
+      reported: "platform",
+      time: "30d",
+    } as const;
     expect(parseFilters(new URLSearchParams(filterSearch(f)), true)).toEqual(f);
   });
 });
@@ -150,6 +175,14 @@ describe("the two reads", () => {
     });
     expect(liveParams({ ...DEFAULT_FILTERS, status: "queued" }, IDS).status).toBe("queued");
     expect(liveParams({ ...DEFAULT_FILTERS, person: "everyone" }, IDS)).toEqual({});
+  });
+
+  it("asks for no person with what computes reported: such a record names none the platform knows", () => {
+    expect(liveParams({ ...DEFAULT_FILTERS, reported: "compute" }, IDS)).toEqual({ reported_by: "compute" });
+    expect(liveParams({ ...DEFAULT_FILTERS, reported: "platform" }, IDS)).toEqual({
+      person: "usr_asha",
+      reported_by: "platform",
+    });
   });
 
   it("a compute the page cannot name an id for is sent as its name (the server then lists none)", () => {

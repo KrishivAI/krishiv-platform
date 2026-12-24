@@ -28,6 +28,7 @@
     parseFilters,
     showsFinished,
     showsLive,
+    REPORTERS,
     SOURCES,
     sourceText,
     sourceWord,
@@ -194,6 +195,7 @@
         <select
           class="k-select"
           value={filters.person}
+          disabled={filters.reported === "compute"}
           onchange={(e) => setFilter("person", e.currentTarget.value === "everyone" ? "everyone" : "me")}
         >
           <option value="me">{m.personMe()}</option>
@@ -228,6 +230,17 @@
       >
         <option value="">{m.any()}</option>
         {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
+      </select>
+    </label>
+    <label class="c-filter">
+      <span>{m.filterReported()}</span>
+      <select
+        class="k-select"
+        value={filters.reported}
+        onchange={(e) => setFilter("reported", REPORTERS.find((r) => r === e.currentTarget.value) ?? "")}
+      >
+        <option value="">{m.any()}</option>
+        {#each REPORTERS as r (r)}<option value={r}>{r === "platform" ? m.byPlatform() : m.byCompute()}</option>{/each}
       </select>
     </label>
     <label class="c-filter">
@@ -269,6 +282,7 @@
                     {listText(q.text) || q.id}
                   </a>
                   <span class="qy-meta">{metaLine(q)}</span>
+                  {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
                   {#if q.state === "running"}
                     <span class="qy-meta">{m.elapsedLine({ elapsed: elapsed(q) })}</span>
                   {:else}
@@ -337,6 +351,7 @@
                       <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
                         {listText(q.text) || q.id}
                       </a>
+                      {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
                       {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
                     </td>
                     <td class="c-opt" data-label={m.colSource()}>{sourceText(q.source, q.source_name)}</td>
@@ -352,7 +367,7 @@
                       {q.bytes_read == null ? m.noValue() : dataBytes(q.bytes_read, loc)}
                     </td>
                     <td data-label={m.colActions()}>
-                      {#if q.state === "cancelled" && q.mine}
+                      {#if q.state === "cancelled" && q.mine && !q.text_hidden}
                         <button
                           class="k-btn k-btn--sm"
                           aria-label={m.runAgainName({ query: firstLine(q.text) })}

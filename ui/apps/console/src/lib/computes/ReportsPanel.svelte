@@ -1,0 +1,208 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- What a registered compute reports of its own queries, for those who manage it: the address and what arrived, and
+     its tokens with New and Revoke (asks once). A new token's text is kept nowhere but here while it is shown: mount
+     this in a `key` block on the compute. -->
+<script lang="ts">
+  import "#lib/tokens/tokens.css";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { api, body } from "#lib/api/client.ts";
+  import type { components } from "#lib/api/schema.gen.ts";
+  import { SECRET } from "#lib/api/secret.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import { computeReportsQuery } from "#lib/computes/queries.ts";
+  import { dataBytes } from "#lib/format.ts";
+  import * as m from "#lib/i18n/gen/computes.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+
+  type Token = components["schemas"]["ReportToken"];
+  type Created = components["schemas"]["CreatedReportToken"];
+
+  let { ws, compute }: { ws: string; compute: string } = $props();
+
+  const reports = createQuery(() => computeReportsQuery(ws, compute));
+  const client = useQueryClient();
+  const settled = () => client.invalidateQueries({ queryKey: computeReportsQuery(ws, compute).queryKey });
+  const nf = $derived(new Intl.NumberFormat(locale()));
+  const dateTime = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
+  );
+  const when = (at: string) => dateTime.format(new Date(at));
+
+  let created = $state<Created | undefined>();
+  let copied = $state(false);
+  let revoking = $state<Token | undefined>();
+  let revokeOpen = $state(false);
+
+  const create = createMutation(() => ({
+    ...SECRET,
+    mutationFn: async () =>
+      body(
+        await api.POST("/api/v1/w/{ws}/computes/{compute}/report-tokens", {
+          params: { path: { ws, compute } },
+          body: {},
+        }),
+      ),
+    onMutate: () => revoke.reset(),
+    onSuccess: (answer: Created) => {
+      created = answer;
+      // The secret is now only in `created`, which Done empties.
+      create.reset();
+      copied = false;
+    },
+    onSettled: settled,
+  }));
+
+  const revoke = createMutation(() => ({
+    mutationFn: async (t: Token) => {
+      body(
+        await api.DELETE("/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}", {
+          params: { path: { ws, compute, token: t.id } },
+        }),
+      );
+    },
+    onSuccess: (_: void, t: Token) => {
+      if (created?.token.id === t.id) created = undefined;
+    },
+    onSettled: () => {
+      revokeOpen = false;
+      return settled();
+    },
+  }));
+
+  async function copy() {
+    if (!created) return;
+    try {
+      await navigator.clipboard.writeText(created.secret);
+      copied = true;
+    } catch {
+      // No clipboard (an insecure origin, a denied permission): the secret is on the page to select by hand.
+    }
+  }
+</script>
+
+<section class="k-panel" aria-labelledby="reports-h">
+  <div class="k-panel-head"><h2 id="reports-h">{m.reportsTitle()}</h2></div>
+  <div class="k-panel-body stack">
+    <p>{m.reportsBody()}</p>
+    {#if reports.isPending}
+      <Loading lines={3} />
+    {:else if reports.isError}
+      <ErrorState read error={reports.error} onRetry={() => reports.refetch()} />
+    {:else}
+      {@const r = reports.data.reports}
+      <dl class="kv">
+        <dt>{m.reportsAddress()}</dt>
+        <dd><code>{location.origin}{r.path}</code></dd>
+        <dt>{m.reportsLast()}</dt>
+        <dd>{r.last_report_at ? when(r.last_report_at) : m.reportsNever()}</dd>
+        <dt>{m.reportsToday()}</dt>
+        <dd>{nf.format(r.taken_today)}</dd>
+        <dt>{m.reportsNotTaken()}</dt>
+        <dd>{nf.format(r.not_taken_today)}</dd>
+        <dt>{m.reportsGaps()}</dt>
+        <dd>{m.reportsGapsLine({ count: r.gaps, size: dataBytes(r.lost_bytes, locale()) })}</dd>
+      </dl>
+
+      <div class="t-head">
+        <h3>{m.reportTokens()}</h3>
+        <button class="k-btn" disabled={create.isPending || created !== undefined} onclick={() => create.mutate()}>
+          {create.isPending ? m.reportTokenCreating() : m.reportTokenNew()}
+        </button>
+      </div>
+      {#if create.isError}<ErrorState error={create.error} title={m.reportTokenCreateFailed()} />{/if}
+      {#if revoke.isError}<ErrorState error={revoke.error} title={m.reportTokenRevokeFailed()} />{/if}
+      {#if revoke.isSuccess}
+        <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{m.reportTokenRevoked()}</div>
+      {/if}
+      {#if created}
+        <div class="k-callout k-callout--ok t-secret" role="status">
+          <Icon name="check" />
+          <div class="stack">
+            <p>{m.reportTokenCreated()}</p>
+            <div class="t-secret-row">
+              <input
+                class="k-input mono"
+                readonly
+                value={created.secret}
+                aria-label={m.reportTokenLabel()}
+                onfocus={(e) => e.currentTarget.select()}
+              />
+              <button class="k-btn" onclick={copy}>
+                <Icon name={copied ? "check" : "copy"} />{copied ? m.copied() : m.copy()}
+              </button>
+              <button class="k-btn k-btn--ghost" onclick={() => (created = undefined)}>{m.reportTokenDone()}</button>
+            </div>
+          </div>
+        </div>
+      {/if}
+      {#if reports.data.items.length === 0}
+        <p class="muted">{m.reportTokensNone()}</p>
+      {:else}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.reportTokens()}>
+          <table class="k-grid k-grid--cards">
+            <thead>
+              <tr>
+                <th>{m.reportTokenCreatedAt()}</th>
+                <th>{m.reportTokenLastUsed()}</th>
+                <th>{m.reportTokenExpires()}</th>
+                <th><span class="sr-only">{m.reportTokenActions()}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each reports.data.items as t (t.id)}
+                <tr>
+                  <td class="lead" data-label={m.reportTokenCreatedAt()}>{when(t.created_at)}</td>
+                  <td data-label={m.reportTokenLastUsed()}>
+                    {t.last_used_at ? when(t.last_used_at) : m.reportTokenUnused()}
+                  </td>
+                  <td data-label={m.reportTokenExpires()}>
+                    {#if !t.expires_at}
+                      {m.reportTokenNoEnd()}
+                    {:else if Date.parse(t.expires_at) <= Date.now()}
+                      <span class="k-badge k-badge--err">{m.reportTokenExpired()}</span>
+                    {:else}
+                      {when(t.expires_at)}
+                    {/if}
+                  </td>
+                  <td data-label={m.reportTokenActions()}>
+                    <button
+                      class="k-btn k-btn--sm"
+                      aria-label={m.reportTokenRevokeName({ date: when(t.created_at) })}
+                      disabled={revoke.isPending}
+                      onclick={() => {
+                        revoking = t;
+                        revokeOpen = true;
+                      }}
+                    >
+                      {m.reportTokenRevoke()}
+                    </button>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+      <p class="sub">{m.reportTokensHelp()}</p>
+    {/if}
+  </div>
+</section>
+
+{#if revoking}
+  {@const t = revoking}
+  <Confirm
+    bind:open={revokeOpen}
+    title={m.reportTokenRevokeTitle()}
+    action={m.reportTokenRevoke()}
+    danger
+    busy={revoke.isPending}
+    onconfirm={() => revoke.mutate(t)}
+  >
+    <p>{m.reportTokenRevokeBody({ date: when(t.created_at) })}</p>
+  </Confirm>
+{/if}
