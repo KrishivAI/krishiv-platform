@@ -2724,6 +2724,7 @@ name = "krishiv-platform-jobs"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "jiff 0.2.46",
  "krishiv-platform-api",
  "krishiv-platform-sandbox-backend",
