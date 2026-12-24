@@ -562,7 +562,8 @@ pub(crate) async fn run(
     log(
         "compute_loop",
         if engine_access_check {
-            "members started from now on ask before they open a session"
+            "members started from now on ask before they open a session; a member that already runs does so once its \
+             compute is restarted"
         } else {
             "members started from now on open sessions without asking: no engine with the session-open check"
         },
