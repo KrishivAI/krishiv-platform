@@ -13,7 +13,7 @@
 //!
 //! **Verbs:** a list or a load needs only visibility; a namespace create `CREATE SCHEMA` on the catalog; a
 //! properties update and the drops `MANAGE` on the object; a rename `MANAGE` on the table and `CREATE TABLE` on
-//! the target namespace; a commit `WRITE` on the table.
+//! the target namespace; a commit `WRITE` on the table. Those of the views are in [`crate::iceberg::views`].
 //!
 //! **Not here yet, and each is owed before `platformd` mounts this router** (it mounts it once its [`Gate`]
 //! exists over the decision function, ID1-6):
@@ -23,7 +23,7 @@
 //!   of a schema whose `personal_of` is not the caller (AU-T4b's writer);
 //! - the request metrics, which read [`IcebergState::truncated_lists`] (OBS-A).
 //!
-//! Every write of a namespace or a table leaves an audit record and an event, and its refusal a record, as a load's
+//! Every write of a namespace, a table or a view leaves an audit record and an event, and its refusal a record, as a load's
 //! refusal does (`trace.rs`). So does a `404` of theirs that hides something (`Want`); a list, a `HEAD`, `getConfig` and
 //! a namespace's load leave none.
 //!
@@ -80,6 +80,7 @@ use crate::iceberg::load::load_table;
 use crate::iceberg::register::register_table;
 use crate::iceberg::store::{self, CatalogRow, SchemaRow, TableRow, Writer};
 use crate::iceberg::trace::{self, Act, Subject};
+use crate::iceberg::views;
 use crate::iceberg::wire::{
     CreateNamespaceRequest, ErrorModel, ErrorResponse, ListNamespacesResponse, ListTablesResponse,
     NamespaceResponse, RenameTableRequest, TableIdentifier, UpdateNamespacePropertiesRequest,
@@ -216,7 +217,7 @@ impl IcebergState {
     }
 
     /// Counts and logs a list the rounds' bound ended with no visible row.
-    fn truncated(&self, list: &'static str, scope: uuid::Uuid, support_id: SupportId) {
+    pub(crate) fn truncated(&self, list: &'static str, scope: uuid::Uuid, support_id: SupportId) {
         self.truncated_lists.fetch_add(1, Ordering::Relaxed);
         (self.notices)(&Notice {
             event: "iceberg.list_truncated",
@@ -363,6 +364,18 @@ pub fn routes(state: IcebergState) -> Router {
             get(load_credentials),
         )
         .route("/v1/{prefix}/tables/rename", post(rename_table))
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/views",
+            get(views::list_views).post(views::create_view),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/views/{view}",
+            get(views::load_view)
+                .head(views::view_exists)
+                .post(views::replace_view)
+                .delete(views::drop_view),
+        )
+        .route("/v1/{prefix}/views/rename", post(views::rename_view))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), admit))
         .with_state(state)
 }
@@ -449,7 +462,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
         })
     }
 }
-type Params = Query<BTreeMap<String, String>>;
+pub(crate) type Params = Query<BTreeMap<String, String>>;
 
 /// The caller, with its token's [`Cap`] (none for a caller with its holder's grants).
 pub(crate) fn caller(caught: Caught) -> Result<(Caller, Cap), IcebergError> {
@@ -474,7 +487,9 @@ async fn view(
     state.gate.view(caller, workspace_id).await
 }
 
-fn params(raw: Result<Params, QueryRejection>) -> Result<BTreeMap<String, String>, IcebergError> {
+pub(crate) fn params(
+    raw: Result<Params, QueryRejection>,
+) -> Result<BTreeMap<String, String>, IcebergError> {
     raw.map(|Query(q)| q)
         .map_err(|r| IcebergError::BadRequest(r.body_text()))
 }
@@ -493,7 +508,7 @@ pub(crate) fn json(value: impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-fn no_content() -> Response {
+pub(crate) fn no_content() -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -502,7 +517,7 @@ pub(crate) struct Scope {
     pub(crate) tx: TenantTx,
     /// The live branch the catalog is seen through, if the prefix names one.
     pub(crate) branch: Option<Branch>,
-    view: Box<dyn View>,
+    pub(crate) view: Box<dyn View>,
     cap: Cap,
     pub(crate) catalog: CatalogRow,
     pub(crate) writer: Writer,
@@ -878,7 +893,7 @@ pub(crate) struct Asked {
 }
 
 impl Scope {
-    fn by<'a>(&self, support_id: &'a str) -> trace::By<'a> {
+    pub(crate) fn by<'a>(&self, support_id: &'a str) -> trace::By<'a> {
         trace::By {
             writer: self.writer,
             token: self.token(),
@@ -967,12 +982,13 @@ fn verb_name(verb: Verb) -> &'static str {
         Verb::Write => "WRITE",
         Verb::Create(Kind::Schema) => "CREATE SCHEMA",
         Verb::Create(Kind::Table) => "CREATE TABLE",
+        Verb::Create(Kind::View) => "CREATE VIEW",
         Verb::Manage => "MANAGE",
     }
 }
 
 /// `pageToken` and `pageSize`: the position after which the page starts, in the list's `scope`, and its size.
-fn paging(
+pub(crate) fn paging(
     query: &BTreeMap<String, String>,
     scope: uuid::Uuid,
 ) -> Result<(Option<String>, usize), IcebergError> {

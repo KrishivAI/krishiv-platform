@@ -17,6 +17,7 @@ pub mod register;
 pub mod routes;
 pub mod store;
 pub(crate) mod trace;
+pub mod views;
 pub mod wire;
 
 use std::collections::BTreeMap;
@@ -45,6 +46,13 @@ pub const ENDPOINTS: &[&str] = &[
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "POST /v1/{prefix}/tables/rename",
+    "GET /v1/{prefix}/namespaces/{namespace}/views",
+    "POST /v1/{prefix}/namespaces/{namespace}/views",
+    "GET /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "HEAD /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "POST /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "DELETE /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "POST /v1/{prefix}/views/rename",
 ];
 
 /// The part of [`ENDPOINTS`] a zero-copy branch's warehouse serves (`crate::branches`): its `getConfig` answers this

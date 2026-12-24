@@ -41,6 +41,18 @@ pub enum IcebergError {
     /// The table does not exist or the caller cannot see it.
     #[error("the table `{0}` does not exist")]
     NoSuchTable(String),
+    /// The view does not exist or the caller cannot see it.
+    #[error("the view `{0}` does not exist")]
+    NoSuchView(String),
+    /// A live table or view of the target schema already has the name asked for a view.
+    #[error("a table or view `{0}` already exists")]
+    ViewExists(String),
+    /// Another replace of the view came first, or it is not the view the client read.
+    #[error("the view changed since it was read: {0}")]
+    ViewChanged(String),
+    /// A change of what a view's text does, or of whose rights it runs with, by someone who does not own it.
+    #[error("only the owner of a view may change {0}")]
+    ViewOwnerOnly(&'static str),
     /// A live namespace already has the name.
     #[error("the namespace `{0}` already exists")]
     NamespaceExists(String),
@@ -94,8 +106,8 @@ pub enum IcebergError {
     /// A commit brought a path outside its table's location.
     #[error("{0}")]
     PathOutsideTable(#[from] PathOutsideTable),
-    /// A create names a location other than the managed table's folder.
-    #[error("a managed table's location is its folder `{0}`; the create named another")]
+    /// A request names a location other than the managed table's or view's folder.
+    #[error("a managed table's or view's location is its folder `{0}`; the request named another")]
     ManagedLocation(String),
     /// A `registerTable` in a managed catalog.
     #[error("a managed catalog does not register tables: create the table and commit to it")]
@@ -163,7 +175,9 @@ impl IcebergError {
     pub fn is_conflict(&self) -> bool {
         matches!(
             self,
-            Self::CommitFailed(_) | Self::Branch(BranchCommitError::Stale { .. })
+            Self::CommitFailed(_)
+                | Self::ViewChanged(_)
+                | Self::Branch(BranchCommitError::Stale { .. })
         )
     }
 
@@ -174,10 +188,13 @@ impl IcebergError {
             Self::NoSuchWarehouse(_)
             | Self::WarehouseRenamed { .. }
             | Self::NoSuchNamespace(_)
-            | Self::NoSuchTable(_) => 404,
+            | Self::NoSuchTable(_)
+            | Self::NoSuchView(_) => 404,
             Self::NamespaceExists(_)
             | Self::CatalogExists(_)
             | Self::TableExists(_)
+            | Self::ViewExists(_)
+            | Self::ViewChanged(_)
             | Self::NamespaceNotEmpty(_)
             | Self::CommitFailed(_)
             | Self::CommitDeadline
@@ -196,6 +213,7 @@ impl IcebergError {
             Self::NotAuthorized => 401,
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
+            | Self::ViewOwnerOnly(_)
             | Self::PrincipalRequired(_)
             | Self::PolicyRequiresEngine(_)
             | Self::KeyRefused => 403,
@@ -215,13 +233,16 @@ impl IcebergError {
             Self::Admission(e) => e.kind(),
             Self::NoSuchNamespace(_) => "NoSuchNamespaceException",
             Self::NoSuchTable(_) => "NoSuchTableException",
-            Self::NamespaceExists(_) | Self::CatalogExists(_) | Self::TableExists(_) => {
-                "AlreadyExistsException"
-            }
+            Self::NoSuchView(_) => "NoSuchViewException",
+            Self::NamespaceExists(_)
+            | Self::CatalogExists(_)
+            | Self::TableExists(_)
+            | Self::ViewExists(_) => "AlreadyExistsException",
             Self::NamespaceNotEmpty(_) => "NamespaceNotEmptyException",
-            Self::CommitFailed(_) | Self::CommitDeadline | Self::ObjectStore(_) => {
-                "CommitFailedException"
-            }
+            Self::CommitFailed(_)
+            | Self::ViewChanged(_)
+            | Self::CommitDeadline
+            | Self::ObjectStore(_) => "CommitFailedException",
             Self::NestedNamespace(_)
             | Self::BadName(_)
             | Self::BadRequest(_)
@@ -242,6 +263,7 @@ impl IcebergError {
             | Self::PrincipalRequired(_)
             | Self::PolicyRequiresEngine(_)
             | Self::KeyRefused
+            | Self::ViewOwnerOnly(_)
             | Self::Hook(_) => "ForbiddenException",
             Self::TooManyKeys { .. } => "TooManyRequestsException",
             Self::KeysUnavailable(_) => "ServiceUnavailableException",
@@ -387,6 +409,26 @@ mod tests {
                 IcebergError::NoSuchTable("a.b".into()),
                 404,
                 "NoSuchTableException",
+            ),
+            (
+                IcebergError::NoSuchView("a.b".into()),
+                404,
+                "NoSuchViewException",
+            ),
+            (
+                IcebergError::ViewExists("a.b".into()),
+                409,
+                "AlreadyExistsException",
+            ),
+            (
+                IcebergError::ViewChanged("a.b".into()),
+                409,
+                "CommitFailedException",
+            ),
+            (
+                IcebergError::ViewOwnerOnly("changing its text"),
+                403,
+                "ForbiddenException",
             ),
             (
                 IcebergError::NamespaceExists("a".into()),
@@ -554,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_changed_table_is_a_conflict() {
+    fn only_a_changed_table_or_view_is_a_conflict() {
         let stale = BranchCommitError::Stale {
             expected: Some(1),
             found: Some(2),
@@ -562,6 +604,7 @@ mod tests {
         for e in [
             IcebergError::CommitFailed(CommitFailed("x".into())),
             IcebergError::Branch(stale),
+            IcebergError::ViewChanged("x".into()),
         ] {
             assert!(e.is_conflict(), "{e:?}");
         }

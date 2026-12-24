@@ -50,6 +50,8 @@ mod branch_warehouse;
 mod hidden_refusals;
 #[path = "iceberg_routes/keys.rs"]
 mod keys;
+#[path = "iceberg_routes/views.rs"]
+mod views;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -81,6 +83,11 @@ impl View for Fixed {
                 schema,
                 table,
             } => vec![&catalog.name, &schema.name, &table.name],
+            Object::View {
+                catalog,
+                schema,
+                view,
+            } => vec![&catalog.name, &schema.name, &view.name],
         };
         names.iter().all(|n| !self.hidden.contains(n.as_str()))
     }
@@ -266,6 +273,7 @@ fn all_verbs() -> Vec<Verb> {
         Verb::Manage,
         Verb::Create(Kind::Schema),
         Verb::Create(Kind::Table),
+        Verb::Create(Kind::View),
     ]
 }
 
@@ -1696,7 +1704,7 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
         verbs: all_verbs(),
         ..Fixed::default()
     });
-    // `n` and `t` exist, so no mounted operation answers an empty `404` (the router's answer to an unmounted one).
+    // `n`, `t` and `v` exist, so no mounted operation answers an empty `404` (the router's answer to an unmounted one).
     call(
         &app,
         Method::POST,
@@ -1705,6 +1713,9 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
     )
     .await?;
     w.table("n", "t").await?;
+    let views = format!("/iceberg/v1/{}/namespaces/n/views", w.prefix());
+    let (status, body) = call(&app, Method::POST, &views, Some(views::new_view("v"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (_, config) = call(
         &app,
         Method::GET,
@@ -1728,6 +1739,7 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
             path.replace("{prefix}", &prefix)
                 .replace("{namespace}", "n")
                 .replace("{table}", "t")
+                .replace("{view}", "v")
         );
         for method in methods {
             let method = Method::from_bytes(method.as_bytes())?;
