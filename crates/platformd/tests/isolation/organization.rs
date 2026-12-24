@@ -3,6 +3,8 @@
 //! The organization, its people, teams, service principals, identity providers and workspaces.
 
 use axum::http::StatusCode;
+use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_types::{
     OidcProviderId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, TrustRuleId,
 };
@@ -159,15 +161,26 @@ impl Ids {
         }
     }
 
-    /// The side's own. The token is made through the API; the trust rule is planted, because making one takes a
-    /// session and this suite signs in with tokens.
+    /// The side's own. The token and the trust rule are planted, because making one through the API takes a session
+    /// and this suite signs in with tokens.
     async fn of(w: &World, side: &Side) -> Result<Self, Box<dyn std::error::Error>> {
         let sp = ServicePrincipalId::from_uuid(side.sp).to_string();
-        let uri = format!("/api/v1/org/service-principals/{sp}/tokens");
-        let (status, made) = w
-            .send(side, "POST", &uri, Some(json!({"name": "loader"})))
-            .await?;
-        assert_eq!(status, StatusCode::CREATED, "POST {uri}: {made}");
+        let mut tx = w.db.store.organization(side.org).await?;
+        let made = token::create(
+            &mut tx,
+            side.org,
+            &NewRow {
+                kind: TokenKind::Service,
+                principal_id: side.sp,
+                name: "loader",
+                scope: TokenScope::Read,
+                expiry: Expiry::Longest,
+                workspaces: &[],
+            },
+        )
+        .await?
+        .map_err(|r| format!("the token is made: {r:?}"))?;
+        tx.commit().await?;
         let rule = Uuid::new_v4();
         exec(
             &w.db,
@@ -183,7 +196,7 @@ impl Ids {
             person: PersonId::from_uuid(side.admin).to_string(),
             team: TeamId::from_uuid(side.team).to_string(),
             sp,
-            token: made["token"]["id"].as_str().ok_or("a token id")?.to_owned(),
+            token: made.id.to_string(),
             rule: TrustRuleId::from_uuid(rule).to_string(),
         })
     }
@@ -197,7 +210,7 @@ impl Ids {
 
     /// Every change of a principal a token may ask for; `member` is a principal of the caller's own. Adding a person,
     /// `:reinvite`, `:reset-credentials` and making a trust rule take a session, which is refused before the id is
-    /// looked at.
+    /// looked at. Making a service principal's token takes one too, but the service principal is looked up first.
     fn changes(&self, member: &str) -> Vec<(&'static str, String, Option<Value>)> {
         let person = format!("/api/v1/org/people/{}", self.person);
         let team = format!("/api/v1/org/teams/{}", self.team);
