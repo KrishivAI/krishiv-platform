@@ -1225,6 +1225,19 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krishiv_platform_api::access::capped;
+    use krishiv_platform_api::{CapScope, TokenCap};
+
+    #[test]
+    fn a_run_token_starts_and_cancels_runs_and_no_more() {
+        let cap = TokenCap {
+            scope: CapScope::Run,
+            workspaces: Vec::new().into(),
+        };
+        let covered = |entry: &RouteEntry| capped(&cap, entry, "use", "workspace", &[]).is_none();
+        assert!(covered(&RUN_JOB) && covered(&CANCEL_RUN));
+        assert!(!covered(&REPAIR_RUN) && !covered(&crate::jobs::CREATE_JOB));
+    }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
