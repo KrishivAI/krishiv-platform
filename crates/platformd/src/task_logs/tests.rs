@@ -312,11 +312,11 @@ async fn logs_that_cannot_be_deleted_hold_up_no_other_run_and_are_tried_again() 
         ended_run(&db, writer, 50).await?,
         ended_run(&db, writer, 40).await?,
     );
-    // A file where the run's folder should be cannot be listed as a folder.
+    // A link where the run's folder should be is refused, never followed.
     let jobs = root.path().join(format!("{folder}jobs"));
     std::fs::create_dir_all(&jobs)?;
     let in_the_way = jobs.join(stuck.attempt.run_id.to_string());
-    std::fs::write(&in_the_way, b"x")?;
+    std::os::unix::fs::symlink(root.path(), &in_the_way)?;
 
     let work = LogRetention::over(&db.store, files, 30);
     removal(&db, &work).await?;
@@ -372,7 +372,7 @@ async fn a_slow_failure_ends_the_turn_of_its_workspace_only() -> TestResult {
     let jobs = root.path().join(format!("{folder}jobs"));
     std::fs::create_dir_all(&jobs)?;
     let in_the_way = jobs.join(stuck.attempt.run_id.to_string());
-    std::fs::write(&in_the_way, b"x")?;
+    std::os::unix::fs::symlink(root.path(), &in_the_way)?;
 
     // Every failure counts as a slow one.
     let mut work = LogRetention::over(&db.store, files, 30);

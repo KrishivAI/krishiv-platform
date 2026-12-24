@@ -62,8 +62,8 @@ struct Area {
     /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
     /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
     /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
-    /// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
-    /// device request that was never begun, and a token that a console session does not have. The volume file routes are
+    /// 409 is the state of what the walk planted. Their 503 is the log store that this World does not
+    /// have. A 400 or 404 for all four is a route of the caller's own: a passkey or a device request that was never begun, and a token that a console session does not have. The volume file routes are
     /// not mounted in this World, so their 404s are the router's own and prove nothing about access: their refusals, with
     /// an own-volume positive control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and
     /// `audit_records/`.)

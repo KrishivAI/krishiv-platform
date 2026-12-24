@@ -617,7 +617,11 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = krishiv_platform_jobs::mount(
         router,
         &jobs,
-        &RunLogs::new(jobs.clone(), None, FollowLimits::default()),
+        &RunLogs::new(
+            jobs.clone(),
+            Some(Arc::new(jobs::HolderLogs)),
+            FollowLimits::default(),
+        ),
     )?;
     let projects = Projects::new(
         db.store.clone(),

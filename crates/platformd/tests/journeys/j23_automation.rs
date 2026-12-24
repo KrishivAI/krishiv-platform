@@ -359,7 +359,7 @@ async fn s06_a_job_that_keeps_failing_pauses_itself() -> Step {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s07_every_run_is_audited_as_the_service_identity() -> Step {
-    let install = Install::start().await?;
+    let install = Install::start_without_engine(21_560..=21_569).await?;
     let robot = Robot::new(&install).await?;
     let job = robot
         .create(&json!({

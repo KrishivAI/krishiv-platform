@@ -224,6 +224,14 @@ impl Install {
         Self::configured(None, Some((engine, ports))).await
     }
 
+    /// [`Install::start_with_engine`] with an engine binary that is not there: the scheduler starts runs, and no compute
+    /// of theirs starts.
+    pub(crate) async fn start_without_engine(
+        ports: RangeInclusive<u16>,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::configured(None, Some(("/nonexistent/krishiv".to_owned(), ports))).await
+    }
+
     /// [`Install::start`] with an object store. The test's store is on loopback, which serves a console opened on this
     /// machine only.
     pub(crate) async fn start_with(
