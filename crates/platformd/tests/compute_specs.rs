@@ -3,7 +3,7 @@
 //! The `local` compute loop's spec resolver and readiness probe over the install authority (J6-A2), without a
 //! database: a member's spec carries a server certificate whose one name is the member's, the program trust and a
 //! token the signer made; the probe, against a TLS fake engine serving that certificate and requiring the program
-//! certificate, identifies the member below the floor by the verified name, reports no member for a revision-5
+//! certificate, identifies the member below the floor by the verified name, reports no member for a revision-6
 //! engine with an empty id, and leaves unreported another member's name, another install's program certificate and
 //! this member's name under another install's root. With the catalogs wired (J6-E4, Postgres), a member declares
 //! its own workspace's live catalogs and `samples`, confined to its managed folder.
@@ -28,7 +28,7 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_engine_client::fake::{self, Admin};
 use krishiv_platform_identity::authority::{
-    Authority, ISSUER_LIFE, LOCK_WAIT, ProgramCertificate, ROLE_STATEMENTS,
+    Authority, ISSUER_LIFE, LOCK_WAIT, StatementsCertificate,
 };
 use krishiv_platform_testkit::TestDb;
 use platformd::compute_specs::{
@@ -60,17 +60,13 @@ impl MemberCredentials for Fixed {
     }
 }
 
-fn certificate() -> Result<Arc<ProgramCertificate>, Box<dyn Error>> {
+fn certificate() -> Result<Arc<StatementsCertificate>, Box<dyn Error>> {
     let now = SystemTime::now();
     let authority = Arc::new(Authority::create(&Uuid::new_v4().to_string(), now)?);
-    Ok(Arc::new(ProgramCertificate::new(
-        authority,
-        ROLE_STATEMENTS,
-        now,
-    )?))
+    Ok(Arc::new(StatementsCertificate::new(authority, now)?))
 }
 
-fn probe_of(certificate: &Arc<ProgramCertificate>) -> AdminProbe {
+fn probe_of(certificate: &Arc<StatementsCertificate>) -> AdminProbe {
     let certificate = Arc::clone(certificate);
     AdminProbe::new(Arc::new(move || {
         let pair = certificate.current(SystemTime::now()).ok()?;
@@ -83,7 +79,7 @@ fn probe_of(certificate: &Arc<ProgramCertificate>) -> AdminProbe {
     }))
 }
 
-fn specs(certificate: &Arc<ProgramCertificate>, member_id: bool) -> PlatformSpecs {
+fn specs(certificate: &Arc<StatementsCertificate>, member_id: bool) -> PlatformSpecs {
     PlatformSpecs::new(
         MemberEngine {
             artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
@@ -216,10 +212,7 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
     );
     assert_eq!(
         spec.trust.client_ca_pem,
-        certificate
-            .authority()
-            .member_trust(ROLE_STATEMENTS)?
-            .program_ca_pem
+        certificate.authority().program_ca_pem()
     );
     assert_ne!(spec.trust.client_ca_pem, certificate.authority().root_pem());
     // The groups of the compute's profile, without its limits: those answer `pending` until the pass sets them.
@@ -296,11 +289,7 @@ async fn a_renewed_authority_changes_a_running_members_trust_version_and_files()
     let install = Uuid::new_v4().to_string();
     let (old, _) = Authority::load_or_create(&dir, &install, now - ISSUER_LIFE + 20 * DAY)?;
     let root = old.root_sha256()?;
-    let certificate = Arc::new(ProgramCertificate::new(
-        Arc::new(old),
-        ROLE_STATEMENTS,
-        now,
-    )?);
+    let certificate = Arc::new(StatementsCertificate::new(Arc::new(old), now)?);
     let specs = specs(&certificate, false);
     let (key, row) = (key(), member(Uuid::new_v4(), None, None));
     let before = specs
@@ -349,7 +338,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
     )
     .await?;
     fake.lock().admin = Admin {
-        revision: 4,
+        revision: 5,
         member_id: String::new(),
         not_ready: false,
         ..Admin::default()
@@ -391,10 +380,10 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         None,
         "this member's name under another root: unreported"
     );
-    // Revision 5 with an empty member id (a CM-E1 engine started without `krishiv.server.memberId`, the flag set
+    // Revision 6 with an empty member id (a CM-E1 engine started without `krishiv.server.memberId`, the flag set
     // `false`): a report of no member, so the start fails as answered wrong.
     fake.lock().admin = Admin {
-        revision: 5,
+        revision: 6,
         member_id: String::new(),
         not_ready: false,
         ..Admin::default()
@@ -403,10 +392,10 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         probe.probe(admin, MemberId(id)).await,
         Some(Identity { member: None })
     );
-    // From revision 5 the report is the engine's, not the name.
+    // From revision 6 the report is the engine's, not the name.
     let other = Uuid::new_v4();
     fake.lock().admin = Admin {
-        revision: 5,
+        revision: 6,
         member_id: other.to_string(),
         not_ready: false,
         ..Admin::default()

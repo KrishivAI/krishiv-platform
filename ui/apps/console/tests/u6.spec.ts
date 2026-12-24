@@ -114,9 +114,11 @@ const PAGES: {
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 20 : 19 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
+  { path: "/w/acme/settings/tags", ready: "Tags", controls: 25 },
+  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 22 },
   { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
@@ -142,7 +144,7 @@ const PAGES: {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 23,
+    controls: 29,
   },
   { path: "/org/agents", ready: "Agents", controls: 25 },
   { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 25 },
