@@ -511,11 +511,9 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "seq",
             "submitted_seen",
             "state_seq",
-            "progress",
-            "progress_partial",
         ],
         why: "the ingest loop's upsert and the statement housekeeping's platform end of a statement's query, every \
-              column but updated_at (AU-T2, J6-D)",
+              column but updated_at and a running query's samples (AU-T2, J6-D)",
     },
     XorgColumnGrant {
         table: "query_live",

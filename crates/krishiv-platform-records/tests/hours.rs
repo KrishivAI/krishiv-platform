@@ -9,9 +9,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_collector::reader::{Line, Position};
+use krishiv_platform_collector::run::IngestBatch;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::{Due, MARGIN, Outcome, UsageSplit, due};
+use krishiv_platform_records::ingest::Window;
 use krishiv_platform_records::late::{Paid, UsageLate, waiting};
+use krishiv_platform_records::write::{Member, ingest};
 use krishiv_platform_store::cost_tag_values::{MAX_CLIENT_VALUES, Place, admit};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_store::records::counters::RecordsCounters;
@@ -178,6 +182,68 @@ impl Fixture {
             Value::Object(progress),
         ))
         .await
+    }
+
+    /// The member sends the `Progress` of worker `w1` of each query, `(query, number, CPU time)`, from line `first`.
+    async fn sends(&self, first: u64, samples: &[(&str, u64, Option<i64>)]) -> TestResult {
+        let now = Timestamp::now();
+        let compute = self.compute.to_string();
+        let records: Vec<Line> = samples
+            .iter()
+            .zip(first..)
+            .map(|((query, seq, cpu), line)| {
+                let text = json!({
+                    "schema": "krishiv.event.v1", "minor": 1, "seq": line, "emitted_at_ms": now.as_millisecond(),
+                    "query": {
+                        "query_id": query, "session_id": "s", "principal": "p", "delegated_by": null,
+                        "compute_id": compute, "trace_id": null, "tags": {}, "stage_id": null, "task_id": null,
+                        "attempt": null, "worker_id": null,
+                    },
+                    "kind": "progress",
+                    "usage": {
+                        "record_id": {"session_id": "s", "query_id": query, "worker_id": "w1", "seq": seq},
+                        "kind": "progress", "principal": "p", "delegated_by": null, "session_id": "s",
+                        "compute_id": compute, "workload_class": "interactive", "resource_group": "default",
+                        "statement_class": "query", "window_start_ms": 0, "window_end_ms": 0,
+                        "wall_ns": 1_800_000_000_000_i64, "queued_ns": 0, "cpu_ns": cpu, "bytes_scanned": 0,
+                        "rows_read": 0, "files_read": 0, "bytes_written": null, "rows_written": null,
+                        "files_written": null, "spill_bytes": 0, "spill_files": 0, "peak_memory_bytes": 0,
+                        "result_cache_hit": false,
+                    },
+                })
+                .to_string();
+                Line {
+                    generation: 1,
+                    line,
+                    text,
+                    lost_before: 0,
+                }
+            })
+            .collect();
+        let sent = u64::try_from(records.len())?;
+        let batch = IngestBatch {
+            through: Position {
+                generation: 1,
+                line: records.last().ok_or("no samples")?.line,
+            },
+            records,
+            final_batch: false,
+            read_through: None,
+            lost: None,
+        };
+        let member = Member {
+            org_id: self.org,
+            workspace_id: self.ws,
+            compute_id: compute,
+            member_id: self.member.to_string(),
+        };
+        let window = Window {
+            today: now.to_zoned(jiff::tz::TimeZone::UTC).date(),
+            oldest_kept: None,
+        };
+        let written = ingest(&self.db.store, &member, batch, window).await?;
+        assert_eq!(written.applied, sent, "{written:?}");
+        Ok(())
     }
 
     /// The member's events are known through `through`, with the margin off.
@@ -634,6 +700,51 @@ async fn running_queries_share_by_cpu_once_each_has_a_sample() -> TestResult {
         .await?;
     assert_eq!(f.split(h).await?, Outcome::Written);
     assert_eq!(f.rows(h).await?, by_wall);
+    Ok(())
+}
+
+/// From the member's `Progress` events to the hour's rows.
+#[tokio::test]
+async fn the_samples_a_member_sends_split_its_open_hour() -> TestResult {
+    let f = Fixture::new().await?;
+    let h = f.hour - HOUR;
+    let wall = 1_800_000_000_000;
+    f.ran(h, None, true).await?;
+    f.runs("a", h).await?;
+    f.runs("b", h).await?;
+
+    // The CPU time of `b` was not counted: by wall time.
+    f.sends(1, &[("a", 1, Some(wall / 2 * 3)), ("b", 1, None)])
+        .await?;
+    f.read(h + 2 * HOUR).await?;
+    assert_eq!(f.split(h).await?, Outcome::Written);
+    assert_eq!(
+        f.rows(h).await?,
+        [
+            row("query", Some("a"), true, 30 * MINUTE, 30 * MINUTE),
+            row("query", Some("b"), true, 30 * MINUTE, 30 * MINUTE),
+        ]
+    );
+
+    // Its next sample has it: three to one.
+    f.sends(3, &[("b", 2, Some(wall / 2))]).await?;
+    f.read(h + 2 * HOUR).await?;
+    assert_eq!(f.split(h).await?, Outcome::Written);
+    assert_eq!(
+        f.rows(h).await?,
+        [
+            row("query", Some("a"), true, 45 * MINUTE, 0),
+            row("query", Some("b"), true, 15 * MINUTE, 0),
+        ]
+    );
+
+    // A sum past the largest number is that number, not an error: the hour is still split in full.
+    let max = Some(i64::MAX);
+    f.sampled("a", &[("w1", 2, max, wall), ("w2", 1, max, wall)])
+        .await?;
+    assert_eq!(f.split(h).await?, Outcome::Written);
+    let total: i64 = f.rows(h).await?.iter().map(|r| r.3).sum();
+    assert_eq!(total, HOUR);
     Ok(())
 }
 

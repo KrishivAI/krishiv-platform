@@ -557,6 +557,10 @@ async fn apply(
     if let Some(start) = &start {
         cols.push(("started_at", json!(start)));
     }
+    if end && live.is_some() {
+        // The end's exact usage replaces the samples.
+        cols.push(("progress", Value::Null));
+    }
     let start = start.as_deref();
     let shown = event_state(&event.body, state);
     // The `query.state` this record sends, by the live row it leaves: the counter's next value.
@@ -721,6 +725,10 @@ const MAX_WORKER_ID: usize = 256;
 
 /// Keeps a `Progress` as its worker's sample when it is newer than the one there; whether it was kept. A worker that
 /// has none and gets none marks the row's samples as partial.
+///
+/// A sample counts from the query's start, so one that is lost, or comes before the query's row, is made good by its
+/// worker's next one; until then the sum is too low. A worker that starts again under the same id counts its samples
+/// from the beginning, and they are stale until they pass the number of the one kept.
 async fn set_progress(
     tx: &mut CrossOrgTx,
     member: &Member,

@@ -551,7 +551,8 @@ async fn count(
 
 /// The queries of [`COUNT_HISTORY`] and [`COUNT_RUNNING`]. A running one has no tags yet: they come with its
 /// end. Its CPU time so far is that of all its workers' newest samples, not known when one
-/// of them has none or was not kept; its wall time is the longest of theirs.
+/// of them has none or was not kept; its wall time is the longest of theirs. Until the end's exact usage the share is
+/// an estimate: workers that ran one after another count as if side by side.
 async fn queries(tx: &mut TenantTx, due: &Due, hour: Span) -> Result<Vec<PgRow>, StoreError> {
     Ok(sqlx::query(
         "SELECT session_id, query_id, (extract(epoch FROM started_at) * 1000000)::bigint AS started, \

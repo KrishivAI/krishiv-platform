@@ -1656,12 +1656,31 @@ async fn a_running_query_keeps_the_newest_sample_of_each_worker() -> TestResult 
     let after = state(&live(&mut admin).await?.ok_or("no live row")?)?;
     assert_eq!(after, before);
 
-    // After the end nothing is taken.
+    // The end empties the samples, and nothing is taken after it.
     post(&f, 8, &[finished(8, t - 4000, "succeeded")]).await?;
     let w = post(&f, 9, &[sample(9, t - 3000, "w1", 4, 400)]).await?;
     assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
-    assert_eq!(samples(&mut admin).await?, last);
+    assert!(samples(&mut admin).await?.is_empty());
     assert_eq!(history(&mut admin).await?.len(), 1);
+    Ok(())
+}
+
+/// The member itself has no worker id: an empty one is the same worker, and a CPU time that was not counted stays null.
+#[tokio::test]
+async fn a_sample_of_the_member_itself_keeps_a_cpu_time_that_was_not_counted() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let first = progress(2, t - 1000).replace(r#""cpu_ns":900"#, r#""cpu_ns":null"#);
+    post(&f, 1, &[started(1, t - 2000), first]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    let sql = "SELECT w.key, (w.value ->> 'seq')::bigint, (w.value ->> 'cpu_ns')::bigint \
+               FROM query_live, jsonb_each(progress) w";
+    let kept: Vec<(String, i64, Option<i64>)> = sqlx::query_as(sql).fetch_all(&mut admin).await?;
+    assert_eq!(kept, [(String::new(), 3, None)]);
+
+    let w = post(&f, 3, &[sample(3, t, "", 4, 70)]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    assert_eq!(samples(&mut admin).await?, [(String::new(), 4, 70)]);
     Ok(())
 }
 
