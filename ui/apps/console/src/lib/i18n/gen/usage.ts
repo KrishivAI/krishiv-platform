@@ -58,6 +58,8 @@ export const rowNotAttributed = (): string => msg("usage", "rowNotAttributed", "
 export const rowNotAttributedNote = (): string => msg("usage", "rowNotAttributedNote", "Compute time whose queries are not known");
 export const notMetered = (): string => msg("usage", "notMetered", "Not metered");
 export const notMeteredLine = (values: { names: string | number }): string => msg("usage", "notMeteredLine", "Not metered, so in no hours and no cost here: {names}.", values);
+export const reportedLine = (values: { names: string | number }): string => msg("usage", "reportedLine", "Reported by computes the platform does not run, so not checked and in no total here: {names}.", values);
+export const reportedOne = (values: { name: string | number; count: number }): string => plural("usage", "reportedOne", {"one":"{name} ({count} query)","other":"{name} ({count} queries)"} as { other: string }, values);
 export const costLine = (): string => msg("usage", "costLine", "Cost is at today's rates, in the smallest unit of your operator's currency.");
 export const notFinal = (): string => msg("usage", "notFinal", "The last hours of this period can still change.");
 export const coresMissing = (values: { sizes: string | number }): string => msg("usage", "coresMissing", "Some core hours are missing, because the cores of these sizes are not known: {sizes}.", values);
