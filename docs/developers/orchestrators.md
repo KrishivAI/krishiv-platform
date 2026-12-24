@@ -59,7 +59,7 @@ Poll until the run is over. Wait a few seconds between polls, and longer for a l
 | `failed` | A task failed with no retry left. | Fails. |
 | `timed_out` | The run's time limit passed. | Fails. |
 | `cancelled` | A person, a token or the job's overlap setting cancelled it. | Fails. |
-| `skipped` | A scheduled or triggered run met a run of the job that was still going, and the job skips then. Nothing ran. | Does not report success. |
+| `skipped` | A scheduled or triggered run met a run of the job that was still going, and the job skips then, or a scheduled time passed while the service was down. Nothing ran. | Does not report success. |
 
 A later release can add states. Treat a state you don't know as not over while `ended_at` is empty, and as a failure
 once `ended_at` is set. Never treat it as success.
