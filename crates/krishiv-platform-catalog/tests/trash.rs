@@ -1585,6 +1585,7 @@ async fn the_stop_of_requested_purges_is_per_workspace() -> TestResult {
     let want = [
         Held {
             for_files: 50,
+            stopped: None,
             workspaces: held,
         },
         Held::default(),
