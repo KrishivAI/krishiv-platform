@@ -209,6 +209,8 @@ impl BrowseRoutes {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "tests")]
+
     use super::*;
 
     fn event(subject_kind: &str) -> EventRow {
