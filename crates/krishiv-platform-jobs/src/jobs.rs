@@ -1060,8 +1060,27 @@ impl Jobs {
         let row = Self::find(tx, &job_text, false)
             .await?
             .ok_or_else(|| internal("the job just inserted is not found"))?;
+        // What the costs are charged to is on the record from the start, so each later change has its "before".
+        let team_is = row.owner_team.map(team_text);
+        let mut changes = Vec::new();
+        if team_is.is_some() {
+            changes.push(Change {
+                field: "owner_team_id",
+                before: None,
+                after: team_is.as_deref(),
+                secret: false,
+            });
+        }
+        if !tags.is_empty() {
+            changes.push(Change {
+                field: "cost_tags",
+                before: None,
+                after: Some(&row.cost_tags),
+                secret: false,
+            });
+        }
         let version = [("definition_version", "1")];
-        by.job(tx, &CREATE_JOB, (id, &row.name), &[], &version)
+        by.job(tx, &CREATE_JOB, (id, &row.name), &changes, &version)
             .await?;
         let job = job_of(&row)?;
         let location = format!("/api/v1/w/{}/jobs/{}", WorkspaceId::from_uuid(ws), job.id);

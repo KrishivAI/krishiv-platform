@@ -3,7 +3,8 @@
   The audit log shows a change of either.
 - Added: the workspace settings `owner_team.default` and `owner_team.required`. With the second one on, a new job needs
   a team, from the request or from the default.
-- Changed: a team that a job names, or a live workspace's default owner team, cannot be deleted; the answer says how many
-  there are. The default of a deleted workspace does not hold the team: it is cleared with the team, so a restored
-  workspace has no default owner team.
+- Changed: a team that a job names, or a live workspace's default owner team, cannot be deleted; the answer says how
+  many there are. The jobs of a deleted workspace hold the team until the workspace is purged, or is restored and its
+  jobs get another team. The default of a deleted workspace does not hold the team: it is cleared with the team, so a
+  restored workspace has no default owner team.
 - Upgrade: a migration adds the owner team and the cost tags to jobs and runs. Existing jobs and runs have neither.

@@ -37,8 +37,9 @@
 //! A team that costs are charged to is refused too (`409` [`Refused::Charged`]): a job names it as its owner team, or
 //! a live workspace as its default (`krishiv_platform_store::owner_team`). The answer has the counts and no names, for
 //! the admin may not see every workspace. The runs and the usage of the past keep the id and do not hold the team.
-//! The jobs of a deleted workspace count, because it can be restored with them; its default does not, and goes with
-//! the team, so a restored workspace names no team that is gone.
+//! The jobs of a deleted workspace count, because it can be restored with them: they hold the team until the workspace
+//! is purged, or is restored and its jobs get another team. Its default does not count, and goes with the team, so a
+//! restored workspace names no team that is gone.
 //!
 //! **Locks.** A member change holds the team's row `FOR NO KEY UPDATE` (the version raise), which a grant's or a
 //! membership's foreign-key check (`FOR KEY SHARE`) does not wait on; the delete holds it `FOR UPDATE` from the

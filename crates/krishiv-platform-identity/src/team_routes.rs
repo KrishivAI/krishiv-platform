@@ -180,7 +180,8 @@ fn refusal(refused: Refused) -> HttpError {
             .with_class(PRINCIPAL_IN_USE, None)
             .with_hint(
                 "Give the jobs another owner team and change the workspaces' default owner team, then delete the \
-                 team. You may not see all of them: ask the workspaces' admins.",
+                 team. You may not see all of them: ask the workspaces' admins. The jobs of a deleted workspace \
+                 count until the workspace is purged: restore it to change them, or wait.",
             )
             .with_facts(facts)
         }

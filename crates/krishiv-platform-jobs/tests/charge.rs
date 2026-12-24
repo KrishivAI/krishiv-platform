@@ -557,7 +557,7 @@ async fn the_audit_record_of_a_job_shows_a_change_of_its_team_and_tags() -> Test
 
     let mut conn = w.db.connect_admin().await?;
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT changes::text FROM audit_records WHERE workspace_id = $1 AND action = 'job.update' \
+        "SELECT changes::text FROM audit_records WHERE workspace_id = $1 AND action IN ('job.create', 'job.update') \
          ORDER BY at, insert_order",
     )
     .bind(w.workspace)
@@ -570,8 +570,9 @@ async fn the_audit_record_of_a_job_shows_a_change_of_its_team_and_tags() -> Test
         for change in &mut changes {
             if change["field"] == "cost_tags" {
                 for side in ["before", "after"] {
-                    let text = change[side].as_str().ok_or("tags are not a text")?;
-                    change[side] = serde_json::from_str(text)?;
+                    if let Some(text) = change[side].as_str() {
+                        change[side] = serde_json::from_str(text)?;
+                    }
                 }
             }
         }
@@ -580,6 +581,10 @@ async fn the_audit_record_of_a_job_shows_a_change_of_its_team_and_tags() -> Test
     assert_eq!(
         json!(found),
         json!([
+            [
+                {"field": "owner_team_id", "before": null, "after": team(w.mine)},
+                {"field": "cost_tags", "before": null, "after": {"project": "x"}},
+            ],
             [
                 {"field": "owner_team_id", "before": team(w.mine), "after": null},
                 {"field": "cost_tags", "before": {"project": "x"}, "after": {"project": "y"}},
