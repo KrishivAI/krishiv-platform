@@ -6,11 +6,13 @@
 # the same numbers each time. CodSpeed compares a pull request with main and reports the change on the pull request
 # (the `CodSpeed Performance Analysis` check). Not part of `gates-ready`. GitHub-hosted only: no secret, the upload
 # authenticates with the job's OIDC token, and nothing runs on vps2.
+# A draft pull request skips the job; marking it ready for review starts it.
 name: codspeed
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # CodSpeed starts it by hand to measure older commits of main.
   workflow_dispatch:
 permissions: {}
@@ -22,6 +24,7 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   benchmarks:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     permissions:
       contents: read
