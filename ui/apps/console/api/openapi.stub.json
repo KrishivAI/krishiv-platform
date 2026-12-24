@@ -22519,7 +22519,7 @@
             "type": "integer"
           },
           "active_tokens": {
-            "description": "API tokens that have not expired, people's and service principals'.",
+            "description": "API tokens that still work, people's and service principals': not expired, nor a CLI token unused too long.",
             "format": "int64",
             "type": "integer"
           },
@@ -22595,14 +22595,19 @@
             "type": "string"
           },
           "oidc_providers": {
-            "description": "The OIDC providers, by name.",
+            "description": "The first of the OIDC providers, by name.",
             "items": {
               "$ref": "#/components/schemas/OverviewProvider"
             },
             "type": "array"
+          },
+          "oidc_providers_total": {
+            "description": "How many OIDC providers there are.",
+            "format": "int64",
+            "type": "integer"
           }
         },
-        "required": ["methods", "oidc_providers"],
+        "required": ["methods", "oidc_providers", "oidc_providers_total"],
         "type": "object"
       },
       "OverviewSystem": {

@@ -4044,7 +4044,7 @@ export interface components {
       active: number;
       /**
        * Format: int64
-       * @description API tokens that have not expired, people's and service principals'.
+       * @description API tokens that still work, people's and service principals': not expired, nor a CLI token unused too long.
        */
       active_tokens: number;
       /**
@@ -4094,8 +4094,13 @@ export interface components {
     OverviewSignIn: {
       /** @description The method in force: `password_and_second_step`, `passkey_only` or `oidc_only`. */
       methods: string;
-      /** @description The OIDC providers, by name. */
+      /** @description The first of the OIDC providers, by name. */
       oidc_providers: components["schemas"]["OverviewProvider"][];
+      /**
+       * Format: int64
+       * @description How many OIDC providers there are.
+       */
+      oidc_providers_total: number;
     };
     /** @description The overview's system section; `GET /api/v1/org/system/health` has the parts. */
     OverviewSystem: {

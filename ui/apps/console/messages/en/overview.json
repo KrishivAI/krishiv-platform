@@ -1,6 +1,6 @@
 {
   "title": "Overview",
-  "intro": "The organization on one screen. Each number and name opens its page.",
+  "intro": "The organization on one screen. Linked numbers and names open their pages.",
   "forbiddenTitle": "Only organization admins see the overview",
   "forbiddenBody": "Ask an organization admin to make you one.",
   "attention": "Needs attention",

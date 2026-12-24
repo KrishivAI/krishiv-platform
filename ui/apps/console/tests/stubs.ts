@@ -50,6 +50,7 @@ export const OVERVIEW = {
   },
   sign_in: {
     methods: "password_and_second_step",
+    oidc_providers_total: 2,
     oidc_providers: [
       { name: "Acme Entra ID", enabled: true },
       { name: "Old Okta", enabled: false },

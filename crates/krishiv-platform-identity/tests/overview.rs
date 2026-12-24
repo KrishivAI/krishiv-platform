@@ -18,7 +18,7 @@ use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::overview::{self, Install};
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
-use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::token::{self, CLI_IDLE_DAYS, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
@@ -233,6 +233,7 @@ async fn a_new_organization_has_one_administrator_to_attend_to() -> TestResult {
     assert_eq!(body["people"]["active"], 1);
     assert_eq!(body["people"]["active_tokens"], 1);
     assert_eq!(body["sign_in"]["oidc_providers"], json!([]));
+    assert_eq!(body["sign_in"]["oidc_providers_total"], 0);
     assert_eq!(body["administrators"]["total"], 1);
     assert_eq!(body["administrators"]["items"][0]["name"], "Asha Rao");
     assert!(
@@ -314,6 +315,7 @@ async fn the_numbers_count_this_organization_and_what_its_pages_list() -> TestRe
         body["sign_in"]["oidc_providers"],
         json!([{"name": "IdP", "enabled": false}])
     );
+    assert_eq!(body["sign_in"]["oidc_providers_total"], 1);
     // Setup makes the first workspace; a deleted one and another organization's are left out.
     assert_eq!(body["workspaces"]["total"], 2);
     assert_eq!(names(&body["workspaces"]["items"])?, ["default", "sales"]);
@@ -333,6 +335,70 @@ async fn the_numbers_count_this_organization_and_what_its_pages_list() -> TestRe
             {"kind": "invitations_expiring", "count": 1},
         ])
     );
+    Ok(())
+}
+
+/// A CLI token counts until it is idle too long, from its last use or, never used, from its making; a personal token
+/// has no such limit.
+#[tokio::test]
+async fn a_cli_token_idle_too_long_is_not_an_active_one() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(w.asha).await?;
+    let mut admin = w.db.connect_admin().await?;
+    for (name, kind, made, used) in [
+        ("fresh", "cli", 1, None),
+        ("used", "cli", CLI_IDLE_DAYS + 9, Some(1)),
+        ("idle", "cli", CLI_IDLE_DAYS + 9, Some(CLI_IDLE_DAYS + 1)),
+        ("never used", "cli", CLI_IDLE_DAYS + 1, None),
+        ("script", "personal", CLI_IDLE_DAYS + 9, None),
+    ] {
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO api_tokens SELECT (jsonb_populate_record(t, jsonb_build_object( \
+                 'id', gen_random_uuid(), 'name', $2::text, 'kind', $3::text, \
+                 'hash', '\\x' || encode(sha256(convert_to($2, 'UTF8')), 'hex'), \
+                 'created_at', now() - make_interval(days => $4), \
+                 'last_used_at', now() - make_interval(days => $5), \
+                 'expires_at', now() + interval '1 day'))).* \
+             FROM api_tokens t WHERE t.org_id = $1 AND t.name = 'script' AND t.principal_id = $6 LIMIT 1 \
+             RETURNING id",
+        )
+        .bind(w.org)
+        .bind(name)
+        .bind(kind)
+        .bind(made)
+        .bind(used)
+        .bind(w.asha)
+        .fetch_one(&mut admin)
+        .await?;
+        assert_ne!(id, Uuid::nil());
+    }
+    let (status, body) = w.overview(&token).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The caller's own, `fresh`, `used` and `script`.
+    assert_eq!(body["people"]["active_tokens"], 4, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_long_list_of_identity_providers_is_cut_and_says_how_many_there_are() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(w.asha).await?;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref, enabled) \
+         SELECT $1, gen_random_uuid(), 'IdP ' || to_char(n, 'FM00'), 'https://idp' || n || '.example.com', 'c', 'r', \
+                true \
+         FROM generate_series(1, 23) n",
+    )
+    .bind(w.org)
+    .execute(&mut admin)
+    .await?;
+    let (status, body) = w.overview(&token).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sign_in"]["oidc_providers_total"], 23);
+    let listed = names(&body["sign_in"]["oidc_providers"])?;
+    assert_eq!(listed.len(), 20);
+    assert_eq!(listed.first(), Some(&"IdP 01"));
     Ok(())
 }
 

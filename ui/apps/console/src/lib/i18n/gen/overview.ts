@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("overview", { "en-XA": () => import("./overview.en-XA.json") });
 
 export const title = (): string => msg("overview", "title", "Overview");
-export const intro = (): string => msg("overview", "intro", "The organization on one screen. Each number and name opens its page.");
+export const intro = (): string => msg("overview", "intro", "The organization on one screen. Linked numbers and names open their pages.");
 export const forbiddenTitle = (): string => msg("overview", "forbiddenTitle", "Only organization admins see the overview");
 export const forbiddenBody = (): string => msg("overview", "forbiddenBody", "Ask an organization admin to make you one.");
 export const attention = (): string => msg("overview", "attention", "Needs attention");

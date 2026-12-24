@@ -36,6 +36,7 @@ use crate::people::{has_credentials, methods_cte, needs_reset};
 use crate::routes::{AuthApi, commit, internal, store_failure};
 use crate::sign_in;
 use crate::tenancy::WorkspaceState;
+use crate::token::CLI_IDLE_DAYS;
 
 /// The most workspaces, administrators and providers the overview names.
 const LISTED: i64 = 20;
@@ -147,12 +148,14 @@ struct Read {
 }
 
 /// The counts, one row per organization (`$1`). An invitation is a pending person's unused one; a token counts
-/// while its holder is active, as sign-in with it does. Only active people's credentials are looked up, and the
-/// times are compared with the statement's one clock, so no invitation is in two counts or in none.
+/// while sign-in with it works: its holder is active, it has not ended, and a CLI token was used in the last `$2`
+/// days. Only active people's credentials are looked up, and the times are compared with the statement's one clock,
+/// so no invitation is in two counts or in none.
 const COUNTS: &str = concat!(
     methods_cte!(),
     "SELECT o.name, to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at, \
-       c.*, i.*, r.needs_reset, t.active_tokens, w.workspaces, a.administrators \
+       c.*, i.*, r.needs_reset, t.active_tokens, w.workspaces, a.administrators, \
+       d.oidc_providers \
 FROM organizations o \
 CROSS JOIN LATERAL ( \
     SELECT count(*) FILTER (WHERE kind = 'person' AND state = 'active') AS active, \
@@ -177,13 +180,17 @@ CROSS JOIN LATERAL ( \
     SELECT count(*) AS active_tokens \
     FROM api_tokens k JOIN principals p ON p.org_id = k.org_id AND p.id = k.principal_id \
     WHERE k.org_id = o.id AND p.state = 'active' \
-      AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())) t \
+      AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp()) \
+      AND (k.kind <> 'cli' \
+           OR coalesce(k.last_used_at, k.created_at) > statement_timestamp() - make_interval(days => $2))) t \
 CROSS JOIN LATERAL ( \
     SELECT count(*) AS workspaces FROM workspaces WHERE org_id = o.id AND deleted_at IS NULL) w \
 CROSS JOIN LATERAL ( \
     SELECT count(*) AS administrators \
     FROM org_role_bindings b JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
     WHERE b.org_id = o.id AND b.role = 'org_admin' AND p.state = 'active') a \
+CROSS JOIN LATERAL ( \
+    SELECT count(*) AS oidc_providers FROM oidc_providers WHERE org_id = o.id) d \
 WHERE o.id = $1"
 );
 
@@ -203,11 +210,13 @@ struct Counts {
     active_tokens: i64,
     workspaces: i64,
     administrators: i64,
+    oidc_providers: i64,
 }
 
 async fn read(conn: &mut PgConnection, org_id: Uuid) -> Result<Read, sqlx::Error> {
     let counts: Counts = sqlx::query_as(COUNTS)
         .bind(org_id)
+        .bind(CLI_IDLE_DAYS)
         .fetch_one(&mut *conn)
         .await?;
     let methods = sign_in::methods(conn, org_id).await?;
@@ -252,6 +261,7 @@ async fn read(conn: &mut PgConnection, org_id: Uuid) -> Result<Read, sqlx::Error
         },
         sign_in: OverviewSignIn {
             methods,
+            oidc_providers_total: counts.oidc_providers,
             oidc_providers: providers
                 .into_iter()
                 .map(|(name, enabled)| OverviewProvider { name, enabled })

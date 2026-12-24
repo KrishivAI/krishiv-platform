@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The organization on one screen, `/org`: what needs an admin first, then its people, sign-in, workspaces and
-     administrators, each number and name a link to its page. A section the install does not have is left out. Only an
-     organization administrator gets here (the layout). -->
+     administrators; a number or name with a page of its own links to it. A section the install does not have is left
+     out. Only an organization administrator gets here (the layout). -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
@@ -159,6 +159,9 @@
                         {#if !p.enabled}<span class="k-badge k-badge--nodot">{m.providerOff()}</span>{/if}
                       </li>
                     {/each}
+                    {#if o.sign_in.oidc_providers_total > o.sign_in.oidc_providers.length}
+                      <li>{m.more({ count: o.sign_in.oidc_providers_total - o.sign_in.oidc_providers.length })}</li>
+                    {/if}
                   </ul>
                 {/if}
               </dd>

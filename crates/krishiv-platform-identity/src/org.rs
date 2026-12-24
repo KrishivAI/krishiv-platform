@@ -83,7 +83,7 @@ pub struct OverviewPeople {
     pub teams: i64,
     /// Active service principals.
     pub service_principals: i64,
-    /// API tokens that have not expired, people's and service principals'.
+    /// API tokens that still work, people's and service principals': not expired, nor a CLI token unused too long.
     pub active_tokens: i64,
 }
 
@@ -92,7 +92,9 @@ pub struct OverviewPeople {
 pub struct OverviewSignIn {
     /// The method in force: `password_and_second_step`, `passkey_only` or `oidc_only`.
     pub methods: String,
-    /// The OIDC providers, by name.
+    /// How many OIDC providers there are.
+    pub oidc_providers_total: i64,
+    /// The first of the OIDC providers, by name.
     pub oidc_providers: Vec<OverviewProvider>,
 }
 

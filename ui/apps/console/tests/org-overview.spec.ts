@@ -6,7 +6,7 @@ import { OVERVIEW, stubApi } from "./stubs";
 
 const READ = "GET /api/v1/org/overview";
 
-test("every number and name opens its page", async ({ page }) => {
+test("the linked numbers and names open their pages", async ({ page }) => {
   await stubApi(page);
   await page.goto("/org");
   const main = page.getByRole("main");
@@ -51,12 +51,21 @@ test("lists two identity providers that have the same name", async ({ page }) =>
     { name: "Okta", enabled: false },
   ];
   await stubApi(page, {
-    [READ]: { json: { ...OVERVIEW, sign_in: { ...OVERVIEW.sign_in, oidc_providers: twins } } },
+    [READ]: { json: { ...OVERVIEW, sign_in: { ...OVERVIEW.sign_in, oidc_providers_total: 2, oidc_providers: twins } } },
   });
   await page.goto("/org");
   const providers = page.getByRole("region", { name: "Sign-in" }).getByRole("listitem");
   await expect(providers).toHaveCount(2);
   await expect(providers.nth(1)).toContainText("Off");
+});
+
+test("says how many more identity providers there are", async ({ page }) => {
+  await stubApi(page, {
+    [READ]: { json: { ...OVERVIEW, sign_in: { ...OVERVIEW.sign_in, oidc_providers_total: 23 } } },
+  });
+  await page.goto("/org");
+  const more = 23 - OVERVIEW.sign_in.oidc_providers.length;
+  await expect(page.getByRole("region", { name: "Sign-in" })).toContainText(`and ${more} more`);
 });
 
 test("a read that fails offers another try", async ({ page }) => {

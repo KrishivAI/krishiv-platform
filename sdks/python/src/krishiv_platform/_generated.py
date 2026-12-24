@@ -2126,6 +2126,7 @@ class OverviewSignIn(TypedDict):
 
     methods: Required[str]
     oidc_providers: Required[list["OverviewProvider"]]
+    oidc_providers_total: Required[int]
 
 
 class OverviewSystem(TypedDict):
