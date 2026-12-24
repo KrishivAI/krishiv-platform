@@ -40,13 +40,16 @@ start with `https://` or `http://`. Use `https://`, because the token goes with 
 ## Example: start a compute and wait for it
 
 The routes of a workspace take its id, not its name. This finds the id of the workspace `analytics`, lists its
-computes, then starts the one named `etl`. It needs a token with the scope `write`.
+computes, then starts the one named `etl`. It needs a token with the scope `write`. The later examples on this page
+use the same `client` and `workspace`.
 
 ```python
 from krishiv_platform import ApiError, OperationFailed
 
 workspaces = client.paginate("list_workspaces")
-workspace = next(each["id"] for each in workspaces if each["name"] == "analytics")
+workspace = next((each["id"] for each in workspaces if each["name"] == "analytics"), None)
+if workspace is None:
+    raise SystemExit("no workspace named analytics")
 
 for compute in client.paginate("list_computes", path={"ws": workspace}):
     print(compute["name"], compute["state"])
