@@ -2651,8 +2651,9 @@ type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 /// The whole J6-A2 path against a real `krishiv server`: `serve` with the `local` compute loop, setup makes
 /// `default`, the loop starts its member with the install authority's trust, the probe sees it ready (below the
 /// floor: the engine has no CM-E1 yet, so its verified name is its identity), and `platformd`'s program certificate
-/// runs `SELECT 1` on it as the owner. Ignored by default (CI has no engine binary; build it with
-/// `cargo build --release -p krishiv-cli --features server` in krishiv-engine); run it with
+/// runs `SELECT 1` on it as the owner. Ignored by default; nightly's `real-engine` job runs it with
+/// the released engine. By hand, build one with `cargo build --release -p krishiv-cli --features server` in
+/// krishiv-engine and run it with
 /// `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E
 /// 'test(a_setup_default_compute_starts_a_real_member)'`.
 #[tokio::test]

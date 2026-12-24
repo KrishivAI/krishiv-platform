@@ -397,6 +397,7 @@ fn page(from: usize, to: usize, next: Option<&str>) -> Page {
         next_cursor: next.map(str::to_owned),
         oversized_row: false,
         types: None,
+        arrow: Vec::new(),
     }
 }
 

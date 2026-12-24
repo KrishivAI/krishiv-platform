@@ -41185,6 +41185,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Answers the whole result as one file instead of a page; not together with `page_token`.",
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "parquet"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -41194,9 +41208,21 @@
                 "schema": {
                   "$ref": "#/components/schemas/ResultPage"
                 }
+              },
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
               }
             },
-            "description": "The page.",
+            "description": "The page. With `download=csv`, the file. With `download=parquet`, the file.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -41227,7 +41253,7 @@
             }
           }
         },
-        "summary": "One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it).",
+        "summary": "One page of a succeeded statement's result, or the whole result as a file, read from its compute and never kept (temporary: the statements API replaces it).",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
