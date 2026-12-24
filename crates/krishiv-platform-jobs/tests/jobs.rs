@@ -3181,6 +3181,20 @@ async fn a_job_with_a_backfill_that_is_not_over_is_deleted_only_with_its_runs_ca
     let kept = send(&reader, "GET", &uri, None, None).await?;
     assert_eq!(kept.body["state"], "stopped", "{}", kept.body);
     assert_eq!(count(&f, "runs").await?, 2);
+
+    // Its backfills are still listed by the job's id, and cancelling one needs RUN.
+    let job_id = kept.body["job_id"].as_str().ok_or("no job id")?;
+    let list = format!("{jobs_uri}/{job_id}/backfills");
+    let listed = send(&reader, "GET", &list, None, None).await?;
+    assert_eq!(listed.body["items"][0]["id"], id, "{}", listed.body);
+    let hidden = send(&app, "GET", &list, None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    let cancel = format!("{uri}:cancel");
+    let denied = send(&reader, "POST", &cancel, None, None).await?;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    let runner = self::app(&f, &f.owner, &["read", "run"])?;
+    let ended = send(&runner, "POST", &cancel, None, None).await?;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
     Ok(())
 }
 
@@ -3267,6 +3281,14 @@ async fn a_forced_delete_stops_a_backfill_once_its_running_run_ends() -> Result<
     // A deleted job's backfill is read through the workspace grant only, as its runs are.
     let hidden = send(&app, "GET", &uri, None, None).await?;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    assert!(
+        hidden
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_NOT_FOUND"),
+        "{}",
+        hidden.body
+    );
     let reader = self::app(&f, &f.owner, &["read"])?;
     let stopping = send(&reader, "GET", &uri, None, None).await?;
     assert_eq!(stopping.body["state"], "stopping", "{}", stopping.body);
@@ -3354,6 +3376,14 @@ async fn a_backfill_refuses_a_bad_range_and_an_unknown_id() -> Result<(), Box<dy
     let unknown = format!("/api/v1/w/{}/backfills/nothing", f.ws);
     let answer = send(&app, "GET", &unknown, None, None).await?;
     assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert!(
+        answer
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_NOT_FOUND"),
+        "{}",
+        answer.body
+    );
     assert_eq!(count(&f, "backfills").await?, 0);
     Ok(())
 }

@@ -851,13 +851,28 @@ impl Jobs {
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let row = self.readable(&mut tx, caller, ws, job, false).await?;
+        // A deleted job's backfills are listed by its id, for who reads every job.
+        let deleted: Option<Uuid> = match job.parse::<JobId>() {
+            Ok(id) if self.holds(caller, "read", ws).await? => sqlx::query_scalar(
+                "SELECT job_id FROM backfills WHERE job_id = $1 \
+                   AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = $1) LIMIT 1",
+            )
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(sql_error)?,
+            _ => None,
+        };
+        let job_id = match deleted {
+            Some(id) => id,
+            None => self.readable(&mut tx, caller, ws, job, false).await?.id,
+        };
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM backfills b WHERE b.job_id = $1 \
                AND ($2::bigint IS NULL OR (b.created_at, b.id) < (to_timestamp($2::bigint / 1000000.0), $3)) \
              ORDER BY b.created_at DESC, b.id DESC LIMIT $4"
         )))
-        .bind(row.id)
+        .bind(job_id)
         .bind(after.map(|(at, _)| at))
         .bind(after.map(|(_, id)| id))
         .bind(i64::from(size) + 1)
@@ -921,8 +936,10 @@ impl Jobs {
             .workspace(by.caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let (job, _) = job_of(&mut tx, id).await?;
-        let target = Target::read(&mut tx, &JobId::from_uuid(job).to_string()).await?;
+        let (job, name) = job_of(&mut tx, id).await?;
+        let target = Target::read(&mut tx, &JobId::from_uuid(job).to_string())
+            .await?
+            .or_deleted(job, name);
         let mut attempt = audited::Attempt::begin(tx)
             .await
             .map_err(|HttpError(e)| e)?;
@@ -953,13 +970,14 @@ impl Jobs {
     ) -> Result<(StoredAnswer, Vec<RunEnd>), ApiError> {
         let caller = &by.caller;
         let (job, name) = job_of(tx, id).await?;
-        let row = Self::find(tx, &JobId::from_uuid(job).to_string(), false)
+        // A deleted job has no owner: the workspace grants decide, as for its runs.
+        let own = Self::find(tx, &JobId::from_uuid(job).to_string(), false)
             .await?
-            .ok_or_else(not_found)?;
-        if !self.may(caller, "read", ws, row.owner).await? {
+            .is_some_and(|row| row.owner == caller.principal_id);
+        if !own && !self.holds(caller, "read", ws).await? {
             return Err(not_found());
         }
-        if !self.may(caller, "run", ws, row.owner).await? {
+        if !own && !self.holds(caller, "run", ws).await? {
             return Err(ApiError::new(
                 krishiv_platform_types::ErrorCode::PermissionDenied,
                 "Cancelling this backfill needs RUN on its job.",
