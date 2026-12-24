@@ -14,7 +14,7 @@
 - Added: `GET` and `PATCH /api/v1/org` (the caller's organization; a rename is an organization admin's, 1 to 100
   characters with no control or format characters, `If-Match` checked, `organization.renamed`; the same name
   writes nothing), and a workspace's settings, `GET` and `PUT /api/v1/w/{ws}/settings/{key}` for
-  `compute.default` (a compute id or null, default null) and `schema.personal_quota_bytes` (bytes or null,
-  default 100 GB). An unset key reads as its default at version 0; a `PUT` is an organization admin's or the
+  `compute.default` (a compute id or null, default null), `schema.personal_quota_bytes` (bytes or null,
+  default 100 GB) and `results.download_max_rows` (rows, at least 1, default 1,000,000). An unset key reads as its default at version 0; a `PUT` is an organization admin's or the
   workspace admin's (`403` for another member), checks the value's shape (`400`, field `value`) and `If-Match`
   (`412`), and writes `workspace_setting.set` with the setting's own id as subject. Any other key is `404`.

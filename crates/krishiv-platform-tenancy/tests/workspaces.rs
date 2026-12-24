@@ -852,6 +852,7 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
     for (key, default) in [
         ("compute.default", Value::Null),
         ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
+        ("results.download_max_rows", json!(1_000_000)),
     ] {
         let read = f
             .call(f.admin, "GET", &setting(ws, key), None, None)
@@ -879,6 +880,12 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             StatusCode::BAD_REQUEST,
         ),
         ("schema.personal_quota_bytes", json!(0), StatusCode::OK),
+        (
+            "results.download_max_rows",
+            json!(0),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("results.download_max_rows", json!(5000), StatusCode::OK),
     ] {
         let put = f
             .call(
