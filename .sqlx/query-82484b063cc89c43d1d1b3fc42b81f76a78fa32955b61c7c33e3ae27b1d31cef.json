@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT w.object_id\n         FROM views w\n         JOIN objects o ON o.org_id = w.org_id AND o.workspace_id = w.workspace_id AND o.id = w.object_id\n         LEFT JOIN lineage_views v\n                ON v.org_id = w.org_id AND v.workspace_id = w.workspace_id AND v.view_id = w.object_id\n         WHERE w.org_id = $1 AND w.workspace_id = $2 AND o.state = 'live' AND o.deleted_at IS NULL\n           AND coalesce(v.incomplete, true)\n         ORDER BY w.object_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "object_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "views",
+            "name": "object_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "82484b063cc89c43d1d1b3fc42b81f76a78fa32955b61c7c33e3ae27b1d31cef"
+}

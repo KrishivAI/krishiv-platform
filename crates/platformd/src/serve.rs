@@ -21,6 +21,11 @@
 //! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
 //! first stage; a copy it was in the middle of is finished by the next run.
 //!
+//! **Outbox relay** ([`Relay`](krishiv_platform_store::outbox::relay::Relay)): every process runs one, and the one holding the lease gives the rows of the outbox
+//! and of the record tables their positions; the others wait for the lease. Housekeeping removes only rows with a
+//! position, so without a relay these tables would only grow. It stops with the first stage; rows written after
+//! that get their positions from another process or the next start.
+//!
 //! **Caller address:** the public listener gives each request its TCP peer as `ConnectInfo<SocketAddr>` (the
 //! sign-in records' `client_ip` and the per-peer sign-in limit read it). Behind reverse proxies,
 //! [`PUBLIC_TRUSTED_PROXIES`] (and [`PUBLIC_FORWARDED_HEADER`]) set the forwarded-address rule
@@ -28,14 +33,14 @@
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
 //! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position connections
-//! (the `LISTEN`s of the operations, the housekeeping, the compute loop and the volumes' copy worker hold up to 4 of
-//! the cross-organization 8), and one housekeeping connection (the records
-//! partitions, at start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
+//! (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute loop and the volumes' copy
+//! worker hold up to 5 of the cross-organization 8), and one housekeeping connection (the records partitions, at
+//! start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
-//! with [`PublicCheck`]: the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
+//! with [`PublicCheck`](crate::volume_access::PublicCheck): the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
 //! checker for every other kind ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
@@ -74,22 +79,13 @@ use std::{fmt, io};
 use axum::Router;
 use axum::http::HeaderValue;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::console::ConsoleError;
-use krishiv_platform_api::denials::Denials;
-use krishiv_platform_api::idempotency::Idempotency;
-use krishiv_platform_api::operation_routes::{Operations, mount_operations};
+use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{OpsProbe, bind_unix, ops_entries, ops_router};
-use krishiv_platform_api::{
-    ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteProblem, RouteTable,
-};
+use krishiv_platform_api::{FrameConfig, Metrics, MountError, RouteProblem, RouteTable};
 use krishiv_platform_catalog::FoldVersionError;
-use krishiv_platform_catalog::iceberg::routes::{
-    BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
-    frame_error,
-};
-use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
+use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::samples::sweep::SweepError;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
@@ -97,7 +93,6 @@ use krishiv_platform_computes::local;
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
-use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::AuthorityError;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -114,7 +109,6 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 use tokio::net::{TcpListener, UnixListener};
 
 use crate::access_check::SessionAccess;
-use crate::access_mount::access_routes;
 use crate::agent_sessions::MemberSessions;
 use crate::compute_loop::Computes;
 use crate::computes_mount::{self, RoleComputes};
@@ -129,35 +123,35 @@ use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
-use crate::volume_access::PublicCheck;
+use crate::view_lineage::ViewLineage;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
-use crate::{compute_internal, flag_routes, mcp_mount, webhook_routes};
+use crate::{compute_internal, mcp_mount, webhook_routes};
 
-use console::console_routes;
 use events::product_events;
-use health::health_routes;
-use routes::identity_routes;
-use sign_in::auth_api;
+use parts::{
+    api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
+    proposal_routes, with_console,
+};
+use sign_in::{rp_id, sign_in_host};
 use workspace::workspace_routes;
 
 mod catalog;
 mod config;
 mod console;
 mod events;
-mod health;
 mod jobs;
 mod listeners;
+mod parts;
 mod probe;
 mod programs;
 mod reports;
 mod routes;
 mod run;
 mod sign_in;
+mod sizes;
 mod workspace;
 
-use catalog::{
-    Managed, branch_work, context_routes, end_stopped_installs, managed_storage, object_routes,
-};
+use catalog::{branch_work, end_stopped_installs};
 pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
     HOUSEKEEPING_URL_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS, LISTEN_NOT_IP,
@@ -166,7 +160,7 @@ pub use config::{
     ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
 };
 pub use console::CONSOLE_FILES;
-use jobs::{job_loops, job_routes};
+use jobs::job_loops;
 pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::{Ready, read_compat, read_fold_version};
@@ -176,8 +170,8 @@ pub use sign_in::oidc_client;
 
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
-/// Connections of each cross-organization pool: the housekeeping loop's and the operations' `LISTEN` hold one
-/// each for the life of the process.
+/// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
+/// `LISTEN` hold one each for the life of the process.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -340,6 +334,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The loop that finds out what the views read.
+    view_lineage: ViewLineage,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
 }
@@ -498,7 +494,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     computes.engine = authority
         .clone()
         .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
-    let auth = auth_api(config, &store, &clock, &computes, &signer, oidc)?;
+    // Setup's redeem also makes the compute `default` (I12).
+    let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -507,35 +504,18 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ..FrameConfig::default()
     };
     let events = product_events(config, ext, &store, &metrics).await?;
-    // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
-    let access: Arc<dyn AccessCheck> = Arc::new(PublicCheck::new(&store));
-    let router = ApiRouter::new(public_table, Listener::Public)
-        .authenticate(axum::middleware::from_fn_with_state(
-            auth.clone(),
-            authenticate,
-        ))
-        .access(Arc::clone(&access))
-        .denials(
-            Denials::new(store.clone(), Arc::clone(&clock)).settings(
-                krishiv_platform_tenancy::settings::KEYS
-                    .iter()
-                    .map(|(key, ..)| *key)
-                    .chain(krishiv_platform_identity::org_setting_routes::KEYS),
-            ),
-        )
-        .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
-        // Before the mounts: only what is mounted after it is recorded.
-        .events(events.as_ref().map(|(events, ..)| Arc::clone(events)))
-        .mount_version()?
-        .mount_audit_actions()?
-        .mount_product_events()?;
-    // Plain functions: what they move stays off this future's stack frame, which every start pays for.
-    let router = identity_routes(router)?;
-    let router = access_routes(router, &store, access)?;
-    let router = ext.tenancy.mount(router, &store)?;
-    let router = krishiv_platform_computes::statement_api::mount(router)?;
-    // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
-    let router = krishiv_platform_computes::compute_api::mount(router)?;
+    // Plain functions from here on (`parts`): what they move stays off this future's stack frame, which every start
+    // pays for.
+    let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
+    let router = api_routes(
+        public_table,
+        &auth,
+        &store,
+        &clock,
+        config.limits,
+        recorder,
+        ext,
+    )?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -559,6 +539,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
+    // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
+    let view_lineage = ViewLineage::over(&store, &statements, &clock);
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     let task_logs = VolumeLogs::open(&store, volumes.as_ref());
     let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
@@ -572,21 +554,21 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         task_logs.clone(),
     );
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
-    // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
-    // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
-    let Managed {
-        kept_root,
-        commits,
-        bundle,
-    } = managed_storage(config)?;
+    let (kept_root, commits, bundle) = managed_storage(config)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work = branch_work(&iceberg_state);
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
-    let router = mount_samples(router, &samples)?;
-    let router = health_routes(router, config, &store, kept_root, authority.as_ref())?;
-    let router = object_routes(router, &store, &browse)?;
+    let router = catalog_routes(
+        router,
+        config,
+        &store,
+        kept_root,
+        authority.as_ref(),
+        &samples,
+        &browse,
+    )?;
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
@@ -604,26 +586,20 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             (router, None)
         }
     };
-    let (router, context) = context_routes(router, &store, &iceberg_state)?;
+    let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes,
         queries,
         context,
         Arc::new(RoleCheck::new(store.clone())),
     ));
-    let iceberg = Protocol::new(
-        ICEBERG_ROOT,
-        mounts::iceberg(iceberg_state.clone()),
-        frame_error,
-    )
-    .deadline(ICEBERG_DEADLINE)
-    .body_limit(ICEBERG_BODY_LIMIT);
-    // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
-    let router = webhook_routes::mount(router)?;
-    let router = flag_routes::mount(router)?;
-    let public_router = mount_operations(router, &operations)?
-        .protocol(iceberg)?
-        .finish(public_state, frame.clone())?;
+    let public_router = finished_api(
+        router,
+        &operations,
+        &iceberg_state,
+        public_state,
+        frame.clone(),
+    )?;
     let keys = PlatformKeys::new();
     let exchange_metrics = Arc::clone(&metrics);
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
@@ -638,12 +614,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Some(mcp) => public_router.merge(mcp),
         None => public_router,
     };
-    let public_router = console_routes(config, public_router)?;
-    // Outermost, so the console's answers see the same caller address as the API's.
-    let public_router = match config.forwarded.clone() {
-        Some(rule) => rule.apply(public_router),
-        None => public_router,
-    };
+    let public_router = with_console(config, public_router)?;
 
     // One records ingest for the members that post over HTTP and the collectors this process runs.
     let ingest = IngestService::new(store.clone(), Arc::default());
@@ -707,6 +678,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ingest,
         admission: config.admission,
         job_loops,
+        view_lineage,
         run_logs,
     })
 }

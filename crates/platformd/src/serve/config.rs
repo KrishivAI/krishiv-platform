@@ -5,19 +5,18 @@
 
 use std::fmt;
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use axum::http::HeaderName;
-use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
+use krishiv_platform_api::forwarded::Forwarded;
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_outbound::Egress;
 use sqlx::postgres::PgConnectOptions;
 
 use super::ServeError;
-use super::listeners::{check_plain_listener, listen_loopback, published_on_loopback};
+use super::listeners::{check_plain_listener, forwarded, listen_loopback, published_on_loopback};
 use crate::compute_loop::Computes;
 use crate::config::console_url;
 use crate::managed::{STORAGE_ROOT, StorageRoot};
@@ -81,8 +80,9 @@ pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
 pub const AUTHORITY_DIR: &str = "KRISHIV_AUTHORITY_DIR";
 
 /// The sample bundle's folder (`deploy/samples/build.sh`'s output: `<dir>/<table>/*.parquet`); optional. Set, it
-/// must open ([`DirBundle::open`](krishiv_platform_catalog::samples::bundle::DirBundle::open)) and needs [`STORAGE_ROOT`], or the start stops; unset or empty, the console's
-/// "Load sample data" ends `failed` (no files) and nothing else changes.
+/// must open ([`DirBundle::open`](krishiv_platform_catalog::samples::bundle::DirBundle::open)) and needs
+/// [`STORAGE_ROOT`], or the start stops; unset or empty, the console's "Load sample data" ends `failed` (no files)
+/// and nothing else changes.
 pub const SAMPLES_DIR: &str = "KRISHIV_SAMPLES_DIR";
 
 /// The number of trusted reverse proxies in front of the public listener; unset or `0` (the default): none, the
@@ -141,6 +141,8 @@ pub struct ServeConfig {
     pub samples_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
+    /// `[limits]` of the settings file: the request points.
+    pub limits: RequestLimits,
     /// `[jobs]` of the same file.
     pub jobs: JobSettings,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
@@ -167,6 +169,7 @@ impl fmt::Debug for ServeConfig {
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
             .field("admission", &self.admission)
+            .field("limits", &self.limits)
             .field("jobs", &self.jobs)
             .finish_non_exhaustive()
     }
@@ -237,6 +240,7 @@ impl ServeConfig {
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
             admission: settings.admission,
+            limits: settings.limits,
             jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
@@ -278,57 +282,4 @@ pub fn database_url(
     // The parse error may quote the URL, password included: only the variable is named.
     PgConnectOptions::from_str(text.trim())
         .map_err(|_| ServeError::Config(format!("{name}: {path} does not hold a postgres URL")))
-}
-
-/// The public listener's forwarded-address rule from [`PUBLIC_TRUSTED_PROXIES`], [`PUBLIC_FORWARDED_HEADER`] and
-/// [`PUBLIC_TRUSTED_NETWORKS`].
-pub(super) fn forwarded(
-    var: &impl Fn(&str) -> Option<String>,
-) -> Result<Option<Forwarded>, ServeError> {
-    let trusted = match var(PUBLIC_TRUSTED_PROXIES) {
-        None => 0,
-        Some(text) => text.trim().parse::<usize>().map_err(|e| {
-            ServeError::Config(format!(
-                "{PUBLIC_TRUSTED_PROXIES}: `{text}` is not a count of proxies: {e}"
-            ))
-        })?,
-    };
-    let header = var(PUBLIC_FORWARDED_HEADER);
-    let networks = var(PUBLIC_TRUSTED_NETWORKS);
-    let Some(trusted) = NonZeroUsize::new(trusted) else {
-        // A header or networks without proxies would be ignored: say so rather than serve the proxy's address for
-        // every caller.
-        return match (header, networks) {
-            (Some(_), _) => Err(ServeError::Config(format!(
-                "{PUBLIC_FORWARDED_HEADER} is set but {PUBLIC_TRUSTED_PROXIES} is not above 0"
-            ))),
-            (None, Some(_)) => Err(ServeError::Config(format!(
-                "{PUBLIC_TRUSTED_NETWORKS} is set but {PUBLIC_TRUSTED_PROXIES} is not above 0"
-            ))),
-            (None, None) => Ok(None),
-        };
-    };
-    let networks = networks
-        .as_deref()
-        .unwrap_or("")
-        .split(',')
-        .filter(|n| !n.trim().is_empty())
-        .map(|n| {
-            n.parse::<ProxyNetwork>()
-                .map_err(|e| ServeError::Config(format!("{PUBLIC_TRUSTED_NETWORKS}: {e}")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if networks.is_empty() {
-        // Without them every request would be refused, or (the old rule) a direct caller chooses its address.
-        return Err(ServeError::Config(format!(
-            "{PUBLIC_TRUSTED_PROXIES} is above 0 but {PUBLIC_TRUSTED_NETWORKS} names no network"
-        )));
-    }
-    let text = header.unwrap_or_else(|| Forwarded::DEFAULT_HEADER.to_owned());
-    let name = HeaderName::try_from(text.trim().to_ascii_lowercase()).map_err(|e| {
-        ServeError::Config(format!(
-            "{PUBLIC_FORWARDED_HEADER}: `{text}` is not a header name: {e}"
-        ))
-    })?;
-    Ok(Some(Forwarded::new(name, trusted, networks)))
 }

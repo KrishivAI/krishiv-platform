@@ -21,6 +21,7 @@ use krishiv_platform_records::diagnoses::Diagnoses;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
+use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, Work, store_work};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self};
@@ -30,7 +31,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::reports::{log_diagnoses_failure, memory_of_size};
-use super::workspace::{size_cores, size_rates};
+use super::sizes::{size_cores, size_rates};
 use super::{ServeError, Started, log};
 use crate::compute_loop::{self, SignerReaders};
 use crate::log_text::log_error;
@@ -101,6 +102,7 @@ impl Started {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         // The records work counts into it; the metrics registry (OB-T1) reads it when it lands.
         let counters = Arc::new(RecordsCounters::default());
+        let relay = Relay::new(self.store.clone(), Arc::clone(&clock), Uuid::new_v4());
         let mut loop_ = Housekeeping::new(self.store.clone(), clock, Uuid::new_v4());
         // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
         let diagnoses = Diagnoses::new(
@@ -235,10 +237,12 @@ impl Started {
         });
         // The loop's shutdown is the stage, never the caller's future: a pass has no bound, and the listeners must
         // not wait for it.
-        // The volumes' copy worker shares the task, so a panic of either ends the process and none stops unseen.
+        // The volumes' copy worker and the outbox relay share the task, so a panic of any of them ends the process and
+        // none stops unseen.
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
+            let stop_relay = at(staged.clone(), 1);
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
@@ -253,7 +257,12 @@ impl Started {
                         }
                     }
                 });
-                tokio::join!(passes, copying);
+                let relaying = relay.run(stop_relay, |table, pass| match pass {
+                    Err(e) => log_error("outbox_relay_failed", Some(table.name()), &e),
+                    Ok(Pass::Lost { .. }) => log("outbox_relay_lease_lost", table.name()),
+                    Ok(Pass::Standby | Pass::Stamped { .. }) => {}
+                });
+                tokio::join!(passes, copying, relaying);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.
@@ -332,6 +341,7 @@ impl Started {
                 }
             }
         });
+        let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -398,6 +408,9 @@ impl Started {
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut view_lineage).await {
+            log("view_lineage_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

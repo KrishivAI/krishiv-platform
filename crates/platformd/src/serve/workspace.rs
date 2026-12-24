@@ -2,7 +2,6 @@
 // Copyright 2026 Krishiv AI
 //! The mounts of a workspace's own pages.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use krishiv_platform_access::decide::RoleCheck;
@@ -12,7 +11,6 @@ use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
-use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementApi;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
@@ -26,6 +24,7 @@ use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::SystemClock;
 
 use super::ServeError;
+use super::sizes::{size_cores, size_rates};
 use crate::{mounts, notebooks_mount};
 
 /// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
@@ -93,28 +92,4 @@ pub(super) fn workspace_routes(
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
     Ok(router)
-}
-
-/// The cores of each size of the operator's list, on all its machines, for the usage split. A size too large for the
-/// column is left out, as one that is in no list.
-pub(super) fn size_cores() -> BTreeMap<String, i32> {
-    SizeList::open_default()
-        .all()
-        .iter()
-        .filter_map(|s| {
-            Some((
-                s.name.clone(),
-                s.cpu.checked_mul(s.machines)?.try_into().ok()?,
-            ))
-        })
-        .collect()
-}
-
-/// The operator's cost of an hour of each size that has one, for the usage answer.
-pub(super) fn size_rates() -> BTreeMap<String, u64> {
-    SizeList::open_default()
-        .all()
-        .iter()
-        .filter_map(|s| Some((s.name.clone(), s.cost_per_hour?)))
-        .collect()
 }
