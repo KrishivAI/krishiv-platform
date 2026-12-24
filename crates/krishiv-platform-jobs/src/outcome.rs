@@ -377,7 +377,7 @@ pub(crate) async fn reopen<T: HeldTx>(
     // Placed again: the compute it had may be gone, and the version may name another.
     sqlx::query(
         "UPDATE runs SET state = $2, queued_at = now(), started_at = NULL, ended_at = NULL, wait_reason = NULL, \
-                         wait_holder = NULL, cancel_requested_at = NULL, overlap_outcome = NULL, compute_id = NULL, \
+                         logs_removed_at = NULL, wait_holder = NULL, cancel_requested_at = NULL, overlap_outcome = NULL, compute_id = NULL, \
                          compute_rule = NULL, job_version_id = $3, \
                          first_run_as = coalesce(first_run_as, run_as_principal), run_as_principal = $4, \
                          parameters = $5, repair_pass = $6, repair_set = $7 \
