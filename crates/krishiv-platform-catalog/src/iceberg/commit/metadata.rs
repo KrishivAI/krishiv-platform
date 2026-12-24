@@ -89,21 +89,32 @@ impl TableMetadata {
     /// a primitive type's name as written, or `struct`, `list` or `map`.
     #[must_use]
     pub fn current_field_types(&self) -> BTreeMap<i64, String> {
+        let mut types = BTreeMap::new();
+        if let Some(Value::Object(schema)) = self.current_schema() {
+            collect_field_types(schema, &mut types);
+        }
+        types
+    }
+
+    fn current_schema(&self) -> Option<&Value> {
         let current = self.current_schema_id();
-        let schema = self
-            .0
+        self.0
             .get("schemas")
             .and_then(Value::as_array)
             .and_then(|all| {
                 all.iter()
                     .find(|s| s.get("schema-id").and_then(Value::as_i64).unwrap_or(0) == current)
             })
-            .or_else(|| self.0.get("schema"));
-        let mut types = BTreeMap::new();
-        if let Some(Value::Object(schema)) = schema {
-            collect_field_types(schema, &mut types);
-        }
-        types
+            .or_else(|| self.0.get("schema"))
+    }
+
+    /// The columns of the current schema, nested ones included: names, types and order, without nullability,
+    /// docs or field ids.
+    #[must_use]
+    pub fn current_shape(&self) -> Value {
+        self.current_schema()
+            .and_then(|schema| schema.get("fields"))
+            .map_or(Value::Null, shape)
     }
 
     /// `last-partition-id`; without it, the highest field id of the partition specs, or 999.
@@ -201,6 +212,21 @@ fn collect_field_types(ty: &Map<String, Value>, types: &mut BTreeMap<i64, String
     }
 }
 
+/// A schema's `fields` or a type, with only what [`TableMetadata::current_shape`] compares.
+fn shape(of: &Value) -> Value {
+    const COMPARED: [&str; 6] = ["name", "type", "fields", "element", "key", "value"];
+    match of {
+        Value::Array(all) => Value::Array(all.iter().map(shape).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(key, _)| COMPARED.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), shape(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -268,5 +294,26 @@ mod tests {
         m.as_map_mut().insert("location".into(), json!("s3://b/u"));
         assert_eq!(m.as_map().len(), 1);
         assert_eq!(m.location(), Some("s3://b/u"));
+    }
+
+    #[test]
+    fn the_shape_is_names_types_and_order() {
+        let of = |fields: Value| {
+            TableMetadata::from_value(json!({"schemas": [{"schema-id": 0, "fields": fields}]}))
+                .map(|m| m.current_shape())
+        };
+        let a = json!({"id": 1, "name": "a", "required": true, "type": "int"});
+        let b = json!({"id": 2, "name": "b", "required": false,
+                       "type": {"type": "list", "element-id": 3, "element": "int", "element-required": true}});
+        let base = of(json!([a, b]));
+        let relaxed = json!({"id": 9, "name": "a", "required": false, "type": "int", "doc": "d"});
+        assert_eq!(base, of(json!([relaxed, b])));
+        assert_ne!(base, of(json!([b, a])));
+        assert_ne!(base, of(json!([a])));
+        let renamed = json!({"id": 1, "name": "c", "required": true, "type": "int"});
+        assert_ne!(base, of(json!([renamed, b])));
+        let widened = json!({"id": 2, "name": "b", "required": false,
+                             "type": {"type": "list", "element-id": 3, "element": "long", "element-required": true}});
+        assert_ne!(base, of(json!([a, widened])));
     }
 }
