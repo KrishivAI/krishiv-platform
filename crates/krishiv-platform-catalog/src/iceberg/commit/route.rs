@@ -29,6 +29,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use krishiv_platform_api::{Caller, ErrorLine, store_cause};
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_telemetry::metrics::iceberg_commit_conflict;
 use krishiv_platform_types::log::Cause;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -36,7 +37,7 @@ use uuid::Uuid;
 use crate::api::wire::dotted;
 use crate::branches::through::Through;
 use crate::branches::{self, BranchTable};
-use crate::iceberg::address::namespace_from_path;
+use crate::iceberg::address::namespace_of_table;
 use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::admission::admit;
 use crate::iceberg::commit::check::{Files, MAX_COMMIT_READ, MAX_FILE, ReadError, check};
@@ -53,7 +54,8 @@ use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
 use crate::iceberg::routes::{
-    Asked, Call, Caught, FailureLog, IcebergState, Scope, body, caller, json, open_any, path,
+    Asked, Call, Caught, FailureLog, Found, IcebergState, Scope, Want, body, caller, json,
+    no_table, open_any_for, path,
 };
 use crate::iceberg::store::{self, SchemaRow, StagedTable, TableRow};
 use crate::iceberg::trace::{Act, Subject, table_name};
@@ -164,6 +166,9 @@ pub(crate) async fn update_table(
     let result = commit(&state, caught, names, request, &support_id)
         .await
         .map(json);
+    if result.as_ref().is_err_and(IcebergError::is_conflict) {
+        iceberg_commit_conflict();
+    }
     state.answer_as(&support_id, result)
 }
 
@@ -199,7 +204,7 @@ async fn commit(
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace, name) = path(names)?;
     let request = body(request)?;
-    let namespace = namespace_from_path(&namespace)?;
+    let namespace = namespace_of_table(&namespace, &name)?;
     let step = resolve(
         state,
         caller,
@@ -441,10 +446,16 @@ async fn resolve(
     (prefix, namespace, name): (&str, &str, &str),
     support_id: &str,
 ) -> Result<Step1, IcebergError> {
-    let mut scope = open_any(state, caller, cap, prefix).await?;
-    let schema = scope.schema(namespace).await?;
-    let (table, stage) = match scope.table(&schema, name).await {
-        Ok(table) => {
+    let want = Want {
+        state,
+        support_id,
+        act: Act::CommitTable,
+        verb: Verb::Write,
+    };
+    let scope = open_any_for(&want, caller, cap, prefix).await?;
+    let (mut scope, schema) = scope.schema_for(&want, namespace).await?;
+    let (table, stage) = match scope.look_table(&schema, name).await? {
+        Found::Seen(table) => {
             let asked = Asked {
                 act: Act::CommitTable,
                 verb: Verb::Write,
@@ -467,13 +478,23 @@ async fn resolve(
                 .await?;
             (table, None)
         }
-        // A branch holds the tables of its cut: none is created through it.
-        Err(IcebergError::NoSuchTable(missing)) if scope.branch.is_none() => {
-            // A stage is its creator's alone until it commits: anyone else finds no table.
-            let stage = store::find_staged(&mut scope.tx, schema.id, name)
-                .await?
-                .filter(|s| s.owner_id == caller.principal_id)
-                .ok_or(IcebergError::NoSuchTable(missing))?;
+        unseen => {
+            // A branch holds the tables of its cut: none is created through it. A stage is its creator's alone until
+            // it commits: anyone else finds no table.
+            let stage = match scope.branch {
+                Some(_) => None,
+                None => store::find_staged(&mut scope.tx, schema.id, name)
+                    .await?
+                    .filter(|s| s.owner_id == caller.principal_id),
+            };
+            let Some(stage) = stage else {
+                let hidden = match unseen {
+                    Found::Hidden(subject) => Some(subject),
+                    Found::Seen(_) | Found::Absent => None,
+                };
+                let absent = no_table(&schema, name);
+                return Err(scope.missing(&want, hidden, absent).await);
+            };
             if let Err(no) = scope.require(
                 Verb::Create(Kind::Table),
                 Object::Schema {
@@ -491,7 +512,6 @@ async fn resolve(
             }
             (staged_row(&schema, &stage), Some(stage))
         }
-        Err(e) => return Err(e),
     };
     let held = scope.held(&table).await?;
     let mut step = prepare(state, &mut scope, &caller, &schema, table, stage).await?;
