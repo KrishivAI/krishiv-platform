@@ -11,6 +11,15 @@ cargo nextest run -p platformd --test journeys --run-ignored all --no-fail-fast 
 Some steps already have their body. One without `#[ignore]` runs with the normal test run. One that stays ignored with
 a reason saying which half runs passes today for that half, and stays ignored until the PR it names brings the rest.
 
+Steps that run statements also need an engine: `KRISHIV_PLATFORM_TEST_ENGINE` is the path of a `krishiv` binary. They
+stay ignored, because the normal test run has none, and pass with it:
+
+```sh
+KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --test journeys --run-ignored all -E 'test(/j23_automation::s0[3-7]/)'
+```
+
+Keep the default nextest profile for them: `--profile ci` ends a test after 60 seconds, and steps 4 to 6 can take longer.
+
 A failing step is an issue for the owner of the PR in its row.
 
 ## J23 Automation (checkpoint Sat 01-02; Sat 01-09 if JB-1 is late)
@@ -19,11 +28,11 @@ A failing step is an issue for the owner of the PR in its row.
 |---|---|---|
 | 1 | A service identity gets a token the API accepts | ID-1 |
 | 2 | The Python SDK lists the workspaces with that token | SD-1 |
-| 3 | A SQL job with a cron schedule is created through the SDK | JB-1 |
-| 4 | A manual run succeeds; history and logs are readable | JB-1 |
+| 3 | A SQL job with a cron schedule is created through the SDK | JB-1 (passes through the API); SD-1 (the SDK) |
+| 4 | A manual run succeeds; history and logs are readable | JB-1 (the logs are not built yet) |
 | 5 | A failing task retries, then a repair run fixes it | JB-1 |
 | 6 | A job that keeps failing pauses itself | JB-1 (CG-2) |
-| 7 | Every run is audited as the service identity | JB-1 with ID-1 |
+| 7 | Every run is audited as the service identity | JB-1 with ID-1 (a scheduled run is recorded as the scheduler's) |
 | 8 | A webhook receives the run event, signed | SD-1 |
 | 9 | Terraform creates the job; a second plan is empty | SD-1 |
 | 10 | A deprecated route answers with Deprecation and Sunset headers | SD-1 (AO1-8) |
@@ -73,6 +82,8 @@ A failing step is an issue for the owner of the PR in its row.
 | 8 | the console's run view shows the deployed job's run | JP-1 |
 | 9 | after a change and a deploy, `krishiv rollback` restores the previous definition | cli |
 | 10 | `krishiv dev` and `krishiv test` on a branch change nothing in main and the branch is deleted after | cli branches |
+
+The J-DEV steps are the command line's. The upload, a plan and the reads of a target that the commands will call run today in a test without a number (`jdev_projects_as_code.rs`).
 
 ## J14 Scheduled job (checkpoint Sat 01-16)
 
