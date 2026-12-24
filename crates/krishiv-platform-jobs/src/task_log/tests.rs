@@ -168,7 +168,8 @@ async fn lines_are_stored_while_the_task_runs_and_the_last_ones_before_its_end()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_copy_that_takes_over_goes_on_at_the_end_and_steps_behind_anothers_chunk() -> TestResult {
+async fn a_copy_that_takes_over_goes_on_at_the_end_and_steps_behind_the_other_chunk() -> TestResult
+{
     let store = Memory::default();
     let first = log(&store);
     first.line(&info("one"));

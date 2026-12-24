@@ -311,7 +311,7 @@ async fn a_page_gives_whole_lines_and_the_offset_to_go_on_from() -> TestResult {
 
     // A line may lie over two chunks; one without its newline waits while the attempt runs.
     f.write(0, 1, 0, "one\ntw").await?;
-    f.write(0, 1, 6, "o\nthr").await?;
+    f.write(0, 1, 6, "o\nsix").await?;
     let (_, page) = f.page(&app, "?task=t").await?;
     let lines = json!([{"offset": 4, "line": "one"}, {"offset": 8, "line": "two"}]);
     assert_eq!(page["items"], lines);
@@ -322,7 +322,7 @@ async fn a_page_gives_whole_lines_and_the_offset_to_go_on_from() -> TestResult {
 
     f.set("succeeded").await?;
     let (_, page) = f.page(&app, "?task=t&after=8").await?;
-    assert_eq!(page["items"], json!([{"offset": 11, "line": "thr"}]));
+    assert_eq!(page["items"], json!([{"offset": 11, "line": "six"}]));
     assert_eq!(
         (&page["next_after"], &page["ended"]),
         (&json!(11), &json!(true))
