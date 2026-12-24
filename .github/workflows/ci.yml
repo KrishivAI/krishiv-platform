@@ -155,7 +155,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Postgres and MinIO for the database and storage tests (TN0-1, PF0-8, ST-T3)
+      - name: Postgres, MinIO and Keycloak for the database, storage and sign-in tests (TN0-1, PF0-8, ST-T3, ID1-4)
         if: needs.changes.outputs.heavy == 'true'
         uses: ./.github/actions/test-services
       - name: test template
@@ -253,6 +253,9 @@ jobs:
       - name: remove the MinIO container
         if: always()
         run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+      - name: remove the Keycloak container
+        if: always()
+        run: if [ -n "${KEYCLOAK_CONTAINER:-}" ]; then docker rm -f "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true; fi
 
   rust-docs:
     # The Rust checks that need no database and no test build, beside `rust` rather than after it: in one job they
