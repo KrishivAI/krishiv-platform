@@ -15,6 +15,13 @@ size without losing a table. Temporary views and session settings do end with th
 Setup makes one compute, `default`, and starts it. Its size is XS and its profile `sql`. A compute you create later
 is stopped until it is started. Its name is 1 to 63 lower-case letters, digits and hyphens.
 
+A query takes this path, and the compute it runs on starts and stops around it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/query-flow-dark.svg">
+  <img src="../assets/diagrams/query-flow-light.svg" alt="A query from the console, API or MCP goes to platformd, which starts a stopped compute and sends it the statement; the compute asks the catalog in platformd for the table's files and reads them from the storage root. Drivers go through the connection router, which is not in an install yet. A compute goes from stopped to starting to running, and back to stopped after its idle timeout or a stop.">
+</picture>
+
 ## Kinds and profiles
 
 The kind says how long a compute lives, and the profile what it is for.
@@ -54,6 +61,8 @@ Whether a size is also a hard limit depends on where computes run: see [What an 
 | Stop | `:stop` | `MANAGE` |
 | Restart | `:restart` | `MANAGE` |
 | Resize | `:resize` | `MANAGE` |
+
+A statement from the console, the statement API or the platform MCP also starts a stopped compute, and waits for it.
 
 A start can wait in a queue when many computes start at once. The size of that queue and its wait times are in
 [What an install starts](../reference/install.md).
