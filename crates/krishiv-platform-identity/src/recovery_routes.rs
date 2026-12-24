@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `POST /api/v1/auth/totp` ([`auth::TOTP`]): the second step after a password by a recovery code, with the
-//! `krishiv_step` cookie. A recovery code is deleted in the transaction that opens the session, so it works once.
-//! Authenticator app codes are not checked yet: a six-digit code is a wrong code here.
+//! `POST /api/v1/auth/totp` ([`auth::TOTP`]): the second step after a password by an authenticator app's code (six
+//! digits) or a recovery code, with the `krishiv_step` cookie. A recovery code is deleted in the transaction that
+//! opens the session, and an app's code is accepted once ([`totp::accept`]), so neither works twice.
 //!
 //! The route is public and has the per-peer limit and, per person, the per-address one, keyed by the person the
 //! step is for, so a new password sign-in does not start the count again. A wrong code counts a try on the step
@@ -33,6 +33,7 @@ use uuid::Uuid;
 use crate::auth::{self, OneTimeCode, SignIn, SignInState};
 use crate::authn::cookie;
 use crate::credential::recovery;
+use crate::credential::totp::{self, SeedOf};
 use crate::passkey_routes::append_cookie;
 use crate::routes::{
     AuthApi, Caller, PASSWORD_SIGN_IN_OFF, action, commit, failed_sign_in, internal, signed_in,
@@ -40,6 +41,7 @@ use crate::routes::{
 };
 use crate::session::{self, Origin, Stage};
 use crate::sign_in::{self, STEP_COOKIE};
+use crate::totp_routes::unavailable;
 
 /// What section 5.4's (source address, name tried) key of a failed recovery code hashes in place of a name: no
 /// name is typed.
@@ -115,12 +117,59 @@ async fn second_step(
             .with_class(PASSWORD_SIGN_IN_OFF, None),
         ));
     }
-    let used = recovery::redeem(&mut tx, org_id, principal_id, body.code.expose())
-        .await
-        .map_err(|_| internal("a credential check failed"))?;
+    // Six digits are an authenticator app's code; anything else is a recovery code.
+    let typed = body.code.expose().trim();
+    let method = if totp::is_code(typed) {
+        "totp"
+    } else {
+        "recovery_code"
+    };
+    let used = if totp::is_code(typed) {
+        let stored = totp::stored(&mut tx, org_id, principal_id)
+            .await
+            .map_err(database)?;
+        match stored {
+            None => false,
+            Some((credential_id, sealed)) => {
+                // The secrets store takes its own connection, so this transaction ends first.
+                drop(tx);
+                let Some(sealer) = api.seed_sealer() else {
+                    return Err(unavailable(totp::SeedUnavailable("none".to_owned())));
+                };
+                let of = SeedOf {
+                    org_id,
+                    principal_id,
+                    credential_id,
+                };
+                let seed = sealer.open(of, &sealed).await.map_err(unavailable)?;
+                tx = open(&api, org_id).await?;
+                // The step may have run out of tries meanwhile.
+                if sign_in::find(&mut tx, step)
+                    .await
+                    .map_err(database)?
+                    .is_none()
+                {
+                    return step_ended(tx, &api, &from, support).await;
+                }
+                match totp::matching_step(&seed, typed, api.now()) {
+                    Some(at) => totp::accept(&mut tx, org_id, credential_id, at)
+                        .await
+                        .map_err(database)?,
+                    None => false,
+                }
+            }
+        }
+    } else {
+        recovery::redeem(&mut tx, org_id, principal_id, typed)
+            .await
+            .map_err(|_| internal("a credential check failed"))?
+    };
     if !used {
         let live = sign_in::fail(&mut tx, step).await.map_err(database)?;
-        let record = failed_record("wrong_code", &from, support);
+        let mut record = failed_record("wrong_code", &from, support);
+        if method == "totp" {
+            record.details = &[("method", "totp"), ("state", "failed")];
+        }
         denied(tx, &record, &from, api.denial_minute()).await?;
         return if live { Err(failed_sign_in()) } else { over() };
     }
@@ -142,7 +191,7 @@ async fn second_step(
     let session = session::open(&mut tx, org_id, principal_id, Stage::Full, &origin)
         .await
         .map_err(|_| internal("a session could not be opened"))?;
-    let details = [("method", "recovery_code"), ("state", "signed_in")];
+    let details = [("method", method), ("state", "signed_in")];
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         RecordTable::Organization,

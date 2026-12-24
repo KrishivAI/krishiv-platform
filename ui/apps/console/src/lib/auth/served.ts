@@ -4,6 +4,5 @@
 // Recovery codes: `POST /api/v1/auth/totp` takes one as the second step, and they are shown once, after the first
 // second step and when made again.
 export const RECOVERY_CODES_SERVED: boolean = true;
-// The authenticator app: `POST /api/v1/me/credentials/totp:begin|finish` are not mounted and `auth/totp` takes no
-// one-time code, so no page offers or promises one.
-export const AUTHENTICATOR_APP_SERVED: boolean = false;
+// The authenticator app: `POST /api/v1/me/credentials/totp:begin|finish` enrol one and `auth/totp` takes its code.
+export const AUTHENTICATOR_APP_SERVED: boolean = true;

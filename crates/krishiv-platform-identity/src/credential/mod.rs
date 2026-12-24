@@ -9,6 +9,7 @@
 pub mod passkey;
 pub mod password;
 pub mod recovery;
+pub mod totp;
 
 use krishiv_platform_types::{CredentialId, PlatformId as _};
 use sqlx::PgConnection;

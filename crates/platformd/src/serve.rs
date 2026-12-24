@@ -75,6 +75,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::ext::Extensions;
+use crate::seed_sealer::RootSeeds;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use events::product_events;
@@ -1068,6 +1069,11 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
+    // Authenticator app seeds are sealed by the secrets store; without a root key those routes answer `503`.
+    let auth = match &root_keys {
+        Some(root_keys) => auth.with_seed_sealer(Arc::new(RootSeeds(Arc::clone(root_keys)))),
+        None => auth,
+    };
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
         Ok(party) => auth.with_passkeys(party),
         Err(e) => {

@@ -44,6 +44,7 @@ pub mod program_engine;
 pub mod root_key;
 pub mod run_as;
 pub mod s3_transport;
+mod seed_sealer;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;

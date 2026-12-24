@@ -65,6 +65,7 @@ pub mod throttle;
 pub mod time_zone_names;
 pub mod token;
 pub mod token_exchange;
+pub mod totp_routes;
 pub mod trust_rule;
 pub mod trust_rule_routes;
 pub mod verifier;

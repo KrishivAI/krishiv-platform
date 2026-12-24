@@ -44,6 +44,7 @@ krishiv-platform-outbound = { workspace = true }
 krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-secrets = { workspace = true }
+zeroize = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }

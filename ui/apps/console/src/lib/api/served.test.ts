@@ -42,8 +42,6 @@ function sources(): { file: string; text: string }[] {
 
 /** Called by pages the menu does not open yet, or by a part that has its own row. */
 const WAITING: Record<string, readonly string[]> = {
-  // The authenticator app: `auth/served.ts` keeps it off every page.
-  "authenticator app": ["POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   // Backfill: the same file keeps its button and its progress off the job page.
