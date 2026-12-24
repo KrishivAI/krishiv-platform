@@ -1,16 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-labelledby="title desc">
   <title id="title">Deployment of the Krishiv Data Platform with Docker Compose</title>
-  <desc id="desc">On one host, Docker Compose runs platformd, postgres and minio, and runs migrate once before each start. Computes are processes inside platformd. A browser on the host reaches platformd on port 8470 and minio on port 8473. platformd, postgres and minio each keep their data in a Docker volume of their own.</desc>
+  <desc id="desc">On one host, Docker Compose runs platformd, postgres and minio, and install.sh runs migrate once before it starts platformd. Computes are processes inside platformd. A browser on the host reaches platformd on port 8470 and minio on port 8473. platformd, postgres and minio each keep their data in a Docker volume of their own.</desc>
   <style>
     text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #202326; }
     .t { font-size: 15px; font-weight: 600; }
     .s { font-size: 13px; fill: #565c64; }
     .z { font-size: 14px; font-weight: 600; fill: #8a6a12; }
-    .n { font-size: 13px; font-weight: 700; fill: #ffffff; }
     .zone { fill: #f7f6f2; stroke: #c9c5b8; stroke-width: 1.5; }
     .box { fill: #ffffff; stroke: #c9c5b8; stroke-width: 1.5; }
     .key { fill: #ffffff; stroke: #8a6a12; stroke-width: 2; }
-    .num { fill: #8a6a12; }
     .arrow { fill: none; stroke: #565c64; stroke-width: 1.5; }
     .dash { stroke-dasharray: 5 4; }
     .head { fill: #565c64; }
@@ -33,7 +31,7 @@
   <text class="s" x="240" y="299" text-anchor="middle">processes in this container</text>
   <rect class="box dash" x="480" y="160" width="180" height="54" rx="6"/>
   <text class="t" x="570" y="186" text-anchor="middle">migrate</text>
-  <text class="s" x="570" y="205" text-anchor="middle">runs before each start</text>
+  <text class="s" x="570" y="205" text-anchor="middle">run by install.sh before start</text>
   <rect class="key" x="480" y="244" width="180" height="70" rx="6"/>
   <text class="t" x="570" y="270" text-anchor="middle">postgres</text>
   <text class="s" x="570" y="289" text-anchor="middle">the platform's database</text>
@@ -56,7 +54,7 @@
   <text class="s" x="610" y="43" text-anchor="middle">127.0.0.1:8473, signed URLs</text>
   <path class="arrow" d="M570 214 L570 244" marker-end="url(#a)"/>
   <path class="arrow" d="M410 280 L480 280" marker-end="url(#a)" marker-start="url(#b)"/>
-  <path class="arrow" d="M410 310 L445 310 L445 356 L760 356 L760 314" marker-end="url(#a)" marker-start="url(#b)"/>
+  <path class="arrow" d="M410 190 L440 190 L440 140 L790 140 L790 244" marker-end="url(#a)" marker-start="url(#b)"/>
   <path class="arrow" d="M240 330 L240 408" marker-end="url(#a)" marker-start="url(#b)"/>
   <text class="s" x="252" y="374" text-anchor="start">Docker volume</text>
   <path class="arrow" d="M570 314 L570 408" marker-end="url(#a)" marker-start="url(#b)"/>

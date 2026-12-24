@@ -9,7 +9,7 @@ the installer refuses `--form binary`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/deployment-dark.svg">
-  <img src="../assets/diagrams/deployment-light.svg" alt="On one host, Docker Compose runs platformd, postgres and minio, and runs migrate once before each start. Computes are processes inside platformd. A browser on the host reaches platformd on port 8470 and minio on port 8473. platformd, postgres and minio each keep their data in a Docker volume of their own.">
+  <img src="../assets/diagrams/deployment-light.svg" alt="On one host, Docker Compose runs platformd, postgres and minio, and install.sh runs migrate once before it starts platformd. Computes are processes inside platformd. A browser on the host reaches platformd on port 8470 and minio on port 8473. platformd, postgres and minio each keep their data in a Docker volume of their own.">
 </picture>
 
 ## Is it enough for you?
@@ -17,7 +17,7 @@ the installer refuses `--form binary`.
 | You want to | Compose form of 0.1 |
 |---|---|
 | Try the platform on one machine | Yes |
-| Keep data that you cannot lose | No: the database is a container of the publisher's image, and the installer does not set up an external one |
+| Keep data that you cannot lose | No: the database is one `postgres` container on this host, and the installer does not set up an external one |
 | Connect PySpark or another Spark Connect client | No: the computes' ports are not published |
 | Run code that you do not trust | No: computes run as the same user, in the same container, as `platformd` |
 | Run on several hosts | No |
@@ -40,7 +40,7 @@ To reach the platform from another machine, read [Behind a reverse proxy](../ref
 
 | Docker volume | What it holds |
 |---|---|
-| `krishiv_krishiv-platformd` | Tables and sample data, under `lake/`; the computes' files and logs |
+| `krishiv_krishiv-platformd` | Tables and sample data, under `lake/`; the computes' files and logs; the platform's keys, under `authority/` |
 | `krishiv_krishiv-postgres` | The platform's database |
 | `krishiv_krishiv-minio` | The files of volumes |
 
@@ -53,7 +53,7 @@ sh install.sh [--dir DIR] [--reuse | --replace]
 ```
 
 Download `install.sh` from the [releases page](https://github.com/KrishivAI/krishiv-platform/releases) and read it
-before you run it. It needs Docker 24 or later with Docker Compose 2, `curl`, 4 GB of memory and 10 GB of free disk,
+before you run it. It needs Docker 24 or later with Docker Compose 2, `curl`, `sha256sum` or `shasum`, 4 GB of memory and 10 GB of free disk,
 and the ports above free. It names what is missing before it writes anything. When `cosign` is installed it also checks the release's
 signature. The [Quickstart](../quickstart.md) takes you through the first sign-in.
 
