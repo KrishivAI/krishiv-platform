@@ -124,7 +124,7 @@ use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
-use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
+use krishiv_platform_identity::authority::{AuthorityError, StatementsCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
@@ -934,7 +934,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
-        match authority.program_certificate().await {
+        match authority.certificates().await {
             Ok(_) => {}
             // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
             // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.
@@ -1541,14 +1541,16 @@ impl Started {
         self.programs.is_some()
     }
 
-    /// `platformd`'s program certificate for the engine calls ([`AUTHORITY_DIR`]); `None` without the directory or
+    /// `platformd`'s statements certificate for the engine calls ([`AUTHORITY_DIR`]); `None` without the directory or
     /// before `init`. Read at the first call after `init` when the start found no install, then kept.
     ///
     /// # Errors
-    /// As [`InstallAuthority::program_certificate`].
-    pub async fn program_certificate(&self) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
+    /// As [`InstallAuthority::statements_certificate`].
+    pub async fn statements_certificate(
+        &self,
+    ) -> Result<Option<Arc<StatementsCertificate>>, ServeError> {
         match &self.authority {
-            Some(authority) => authority.program_certificate().await,
+            Some(authority) => authority.statements_certificate().await,
             None => Ok(None),
         }
     }
