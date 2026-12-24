@@ -162,7 +162,7 @@ pub(crate) struct Call {
     pub(crate) caller: Caller,
     pub(crate) workspace_id: Uuid,
     pub(crate) volume_id: Uuid,
-    support_id: String,
+    pub(crate) support_id: String,
 }
 
 impl Call {
@@ -591,7 +591,7 @@ fn handle_refusal(error: HandleError) -> ApiError {
 }
 
 /// PL5's answer for a write over its schema's limit, with the numbers.
-fn over_quota(over: &OverQuota) -> ApiError {
+pub(crate) fn over_quota(over: &OverQuota) -> ApiError {
     let facts = serde_json::json!({
         "quota": "schema",
         "limit": over.limit,
@@ -687,7 +687,7 @@ pub(crate) fn unavailable(cause: Cause) -> ApiError {
     .with_cause(cause)
 }
 
-fn internal(cause: Cause) -> ApiError {
+pub(crate) fn internal(cause: Cause) -> ApiError {
     ApiError::new(
         ErrorCode::Internal,
         "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
