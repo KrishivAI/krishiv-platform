@@ -42,6 +42,7 @@ mod engine;
 mod housekeeping;
 mod load;
 mod mcp;
+mod one_query;
 mod params;
 mod read;
 mod refusals;
@@ -85,7 +86,8 @@ pub use housekeeping::EngineReattach;
 pub use load::{
     LOAD_START_MAX, LoadEnd, LoadPlace, TableLoad, load_place, load_submitted, run_load,
 };
-pub use mcp::{McpRefused, McpRows, McpStatement, run_read_only};
+pub use mcp::{McpRefused, McpRows, McpStatement, ReadFor, run_read_only};
+pub use one_query::is_one_query;
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page};
 #[cfg(feature = "bench")]
 #[doc(hidden)]

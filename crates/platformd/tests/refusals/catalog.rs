@@ -34,8 +34,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_object", [404, 404, 404, 200]),
     ("get_schema", [404, 404, 404, 200]),
-    ("get_table_stats", [404, 404, 404, 200]),
     ("get_table_load_preview", [404, 404, 404, 404]),
+    ("get_table_stats", [404, 404, 404, 200]),
+    ("get_volume_credentials", [404, 404, 404, 404]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
@@ -161,6 +162,7 @@ fn body(_: &World, operation: &str) -> Option<Value> {
             "name": "Churn", "source": "the data team", "published": true,
             "document": {"kind": "term", "definition": "Customers who left."},
         }),
+        "get_volume_credentials" => json!({"prefix": "", "mode": "read"}),
         "undrop_catalog" | "undrop_schema" | "undrop_object" => json!({}),
         _ => return None,
     })

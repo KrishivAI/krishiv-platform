@@ -104,7 +104,9 @@ async fn preview_row(api: &StatementApi, owner: &Owner, id: Uuid) -> Result<Stat
 async fn again(api: &StatementApi, owner: &Owner, s: &Statement) -> Result<Statement, HttpError> {
     match s.origin {
         Origin::Load => preview_row(api, owner, s.id).await,
-        Origin::Console | Origin::Mcp { .. } => console_row(api, owner, s.id).await,
+        Origin::Console | Origin::Mcp { .. } | Origin::Lineage => {
+            console_row(api, owner, s.id).await
+        }
     }
 }
 
