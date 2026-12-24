@@ -121,6 +121,8 @@ struct Memory {
     write_error: Option<WriteError>,
     /// Only a write under this address fails with `write_error`; every write without it.
     fails_under: Option<String>,
+    /// A write under this address never ends.
+    stalls_under: Option<String>,
     /// The metadata pointer another commit sets while step 6a writes.
     race: Option<(krishiv_platform_store::Store, Uuid, Uuid)>,
     /// Step 6a says it began, then waits until it is let go.
@@ -186,6 +188,13 @@ impl Files for Memory {
 impl TableFiles for Memory {
     fn put_new<'a>(&'a self, path: &'a str, bytes: Vec<u8>) -> WriteFuture<'a> {
         Box::pin(async move {
+            if self
+                .stalls_under
+                .as_ref()
+                .is_some_and(|under| path.starts_with(under.as_str()))
+            {
+                std::future::pending::<()>().await;
+            }
             // Held first, then the error: a write that is pending for a while and then fails.
             if let Some(hold) = &self.hold {
                 hold.0.store(true, Ordering::SeqCst);

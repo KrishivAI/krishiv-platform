@@ -257,6 +257,39 @@ async fn a_second_file_that_is_not_written_moves_none() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_second_write_that_outlasts_its_bound_moves_none_and_records_both_files() -> TestResult {
+    let mut two = Two::new().await?;
+    // Long enough for the first table's write, which must end in time.
+    two.t.limits.write_within = Duration::from_secs(1);
+    two.t.memory.stalls_under = Some(two.location.clone());
+    let (status, body) = two.send(every(), both()).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"]["krishiv_error_class"],
+        json!("KRISHIV_COMMIT_DEADLINE")
+    );
+    assert_eq!(refused_for(&body), "Acme.n.u");
+    two.nothing_moved().await?;
+    // The first file is there and the second may be: housekeeping needs a record of each.
+    let store = &two.t.w.db.store;
+    let mut tx = store.workspace(two.t.w.org, two.t.w.ws).await?;
+    let refused: Vec<(String, String)> =
+        sqlx::query_as("SELECT metadata_location, reason FROM refused_commits")
+            .fetch_all(&mut *tx)
+            .await?;
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    for location in [&two.t.location, &two.location] {
+        assert!(
+            refused.iter().any(|(at, reason)| {
+                at.starts_with(location.as_str()) && reason == "KRISHIV_COMMIT_DEADLINE"
+            }),
+            "{location}: {refused:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_list_that_is_empty_too_long_or_names_a_table_twice_is_a_bad_request() -> TestResult {
     let two = Two::new().await?;
     let t = || change("t", T_UUID, false);
