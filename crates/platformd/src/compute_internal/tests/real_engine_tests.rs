@@ -37,7 +37,7 @@ use krishiv_platform_api::FrameConfig;
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
-use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
     StatementEngine, Submission, Submitted, Target,
@@ -49,10 +49,12 @@ use krishiv_platform_engine_client::proto::{
 };
 use krishiv_platform_engine_client::{CLIENT_TYPE, SessionMode, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP, WRITES_GROUP,
+    AdminTrust, Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP,
+    WRITES_GROUP,
 };
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_types::clock::SystemClock;
 use tonic::client::Grpc;
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tower::ServiceExt as _;
@@ -60,6 +62,7 @@ use uuid::Uuid;
 
 use krishiv_platform_records::serve::IngestService;
 
+use crate::access_check::SessionAccess;
 use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
@@ -287,7 +290,7 @@ async fn start(
     let MemberTrust {
         program_ca_pem,
         settings: trust,
-    } = authority.member_trust(ROLE_STATEMENTS)?;
+    } = authority.member_trust(AdminTrust::Both);
     std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
     let private = |name: &str, text: &str| -> std::io::Result<()> {
         std::fs::OpenOptions::new()
@@ -398,6 +401,7 @@ async fn run_at(
             operation_id: Uuid::new_v4(),
             mode: SessionMode::Read,
             engine_handle: None,
+            act_as: None,
         },
         text: text.to_owned(),
         catalog: catalog.map(str::to_owned),
@@ -529,8 +533,9 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
+        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
         let ingest = IngestService::new(db.store.clone(), Arc::default());
-        let router = router_over(state, &ingest, keys, FrameConfig::default())?;
+        let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).
@@ -548,6 +553,7 @@ impl Lab {
             workspace_name: "w",
             catalogs: &names,
             managed_folder: &folder,
+            auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
         let server = start(&authority, &engine_dir, made.settings.clone(), &token).await?;
@@ -753,6 +759,7 @@ impl Lab {
                 operation_id: Uuid::new_v4(),
                 mode: SessionMode::Write,
                 engine_handle: None,
+                act_as: None,
             },
             text: text.to_owned(),
             catalog: None,

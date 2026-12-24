@@ -21,7 +21,10 @@ Rules the checks hold (U5-U6):
   `patches/@sveltejs__kit@3.5.2.patch` removes the inline style of SvelteKit's route announcer; `src/app.css` hides
   it instead. A SvelteKit upgrade must carry the patch forward or the policy test fails.
 - **Network:** only `client.ts`, `data-plane.ts` and `part.ts` in `src/lib/api/` call `fetch` (ESLint).
-  `client.ts` sends `X-Krishiv-Csrf` and turns the error object into `ApiError`.
+  `client.ts` sends `X-Krishiv-Csrf` and turns the error object into `ApiError`. It sends an `Idempotency-Key` on the
+  operations in `idempotent.gen.ts`, which `cargo xtask idempotency` writes from the marks in `openapi.json` (and in
+  the stub, for an operation that is not served yet). A request body with a secret must say `format: password`: that
+  keeps its operation off the list.
 - **Text:** every visible string is a message in `messages/en/<area>.json` (keys camelCase, never built from
   pieces); the en-XA run fails on text that is not from the catalog. TA5.9 (c): Paraglide was not taken because
   its SDK fetches a plugin from a CDN at build time.

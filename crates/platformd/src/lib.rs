@@ -5,6 +5,7 @@
 //! adding its `entries()` here. `init` and `config` are `platformd init`; `setup` is the single-binary form's
 //! `krishiv setup`.
 
+pub mod access_check;
 mod access_mount;
 mod act_as;
 pub mod agent_sessions;
@@ -26,12 +27,14 @@ mod log_text;
 pub mod managed;
 
 mod mcp_mount;
+pub mod mcp_proposals;
 pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
 
 mod cli;
 pub mod ext;
+mod member_admin;
 pub mod migrate;
 mod mounts;
 mod notebooks_mount;
@@ -45,11 +48,14 @@ pub mod settings_file;
 pub mod setup;
 mod signer_keys;
 mod statement_access;
+pub mod statement_exchange;
 pub mod status;
 pub mod system_health;
+mod task_logs;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;
+mod view_lineage;
 pub mod volume_access;
 pub mod volume_files;
 pub mod webhook_routes;
@@ -90,18 +96,20 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.push(&krishiv_platform_records::history::OBJECT_HISTORY);
     entries.extend(krishiv_platform_dashboards::routes::entries());
-    entries.extend(krishiv_platform_dashboards::planned::entries());
+    entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_projects::routes::project_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
+    entries.push(&access_check::ACCESS_CHECK);
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
@@ -110,8 +118,8 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 }
 
 /// The entries this release serves: every entry of the internal listeners, and of the public listener only the
-/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase (running a
-/// dashboard, alerts) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
+/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase is in
+/// [`entries`] but answers `404` until `serve` mounts it, so it is not published.
 #[must_use]
 pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     served_entries_with(&Extensions::open())

@@ -4,22 +4,21 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 
 # Tokens and drivers
 
-> **Draft.** Personal tokens (`/api/v1/me/tokens`) and CLI tokens (the device sign-in, `krishiv login`) are
-> issued and checked, and compute tokens are issued. The computes that the platform starts do not accept a compute
-> token yet. Service principal tokens have their routes and shapes only. Lifetimes marked
-> *(design)* are not fixed yet. This page becomes final with the remaining token handlers.
+> **Draft.** Compute tokens are issued, but on a one-machine install a driver
+> [cannot reach a compute yet](../../quickstart.md). No compute takes a statement token yet, and sandbox tokens are not
+> issued. What is only design is marked *(design)*.
 
 ## Which token for what
 
 | Credential | Held by | Lives | Ends when |
 |---|---|---|---|
-| Console session (cookie `krishiv_session`) | The browser | 12 hours idle, 7 days at most *(design)* | You sign out or sign out everywhere, or you are deactivated |
+| Console session (cookie `krishiv_session`) | The browser | 12 hours idle by default (organization setting `session.idle_minutes`), 7 days at most | You sign out or sign out everywhere, or you are deactivated |
 | Personal token | Your scripts | Set when you make it | You delete it, or you are deactivated |
 | Service token | A service principal's program | Set when it is made; without end only if an admin allows it | It is deleted, or the service principal is deactivated |
-| CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most *(design)* | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
+| CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
 | Exchange token (`kxat_`) | A CI job or workload, as a service principal, after a token exchange | The trust rule's `token_minutes` (default 15), ending no later than the rule | It expires, its trust rule is deleted, or the service principal is deactivated |
-| Compute token | A driver connected to a compute | 15 minutes *(design)*, not renewed | It expires |
-| Statement token *(design)* | A console page that runs statements on one compute | 5 minutes, not renewed | It expires |
+| Compute token | A driver connected to a compute | 15 minutes. It is not renewed: the driver asks for a new one | It expires |
+| Statement token | A page that runs statements on one compute | 10 minutes, not renewed | It expires |
 | Sandbox token *(design)* | A notebook's kernel, or a job's run, as its person or service principal | 15 minutes; the platform gives the sandbox a new one while the work may go on | It expires |
 
 A personal, service or CLI token is shown once when it is made. Krishiv keeps only its hash. Its lifetime is at
@@ -47,12 +46,21 @@ credential or approve a device sign-in.
 | `GET /api/v1/me/sessions`; `DELETE .../{session}`; `POST /api/v1/me/sessions:revoke-all` | Your sessions; sign out everywhere. |
 | `/api/v1/org/service-principals/{service_principal}/tokens` | A service principal's tokens (organization admins). |
 | `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute, and a console session or a token with scope `write`: a compute token has no scope, so a `read` or `run` token cannot get one. `503` when the server has no signing key, which it makes when computes are set up. |
+| `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens` | A statement token, on the same terms. **Draft:** it answers `409` `KRISHIV_STATEMENTS_UNAVAILABLE` until the compute takes statements from a page. |
 
 ## Exchanging a workload's token
 
 A CI job (GitHub Actions, GitLab CI) or a Kubernetes workload signs in as a service principal without a stored
 secret: it trades the token its platform gives it for a short Krishiv token. The service principal's trust rules
 (`/api/v1/org/service-principals/{service_principal}/trust-rules`) say which issuer and which claims are accepted.
+In the console, an organization admin makes them on the service principal's page, under **Sign in without a secret**. After
+the rule is made, **Set up** shows the audience and an example for the job. Through the API, from a console session,
+someone with `MANAGE` on the service principal can also make a rule for GitHub Actions or GitLab CI on github.com or
+gitlab.com, if the rule has an end.
+
+A GitLab rule on a branch, tag or environment accepts only a protected one, unless the rule says otherwise. If you
+accept one that is not protected, anyone who can push a branch or tag of that name in the project, or run a job in that
+environment, can sign in as the service principal.
 
 `POST /api/v1/auth/token` (form or JSON) with:
 
@@ -91,7 +99,7 @@ their values, each cut at 200 characters.
 - **Signed tokens** (the compute token and the platform's other short tokens) cannot be recalled. They are short
   instead: the next renewal is refused. When a membership ends, a grant is revoked, a person leaves a team or a
   role changes, Krishiv stops what that person is running.
-- **Sign out everywhere** deletes your sessions and CLI tokens. Revoking your personal tokens with it as well is *(design)*: the merged route takes no options yet.
+- **Sign out everywhere** deletes your sessions and CLI tokens. Your personal tokens stay: delete those one by one.
 
 ### If the platform's signing key is stolen
 
@@ -134,8 +142,8 @@ through another compute where you have `RUN`. These checks hold already: the wor
 grant, and every path that goes through the platform (the console's SQL editor, the statement API and jobs),
 where the platform checks `RUN` itself.
 
-*(design)* Statement tokens are not issued yet: the console runs statements through the statement API. A statement
-token will name its compute, and the engine will check that name when a session opens.
+A statement token names its compute, and is good for that one only. No compute takes one yet, so the console runs
+statements through the statement API.
 
 *(design)* Once the engine makes the check, a compute asks the platform whether you have `RUN` on it every time
 a session opens. An allowed answer is kept for 30 seconds for each person and compute, and a refusal is not

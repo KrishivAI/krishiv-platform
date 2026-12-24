@@ -13,9 +13,8 @@
 //! `403 session_required` (`session_only`): each hands out a code that makes credentials, and credentials are
 //! made only from a console session (what the code makes would outlive a leaked token).
 //!
-//! **`:reset-credentials` is not served yet** ([`mount_reset`]): it deletes the person's credentials, and the way back
-//! in is its code, which `POST /auth/invitations/{code}:accept` takes; until that route has a handler a reset would
-//! lock the person out.
+//! **`:reset-credentials`** deletes the person's credentials and answers a code; the way back in is
+//! `POST /auth/invitations/{code}:accept` ([`crate::accept`]).
 //!
 //! **A change** runs in one organization transaction with its audit record (`person.add`, `.update`,
 //! `.reinvite`, object `person`), so the row, the code and the record commit together. A rename to the same name,
@@ -67,6 +66,8 @@ use crate::people::{self, After};
 use crate::person::{self, Refused};
 use crate::routes::{AuthApi, internal, store_failure};
 
+pub use krishiv_platform_store::ways_in::ADMINS_WOULD_LOSE_ACCESS;
+
 /// The class of `409` when a person who is not deactivated has the address.
 pub const PERSON_EMAIL_TAKEN: &str = "KRISHIV_PERSON_EMAIL_TAKEN";
 
@@ -108,7 +109,7 @@ pub const REASSIGN_NOT_MEMBER: &str = "KRISHIV_REASSIGN_NOT_MEMBER";
 /// The most moved objects a `person.deactivate` record names; its `moved_count` has them all.
 const MOVED_NAMED: usize = 100;
 
-/// The entries this module mounts. `:reset-credentials` ([`org::PERSON_RESET`]) is not one of them: see [`mount_reset`].
+/// The entries this module mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
@@ -117,6 +118,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &org::PERSON,
         &org::PERSON_UPDATE,
         &org::PERSON_REINVITE,
+        &org::PERSON_RESET,
         &org::PERSON_REVOKE_ALL,
         &org::PERSON_DEACTIVATE,
         &org::PERSON_REACTIVATE,
@@ -140,23 +142,11 @@ where
         .mount(&org::PERSON, get)?
         .mount(&org::PERSON_UPDATE, update)?
         .mount(&org::PERSON_REINVITE, reinvite)?
+        .mount(&org::PERSON_RESET, reset)?
         .mount(&org::PERSON_REVOKE_ALL, revoke_all)?
         .mount(&org::PERSON_DEACTIVATE, deactivate)?
         .mount(&org::PERSON_REACTIVATE, reactivate)?
         .mount(&org::PERSON_OWNED, owned)
-}
-
-/// Mounts `:reset-credentials` on a router whose table has [`org::PERSON_RESET`]. `platformd` calls it once the
-/// route that accepts the code is served (see the module doc).
-///
-/// # Errors
-/// [`MountError`] as [`ApiRouter::mount`].
-pub fn mount_reset<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
-where
-    S: Clone + Send + Sync + 'static,
-    AuthApi: FromRef<S>,
-{
-    router.mount(&org::PERSON_RESET, reset)
 }
 
 /// The person of the path; `404` for one that is not a person id.
@@ -216,6 +206,23 @@ fn refusal(refused: Refused) -> HttpError {
         )
         .with_class(LAST_ADMIN, None)
         .with_hint("Make another person an organization admin first."),
+        Refused::NoWayIn(id, name) => {
+            let mut facts = serde_json::Map::new();
+            facts.insert(
+                "admins".to_owned(),
+                serde_json::json!([{ "id": PersonId::from_uuid(id).to_string(), "name": name }]),
+            );
+            ApiError::new(
+                ErrorCode::Conflict,
+                "The person would be an organization admin with no way to sign in; `details.admins` names them.",
+            )
+            .with_class(ADMINS_WOULD_LOSE_ACCESS, None)
+            .with_facts(facts)
+            .with_hint(
+                "Take their organization admin role away first. Once they are active, reset their sign-in; when \
+                 they have signed in again, give the role back.",
+            )
+        }
         Refused::ReassignSelf => reassign_refused(
             REASSIGN_SELF,
             "The new owner is the person being deactivated.",
@@ -756,7 +763,8 @@ fn object_id(kind: &str, id: Uuid) -> String {
 
 /// `POST /api/v1/org/people/{person}:reactivate`: a deactivated person is `active` again ([`person::reactivate`]);
 /// their old sessions and tokens stay deleted. Any other state is answered as it is, with no record. An address
-/// another person took meanwhile is `409` [`PERSON_EMAIL_TAKEN`].
+/// another person took meanwhile is `409` [`PERSON_EMAIL_TAKEN`], and an organization admin who would have no way to
+/// sign in is `409` [`ADMINS_WOULD_LOSE_ACCESS`].
 async fn reactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,

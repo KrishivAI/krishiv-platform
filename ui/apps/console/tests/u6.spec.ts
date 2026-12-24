@@ -8,19 +8,32 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
+import {
+  CONNECTION_SESSIONS_SERVED,
+  CONNECTION_TEST_SERVED,
+  FOREIGN_CATALOGS_SERVED,
+  TABLE_LOADS_SERVED,
+} from "../src/lib/catalog/served";
+import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
+import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
+  COMPARE_PAGE,
+  CRM,
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
   FILES_PAGE,
+  SHARED_PAGE,
   lookedUp,
   ME,
   MONITORING_OVERRIDES,
@@ -31,7 +44,10 @@ import {
   type Overrides,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  onboarding,
 } from "./stubs";
+import { WAITING_UPDATE } from "./stubs-proposals";
+import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -66,7 +82,24 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Home", controls: 17 },
+  { path: "/w/acme", ready: "Home", controls: 20 },
+  // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
+  ...(ONBOARDING_SERVED
+    ? [
+        {
+          path: "/w/acme/onboarding",
+          ready: "Set up with your agent",
+          controls: 25,
+          // With the right to create a connection, so the connection form's entry is audited too.
+          overrides: {
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+              json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+            },
+          },
+        },
+      ]
+    : []),
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
   { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 26, part: ".bu-list > li:nth-child(2) .bu-alerts" },
@@ -76,14 +109,23 @@ const PAGES: {
     controls: 22,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 24 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 20 : 19 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
+  { path: "/w/acme/settings/tags", ready: "Tags", controls: 25 },
+  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 22 },
+  { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
+  {
+    path: `/w/acme/approvals/${WAITING_UPDATE}`,
+    ready: "update_context_item",
+    longReady: "update_context_item",
+    controls: 19,
+  },
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 30 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
@@ -93,27 +135,29 @@ const PAGES: {
   { path: "/w/acme/monitoring", ready: "Monitoring", controls: 18, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
-  { path: "/org/people", ready: "People", controls: 30 },
-  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
-  { path: "/org/teams", ready: "Teams", controls: 22 },
-  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 26 },
-  { path: "/org/service-principals", ready: "Service principals", controls: 21 },
+  { path: "/org/people", ready: "People", controls: 31 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 25 },
+  { path: "/org/teams", ready: "Teams", controls: 23 },
+  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 27 },
+  { path: "/org/service-principals", ready: "Service principals", controls: 22 },
   {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 22,
+    controls: 29,
   },
-  { path: "/org/agents", ready: "Agents", controls: 24 },
-  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 24 },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
-  { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
-  { path: "/org/settings", ready: "Settings", controls: 16 },
-  { path: "/org/flags", ready: "Feature flags", controls: 25 },
-  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
-  { path: "/org/audit", ready: "Audit", controls: 28 },
-  { path: "/org/system", ready: "System health", controls: 16 },
+  { path: "/org/agents", ready: "Agents", controls: 25 },
+  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 25 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 29 },
+  { path: "/org/workspaces", ready: "Workspaces", controls: 19 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 19 },
+  { path: "/org/settings", ready: "Settings", controls: 19 },
+  { path: "/org/quotas", ready: "Quotas", controls: 17 },
+  { path: "/org/flags", ready: "Feature flags", controls: 26 },
+  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 26 },
+  { path: "/org/audit", ready: "Audit", controls: 29 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 18 : 17 },
+  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 26 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
     path: "/org",
@@ -128,7 +172,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     longReady: "main.sales",
-    controls: 27,
+    controls: 29,
     part: "form h2",
     overrides: SCHEMA_PAGE,
   },
@@ -136,14 +180,14 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 17,
+    controls: 18,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
     path: "/w/acme/catalog/main/sales/sales_metrics",
     ready: "main.sales.sales_metrics",
     longReady: "main.sales.sales_metrics",
-    controls: 19,
+    controls: 20,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
@@ -151,30 +195,45 @@ const PAGES: {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
     longReady: "main.raw.landing",
-    controls: 26,
+    controls: 27,
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
-  { path: "/w/acme/files", ready: "Files", controls: 17, part: ".fp-places ul", overrides: FILES_PAGE },
+  { path: "/w/acme/files", ready: "Files", controls: 19, part: ".fp-places ul", overrides: FILES_PAGE },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          controls: 27,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
+  { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: 27,
+    controls: 30,
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
   },
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
-  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
-  {
-    path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
-    ready: "Table from a file",
-    controls: 23,
-    overrides: {
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
-        json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
-      },
-    },
-  },
+  ...(TABLE_LOADS_SERVED
+    ? [
+        { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
+        {
+          path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
+          ready: "Table from a file",
+          controls: 22,
+          overrides: {
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+              json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+            },
+          },
+        },
+      ]
+    : []),
   // The workspace's branches: the form and a row with Discard.
   {
     path: "/w/acme/catalog/__branches",
@@ -233,7 +292,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 25,
+    controls: 27,
     part: "[role=tabpanel] form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -243,18 +302,39 @@ const PAGES: {
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
     },
   },
+  // A table's History tab: the freshness and size of the table, its trend chart, and the commits.
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=history",
+    ready: "main.sales.order",
+    longReady: "main.sales.order",
+    controls: 24,
+    part: ".db-plot svg",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
+      },
+      ...TABLE_HISTORY,
+    },
+  },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
     longReady: "daily_device_stats",
-    controls: 23,
+    controls: 24,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 23,
+    controls: 24,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    longReady: /./,
+    controls: 27,
+    overrides: COMPARE_PAGE,
   },
   { path: "/w/acme/jobs/new", ready: "New job", controls: 31 },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
@@ -266,12 +346,12 @@ const PAGES: {
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 21, overrides: salesPage() },
-  { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 37, overrides: salesPage() },
+  { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 38, overrides: salesPage() },
   {
     path: HISTORY_PAGE,
     ready: "Sales",
     longReady: "Sales",
-    controls: 47,
+    controls: 48,
     part: "#db-history .k-diff >> nth=0",
     overrides: historyPage(),
   },
@@ -282,7 +362,7 @@ const PAGES: {
     path: LATE_PAGE,
     ready: "Late orders",
     longReady: /Late orders/,
-    controls: 44,
+    controls: 45,
     overrides: alertPages({ query_changed: true }, 3),
   },
   {
@@ -297,7 +377,7 @@ const PAGES: {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
     longReady: /sales/,
-    controls: 21,
+    controls: DRIFT_SERVED ? 22 : 21,
   },
   {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
@@ -305,6 +385,23 @@ const PAGES: {
     longReady: /c3c3c3c3c3c3/,
     controls: 20,
   },
+  ...(DRIFT_SERVED
+    ? [
+        {
+          path: "/w/acme/projects/sales/targets/prod/drift",
+          ready: "Changes outside the project",
+          controls: 21,
+        },
+      ]
+    : []),
+  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
+  {
+    path: "/w/acme/queries/q_7f3a91",
+    ready: "Which devices reported late yesterday?",
+    longReady: "Which devices reported late yesterday?",
+    controls: 18,
+  },
+  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 19, overrides: CRM },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 // The other supported screens, from the narrowest phone to 32:9. Colours and names do not change with the size, so axe

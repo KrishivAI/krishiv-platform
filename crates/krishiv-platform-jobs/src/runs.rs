@@ -45,9 +45,9 @@ use uuid::Uuid;
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
 use crate::definition::key_ok;
 use crate::jobs::{
-    Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field, internal, job_of,
-    object_body, parameters_fit, principal, signed_in, sql_error, stored_definition, with_etag,
-    workspace_of,
+    JobFilter, Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field,
+    internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
+    stored_definition, with_etag, workspace_of,
 };
 use crate::metrics::RunEnd;
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
@@ -140,7 +140,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["queued_at, newest first", "id"])
-.query(&[QueryParam::optional("job", "Only this job's runs: `job_…`.")])
+.query(&[QueryParam::optional("job", "Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id.")])
 .text_query(&[
     TextParam {
         name: "state",
@@ -157,7 +157,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 ])
 .doc(Doc {
     operation_id: "list_runs",
-    summary: "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
+    summary: "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`.",
     request: None,
     answers: &[Answer::json(200, "One page of runs.", page_of::<Run>)],
 });
@@ -252,9 +252,16 @@ struct PageQuery {
     page_token: Option<PageToken>,
 }
 
-/// The columns [`run_of`] reads, over `runs r`, the version `v` (gone with a deleted job) and the actor `p`.
+/// The columns [`run_of`] reads, over `runs r`, the version `v` (gone with a deleted job) and the actor `p`. The
+/// attempts of pass 0 keep the version the run started with; a run without one was never repaired.
 const RUN_SELECT: &str = "\
-    SELECT r.id, r.job_id, r.job_name, v.number, r.state, r.wait_reason, r.trigger_kind, \
+    SELECT r.id, r.job_id, r.job_name, v.number, \
+           coalesce((SELECT f.number FROM task_attempts a \
+                     JOIN job_versions f ON f.org_id = a.org_id AND f.workspace_id = a.workspace_id \
+                                        AND f.id = a.job_version_id \
+                     WHERE a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id \
+                       AND a.repair_pass = 0 LIMIT 1), v.number) AS first_number, \
+           r.state, r.wait_reason, r.trigger_kind, \
            (extract(epoch FROM r.fire_time) * 1000000)::bigint AS fire_us, r.parameters::text AS parameters, \
            r.actor_principal, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
            (extract(epoch FROM r.queued_at) * 1000000)::bigint AS queued_us, \
@@ -275,7 +282,13 @@ fn optional_time(micros: Option<i64>) -> Result<Option<String>, ApiError> {
 fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let get = |e: sqlx::Error| sql_error(e);
     let id: Uuid = r.try_get("id").map_err(get)?;
-    let number: Option<i32> = r.try_get("number").map_err(get)?;
+    let version = |column: &str| {
+        r.try_get::<Option<i32>, _>(column)
+            .map_err(get)?
+            .map(u32::try_from)
+            .transpose()
+            .map_err(|_| internal("a stored number is out of range"))
+    };
     let state: String = r.try_get("state").map_err(get)?;
     let wait: Option<String> = r.try_get("wait_reason").map_err(get)?;
     let parameters: String = r.try_get("parameters").map_err(get)?;
@@ -288,10 +301,8 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         id: RunId::from_uuid(id).to_string(),
         job_id: JobId::from_uuid(r.try_get("job_id").map_err(get)?).to_string(),
         job_name: r.try_get("job_name").map_err(get)?,
-        job_version: number
-            .map(u32::try_from)
-            .transpose()
-            .map_err(|_| internal("a stored number is out of range"))?,
+        job_version: version("number")?,
+        first_job_version: version("first_number")?,
         state: run_state_text(&state).to_owned(),
         wait_reason: wait.map(|w| known(&w, |t| WaitReason::parse(t).map(WaitReason::as_str))),
         trigger_kind: known(&r.try_get::<String, _>("trigger_kind").map_err(get)?, |t| {
@@ -728,15 +739,7 @@ impl Jobs {
         raw: Option<&str>,
     ) -> Result<Page<Run>, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
-        let job = query
-            .job
-            .as_deref()
-            .map(|text| {
-                text.parse::<JobId>()
-                    .map(|id| id.as_uuid())
-                    .map_err(|_| bad_field("job", "is a `job_` id"))
-            })
-            .transpose()?;
+        let job = query.job.as_deref().map(JobFilter::parse).transpose()?;
         if let Some(state) = query.state.as_deref()
             && RunState::parse(state).is_none()
         {
@@ -772,7 +775,10 @@ impl Jobs {
             text.push_str(&format!(" AND {OWN_RUNS}"));
         }
         if job.is_some() {
-            text.push_str(&format!(" AND r.job_id = ${}", next()));
+            let (id, name) = (next(), next());
+            text.push_str(&format!(
+                " AND r.job_id = coalesce(${id}, (SELECT id FROM jobs WHERE name_key = ${name}))"
+            ));
         }
         if query.state.is_some() {
             text.push_str(&format!(" AND r.state = ${}", next()));
@@ -795,7 +801,7 @@ impl Jobs {
             sql = sql.bind(only);
         }
         if let Some(job) = job {
-            sql = sql.bind(job);
+            sql = sql.bind(job.id).bind(job.name_key);
         }
         if let Some(state) = &query.state {
             sql = sql.bind(state);

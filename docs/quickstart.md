@@ -37,7 +37,7 @@ works once, for one hour, and only on the machine itself.
 
 On the page **Set up Krishiv**:
 
-1. Fill in the organization's name, your name, your email address and a password of 12 characters or more. Select
+1. Fill in the organization's name, your name, your email address and a password of 8 characters or more. Select
    **Continue**.
 2. Add a passkey. Each later sign-in asks for it.
 
@@ -53,6 +53,7 @@ A compute is a Krishiv engine that runs your statements. Setup made one, also na
 
 On **Home**, select **Load sample data**. It loads tables derived from TPC-H at a small scale, about 30 MB, into
 `samples.tpch`. The files are already on the machine, so nothing is downloaded.
+When the sample data is already loaded, **Home** says so and shows no button.
 
 ## 5. Run a query
 

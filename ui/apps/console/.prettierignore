@@ -1,4 +1,5 @@
 build/
+build-git/
 .svelte-kit/
 test-results/
 playwright-report/

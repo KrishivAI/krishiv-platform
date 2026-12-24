@@ -3,16 +3,24 @@
 //! The dashboards module (layer 3).
 //!
 //! Saved queries, dashboards and alerts on a saved query, each a document (`saved_query`, `document`, `alert`) with
-//! one check that the API's save, a version restore and `krishiv.yaml` (`project`) all run. `store` keeps the current
+//! one check that the API's save, a version restore and `krishiv.yaml` (`kinds`) all run. `store` keeps the current
 //! document, its version and the kept versions; `routes` serves saved queries and dashboards with their versions,
-//! `diff` and restore. `planned` holds the shapes agreed and not served yet: running a dashboard, and alerts.
+//! `diff` and restore; `run` starts a dashboard's panels with the values `values` binds. `alert_store` keeps alerts with
+//! the copy of the query each runs, `judge` decides what an evaluation's rows mean, and `evaluate` runs one evaluation
+//! that a person asks for. `alert_api` holds the shapes of the alerts' routes.
 
 pub mod alert;
+pub mod alert_api;
+pub mod alert_routes;
+pub mod alert_store;
 pub mod api;
 pub mod diff;
 pub mod document;
-pub mod planned;
-pub mod project;
+pub mod evaluate;
+pub mod judge;
+pub mod kinds;
 pub mod routes;
+pub mod run;
 pub mod saved_query;
 pub mod store;
+pub mod values;

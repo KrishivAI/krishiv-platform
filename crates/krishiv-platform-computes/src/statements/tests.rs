@@ -90,13 +90,13 @@ impl Reattach for Slow {
     fn release(&self, _removed: Vec<HeldOperation>) {}
 }
 
-fn pending_rows(n: usize, mcp: bool) -> Vec<HeldOperation> {
+fn pending_rows(n: usize, one_call: bool) -> Vec<HeldOperation> {
     (0..n)
         .map(|_| HeldOperation {
             org_id: Uuid::nil(),
             workspace_id: Uuid::nil(),
             id: Uuid::nil(),
-            mcp,
+            one_call,
             compute_id: Uuid::nil(),
             member_id: Some(Uuid::nil()),
             session_id: Uuid::nil(),
@@ -104,6 +104,8 @@ fn pending_rows(n: usize, mcp: bool) -> Vec<HeldOperation> {
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
             address: Some("127.0.0.1:1".to_owned()),
+            act_as_statement: false,
+            created_at: Timestamp::UNIX_EPOCH,
             owner_principal: Uuid::nil(),
         })
         .collect()

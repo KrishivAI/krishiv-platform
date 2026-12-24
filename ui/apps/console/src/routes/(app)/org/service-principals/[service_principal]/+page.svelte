@@ -3,7 +3,7 @@
 <!-- One service principal, `/org/service-principals/{service_principal}`: its state and when it was
      made; Rename (a merge patch with `If-Match`, a `412` says someone else changed it, a `409` that another has the
      name); Delete (asks first, `If-Match`; its tokens, roles and grants go with it); its tokens, the secret shown
-     once (`Tokens`). -->
+     once (`Tokens`); its trust rules (`TrustRules`). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -26,6 +26,7 @@
     SERVICE_PRINCIPAL_EVENTS,
     SERVICE_TOKEN_EVENTS,
     servicePrincipalQuery,
+    TRUST_RULE_EVENTS,
   } from "#lib/serviceprincipals/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -39,7 +40,7 @@
   const client = useQueryClient();
   const id = $props.id();
 
-  $effect(() => getLive()?.watch([...SERVICE_PRINCIPAL_EVENTS, ...SERVICE_TOKEN_EVENTS]));
+  $effect(() => getLive()?.watch([...SERVICE_PRINCIPAL_EVENTS, ...SERVICE_TOKEN_EVENTS, ...TRUST_RULE_EVENTS]));
 
   const s = $derived(one.data);
   const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
@@ -224,7 +225,8 @@
     {/if}
     {#if deleteStale}
       <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.deleteStale({ name: s.name })}</div>
-    {:else if remove.isError}
+    {:else if remove.isError && remove.variables?.id === s.id}
+      <!-- By the id it was sent for: the reset on a change of holder is not the only guard. -->
       <ErrorState error={remove.error} title={m.deleteFailed({ name: s.name, reason: reason(remove.error) })} />
     {/if}
     {#if renaming}
@@ -291,6 +293,14 @@
         </Tokens>
       {/key}
     </section>
+
+    {#await import("#lib/trustrules/TrustRules.svelte")}
+      <Loading lines={3} />
+    {:then { default: TrustRules }}
+      {#key s.id}<TrustRules servicePrincipal={s} />{/key}
+    {:catch error}
+      <ErrorState {error} />
+    {/await}
 
     <Confirm
       bind:open={deleteOpen}

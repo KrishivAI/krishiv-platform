@@ -62,6 +62,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/dispatch.rs",
         "AssertSqlSafe",
     ),
+    // The statement token exchange (C-6) is called by a member with no organization in hand: the verified assertion
+    // names the statement, whose row tells the organization, so the row is read and the record written in it as the
+    // cross-organization role.
+    (
+        "crates/platformd/src/statement_exchange.rs",
+        ".cross_organization()",
+    ),
     // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
     // holder's settings.
     (
@@ -107,10 +114,22 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The view lineage loop's list of the due views of every organization (LI-1e): ids only, limited; each claim and
+    // write opens the view's own workspace. Its start registers the loop as a writer of lineage, an install-wide row.
+    (
+        "crates/krishiv-platform-records/src/view_lineage.rs",
+        ".cross_organization()",
+    ),
     // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
     // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
     (
         "crates/platformd/src/webhook_sender.rs",
+        ".cross_organization()",
+    ),
+    // Test code only: the unit tests of the run-log retention step open the transaction the housekeeping loop hands the
+    // step in production. The step itself (`retention.rs`) opens none.
+    (
+        "crates/platformd/src/task_logs/tests.rs",
         ".cross_organization()",
     ),
     // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
@@ -123,6 +142,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     ("crates/platformd/src/serve.rs", ".cross_organization()"),
+    // `platformd serve` reads or makes the install-wide actor key of product events once, at start: one secret
+    // that belongs to no organization, read in a transaction of the cross-organization role; no tenant row.
+    (
+        "crates/platformd/src/serve/events.rs",
+        ".cross_organization()",
+    ),
     // `platformd init` writes the install identity and the one setup or recover link (TN0-2, ID1-1): install-wide
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
@@ -200,6 +225,12 @@ const ALLOWED: &[(&str, &str)] = &[
     (
         "crates/platformd/src/event_collectors.rs",
         ".cross_organization()",
+    ),
+    // A module of tests only: it fills a test database's rows, in the workspace's own transaction, from literals and
+    // ids that the test draws.
+    (
+        "crates/platformd/src/view_lineage/tests.rs",
+        "AssertSqlSafe",
     ),
 ];
 

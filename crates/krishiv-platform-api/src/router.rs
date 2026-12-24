@@ -32,9 +32,11 @@ use serde::Serialize;
 
 use crate::access::{AccessCheck, Gate, gate, stage};
 use crate::denials::Denials;
+use crate::emit::{self, BeaconBatch, Events, PRODUCT_EVENTS, Sender};
 use crate::extract::ApiJson;
 use crate::idempotency::{Idempotency, idempotency};
 use crate::internal::{Check, InternalAuth, check};
+use crate::limits::{Limits, limit};
 use crate::openapi::{Answer, Doc, schema};
 use crate::respond::{
     BODY_LIMIT, FrameConfig, Framed, HttpError, KnownSegments, ProtocolErrors, ProtocolRoot,
@@ -89,7 +91,8 @@ pub static AUDIT_ACTION_LIST: RouteEntry = RouteEntry::new(
 /// the workspace's home ([`crate::home::home_entries`], mounted by [`crate::home::mount_home`]), the workspace's
 /// health ([`crate::health::health_entries`], mounted by [`crate::health::mount_health`]) and the workspace's
 /// usage ([`crate::usage::usage_entries`], mounted by [`crate::usage::mount_usage`]; `platformd` serve mounts it
-/// with the role check answering its admin question).
+/// with the role check answering its admin question) and the caller's request limits
+/// ([`crate::limits::limits_entries`], mounted by [`crate::limits::mount_limits`]).
 /// The public document of the whole platform is generated from the table `platformd` assembles; until it
 /// assembles one, from these.
 #[must_use]
@@ -99,6 +102,8 @@ pub fn frame_entries() -> Vec<&'static RouteEntry> {
     entries.extend(crate::home::home_entries());
     entries.extend(crate::health::health_entries());
     entries.extend(crate::usage::usage_entries());
+    entries.extend(crate::limits::limits_entries());
+    entries.push(&PRODUCT_EVENTS);
     entries
 }
 
@@ -126,6 +131,9 @@ pub enum MountError {
     /// [`ApiRouter::idempotency`] was called after a `POST` was mounted.
     #[error("the idempotency keys were set after a `POST` was mounted: set them before the mounts")]
     KeysAfterMount,
+    /// [`ApiRouter::limits`] was called after an entry was mounted.
+    #[error("the request limits were set after an entry was mounted: set them before the mounts")]
+    LimitsAfterMount,
     /// A public or ops router was given the proof of internal callers.
     #[error("the {0:?} listener has no internal callers")]
     NotInternal(Listener),
@@ -214,8 +222,14 @@ pub struct ApiRouter<S> {
     denials: Option<Denials>,
     /// [`ApiRouter::idempotency`] was called after a `POST` was mounted (that `POST` would have no keys).
     keys_after_mount: bool,
+    /// The request points of the callers ([`ApiRouter::limits`]).
+    limits: Option<Limits>,
+    /// [`ApiRouter::limits`] was called after an entry was mounted (that entry would not be limited).
+    limits_after_mount: bool,
     /// The protocol routers inside the frame, by root ([`ApiRouter::protocol`]).
     protocols: Vec<Protocol>,
+    /// The product events of the public entries ([`ApiRouter::events`]).
+    events: Option<Arc<Events>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
@@ -234,7 +248,10 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             access: None,
             denials: None,
             keys_after_mount: false,
+            limits: None,
+            limits_after_mount: false,
             protocols: Vec::new(),
+            events: None,
         }
     }
 
@@ -351,6 +368,43 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         self
     }
 
+    /// Takes the request points of every public entry with a [`crate::Caller`] mounted after this call from the
+    /// caller's budget ([`crate::limits`]), **outside** the access check and the `Idempotency-Key`. Call it before the
+    /// mounts; after one, [`ApiRouter::finish`] refuses the router ([`MountError::LimitsAfterMount`]). Without it no
+    /// request is limited.
+    #[must_use]
+    pub fn limits(mut self, limits: Limits) -> Self {
+        self.limits_after_mount |= !self.mounted.is_empty();
+        self.limits = Some(limits);
+        self
+    }
+
+    /// The limits set by [`ApiRouter::limits`].
+    pub(crate) const fn request_limits(&self) -> Option<&Limits> {
+        self.limits.as_ref()
+    }
+
+    /// Records the product events of every public entry mounted after this call ([`crate::emit`]).
+    #[must_use]
+    pub fn events(mut self, events: Option<Arc<Events>>) -> Self {
+        self.events = events;
+        self
+    }
+
+    /// Mounts [`PRODUCT_EVENTS`]; call [`ApiRouter::events`] first.
+    ///
+    /// # Errors
+    /// What [`ApiRouter::mount`] refuses.
+    pub fn mount_product_events(self) -> Result<Self, MountError> {
+        let events = self.events.clone();
+        self.mount(
+            &PRODUCT_EVENTS,
+            move |extensions: axum::http::Extensions, ApiJson(batch): ApiJson<BeaconBatch>| {
+                emit::take(events.clone(), Sender::of(&extensions), batch)
+            },
+        )
+    }
+
     /// Mounts `handler` for `entry`.
     ///
     /// # Errors
@@ -411,6 +465,15 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                 (entry, self.denials.clone()),
                 stage,
             ));
+            // Outside every decision: a refused call reads nothing but its budget, and keeps its key.
+            if let Some(limits) = &self.limits
+                && entry.request_points > 0
+            {
+                single = single.route_layer(axum::middleware::from_fn_with_state(
+                    (entry, limits.clone()),
+                    limit,
+                ));
+            }
         }
         if matches!(
             entry.listener,
@@ -425,6 +488,16 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                     auth: Arc::clone(auth),
                 },
                 check,
+            ));
+        }
+        // Outside every check, so a refused call of a signed-in caller is counted; the events route is not.
+        if entry.listener == Listener::Public
+            && !std::ptr::eq(entry, &PRODUCT_EVENTS)
+            && let Some(events) = &self.events
+        {
+            single = single.route_layer(axum::middleware::from_fn_with_state(
+                (entry, Arc::clone(events)),
+                emit::observe,
             ));
         }
         // Outermost, so a refusal of the checks above says it too.
@@ -468,11 +541,13 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     }
 
     /// The service of the listener: the frame of every answer outermost, then the authentication layer if one
-    /// is set, then the protocol routers ([`ApiRouter::protocol`]) or else [`split_action`], then the routes with `state` (each entry's access check, then a `POST`'s
-    /// idempotency middleware), the body limit and the fallback `404`.
+    /// is set, then the protocol routers ([`ApiRouter::protocol`]) or else [`split_action`], then the routes with
+    /// `state` (each entry's request points, its access check, then a `POST`'s idempotency middleware), the body
+    /// limit and the fallback `404`.
     ///
     /// # Errors
-    /// [`MountError::Unmounted`] when an entry of this listener has no handler; [`MountError::KeysAfterMount`].
+    /// [`MountError::Unmounted`] when an entry of this listener has no handler; [`MountError::KeysAfterMount`];
+    /// [`MountError::LimitsAfterMount`].
     pub fn finish(self, state: S, mut config: FrameConfig) -> Result<Router, MountError> {
         let unmounted: Vec<String> = self
             .table
@@ -485,6 +560,9 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         }
         if self.keys_after_mount {
             return Err(MountError::KeysAfterMount);
+        }
+        if self.limits_after_mount {
+            return Err(MountError::LimitsAfterMount);
         }
         // An unmatched request's logged route keeps only this router's own first segments and scopes.
         config.known_segments = KnownSegments::from_paths(

@@ -377,7 +377,7 @@ pub(crate) async fn reopen<T: HeldTx>(
     // Placed again: the compute it had may be gone, and the version may name another.
     sqlx::query(
         "UPDATE runs SET state = $2, queued_at = now(), started_at = NULL, ended_at = NULL, wait_reason = NULL, \
-                         wait_holder = NULL, cancel_requested_at = NULL, overlap_outcome = NULL, compute_id = NULL, \
+                         logs_removed_at = NULL, wait_holder = NULL, cancel_requested_at = NULL, overlap_outcome = NULL, compute_id = NULL, \
                          compute_rule = NULL, job_version_id = $3, \
                          first_run_as = coalesce(first_run_as, run_as_principal), run_as_principal = $4, \
                          parameters = $5, repair_pass = $6, repair_set = $7 \
@@ -601,14 +601,34 @@ pub(crate) async fn end_deleted<T: HeldTx>(
     set_run(tx, holder, actor, id, state, Some("job_deleted")).await
 }
 
-/// Ends the run `id` `failed` with `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`, its attempts with it: its run-as identity is
-/// refused a compute (`by` says by what), so it never starts. It starts with the run's lock; a run that is over or to
+/// Why a run's run-as identity is refused a compute.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Refusal {
+    /// It may not run there.
+    RunAs,
+    /// Its compute policy does not allow the compute.
+    ComputePolicy,
+}
+
+impl Refusal {
+    /// The error class of the attempts, and the reason of the run.
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::RunAs => (KRISHIV_JOB_RUN_AS_NOT_ALLOWED, "run_as_not_allowed"),
+            Self::ComputePolicy => ("KRISHIV_COMPUTE_POLICY_VIOLATION", "compute_policy"),
+        }
+    }
+}
+
+/// Ends the run `id` `failed` with the class of `why`, its attempts with it: its run-as identity is refused a
+/// compute (`by` says by what), so it never starts. It starts with the run's lock; a run that is over or to
 /// be cancelled is left as it is.
 pub(crate) async fn end_refused<T: HeldTx>(
     tx: &mut T,
     holder: &Holder,
     actor: Actor,
     id: Uuid,
+    why: Refusal,
     by: &str,
 ) -> Result<Option<RunEnd>, StoreError> {
     let Some(run) = lock_run(tx, holder, id).await? else {
@@ -617,7 +637,7 @@ pub(crate) async fn end_refused<T: HeldTx>(
     if run.cancel || run.state.is_none_or(RunState::is_final) {
         return Ok(None);
     }
-    let class = KRISHIV_JOB_RUN_AS_NOT_ALLOWED;
+    let (class, reason) = why.words();
     let rows = sqlx::query(
         "UPDATE task_attempts SET state = 'failed', error_class = $4, error_message = $5, wait_reason = NULL, \
                                   ended_at = now() \
@@ -642,8 +662,7 @@ pub(crate) async fn end_refused<T: HeldTx>(
         detail["error_class"] = json!(class);
         event(tx, holder, actor, id, "task_attempt.state", detail).await?;
     }
-    let reason = Some("run_as_not_allowed");
-    set_run(tx, holder, actor, id, RunState::Failed, reason).await
+    set_run(tx, holder, actor, id, RunState::Failed, Some(reason)).await
 }
 
 /// The tasks of the pass that get their first attempt now, by index in `definition`, with its state; `last` gets them

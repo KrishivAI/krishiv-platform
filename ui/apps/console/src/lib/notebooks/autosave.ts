@@ -4,7 +4,7 @@
 // in the background, never blocking them; the header shows "Saving…", "Saved" or "Not saved: retrying". Every save
 // sends the version it read as `If-Match`. A stale version stops the saving until the person reloads; a save refused
 // because someone took editing over stops it for good (the page turns read-only).
-import { holderOf, isChanged, type Holder } from "./calls.ts";
+import { BEING_EDITED, holderOf, isChanged, isNamed, type Holder } from "./calls.ts";
 
 /** Save at most this often while typing. */
 export const SAVE_EVERY_MS = 5_000;
@@ -136,7 +136,7 @@ export class NotebookSaver {
     } catch (e) {
       if (epoch !== this.#epoch) return;
       const holder = holderOf(e);
-      if (holder !== undefined || (e as { code?: string }).code === "KRISHIV_NOTEBOOK_BEING_EDITED") {
+      if (holder !== undefined || isNamed(e, BEING_EDITED)) {
         this.#set({ kind: "taken-over", holder });
       } else if (isChanged(e)) {
         this.#set({ kind: "changed" });

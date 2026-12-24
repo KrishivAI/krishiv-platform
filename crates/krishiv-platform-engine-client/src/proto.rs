@@ -935,8 +935,9 @@ message! {
     }
 }
 
-/// The first `admin_v1_revision` whose `GetVersionResponse` carries `member_id` (CM-E1).
-pub const MEMBER_ID_REVISION: i64 = 5;
+/// The first `admin_v1_revision` whose `GetVersionResponse` carries `member_id` (CM-E1). Revision 5 adds other calls
+/// and has no member id.
+pub const MEMBER_ID_REVISION: i64 = 6;
 
 message! {
     /// `krishiv.admin.v1.GetReadinessRequest`.
@@ -1014,6 +1015,84 @@ message! {
         transport: String = 5 scalar string,
         /// `open`, `closed`, `expired` or `killed`.
         state: String = 6 scalar string,
+        /// When it was opened.
+        created: Option<Timestamp> = 7 optional message,
+        /// When it was last used.
+        last_active: Option<Timestamp> = 8 optional message,
+        /// Its queries that run now.
+        queries_running: i64 = 12 scalar int64,
+    }
+}
+
+message! {
+    /// `google.protobuf.Timestamp`.
+    Timestamp {
+        /// Seconds since 1970-01-01T00:00:00Z.
+        seconds: i64 = 1 scalar int64,
+        /// The nanoseconds of the second.
+        nanos: i32 = 2 scalar int32,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListResourceGroupsRequest`.
+    ListResourceGroupsRequest {
+        /// The most groups of one page; 0 for the engine's own size.
+        page_size: i32 = 1 scalar int32,
+        /// Where the page starts; empty for the first.
+        page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListResourceGroupsResponse`.
+    ListResourceGroupsResponse {
+        /// The groups of this page, a parent before its subgroups.
+        groups: Vec<ResourceGroup> = 1 repeated message,
+        /// The next page's token; empty on the last page.
+        next_page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ResourceGroup` (its document's etag and load time are skipped).
+    ResourceGroup {
+        /// Its dotted path.
+        group_id: String = 1 scalar string,
+        /// The path of its parent; empty for a root.
+        parent_id: String = 2 scalar string,
+        /// `active`, or `removed`: left by a reload, still holding queries.
+        state: String = 3 scalar string,
+        /// `weighted_fair` or `query_priority`.
+        scheduling_policy: String = 4 scalar string,
+        /// Its share among its siblings.
+        scheduling_weight: i32 = 5 scalar int32,
+        /// Its priority.
+        priority: i32 = 6 scalar int32,
+        /// Its workload class.
+        workload_class: String = 7 scalar string,
+        /// The most queries that run at once.
+        hard_concurrency_limit: i32 = 8 scalar int32,
+        /// The most queries that wait.
+        max_queued: i32 = 9 scalar int32,
+        /// The memory above which nothing more starts; absent for no limit.
+        soft_memory_limit_bytes: Option<i64> = 10 optional int64,
+        /// The most memory of one query; absent for no limit.
+        per_query_memory_limit_bytes: Option<i64> = 11 optional int64,
+        /// The bytes that may be scanned in one period; absent for no limit.
+        scan_quota_bytes: Option<i64> = 12 optional int64,
+        /// The length of that period in seconds.
+        scan_quota_period_s: Option<i64> = 13 optional int64,
+        /// The queries that run in it and below it; absent where the caller may not see them.
+        running: Option<i32> = 14 optional int32,
+        /// The queries that wait in it and below it.
+        queued: Option<i32> = 15 optional int32,
+        /// The memory its queries hold.
+        memory_reserved_bytes: Option<i64> = 16 optional int64,
+        /// The bytes scanned in the current period.
+        scan_bytes_in_window: Option<i64> = 17 optional int64,
+        /// When the current period ends.
+        scan_window_resets_at: Option<Timestamp> = 18 optional message,
     }
 }
 

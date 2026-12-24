@@ -26,7 +26,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -37,17 +36,18 @@ use krishiv_platform_api::task_session::{
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{JobId, PlatformId, RunId};
-use rustix::time::{ClockId, clock_gettime};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::dispatch::Claim;
-use crate::executor::{Ended, Executor, Lease, Started, Statement};
+use crate::executor::{Ended, Executor, Started, Statement};
+use crate::held::{Held, Stop};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
 use crate::reaper::Work;
 use crate::scheduler::{Holder, LEASE, RENEW_EVERY};
+use crate::task_log::{Line, LogKey, LogStore, TaskLog};
 
 /// The engine no longer has the attempt's session.
 pub const SESSION_LOST: &str = "KRISHIV_JOB_SESSION_LOST";
@@ -102,44 +102,32 @@ pub struct SqlTask<'a> {
     pub sessions: &'a dyn TaskSessions,
     /// The lease's times.
     pub timing: Timing,
-}
-
-/// Why the attempt goes no further here.
-#[derive(Debug)]
-enum Stop {
-    /// It is over, with the outcome of its last statement when it has one.
-    End(End, Option<Statement>),
-    Left(Left),
-}
-
-impl From<End> for Stop {
-    fn from(end: End) -> Self {
-        Self::End(end, None)
-    }
-}
-
-/// The time since boot, suspended time included: a paused machine does not stop it.
-pub(crate) fn now() -> Duration {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    let clock = ClockId::Boottime;
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let clock = ClockId::Monotonic;
-    Duration::try_from(clock_gettime(clock)).unwrap_or_default()
+    /// Where the attempt's log goes; none is kept without it.
+    pub logs: Option<&'a dyn LogStore>,
 }
 
 impl SqlTask<'_> {
     /// Runs the attempt of `claim` from its first statement with no recorded outcome.
     pub async fn run(&self, claim: &Claim) -> Left {
+        let key = LogKey {
+            holder: claim.holder,
+            attempt: claim.attempt.clone(),
+        };
+        let log = TaskLog::new(self.logs, key);
         let mut attempt = Attempt {
             task: self,
+            log: &log,
             claim,
-            renewed: now(),
-            deadline: None,
+            held: Held::new(self.executor, claim, self.timing),
             session: None,
             in_flight: None,
         };
-        match attempt.statements().await {
-            Stop::End(end, statement) => attempt.end(&end, statement.as_ref()).await,
+        match log.beside(attempt.statements()).await {
+            Stop::End(end, statement) => {
+                // Not longer than a part of the lease: the end is written while the attempt is still this copy's.
+                log.close(&end, self.timing.lease / 4).await;
+                attempt.end(&end, statement.as_ref()).await
+            }
             Stop::Left(left) => left,
         }
     }
@@ -156,6 +144,8 @@ pub struct SqlRunner {
     pub sessions: Arc<dyn TaskSessions>,
     /// The lease's times.
     pub timing: Timing,
+    /// Where the attempts' logs go; none is kept without it.
+    pub logs: Option<Arc<dyn LogStore>>,
     /// Counts the runs that end and the leases this copy loses.
     pub metrics: Arc<Metrics>,
 }
@@ -190,6 +180,7 @@ impl TaskRunner for SqlRunner {
                 executor: self.executor(),
                 sessions: &*self.sessions,
                 timing: self.timing,
+                logs: self.logs.as_deref(),
             };
             match task.run(claim).await {
                 Left::Ended => {}
@@ -240,11 +231,9 @@ impl TaskRunner for SqlRunner {
 /// One attempt while this copy drives it.
 struct Attempt<'a> {
     task: &'a SqlTask<'a>,
+    log: &'a TaskLog<'a>,
     claim: &'a Claim,
-    /// When the last successful renewal was sent.
-    renewed: Duration,
-    /// When the task's timeout passes.
-    deadline: Option<Duration>,
+    held: Held<'a>,
     session: Option<TaskSession>,
     /// The query that may run in the engine.
     in_flight: Option<String>,
@@ -264,14 +253,14 @@ impl Attempt<'_> {
         let claim = self.claim;
         // `asked` is on the clock `deadline` is on, read in the call just before `running_for` is, so a retried call
         // does not count its wait twice and the deadline is never later than the timeout.
-        let started = self.stored(|| executor.started(claim)).await?;
+        let started = self.held.stored(|| executor.started(claim)).await?;
         let asked = started.asked;
         // Known before the fence is asked: an earlier holder may have left both in the engine, and a cancel stops them.
         self.session = claim
             .engine_session_id
             .map(|id| session(claim, id, &started));
         self.in_flight = started.query_ids.get(started.ended).cloned();
-        self.hold(None).await?;
+        self.held.hold(None).await?;
         if started.deleted {
             return Err(End::Cancelled.into());
         }
@@ -279,7 +268,7 @@ impl Attempt<'_> {
             .timeout
             .unwrap_or(DEFAULT_TIMEOUT)
             .saturating_sub(started.running_for);
-        self.deadline = Some(asked + left);
+        self.held.deadline = Some(asked + left);
         let sent = started.query_ids.len();
         let Some(mut session) = self.session.clone() else {
             return Err(lost(sent, started.ended).into());
@@ -300,7 +289,7 @@ impl Attempt<'_> {
                 }
                 OpenAnswer::Gone | OpenAnswer::NoAnswer => return Err(lost(0, 0).into()),
             };
-            if self.stored(|| executor.opened(claim, &engine)).await? == Ended::TakenOver {
+            if self.held.stored(|| executor.opened(claim, &engine)).await? == Ended::TakenOver {
                 return Err(Stop::Left(Left::TakenOver));
             }
             session.engine = Some(engine);
@@ -319,8 +308,21 @@ impl Attempt<'_> {
                 query_id,
                 error_class: None,
             };
-            self.hold(Some(&statement)).await?;
+            self.held.hold(Some(&statement)).await?;
             self.in_flight = Some(statement.query_id.clone());
+            let line = Line {
+                level: "info",
+                message: if sent.load(Ordering::Relaxed) {
+                    "the statement was sent before; its query is followed"
+                } else {
+                    "the statement starts"
+                },
+                statement: Some(index + 1),
+                query_id: Some(&statement.query_id),
+                sql: Some(sql),
+                error_class: None,
+            };
+            self.log.line(&line);
             let answer = self
                 .engine(
                     || {
@@ -337,7 +339,11 @@ impl Attempt<'_> {
                 .await?;
             self.in_flight = None;
             match answer {
-                EngineAnswer::Done => {}
+                EngineAnswer::Done => self.log.line(&Line {
+                    message: "the statement finished",
+                    sql: None,
+                    ..line
+                }),
                 EngineAnswer::Failed { class, message } => {
                     let failed = Statement {
                         error_class: Some(class.clone()),
@@ -363,6 +369,7 @@ impl Attempt<'_> {
                 return Err(Stop::End(End::Succeeded, Some(statement)));
             }
             match self
+                .held
                 .stored(|| executor.statement_ended(claim, &statement))
                 .await?
             {
@@ -371,50 +378,6 @@ impl Attempt<'_> {
             }
         }
         Err(End::Succeeded.into())
-    }
-
-    /// How much of the lease is left; `NotRenewed` when nothing is.
-    fn lease_left(&self) -> Result<Duration, Stop> {
-        (self.renewed + self.task.timing.lease.min(LEASE.unsigned_abs()))
-            .checked_sub(now())
-            .filter(|left| !left.is_zero())
-            .ok_or(Stop::Left(Left::NotRenewed))
-    }
-
-    /// A read or write of the store, repeated after an error, for no longer than the lease.
-    async fn stored<T, F>(&self, call: impl Fn() -> F) -> Result<T, Stop>
-    where
-        F: Future<Output = Result<T, StoreError>>,
-    {
-        loop {
-            match timeout(self.lease_left()?, call()).await {
-                Ok(Ok(answer)) => return Ok(answer),
-                Ok(Err(_)) => sleep(self.task.timing.retry.min(self.lease_left()?)).await,
-                Err(_) => return Err(Stop::Left(Left::NotRenewed)),
-            }
-        }
-    }
-
-    /// Renews the lease; with `statement`, in the same write, stores that it starts.
-    async fn hold(&mut self, statement: Option<&Statement>) -> Result<(), Stop> {
-        let (executor, claim) = (self.task.executor, self.claim);
-        let (sent, lease) = self
-            .stored(|| async {
-                let sent = now();
-                Ok((sent, executor.hold(claim, statement).await?))
-            })
-            .await?;
-        match lease {
-            Lease::Held => {
-                self.renewed = sent;
-                Ok(())
-            }
-            Lease::CancelRequested => {
-                self.renewed = sent;
-                Err(End::Cancelled.into())
-            }
-            Lease::TakenOver => Err(Stop::Left(Left::TakenOver)),
-        }
     }
 
     /// An engine call, made again while `silent` says that it got no answer.
@@ -427,45 +390,22 @@ impl Attempt<'_> {
         F: Future<Output = T>,
     {
         loop {
-            let answer = self.renewing(call()).await?;
+            let answer = self.held.renewing(call()).await?;
             if !silent(&answer) {
                 return Ok(answer);
             }
-            self.renewing(sleep(self.task.timing.retry)).await?;
-        }
-    }
-
-    /// `work` to its end, the lease renewed meanwhile. The timer is asked before the work each time, so a copy that was
-    /// suspended renews before the work goes on.
-    async fn renewing<T>(&mut self, work: impl Future<Output = T>) -> Result<T, Stop> {
-        let mut work = pin!(work);
-        loop {
-            self.lease_left()?;
-            let now = now();
-            if self.deadline.is_some_and(|deadline| deadline <= now) {
-                return Err(End::TimedOut(Failure {
-                    class: TASK_TIMEOUT.to_owned(),
-                    message: "the task ran longer than its timeout".to_owned(),
-                })
-                .into());
-            }
-            let renewal = self.renewed + self.task.timing.renew_every;
-            let next = self.deadline.map_or(renewal, |d| d.min(renewal));
-            tokio::select! {
-                biased;
-                () = sleep(next.saturating_sub(now)) => {}
-                answer = &mut work => return Ok(answer),
-            }
-            if renewal <= self::now() {
-                self.hold(None).await?;
-            }
+            self.held.renewing(sleep(self.task.timing.retry)).await?;
         }
     }
 
     /// Writes the attempt's end, then stops what it left in the engine.
     async fn end(&self, end: &End, statement: Option<&Statement>) -> Left {
         let (executor, claim) = (self.task.executor, self.claim);
-        match self.stored(|| executor.finish(claim, end, statement)).await {
+        match self
+            .held
+            .stored(|| executor.finish(claim, end, statement))
+            .await
+        {
             Ok(Ended::Written) => {}
             // Also when an earlier try committed and its answer was lost: the run's end is then not counted, and the
             // session's close is the Sweeper's.

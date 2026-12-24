@@ -15,7 +15,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { startedText } from "#lib/queries/model.ts";
-  import { meQuery } from "#lib/session.ts";
+  import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -25,6 +25,8 @@
   const mine = $derived(page.url.searchParams.get("owner") === "me");
   const list = createInfiniteQuery(() => dashboardsQuery(ws, mine));
   const me = createQuery(() => meQuery());
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const canCreate = $derived(caps.data?.create.includes("dashboard") ?? false);
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const now = Date.now();
   let creating = $state(false);
@@ -37,12 +39,6 @@
   }
 </script>
 
-{#snippet create()}
-  <button class="k-btn k-btn--primary" onclick={() => (creating = asked = true)}>
-    <Icon name="plus" small />{m.newDashboard()}
-  </button>
-{/snippet}
-
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head">
@@ -50,7 +46,13 @@
       <h1>{m.title()}</h1>
       <p class="sub">{m.intro({ ws })}</p>
     </div>
-    <div class="actions">{@render create()}</div>
+    {#if canCreate}
+      <div class="actions">
+        <button class="k-btn k-btn--primary" onclick={() => (creating = asked = true)}>
+          <Icon name="plus" small />{m.newDashboard()}
+        </button>
+      </div>
+    {/if}
   </div>
   <div class="q-filters" role="group" aria-label={m.filtersLabel()}>
     <label class="c-filter db-mine">

@@ -61,6 +61,14 @@ pub const MEMBER_LOST: &str = "KRISHIV_STATEMENT_MEMBER_LOST";
 pub const EXPIRED: &str = "KRISHIV_STATEMENT_EXPIRED";
 /// A row over the console's 64 MiB: `422`, and the statement `failed` with it.
 pub const ROW_TOO_LARGE: &str = "KRISHIV_STATEMENT_ROW_TOO_LARGE";
+/// The class of a statement still open at [`STATEMENT_TIME_LIMIT`]: the housekeeping ends its row so, then cancels
+/// it in the engine. (The name is proposed; it is settled with the statement API's owner.)
+pub const TIME_LIMIT: &str = "KRISHIV_STATEMENT_TIME_LIMIT";
+
+/// How long a statement may stay open (`pending` or `running`), from its submission or, never submitted, its
+/// creation: queue time counts. The token route and the catalog's acting check read a row older than this as
+/// closed already, so a statement token never outlives its statement's limit.
+pub const STATEMENT_TIME_LIMIT: SignedDuration = SignedDuration::from_hours(23);
 
 /// Final rows a housekeeping step removes at most.
 const BATCH: i64 = 100;
@@ -161,6 +169,9 @@ pub enum Origin {
     },
     /// A table load, which `platformd` runs itself. Its session may read by path, so the statement routes read no such row.
     Load,
+    /// The analysis of a view for its lineage, which `platformd` runs itself as the view's owner. It only reads, and
+    /// one that its process lost is ended as `run_query`'s are.
+    Lineage,
 }
 
 impl Origin {
@@ -169,12 +180,13 @@ impl Origin {
             Self::Console => "console",
             Self::Mcp { .. } => "mcp",
             Self::Load => "load",
+            Self::Lineage => "lineage",
         }
     }
 
     fn jti(&self) -> Option<&str> {
         match self {
-            Self::Console | Self::Load => None,
+            Self::Console | Self::Load | Self::Lineage => None,
             Self::Mcp { jti } => Some(jti),
         }
     }
@@ -184,6 +196,7 @@ impl Origin {
             ("console", None) => Ok(Self::Console),
             ("mcp", Some(jti)) => Ok(Self::Mcp { jti }),
             ("load", None) => Ok(Self::Load),
+            ("lineage", None) => Ok(Self::Lineage),
             (w, _) => Err(StoreError::Refused(format!(
                 "console_statements: origin {w:?} with that jti"
             ))),
@@ -881,6 +894,9 @@ pub const OUTCOME_UNKNOWN_MESSAGE: &str =
     "the statement was submitted and may have run: check its effect before running it again";
 /// The row's fixed message of a [`MEMBER_LOST`] end.
 pub const MEMBER_LOST_MESSAGE: &str = "the member that ran the statement is gone";
+/// The row's fixed message of a [`TIME_LIMIT`] end.
+pub const TIME_LIMIT_MESSAGE: &str =
+    "the statement reached its 23-hour time limit and was cancelled: it may have run in part";
 /// The row's fixed message of a [`ROW_TOO_LARGE`] end.
 pub const ROW_TOO_LARGE_MESSAGE: &str = "a row of the result is larger than the console reads: read it through a \
                                          notebook or a client of the compute";
@@ -1086,6 +1102,9 @@ pub struct Placement {
     pub compute_name: String,
     /// The member's address; `None` when the statement names no member or the member is gone.
     pub member_address: Option<String>,
+    /// The member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6); `false`
+    /// when the member is gone.
+    pub member_act_as_statement: bool,
 }
 
 /// The [`Placement`] of a statement on `compute_id` with `member_id`. `None` when the compute row is gone.
@@ -1100,7 +1119,7 @@ pub async fn placement(
 ) -> Result<Option<Placement>, StoreError> {
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     let row = sqlx::query!(
-        "SELECT c.name, m.address \
+        "SELECT c.name, m.address, coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\" \
          FROM computes c \
          LEFT JOIN compute_members m ON m.org_id = c.org_id AND m.workspace_id = c.workspace_id \
               AND m.compute_id = c.id AND m.id = $4 AND m.state NOT IN ('stopped', 'failed') \
@@ -1116,6 +1135,7 @@ pub async fn placement(
     Ok(row.map(|r| Placement {
         compute_name: r.name,
         member_address: r.address,
+        member_act_as_statement: r.act_as_statement,
     }))
 }
 
@@ -1128,6 +1148,8 @@ pub enum ForStatement {
         member_id: Uuid,
         /// Its in-cell address.
         address: String,
+        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+        act_as_statement: bool,
     },
     /// No member takes sessions: the start gate passed and the compute is starting (the row stays `pending`).
     Starting(Asked),
@@ -1157,21 +1179,38 @@ pub async fn start_for_statement(
     }
     let serving = serving_member(&mut tx, key).await?;
     tx.commit().await?;
-    if let Some((member_id, address)) = serving {
-        return Ok(ForStatement::Serving { member_id, address });
+    if let Some(ServingMember {
+        member_id,
+        address,
+        act_as_statement,
+    }) = serving
+    {
+        return Ok(ForStatement::Serving {
+            member_id,
+            address,
+            act_as_statement,
+        });
     }
     Ok(ForStatement::Starting(
         ask_start(store, key, AskedStart::Statement, outside, admission).await?,
     ))
 }
 
-/// The newest member of the compute that takes sessions, with its in-cell address.
+/// A member that takes sessions, as [`serving_member`] reads it.
+pub(crate) struct ServingMember {
+    pub(crate) member_id: Uuid,
+    pub(crate) address: String,
+    pub(crate) act_as_statement: bool,
+}
+
+/// The newest member of the compute that takes sessions, with its in-cell address and act-as path.
 pub(crate) async fn serving_member(
     tx: &mut sqlx::PgConnection,
     key: &ComputeKey,
-) -> Result<Option<(Uuid, String)>, StoreError> {
+) -> Result<Option<ServingMember>, StoreError> {
     let serving = sqlx::query!(
-        "SELECT id, address AS \"address!\" FROM compute_members \
+        "SELECT id, address AS \"address!\", act_as_path = 'statement' AS \"act_as_statement!\" \
+         FROM compute_members \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
            AND state = 'running' AND accepts_new AND address IS NOT NULL \
          ORDER BY created_at DESC, id LIMIT 1",
@@ -1182,7 +1221,11 @@ pub(crate) async fn serving_member(
     .fetch_optional(&mut *tx)
     .await
     .map_err(StoreError::Database)?;
-    Ok(serving.map(|m| (m.id, m.address)))
+    Ok(serving.map(|m| ServingMember {
+        member_id: m.id,
+        address: m.address,
+        act_as_statement: m.act_as_statement,
+    }))
 }
 
 /// Where a start a statement waits on is, read **without writing**: the route that waits polls this, so a wait
@@ -1195,6 +1238,8 @@ pub enum Waiting {
         member_id: Uuid,
         /// Its in-cell address.
         address: String,
+        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+        act_as_statement: bool,
     },
     /// The compute should run and the gate passes, but no member takes sessions yet.
     Starting,
@@ -1242,7 +1287,11 @@ pub async fn waiting_for_start(
         (Gate::Closed, _) => Waiting::Off(ended.map_or(NotRun::NoMember, NotRun::from)),
         (Gate::Queued, _) => Waiting::Queued,
         (Gate::Open, None) => Waiting::Starting,
-        (Gate::Open, Some((member_id, address))) => Waiting::Serving { member_id, address },
+        (Gate::Open, Some(m)) => Waiting::Serving {
+            member_id: m.member_id,
+            address: m.address,
+            act_as_statement: m.act_as_statement,
+        },
     })
 }
 
@@ -1291,15 +1340,19 @@ pub struct HeldOperation {
     pub workspace_id: Uuid,
     /// `id`.
     pub id: Uuid,
-    /// The row came from the platform MCP's route (`origin = 'mcp'`), the only one that may end
-    /// [`End::NotStarted`].
-    pub mcp: bool,
+    /// The row is a call that one process runs from its submit to its rows (`origin` `mcp` or `lineage`): nothing
+    /// reattaches it, and only such a row may end [`End::NotStarted`].
+    pub one_call: bool,
     /// `compute_id`.
     pub compute_id: Uuid,
     /// `member_id`, if the route recorded one.
     pub member_id: Option<Uuid>,
     /// That member's in-cell address, while it is not stopped or failed.
     pub address: Option<String>,
+    /// That member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+    pub act_as_statement: bool,
+    /// `created_at`: the time the statement's assertion is signed at.
+    pub created_at: Timestamp,
     /// `owner_principal`: the session's user.
     pub owner_principal: Uuid,
     /// `session_id`.
@@ -1333,6 +1386,14 @@ pub trait Reattach: Send + Sync {
     /// session by itself later.
     fn release(&self, removed: Vec<HeldOperation>);
 
+    /// Cancels the operations of rows the step ended [`TIME_LIMIT`] (those that name a reachable member; never a
+    /// `run_query` row, which [`MCP_LIFE`] ends first). Their sessions stay until the rows expire. Returns
+    /// at once and is best effort, after the rows' final write: the engine's own limit stops what this misses. By
+    /// default nothing, for a process with no engine.
+    fn cancel(&self, timed_out: Vec<HeldOperation>) {
+        let _ = timed_out;
+    }
+
     /// Cancels `run_query` statements the housekeeping ended ([`MCP_LIFE`]) and frees their sessions. Returns at
     /// once and is best effort, as [`Self::release`].
     fn stop(&self, _ended: Vec<HeldOperation>) {}
@@ -1361,11 +1422,13 @@ struct HeldRow {
     org_id: Uuid,
     workspace_id: Uuid,
     id: Uuid,
-    mcp: bool,
+    one_call: bool,
     load: bool,
     compute_id: Uuid,
     member_id: Option<Uuid>,
     address: Option<String>,
+    act_as_statement: bool,
+    created_us: i64,
     owner_principal: Uuid,
     session_id: Uuid,
     operation_id: Uuid,
@@ -1379,10 +1442,13 @@ impl From<HeldRow> for HeldOperation {
             org_id: r.org_id,
             workspace_id: r.workspace_id,
             id: r.id,
-            mcp: r.mcp,
+            one_call: r.one_call,
             compute_id: r.compute_id,
             member_id: r.member_id,
             address: r.address,
+            act_as_statement: r.act_as_statement,
+            // A time out of jiff's range (none Postgres writes for `now()`) signs an assertion already expired.
+            created_at: Timestamp::from_microsecond(r.created_us).unwrap_or(Timestamp::UNIX_EPOCH),
             owner_principal: r.owner_principal,
             session_id: r.session_id,
             operation_id: r.operation_id,
@@ -1395,7 +1461,8 @@ impl From<HeldRow> for HeldOperation {
 /// The statements' housekeeping, registered in the install's housekeeping loop: every [`HOUSEKEEPING_PERIOD`],
 /// one workspace a step, it removes final rows past `expires_at`, ends `running` rows whose member is gone (no
 /// row, or `stopped`/`failed`: a draining member serves until its grace ends) with [`MEMBER_LOST`], and ends
-/// each `pending` row past [`RESUBMIT_WINDOW`] as its [`Reattach`] answers.
+/// each `pending` row past [`RESUBMIT_WINDOW`] as its [`Reattach`] answers, and ends each open row past
+/// [`STATEMENT_TIME_LIMIT`] with [`TIME_LIMIT`], then cancels it in the engine.
 #[derive(Clone)]
 pub struct StatementHousekeeping {
     reattach: Arc<dyn Reattach>,
@@ -1443,7 +1510,7 @@ impl StatementHousekeeping {
                 .await
                 .unwrap_or(Reattached::Unknown);
             let answer = match answer {
-                Reattached::Ended(End::NotStarted) if !s.mcp => Reattached::Unknown,
+                Reattached::Ended(End::NotStarted) if !s.one_call => Reattached::Unknown,
                 Reattached::Running { member_id, .. } if member_id != member => Reattached::Unknown,
                 a => a,
             };
@@ -1481,6 +1548,9 @@ impl StatementHousekeeping {
         let follow_before = now
             .checked_sub(FOLLOW_EVERY)
             .map_err(|e| StoreError::Refused(format!("console_statements: {now} - follow: {e}")))?;
+        let limit_start = now
+            .checked_sub(STATEMENT_TIME_LIMIT)
+            .map_err(|e| StoreError::Refused(format!("console_statements: {now} - limit: {e}")))?;
         let mcp_before = now.checked_sub(MCP_LIFE).map_err(|e| {
             StoreError::Refused(format!("console_statements: {now} - run_query: {e}"))
         })?;
@@ -1496,7 +1566,7 @@ impl StatementHousekeeping {
               WHERE finished_at IS NOT NULL AND expires_at <= to_timestamp($1::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
-              WHERE state = 'pending' AND origin <> 'mcp' AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
+              WHERE state = 'pending' AND origin NOT IN ('mcp', 'lineage') AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT s.org_id, s.workspace_id FROM console_statements s \
               WHERE s.state = 'running' AND NOT EXISTS ( \
@@ -1506,18 +1576,23 @@ impl StatementHousekeeping {
               LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
+              WHERE state IN ('pending', 'running') AND origin NOT IN ('mcp', 'lineage') \
+                AND coalesce(submitted_at, created_at) <= to_timestamp($5::bigint / 1000000.0) LIMIT 1) \
+             UNION ALL \
+             (SELECT org_id, workspace_id FROM console_statements \
               WHERE (state = 'running' OR state = 'succeeded' AND expires_at > to_timestamp($1::bigint / 1000000.0)) \
-                AND origin <> 'mcp' AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
+                AND origin NOT IN ('mcp', 'lineage') AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
               ORDER BY updated_at LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
-              WHERE state IN ('pending', 'running') AND origin = 'mcp' \
+              WHERE state IN ('pending', 'running') AND origin IN ('mcp', 'lineage') \
                 AND created_at <= to_timestamp($4::bigint / 1000000.0) LIMIT 1) \
              LIMIT 1",
             now.as_microsecond(),
             window_start.as_microsecond(),
             follow_before.as_microsecond(),
             mcp_before.as_microsecond(),
+            limit_start.as_microsecond(),
         )
         .fetch_optional(&mut **tx)
         .await?
@@ -1533,13 +1608,14 @@ impl StatementHousekeeping {
         .await?;
         let pending: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+                    m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
+                    (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'pending' \
-               AND s.origin <> 'mcp' AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
+               AND s.origin NOT IN ('mcp', 'lineage') AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
              ORDER BY s.created_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1553,13 +1629,14 @@ impl StatementHousekeeping {
         .collect();
         let due: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+                    m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
+                    (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) \
-               AND s.origin <> 'mcp' AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
+               AND s.origin NOT IN ('mcp', 'lineage') AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
              ORDER BY s.updated_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1587,15 +1664,48 @@ impl StatementHousekeeping {
                  WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL \
                    AND expires_at <= to_timestamp($3::bigint / 1000000.0) \
                  LIMIT $4) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
-                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
             holder.org_id,
             holder.workspace_id,
             now.as_microsecond(),
             BATCH,
+        )
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
+        // Open rows past the time limit end first: no answer of this step's calls ends them otherwise (each end
+        // below holds only for a row still open).
+        let timed_out: Vec<HeldOperation> = sqlx::query_as!(
+            HeldRow,
+            "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, \
+                 finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), \
+                 expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND s.origin NOT IN ('mcp', 'lineage') \
+               AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+                 (SELECT m.address FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+            holder.org_id,
+            holder.workspace_id,
+            TIME_LIMIT,
+            ErrorDetail::Platform(TIME_LIMIT_MESSAGE).to_value(),
+            now.as_microsecond(),
+            expires.as_microsecond(),
+            limit_start.as_microsecond(),
         )
         .fetch_all(&mut **tx)
         .await?
@@ -1627,18 +1737,27 @@ impl StatementHousekeeping {
         .into_iter()
         .map(|id| (id, Some(MEMBER_LOST.to_owned())))
         .collect();
+        ended.extend(
+            timed_out
+                .iter()
+                .map(|s| (s.id, Some(TIME_LIMIT.to_owned()))),
+        );
         // A `run_query` row no process answers any more. Its rows are read by nobody, so it is stopped, not followed.
         let stopped: Vec<HeldOperation> = sqlx::query_as::<_, HeldRow>(
             "UPDATE console_statements s SET \
                  state = CASE WHEN s.state = 'pending' AND s.member_id IS NULL THEN 'not_started' ELSE 'cancelled' END, \
                  finished_at = to_timestamp($4::bigint / 1000000.0), updated_at = to_timestamp($4::bigint / 1000000.0), \
                  expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)) \
-             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin = 'mcp' AND s.state IN ('pending', 'running') \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin IN ('mcp', 'lineage') AND s.state IN ('pending', 'running') \
                AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS mcp, s.origin = 'load' AS load, s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS one_call, s.origin = 'load' AS load, s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS address, \
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS act_as_statement, \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS created_us, \
                  s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
         )
         .bind(holder.org_id)
@@ -1753,6 +1872,12 @@ impl StatementHousekeeping {
         // Their rows read as gone already (`expires_at` is past), so a rolled back step loses nothing.
         self.reattach.release(
             removed
+                .into_iter()
+                .filter(|s| s.address.is_some())
+                .collect(),
+        );
+        self.reattach.cancel(
+            timed_out
                 .into_iter()
                 .filter(|s| s.address.is_some())
                 .collect(),

@@ -13,6 +13,11 @@ use. Something you have no access to is not shown, and opening its address says 
 Open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under **Go to**,
 for example `main.sales.orders`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/table-dark.png">
+  <img src="../assets/console/catalog/table-light.png" alt="The page of the table samples.tpch.customer on its Columns tab, with the name and type of eight columns. The other tabs are Sample, Details, History, Branches and Grants.">
+</picture>
+
 An object opens on these tabs. Each kind of object has only the tabs that apply to it.
 
 | Tab | For | What it shows |
@@ -62,6 +67,9 @@ To let someone read a table, they need two things:
 You can grant on an object if you have `MANAGE` on it. Use its **Grants** tab. A grant can have an end, after which
 it gives nothing.
 
+> **Draft.** The `platformd` binary does not serve grants on catalogs, schemas, tables and volumes yet, only on the
+> workspace itself.
+
 Workspace admins also have the **Access** page:
 
 - **Members**: who is in the workspace and their role. You can add and remove members here.
@@ -69,6 +77,11 @@ Workspace admins also have the **Access** page:
   or from a role.
 - **Explain**: why someone can or cannot do something. The answer names the grant that allows it, or what is missing.
   Asking about someone else is recorded in the audit log.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
+  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its Members tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
+</picture>
 
 ## Branches
 

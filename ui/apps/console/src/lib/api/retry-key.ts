@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The `Idempotency-Key` of a write that starts work. When no answer came, the write may have been done: the next try
-// of the same write sends the same key, so the server does not do it twice. An answer below 500, or another write,
-// starts a new key.
-import { ApiError } from "./client.ts";
-
+// The `Idempotency-Key` of a write that starts work. When no answer came, the write may have been done, or may still
+// run: every next try of the same write sends the same key, so the server does not do it twice. Only its success, or
+// another write, starts a new key. A refusal does not: it can be about the try and not the write (the first try still
+// runs, too many requests, signed out), and the server frees the key of a write it refused, so the same key is good.
 export interface RetryKey {
   /** The headers for the write that `write` describes (its path values and body). */
   headers: (write: unknown) => { "Idempotency-Key": string };
-  /** Call with the write's outcome: nothing when it was done, its error otherwise. */
-  settle: (error?: unknown) => void;
+  /** Call once the write is known to be done. */
+  done: () => void;
 }
 
 export function retryKey(): RetryKey {
@@ -20,8 +19,8 @@ export function retryKey(): RetryKey {
       if (held?.of !== of) held = { of, key: crypto.randomUUID() };
       return { "Idempotency-Key": held.key };
     },
-    settle(error) {
-      if (error === undefined || error === null || (error instanceof ApiError && error.status < 500)) held = undefined;
+    done() {
+      held = undefined;
     },
   };
 }

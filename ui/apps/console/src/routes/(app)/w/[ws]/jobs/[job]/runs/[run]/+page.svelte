@@ -33,6 +33,7 @@
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
+  import { pairSearch } from "#lib/jobs/pair.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -151,6 +152,16 @@
             {m.cancelRun()}
           </button>
         {/if}
+        {#if r.job_version != null}
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+          <a
+            class="k-btn"
+            href={resolve("/(app)/w/[ws]/jobs/[job]/compare", { ws, job: jobName }) + pairSearch(undefined, r.id)}
+          >
+            {m.compareRun()}
+          </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+        {/if}
         {#if !v.busy && r.job_version != null}
           <Lazy load={rerun}>
             {#snippet children(Rerun)}
@@ -224,6 +235,10 @@
       {#if r.started_at}<li>{m.runStarted({ time: time(r.started_at) })}</li>{/if}
       {#if r.ended_at}<li>{m.runEnded({ time: time(r.ended_at) })}</li>{/if}
       {#if took !== undefined}<li>{m.runTookLine({ took: durationText(took, loc) })}</li>{/if}
+      <!-- The server does not send a run's cost yet; null means a size that ran has no rate. -->
+      {#if r.cost != null}
+        <li>{m.runCostLine({ cost: new Intl.NumberFormat(loc).format(r.cost) })}</li>
+      {/if}
     </ul>
 
     {#if Object.keys(r.parameters).length > 0}
