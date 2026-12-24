@@ -15,6 +15,7 @@ pub mod names;
 pub mod paths;
 pub mod quota;
 pub mod samples;
+pub mod slots;
 pub mod trash;
 pub mod volumes;
 pub mod workspace_names;
