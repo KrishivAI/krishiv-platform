@@ -31,7 +31,7 @@
   <text class="s" x="240" y="299" text-anchor="middle">processes in this container</text>
   <rect class="box dash" x="480" y="160" width="180" height="54" rx="6"/>
   <text class="t" x="570" y="186" text-anchor="middle">migrate</text>
-  <text class="s" x="570" y="205" text-anchor="middle">run by install.sh before start</text>
+  <text class="s" x="570" y="205" text-anchor="middle">run by install.sh</text>
   <rect class="key" x="480" y="244" width="180" height="70" rx="6"/>
   <text class="t" x="570" y="270" text-anchor="middle">postgres</text>
   <text class="s" x="570" y="289" text-anchor="middle">the platform's database</text>
