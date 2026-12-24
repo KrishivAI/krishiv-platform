@@ -26,8 +26,8 @@ use uuid::Uuid;
 /// How long after a day's end its digest is taken.
 pub const GRACE: SignedDuration = SignedDuration::from_hours(1);
 
-/// The columns of a record's line: every column but the relay's position and, for a workspace's records, which have
-/// it second, `workspace_id`.
+/// The columns of a record's line: every column but the database's own ordering (`insert_order`, `position`,
+/// `positioned_at`). A workspace's records have `workspace_id` as well, second.
 pub const COLUMNS: [&str; 31] = [
     "org_id",
     "at",
@@ -187,20 +187,10 @@ fn lines(org: Uuid, workspace: Option<Uuid>, day: Date, next: Date) -> String {
     let (table, columns, holder) = match workspace {
         Some(workspace) => (
             "audit_records",
-            [
-                &COLUMNS[..1],
-                &["workspace_id"],
-                &COLUMNS[1..],
-                &["insert_order"],
-            ]
-            .concat(),
+            [&COLUMNS[..1], &["workspace_id"], &COLUMNS[1..]].concat(),
             format!(" AND workspace_id = '{workspace}'"),
         ),
-        None => (
-            "org_audit_records",
-            [&COLUMNS[..], &["insert_order"]].concat(),
-            String::new(),
-        ),
+        None => ("org_audit_records", COLUMNS.to_vec(), String::new()),
     };
     format!(
         "DECLARE audit_digest NO SCROLL CURSOR FOR \

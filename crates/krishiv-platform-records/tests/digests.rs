@@ -179,12 +179,12 @@ async fn a_line_has_every_column_of_a_record_but_its_position() -> TestResult {
     let db = TestDb::new().await?;
     let mut tx = db.store.organization(Uuid::new_v4()).await?;
     for (table, more) in [
-        ("audit_records", &["workspace_id", "insert_order"][..]),
-        ("org_audit_records", &["insert_order"][..]),
+        ("audit_records", &["workspace_id"][..]),
+        ("org_audit_records", &[][..]),
     ] {
         let columns: BTreeSet<String> = sqlx::query_scalar(
             "SELECT column_name::text FROM information_schema.columns \
-             WHERE table_name = $1 AND column_name NOT IN ('position', 'positioned_at')",
+             WHERE table_name = $1 AND column_name NOT IN ('insert_order', 'position', 'positioned_at')",
         )
         .bind(table)
         .fetch_all(&mut *tx)
