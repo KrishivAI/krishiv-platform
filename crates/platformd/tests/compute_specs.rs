@@ -324,6 +324,28 @@ fn a_member_is_managed_with_the_certificate_its_row_records() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_member_is_configured_with_the_trust_its_row_records() -> TestResult {
+    let certificates = certificates()?;
+    let specs = specs(&certificates, false);
+    // A row without a record is managed with the statements certificate, which only `Both` takes there.
+    for (recorded, configured) in [
+        (None, AdminTrust::Both),
+        (Some(AdminTrust::Both), AdminTrust::Both),
+        (Some(AdminTrust::Manager), AdminTrust::Manager),
+    ] {
+        let mut row = member(Uuid::new_v4(), None, None);
+        row.admin_trust = recorded;
+        let spec = specs
+            .member_spec(&key(), &compute(local::KIND), &row)
+            .await?;
+        let mut expected = certificates.authority().member_trust(configured).settings;
+        expected.sort();
+        assert_eq!(spec.engine_config, expected, "{recorded:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_another() -> TestResult {
     let certificates = certificates()?;
     let specs = specs(&certificates, false);

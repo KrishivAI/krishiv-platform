@@ -89,7 +89,7 @@ impl Seat {
     }
 
     /// Whether it is what the compute wants. A greater trust than the wanted one is no reason to replace it: a
-    /// `platformd` that went back a release keeps the newer members.
+    /// `platformd` that went back a release keeps the newer members, as long as it knows their recorded word.
     pub(crate) fn is_wanted(&self, wanted: &Wanted) -> bool {
         self.size == wanted.size
             && self.engine_version.as_deref() == Some(wanted.engine_version.as_str())

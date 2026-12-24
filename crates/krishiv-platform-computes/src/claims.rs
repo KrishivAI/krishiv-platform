@@ -452,7 +452,8 @@ fn parsed<T: FromStr<Err = ParseError>>(word: &str) -> Result<T, StoreError> {
         .map_err(|e: ParseError| StoreError::Refused(format!("computes: {e}")))
 }
 
-/// A stored `admin_trust`. A word this release does not know is an error, never a guess at a certificate.
+/// A stored `admin_trust`. A word this release does not know is an error, never a guess at a certificate: it fails each
+/// pass of that compute, so a release that adds a word must not be gone back from while a member records it.
 fn admin_trust(word: &str) -> Result<AdminTrust, StoreError> {
     AdminTrust::parse(word)
         .ok_or_else(|| StoreError::Refused(format!("computes: admin_trust {word:?} is not known")))

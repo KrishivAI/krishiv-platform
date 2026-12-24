@@ -57,7 +57,7 @@ use crate::log_text::error_text;
 /// A member certificate is issued again when this much of it is left.
 pub const RENEW_LEFT: Duration = Duration::from_secs(14 * 24 * 3600);
 
-/// The program certificates a member started now takes.
+/// The program certificates recorded for a new member; its engine is then configured from its row.
 pub const ADMIN_TRUST: AdminTrust = AdminTrust::Both;
 
 /// The engine setting that names the member (engine need CM-E1).
@@ -307,10 +307,19 @@ impl PlatformSpecs {
         })
     }
 
-    /// The engine configuration of member `member`: the client-certificate settings of the program trust and, when
-    /// the engine takes it, the member id. Sorted by key.
-    fn engine_config(&self, member: MemberId) -> Result<Vec<(String, String)>, BackendError> {
-        let mut config = self.authority().member_trust(ADMIN_TRUST).settings;
+    /// The engine configuration of member `member`, whose row records `trust`: the client-certificate settings of that
+    /// trust and, when the engine takes it, the member id. Sorted by key.
+    ///
+    /// The row may be from another release than this `platformd`, so the settings come from it and not from
+    /// [`ADMIN_TRUST`]: [`admin_tls`] picks the certificate from the same record. A row without one is managed with the
+    /// statements certificate, which an engine takes on its admin service under [`AdminTrust::Both`].
+    fn engine_config(
+        &self,
+        member: MemberId,
+        trust: Option<AdminTrust>,
+    ) -> Result<Vec<(String, String)>, BackendError> {
+        let trust = trust.unwrap_or(AdminTrust::Both);
+        let mut config = self.authority().member_trust(trust).settings;
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
@@ -570,7 +579,7 @@ impl Specs for PlatformSpecs {
             .get(&member.size)
             .map_err(|e| invalid(format!("size {:?}: {e}", member.size)))?;
         let id = MemberId(member.id);
-        let mut engine_config = self.engine_config(id)?;
+        let mut engine_config = self.engine_config(id, member.admin_trust)?;
         engine_config.extend(self.catalog_config(key, member).await?);
         engine_config.sort();
         Ok(MemberSpec {

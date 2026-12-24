@@ -18,7 +18,8 @@ use crate::log_text::error_text;
 use crate::member_admin::recorded_trust;
 use crate::serve::log;
 
-/// The members kept before all are read again.
+/// The members kept before all are read again. With more live members than this, most probes read their row first: one
+/// lookup by primary key each.
 const KEPT: usize = 4096;
 
 /// The recorded trust of members, read once each: a member's row has it from its insert and it never changes.
