@@ -351,6 +351,8 @@ ids! {
     ComputePolicyId => "cpl", "compute policy";
     /// A token a registered compute reports its queries with. The prefix is ours.
     ReportTokenId => "crt", "report token";
+    /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
+    TagPolicyId => "tgp", "tag policy";
 }
 
 #[cfg(test)]

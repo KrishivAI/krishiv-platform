@@ -10,9 +10,14 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import {
+  CONNECTION_SESSIONS_SERVED,
+  CONNECTION_TEST_SERVED,
+  FOREIGN_CATALOGS_SERVED,
+  TABLE_LOADS_SERVED,
+} from "../src/lib/catalog/served";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
-import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
@@ -41,6 +46,7 @@ import {
   VOLUME_PAGE,
   onboarding,
 } from "./stubs";
+import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
@@ -111,6 +117,13 @@ const PAGES: {
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
+  { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
+  {
+    path: `/w/acme/approvals/${WAITING_UPDATE}`,
+    ready: "update_context_item",
+    longReady: "update_context_item",
+    controls: 19,
+  },
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 30 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
@@ -204,17 +217,21 @@ const PAGES: {
     overrides: FILES_PAGE,
   },
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
-  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
-  {
-    path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
-    ready: "Table from a file",
-    controls: 23,
-    overrides: {
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
-        json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
-      },
-    },
-  },
+  ...(TABLE_LOADS_SERVED
+    ? [
+        { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
+        {
+          path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
+          ready: "Table from a file",
+          controls: 22,
+          overrides: {
+            "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+              json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+            },
+          },
+        },
+      ]
+    : []),
   // The workspace's branches: the form and a row with Discard.
   {
     path: "/w/acme/catalog/__branches",

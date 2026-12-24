@@ -18,9 +18,11 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::Outcome;
+use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
@@ -34,6 +36,9 @@ use krishiv_platform_computes::resource_groups::{self, MemberGroups};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::{Outside, ask_stop};
+use krishiv_platform_computes::statement_api::{
+    ConnectEngine, ConnectSessions, KEEP_EVERY, RunDecision, StatementAccess,
+};
 use krishiv_platform_engine_client::{AdminClient, fake, proto};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -4323,6 +4328,83 @@ fn job<'a>(w: &World, size: &'a str) -> NewJobCompute<'a> {
             in_operations_workspace: false,
         },
     }
+}
+
+/// A run-as identity that may run nothing: no open of the test below comes as far as asking.
+struct NoRun;
+
+impl StatementAccess for NoRun {
+    fn name_key(&self, name: &str) -> String {
+        name.to_lowercase()
+    }
+
+    fn run<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _recorder: &'a Recorder,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async { Ok(RunDecision::Hidden) })
+    }
+
+    fn record_hidden<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _recorder: &'a Recorder,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async {
+            Ok(Outside {
+                plan: false,
+                spending_cap: false,
+                quota: false,
+                org_certificate_issued: true,
+                in_operations_workspace: false,
+            })
+        })
+    }
+}
+
+/// The task of a run opens its session as soon as the compute is made: its start has no slot yet, and the open waits.
+#[tokio::test]
+async fn a_task_session_waits_for_the_queued_start_of_its_job_compute() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let asked = job(&w, "XS");
+    let id = started(api.make_job_compute(&asked).await)?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let desired: String = sqlx::query_scalar("SELECT desired_state FROM computes WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(desired, "stopped", "no slot yet");
+    let sessions = ConnectSessions::new(
+        w.db.store.clone(),
+        ConnectEngine::plain(KEEP_EVERY),
+        Arc::new(NoRun),
+    );
+    let session = TaskSession {
+        org_id: w.org,
+        workspace_id: w.ws,
+        compute_id: id,
+        session_id: Uuid::now_v7(),
+        engine: None,
+        run_as: w.principal,
+        tags: std::collections::BTreeMap::new(),
+    };
+    assert_eq!(sessions.open(&session).await, OpenAnswer::NoAnswer);
+    api.remove_job_compute(w.org, w.ws, asked.run_id)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(sessions.open(&session).await, OpenAnswer::Gone);
+    Ok(())
 }
 
 #[tokio::test]

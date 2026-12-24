@@ -6,6 +6,91 @@
  */
 
 export interface paths {
+  "/api/v1/w/{ws}/proposals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the workspace's proposals, newest first: the ones the caller filed, and the ones whose verb they hold on the object. A page can hold fewer proposals than asked for, or none, and still name a next page. */
+    get: operations["list_proposals"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Reads a proposal with its payload in full: what a person decides on. */
+    get: operations["get_proposal"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}:accept": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Accepts an open proposal and applies its change as the caller, who must be a person. The answer is `applied`, or `failed` with the error's class. */
+    post: operations["accept_proposal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}:reject": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Rejects an open proposal. The caller must be a person. */
+    post: operations["reject_proposal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}:withdraw": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Takes back a proposal that is still open. Only its proposer can. */
+    post: operations["withdraw_proposal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/version": {
     parameters: {
       query?: never;
@@ -3457,6 +3542,40 @@ export interface paths {
     patch: operations["update_compute_policy"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/table-loads": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    post: operations["load_table"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/table-loads/{operation}/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    get: operations["get_table_load_preview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/notebook-sessions/{session}": {
     parameters: {
       query?: never;
@@ -3806,6 +3925,77 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description A proposal as a list shows it. */
+    Proposal: {
+      /**
+       * Format: date-time
+       * @description When it was filed.
+       */
+      created_at: string;
+      decided_by?: components["schemas"]["PrincipalRef"] | null;
+      /** @description Of a failed one, the error's class. */
+      error_class?: string | null;
+      /**
+       * Format: date-time
+       * @description When it stops waiting.
+       */
+      expires_at: string;
+      /** @description `prp_...`. */
+      id: components["schemas"]["ProposalId"];
+      /** @description What it changes. */
+      kind: components["schemas"]["ProposalKind"];
+      /** @description That object's id. */
+      object_id: string;
+      /** @description The object it changes. */
+      object_type: string;
+      /** @description Who filed it. */
+      proposer: components["schemas"]["PrincipalRef"];
+      /** @description Where it stands. */
+      state: components["schemas"]["ProposalState"];
+      /** @description Its one line, in the proposer's words: it may say something else than `target`. */
+      summary: string;
+      /**
+       * @description The operation's id of an `api` proposal, the file's id of a `diff`: what is done, derived by the platform. A page
+       *     shows it before the summary.
+       */
+      target: string;
+      /** @description The verb the approver must hold on it. */
+      verb: string;
+    };
+    /**
+     * @description A proposal id.
+     * @example prp_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    ProposalId: string;
+    /** @description What a proposal changes. Another kind is refused with `KRISHIV_PROPOSAL_KIND_NOT_AVAILABLE`. */
+    ProposalKind: ("api" | "diff") | string;
+    /** @description Where a proposal stands. */
+    ProposalState:
+      ("open" | "approved" | "applying" | "applied" | "failed" | "rejected" | "withdrawn" | "expired") | string;
+    /** @description `GET /w/{ws}/proposals/{proposal}`: with everything the person decides on. */
+    ProposalDetail: components["schemas"]["Proposal"] & {
+      /** @description What it would do, in full. */
+      payload: components["schemas"]["ProposalPayload"];
+    };
+    /** @description What a proposal would do. Never summarized: a page that cannot show it offers no "accept". */
+    ProposalPayload:
+      | {
+          /** @description Path parameters and body. */
+          arguments: unknown;
+          held: "here" | string;
+        }
+      | {
+          /**
+           * Format: int64
+           * @description Its size.
+           */
+          bytes: number;
+          held: "storage" | string;
+          /** @description Where. */
+          object: string;
+          /** @description The SHA-256 of what will be applied, in hexadecimal. */
+          sha256: string;
+        };
     /** @description One change between two versions. */
     Change: {
       /** @description The newer version's value, any JSON value; absent where there is none, and for a text with `lines`. */
@@ -8484,6 +8674,51 @@ export interface components {
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
     };
+    /** @description How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    TableLoadFormat:
+      | {
+          /** @enum {string} */
+          type: "csv";
+          header?: boolean;
+          separator?: string;
+          /** @enum {string} */
+          encoding?: "utf8" | "latin1" | "utf16";
+          multi_line?: boolean;
+        }
+      | {
+          /** @enum {string} */
+          type: "json";
+          multi_line?: boolean;
+        }
+      | {
+          /** @enum {string} */
+          type: "parquet";
+        };
+    TableLoadColumn: {
+      name: string;
+      /** @description string, bigint, int, double, boolean, date, timestamp or decimal(p,s). */
+      type: string;
+      /** @enum {string} */
+      misfit?: "fail" | "empty";
+    };
+    TableLoadRequest: {
+      /** @description The compute's name. */
+      compute: string;
+      source: {
+        volume: string;
+        path: string;
+        version: string;
+      };
+      format: components["schemas"]["TableLoadFormat"];
+      /** @enum {string} */
+      mode: "preview" | "create" | "append";
+      target?: {
+        catalog: string;
+        schema: string;
+        table: string;
+      };
+      columns?: components["schemas"]["TableLoadColumn"][];
+    };
     GitCopyList: {
       copies: components["schemas"]["GitCopy"][];
     };
@@ -8742,6 +8977,219 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  list_proposals: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposals. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Proposal"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_proposal: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProposalDetail"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  accept_proposal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Proposal"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  reject_proposal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Proposal"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  withdraw_proposal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Proposal"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   version: {
     parameters: {
       query?: never;
@@ -19398,6 +19846,77 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  load_table: {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TableLoadRequest"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_table_load_preview: {
+    parameters: {
+      query?: {
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        operation: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultPage"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
         };
       };
     };
