@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Limits per client source: what counts as one source ([`network`]) and the cap on connections that have not sent
 //! their hello yet ([`Hellos`]).
 //!
@@ -130,17 +130,6 @@ impl Hellos {
         })
     }
 
-    /// The places `source` holds now.
-    #[cfg(test)]
-    pub(crate) fn held(&self, source: IpAddr) -> usize {
-        let counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
-        counts
-            .per_source
-            .get(&network(source))
-            .copied()
-            .unwrap_or(0)
-    }
-
     /// Connections without a hello now.
     #[must_use]
     pub fn total(&self) -> usize {
@@ -179,6 +168,18 @@ impl Drop for Waiting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Hellos {
+        /// The places `source` holds now.
+        pub(crate) fn held(&self, source: IpAddr) -> usize {
+            let counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+            counts
+                .per_source
+                .get(&network(source))
+                .copied()
+                .unwrap_or(0)
+        }
+    }
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap_or(IpAddr::from([0, 0, 0, 0]))
