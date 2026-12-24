@@ -39,9 +39,11 @@ something was cut. Any other argument is refused.
 The statement must only read: the session it runs in refuses anything else, with
 `KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. It runs as the signed-in principal, on the compute the address names, and
 needs `RUN` on that compute; every grant, row filter and column mask applies. Each statement is one audit
-record, `mcp_statement.run`, which never holds the statement's text. In this version only a person can run it.
+record, `mcp_statement.run`, which never holds the statement's text. A person or an agent can run it; a service
+principal cannot.
 
-An address without a compute uses the workspace's default MCP compute; without one, the answer is
+An address without a compute uses the agent's own default compute, then the workspace's default MCP compute; without
+either, the answer is
 `KRISHIV_MCP_NO_COMPUTE`. A stopped compute is started. When it is not ready in time, nothing ran and the answer is
 `KRISHIV_MCP_COMPUTE_STARTING`: call again. When `max_seconds` ends, the rows read so far are the answer and the
 statement is cancelled; it is also cancelled when the rows reach a cap or the client hangs up. When the time ends
@@ -95,8 +97,8 @@ catalog and have none of the three. A table that you may not see is `not_found`,
 `get_table_context` answers at most 500 columns, 100 relationships and 100 terms; `truncated` says whether something was
 left out or cut.
 
-`query_history`, the compute tools and the context tools change nothing and are not written to the audit log. In this
-version only a person can call them.
+`query_history`, the compute tools and the context tools change nothing and are not written to the audit log. A
+person or an agent can call them, and sees only what its own role and grants show.
 
 ## `propose_change`
 
