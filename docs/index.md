@@ -35,6 +35,7 @@ in review, or the design; its note says which, and values that are only design a
 - [SQL tasks](reference/jobs/sql-tasks.md): how a job's SQL statements run, what a retry repeats, and outcomes that are not known.
 - [What an install starts](reference/install.md): the containers, where computes run and what is not separated.
 - [Behind a reverse proxy](reference/reverse-proxy.md): the settings that give `platformd` the caller's address, and why sign-in needs them.
+- [Network allowlist](reference/network-allowlist.md): which public connections a workspace lets in (stored, not yet enforced).
 - [Organizations and workspaces](reference/tenancy/index.md): what each owns, naming rules, deleting and restoring.
 - [`system.ai.agent_activity`](reference/system/agent-activity.md): one row per platform MCP tool call.
 
