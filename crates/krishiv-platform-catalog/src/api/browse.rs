@@ -347,6 +347,10 @@ enum Of {
 /// Where a list goes on: after the key and id of a row, the key `None` for a hidden row (module doc).
 type After = (Option<String>, Uuid);
 
+/// The first value of a list token's key: the list was in the order of its names' bytes. A token from before that order
+/// has only the key and id, and going on from it could skip rows without a word, so it is refused.
+const BYTE_ORDER: &str = "bytes";
+
 /// `?page_size=&page_token=`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -545,7 +549,7 @@ impl BrowseRoutes {
         }
         tx.commit().await?;
         let next = next.filter(|_| more).map(|(key, id)| {
-            let key = vec![key.into(), id.to_string().into()];
+            let key = vec![BYTE_ORDER.into(), key.into(), id.to_string().into()];
             page::encode(key, &request.filters, self.clock.now())
         });
         Ok((kept, next))
@@ -1059,6 +1063,31 @@ pub(super) async fn seen(
     }
 }
 
+/// The binds of the list queries: the parent's id, an object kind, the key and id the round starts after, and the rows
+/// of the round. The names go by their bytes (`COLLATE "C"`), as in the lists of the Iceberg REST catalog and in the
+/// indexes that serve both.
+const LIST_CATALOGS: &str = catalogs!(
+    "AND $1::uuid IS NULL AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (c.name_key COLLATE \"C\", c.id) > ($3, $4::uuid)) \
+     ORDER BY c.name_key COLLATE \"C\", c.id LIMIT $5"
+);
+
+/// One round of a catalog's schemas; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_SCHEMAS: &str = schemas!(
+    "AND s.catalog_id = $1 AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (s.name_key COLLATE \"C\", s.id) > ($3, $4::uuid)) \
+     ORDER BY s.name_key COLLATE \"C\", s.id LIMIT $5"
+);
+
+/// One round of a schema's objects; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_OBJECTS: &str = objects!(
+    list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
+     AND ($3::text IS NULL OR (o.name_key COLLATE \"C\", o.id) > ($3, $4::uuid)) \
+     ORDER BY o.name_key COLLATE \"C\", o.id LIMIT $5"
+);
+
 /// One round of a list: the rows after `after`, one more than [`ROUND_ROWS`] at most.
 async fn round(
     tx: &mut TenantTx,
@@ -1066,30 +1095,9 @@ async fn round(
     after: Option<&(String, Uuid)>,
 ) -> Result<Vec<Row>, Stop> {
     let (sql, parent) = match request.of {
-        Of::Catalogs => (
-            catalogs!(
-                "AND $1::uuid IS NULL AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (c.name_key, c.id) > ($3, $4::uuid)) \
-                 ORDER BY c.name_key, c.id LIMIT $5"
-            ),
-            None,
-        ),
-        Of::Schemas(id) => (
-            schemas!(
-                "AND s.catalog_id = $1 AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (s.name_key, s.id) > ($3, $4::uuid)) \
-                 ORDER BY s.name_key, s.id LIMIT $5"
-            ),
-            Some(id),
-        ),
-        Of::Objects(id) => (
-            objects!(
-                list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
-                 AND ($3::text IS NULL OR (o.name_key, o.id) > ($3, $4::uuid)) \
-                 ORDER BY o.name_key, o.id LIMIT $5"
-            ),
-            Some(id),
-        ),
+        Of::Catalogs => (LIST_CATALOGS, None),
+        Of::Schemas(id) => (LIST_SCHEMAS, Some(id)),
+        Of::Objects(id) => (LIST_OBJECTS, Some(id)),
     };
     Ok(sqlx::query_as(sql)
         .bind(parent)
@@ -1252,9 +1260,16 @@ pub(super) fn bad_token() -> ApiError {
     refused("page_token", "is not valid")
 }
 
-/// The key of a list's token; one this list did not write is refused.
+/// The key of a list's token; one this list did not write is refused, and so is one from before [`BYTE_ORDER`].
 fn after_of(key: &[Value]) -> Result<After, ApiError> {
-    let (name, id) = match key {
+    match key {
+        [Value::String(order), row @ ..] if order == BYTE_ORDER && row.len() == 2 => row_of(row),
+        _ => Err(row_of(key).map_or_else(|e| e, |_| page::no_longer_valid())),
+    }
+}
+
+fn row_of(row: &[Value]) -> Result<After, ApiError> {
+    let (name, id) = match row {
         [Value::Null, Value::String(id)] => (None, id),
         [Value::String(name), Value::String(id)] if !name.contains('\0') => (Some(name), id),
         _ => return Err(bad_token()),
@@ -1787,16 +1802,30 @@ mod tests {
     fn a_token_of_another_list_is_refused() {
         let id = Uuid::from_u128(7).to_string();
         let key = |k: Value| after_of(k.as_array().map_or(&[][..], Vec::as_slice));
-        assert!(key(serde_json::json!(["a", id])).is_ok_and(|a| a.0.as_deref() == Some("a")));
-        assert!(key(serde_json::json!([null, id])).is_ok_and(|a| a.0.is_none()));
+        let named = key(serde_json::json!(["bytes", "a", id]));
+        assert!(named.is_ok_and(|a| a.0.as_deref() == Some("a")));
+        assert!(key(serde_json::json!(["bytes", null, id])).is_ok_and(|a| a.0.is_none()));
         for bad in [
             serde_json::json!([]),
+            serde_json::json!(["bytes"]),
+            serde_json::json!(["bytes", 1, id]),
+            serde_json::json!(["bytes", "a", "b"]),
+            serde_json::json!(["bytes", "a\0", id]),
+            serde_json::json!(["bytes", "a", id, id]),
+            serde_json::json!(["other", "a", id]),
             serde_json::json!([1, id]),
             serde_json::json!(["a", "b"]),
-            serde_json::json!(["a\0", id]),
-            serde_json::json!(["a", id, id]),
         ] {
-            assert!(key(bad).is_err());
+            assert!(key(bad).is_err_and(|e| e == bad_token()));
+        }
+    }
+
+    #[test]
+    fn a_token_from_before_the_order_by_bytes_says_to_start_again() {
+        let id = Uuid::from_u128(7).to_string();
+        for name in [Value::Null, "a".into(), "bytes".into()] {
+            let old = after_of(&[name, id.clone().into()]);
+            assert!(old.is_err_and(|e| e == page::no_longer_valid()));
         }
     }
 }
