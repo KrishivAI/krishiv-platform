@@ -144,9 +144,7 @@ test("a statement that a budget stopped names the budget and its month", async (
     state: () => statement("cancelled", { stopped_by_budget: { name: "Whole workspace", month: "2026-12" } }),
   });
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(
-    page.getByText('Stopped: the budget "Whole workspace" is used up for December 2026.'),
-  ).toBeVisible();
+  await expect(page.getByText('Stopped: the budget "Whole workspace" is used up for December 2026.')).toBeVisible();
   await expect(page.getByText("The statement was cancelled before it finished.")).toHaveCount(0);
 });
 

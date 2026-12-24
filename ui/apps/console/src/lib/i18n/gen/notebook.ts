@@ -108,6 +108,7 @@ export const running = (): string => msg("notebook", "running", "Running");
 export const queued = (values: { compute: string | number }): string => msg("notebook", "queued", "Queued on {compute}", values);
 export const succeeded = (values: { time: string | number }): string => msg("notebook", "succeeded", "Done in {time}", values);
 export const cancelled = (): string => msg("notebook", "cancelled", "Cancelled");
+export const stoppedByBudget = (values: { name: string | number; month: string | number }): string => msg("notebook", "stoppedByBudget", "Stopped: the budget \"{name}\" is used up for {month}.", values);
 export const failed = (): string => msg("notebook", "failed", "Failed");
 export const rowsShown = (values: { shown: string | number; total: string | number }): string => msg("notebook", "rowsShown", "Showing {shown} of {total} rows", values);
 export const noRows = (): string => msg("notebook", "noRows", "No rows");

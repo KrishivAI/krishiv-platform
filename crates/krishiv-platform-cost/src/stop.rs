@@ -123,7 +123,7 @@ pub(crate) async fn decide(
     if confirmed == Some(true) {
         let unit = held.unit_words();
         let text = format!(
-            "{spent} of {} {unit} are used in {}. Running console and agent queries are stopped now. Queries of \
+            "{spent} of {} {unit} are used in {}. Running console and agent queries are being stopped. Queries of \
              notebooks and other clients are not.",
             held.amount,
             month.strftime("%Y-%m"),

@@ -47,14 +47,17 @@ SELECT tenancy_apply('budget_stops', 'workspace', 'org_id',
                      ARRAY['org_id', 'workspace_id', 'budget_id', 'confirmed_at', 'valid_until']);
 
 ALTER TABLE console_statements
-    ADD COLUMN cancel_reason text CHECK (cancel_reason IN ('budget')),
+    ADD COLUMN cancel_reason text,
     -- The budget's id, its name then and the month.
-    ADD COLUMN cancel_detail jsonb CHECK (jsonb_typeof(cancel_detail) = 'object'),
+    ADD COLUMN cancel_detail jsonb,
     ADD COLUMN cancel_marked_at timestamptz,
     ADD COLUMN cancel_recorded_at timestamptz,
     ADD COLUMN cancel_copied_at timestamptz,
+    -- NOT VALID, so that the table is not read under this lock; 20261224183100 validates them.
+    ADD CONSTRAINT console_statements_cancel_reason_check CHECK (cancel_reason IN ('budget')) NOT VALID,
+    ADD CONSTRAINT console_statements_cancel_detail_check CHECK (jsonb_typeof(cancel_detail) = 'object') NOT VALID,
     ADD CONSTRAINT console_statements_cancel_mark
-        CHECK (num_nonnulls(cancel_reason, cancel_detail, cancel_marked_at) IN (0, 3));
+        CHECK (num_nonnulls(cancel_reason, cancel_detail, cancel_marked_at) IN (0, 3)) NOT VALID;
 
 -- The marked statements whose audit record or history copy is still to be written; the record always comes first.
 CREATE INDEX console_statements_cancel_due ON console_statements (finished_at)
