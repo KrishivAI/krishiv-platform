@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # The services the database and storage tests need, as ci.yml's `rust` job, the coverage run and the mutation run
-# start them: the job's own Postgres (with pgTAP) and MinIO, each in a container on a loopback port. It exports
-# KRISHIV_PLATFORM_TEST_*, KRISHIV_PG_DUMP, KRISHIV_PG_RESTORE, PG_CONTAINER, PG_IMAGE, PG_PORT and MINIO_CONTAINER to the job's environment; the caller
-# removes the containers in an `if: always()` step.
+# start them: the job's own Postgres (with pgTAP), MinIO and Keycloak, each in a container on a loopback port. It
+# exports KRISHIV_PLATFORM_TEST_*, KRISHIV_PG_DUMP, KRISHIV_PG_RESTORE, PG_CONTAINER, PG_IMAGE, PG_PORT,
+# MINIO_CONTAINER and KEYCLOAK_CONTAINER to the job's environment; the caller removes the containers in an
+# `if: always()` step.
 name: test-services
-description: a run-owned Postgres 16 with pgTAP and a MinIO for the platform tests
+description: a run-owned Postgres 16 with pgTAP, a MinIO and a Keycloak for the platform tests
 runs:
   using: composite
   steps:
@@ -141,4 +142,42 @@ runs:
           echo "KRISHIV_PLATFORM_TEST_S3_ENDPOINT=http://127.0.0.1:${port}"
           echo "KRISHIV_PLATFORM_TEST_S3_ACCESS_KEY=minio-root"
           echo "KRISHIV_PLATFORM_TEST_S3_SECRET_KEY=minio-root-secret"
+        } >> "$GITHUB_ENV"
+    - name: Keycloak for the OIDC sign-in tests (ID1-4)
+      # A missing Keycloak fails the tests, never skips them (krishiv-platform-identity). The run's own container on a
+      # loopback port, its data inside it, removed in the last step; Docker was found by the Postgres step. It names
+      # itself `https://keycloak.test`, since the platform takes `https` issuers only; the tests carry the requests.
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        cutoff=$(date -u -d '1 day ago' +%s)
+        docker ps -a --filter name=krishiv-platform-ci-keycloak- --format '{{.Names}}' | while read -r old; do
+          made=$(date -u -d "$(docker inspect -f '{{.Created}}' "$old")" +%s)
+          if [ "$made" -lt "$cutoff" ]; then docker rm -f "$old" >/dev/null 2>&1 || true; fi
+        done
+        name="krishiv-platform-ci-keycloak-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        echo "KEYCLOAK_CONTAINER=$name" >> "$GITHUB_ENV"
+        # Pinned by digest (Keycloak 26.4.7); a bump changes the tag and the digest here.
+        image="quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007"
+        # The same port collision as Postgres above: try again.
+        for try in 1 2 3; do
+          docker run -d --rm --name "$name" -m 1g -p 127.0.0.1::8080 \
+            -e KC_HOSTNAME=https://keycloak.test -e KC_HTTP_ENABLED=true \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=keycloak-ci \
+            "$image" start-dev >/dev/null && break
+          [ "$try" -lt 3 ] || exit 1
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          sleep 2
+        done
+        port=$(docker port "$name" 8080/tcp | head -n1 | sed 's/.*://')
+        for _ in $(seq 1 120); do
+          curl -fsS "http://127.0.0.1:${port}/realms/master" >/dev/null 2>&1 && break
+          sleep 1
+        done
+        if ! curl -fsS "http://127.0.0.1:${port}/realms/master" >/dev/null; then
+          docker logs --tail 50 "$name" || true
+          exit 1
+        fi
+        {
+          echo "KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:${port}"
+          echo "KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=keycloak-ci"
         } >> "$GITHUB_ENV"
