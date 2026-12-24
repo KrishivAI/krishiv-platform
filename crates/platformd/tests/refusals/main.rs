@@ -32,6 +32,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::{Credential, RouteEntry};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
@@ -164,6 +165,7 @@ impl World {
             authority_dir: None,
             computes: None,
             admission: Admission::default(),
+            limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             storage_root: None,
             samples_dir: None,
