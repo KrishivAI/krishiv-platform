@@ -246,25 +246,26 @@
         <h1>{m.title()}</h1>
         <p class="sub">{m.intro({ ws })}</p>
       </div>
-      {#if SECRETS_SERVED || WEBHOOKS_SERVED || COMPUTE_POLICIES_SERVED}
-        <div class="actions">
-          {#if SECRETS_SERVED}
-            <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
-              <Icon name="key" />{m.openSecrets()}
-            </a>
-          {/if}
-          {#if WEBHOOKS_SERVED}
-            <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/webhooks", { ws })}>
-              <Icon name="bell" />{m.openWebhooks()}
-            </a>
-          {/if}
-          {#if COMPUTE_POLICIES_SERVED}
-            <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/compute-policies", { ws })}>
-              <Icon name="sliders" />{m.openPolicies()}
-            </a>
-          {/if}
-        </div>
-      {/if}
+      <div class="actions">
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>
+          <Icon name="layers" />{m.openTags()}
+        </a>
+        {#if SECRETS_SERVED}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
+            <Icon name="key" />{m.openSecrets()}
+          </a>
+        {/if}
+        {#if WEBHOOKS_SERVED}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/webhooks", { ws })}>
+            <Icon name="bell" />{m.openWebhooks()}
+          </a>
+        {/if}
+        {#if COMPUTE_POLICIES_SERVED}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/compute-policies", { ws })}>
+            <Icon name="sliders" />{m.openPolicies()}
+          </a>
+        {/if}
+      </div>
     </div>
     {#if settings.isPending || workspace.isPending}
       <Loading lines={5} />

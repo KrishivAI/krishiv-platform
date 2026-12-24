@@ -20,7 +20,7 @@ use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::iceberg::commit::hooks::CommitBytes;
-use crate::iceberg::commit::location::{PathOutsideTable, TableLocation};
+use crate::iceberg::commit::location::{PathOutsideTable, TableLocation, file_url};
 use crate::iceberg::commit::manifest::{self, FileEntry, ManifestError, Status};
 use crate::iceberg::commit::metadata::TableMetadata;
 
@@ -49,7 +49,8 @@ pub type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, ReadError>
 
 /// The table's files, as step 5 reads them.
 pub trait Files: Send + Sync {
-    /// The file at `path` (an address [`TableLocation::check`] passed), at most `max` bytes of it.
+    /// The file at `path` (an address [`TableLocation::check`] passed, a local one as `file:///x`), at most `max`
+    /// bytes of it.
     fn read<'a>(&'a self, path: &'a str, max: u64) -> ReadFuture<'a>;
 }
 
@@ -137,7 +138,7 @@ pub async fn check(
     }
 
     let stored = old.map(snapshots).transpose()?.unwrap_or_default();
-    // The manifests a stored snapshot's list holds, or this commit's check has read.
+    // The manifests a stored snapshot's list holds, or this commit's check has read, each as [`file_url`] spells it.
     let mut known = BTreeSet::new();
     let mut parents_read = BTreeSet::new();
     for snapshot in snapshots(new)? {
@@ -153,20 +154,20 @@ pub async fn check(
         {
             let path = list_path(parent)?;
             let (_, rows) = read_list(&mut reads, path).await?;
-            known.extend(rows);
+            known.extend(rows.iter().map(|row| file_url(row).into_owned()));
         }
         let path = list_path(snapshot)?;
         let (size, rows) = read_list(&mut reads, path).await?;
         sizes.add(path, size);
         for row in rows {
-            if known.contains(&row) {
+            if known.contains(file_url(&row).as_ref()) {
                 continue;
             }
             let file = reads.read(&row).await?;
             sizes.add(&row, file.len() as u64);
             let counts_removed = parent.is_some() && parent == head;
             sizes = read_manifest(location, &row, file, counts_removed, sizes).await?;
-            known.insert(row);
+            known.insert(file_url(&row).into_owned());
         }
     }
     Ok(sizes.total())
@@ -204,7 +205,7 @@ impl Sizes {
 
 /// Two entries that state one path's size differently count as the larger.
 fn grow(sizes: &mut BTreeMap<String, u64>, path: &str, size: u64) {
-    let held = sizes.entry(path.to_owned()).or_default();
+    let held = sizes.entry(file_url(path).into_owned()).or_default();
     *held = size.max(*held);
 }
 
@@ -231,7 +232,7 @@ fn path_properties(location: &TableLocation, new: &TableMetadata) -> Result<(), 
 }
 
 /// The files of `list` (`statistics` or `partition-statistics`); the ones the stored metadata does not hold add
-/// their stated size.
+/// their stated size. A local path is compared as [`file_url`] spells it.
 fn statistics(
     location: &TableLocation,
     old: Option<&TableMetadata>,
@@ -239,14 +240,22 @@ fn statistics(
     list: &str,
     sizes: &mut Sizes,
 ) -> Result<(), CheckError> {
+    let spelled = |file: &Map<String, Value>| {
+        let mut file = file.clone();
+        if let Some(Value::String(path)) = file.get_mut("statistics-path") {
+            *path = file_url(path).into_owned();
+        }
+        file
+    };
     let stored = old.map(|m| items(m, list)).transpose()?.unwrap_or_default();
+    let stored: Vec<_> = stored.into_iter().map(spelled).collect();
     for file in items(new, list)? {
         let path = file
             .get("statistics-path")
             .and_then(Value::as_str)
             .ok_or_else(|| malformed(format!("a file of `{list}` has no `statistics-path`")))?;
         location.check(path)?;
-        if !stored.contains(&file) {
+        if !stored.contains(&spelled(file)) {
             let size = file.get("file-size-in-bytes").and_then(Value::as_u64);
             sizes.add(path, size.unwrap_or(0));
         }
@@ -393,7 +402,7 @@ impl Reads<'_> {
         let max = MAX_FILE.min(self.left);
         let file = self
             .files
-            .read(path, max)
+            .read(&file_url(path), max)
             .await
             .map_err(|source| match source {
                 ReadError::TooLarge if max < MAX_FILE => CheckError::TooMuch { limit: self.limit },
@@ -624,6 +633,99 @@ mod tests {
             Ok(CommitBytes::default())
         );
         assert_eq!(files.reads(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_stored_statistics_file_in_hadoops_spelling_is_not_added_again() {
+        let files = Mem::default();
+        let location = TableLocation::parse("file:///t").expect("location");
+        for list in ["statistics", "partition-statistics"] {
+            let with = |path: &str| {
+                md(json!({"location": "file:///t", "snapshots": [],
+                    list: [{"snapshot-id": 1, "statistics-path": path, "file-size-in-bytes": 5}]}))
+            };
+            for (stored, sent, added) in [
+                ("file:///t/s", "file:/t/s", 0),
+                ("file:/t/s", "file:///t/s", 0),
+                ("file:///t/s", "file:/t/new", 5),
+            ] {
+                let (old, new) = (with(stored), with(sent));
+                let got = check(&files, &location, Some(&old), &new, None, MAX_COMMIT_READ).await;
+                assert_eq!(got.map(|b| b.added), Ok(added), "{list}: {stored}, {sent}");
+            }
+        }
+    }
+
+    /// Spark's Hadoop paths have one slash after `file:`, the table's own files three: one file either way, read and
+    /// counted once.
+    #[tokio::test]
+    async fn hadoops_file_paths_are_read_and_counted_as_the_urls_they_name() {
+        let mut files = Mem::default();
+        files.put(
+            "file:///t/m1",
+            avro::file(
+                avro::ENTRY,
+                None,
+                &[avro::entry(1, "file:///t/d1", 10, None)],
+            ),
+        );
+        let m2 = files.put(
+            "file:///t/m2",
+            avro::file(
+                avro::ENTRY,
+                None,
+                &[
+                    avro::entry(1, "file:/t/d2", 100, None),
+                    avro::entry(2, "file:/t/d1", 10, None),
+                    avro::entry(2, "file:///t/d1", 10, None),
+                ],
+            ),
+        );
+        files.put(
+            "file:///t/l1",
+            avro::file(avro::LIST, None, &[avro::list_row("file:///t/m1", 1)]),
+        );
+        let l2 = files.put(
+            "file:///t/l2",
+            avro::file(
+                avro::LIST,
+                None,
+                &[
+                    avro::list_row("file:/t/m1", 1),
+                    avro::list_row("file:/t/m2", 1),
+                ],
+            ),
+        );
+        let first = json!({"snapshot-id": 1, "manifest-list": "file:///t/l1"});
+        let second =
+            json!({"snapshot-id": 2, "parent-snapshot-id": 1, "manifest-list": "file:/t/l2"});
+        let table = |current: i64, snapshots: &[&Value]| {
+            md(
+                json!({"location": "file:///t", "current-snapshot-id": current,
+                "snapshots": snapshots}),
+            )
+        };
+        let location = TableLocation::parse("file:///t").expect("location");
+        let got = check(
+            &files,
+            &location,
+            Some(&table(1, &[&first])),
+            &table(2, &[&first, &second]),
+            Some(1),
+            MAX_COMMIT_READ,
+        )
+        .await;
+        assert_eq!(
+            got,
+            Ok(CommitBytes {
+                added: 100 + m2 + l2,
+                removed: 10
+            })
+        );
+        assert_eq!(
+            files.reads(),
+            ["file:///t/l1", "file:///t/l2", "file:///t/m2"]
+        );
     }
 
     #[tokio::test]

@@ -129,6 +129,8 @@ const PAGES: Screen[] = [
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
+  { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
+  { name: "tag", path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", at: NOW },
   { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
   { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
