@@ -58,6 +58,14 @@ The platform records actions with who did them, on what and with which result. R
 Administrators read all records, others their own, under **Audit** or over the API at `/api/v1/w/{workspace}/audit`.
 When someone reads another person's record, that leaves a record as well.
 
+On the cloud plans the platform also takes a SHA-256 digest of each UTC day's audit records, for each workspace
+and for the organization, from one hour after the day ends. The organization's digest covers its own records,
+the workspaces' digests and its digest of the day before, so a later change to one day does not match any digest
+after it. An organization admin reads them with `GET /api/v1/org/audit/digests/{day}` (`YYYY-MM-DD`); a day with
+no digest answers `404`. Keep a copy outside the platform to have something to compare with: the digests are
+stored in the same database as the records. A record that arrives after its day was digested is not in that
+day's digest. The open edition takes no digests.
+
 ## Hardening list
 
 - [ ] Keep the install folder closed: `~/krishiv/secrets` holds the passwords of the database and the object store. A
