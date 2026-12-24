@@ -50,14 +50,16 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId, PlatformId,
-    RunId, ServicePrincipalId, VolumeId, WorkspaceId, has_id_form,
+    ApiError, BackfillId, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId,
+    PlatformId, RunId, ServicePrincipalId, VolumeId, WorkspaceId, has_id_form,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row as _;
 use uuid::Uuid;
+
+use crate::backfill::{CANCEL_BACKFILL, advance};
 
 use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob, RunBrief, run_state_text};
 use crate::cron::Schedule;
@@ -1588,6 +1590,9 @@ impl Jobs {
         cancel_runs: bool,
     ) -> Result<Vec<RunEnd>, ApiError> {
         let caller = &by.caller;
+        // Locks are taken in the order backfill, job, run, as the Trigger loop takes them.
+        let id = self.readable(tx, caller, ws, job, false).await?.id;
+        open_backfills(tx, id).await?;
         let row = self.readable(tx, caller, ws, job, true).await?;
         if !self.may(caller, "manage", ws, row.owner).await? {
             return Err(ApiError::new(
@@ -1601,6 +1606,18 @@ impl Jobs {
                     .map_err(|_| internal("a stored number is out of range"))?,
             )
             .map_err(|HttpError(e)| e)?;
+        // Read again: one may have been made before the job was locked. None can be made now.
+        let backfills = open_backfills(tx, row.id).await?;
+        if let Some(open) = backfills.first()
+            && !cancel_runs
+        {
+            let open = BackfillId::from_uuid(*open);
+            return Err(ApiError::new(
+                ErrorCode::NotReady,
+                format!("The job has a backfill that is not over: {open}."),
+            )
+            .with_hint("Wait for it, cancel it, or delete with `cancel_runs=true`."));
+        }
         // The Trigger locks a trigger before the job's runs, so this does too. With both locks held, no loop and no
         // manual run (it locks the job) adds a run before the commit.
         sqlx::query("SELECT 1 FROM job_triggers WHERE job_id = $1 ORDER BY id FOR UPDATE")
@@ -1638,6 +1655,19 @@ impl Jobs {
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
+        // With the job gone, each backfill starts nothing more and ends once its runs do.
+        for backfill in backfills {
+            sqlx::query("UPDATE backfills SET state = 'stopping', force = true WHERE id = $1")
+                .bind(backfill)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+            advance(tx, &holder(caller, ws), actor(caller), backfill).await?;
+            let backfill_id = BackfillId::from_uuid(backfill).to_string();
+            let details = [("backfill_id", backfill_id.as_str())];
+            by.job(tx, &CANCEL_BACKFILL, (row.id, &row.name), &[], &details)
+                .await?;
+        }
         by.job(tx, &DELETE_JOB, (row.id, &row.name), &[], &[])
             .await?;
         Ok(run_ends)
@@ -1717,6 +1747,17 @@ impl Jobs {
             None => Page::last(items),
         })
     }
+}
+
+/// The job's backfills that are not over, locked.
+async fn open_backfills(tx: &mut TenantTx, job: Uuid) -> Result<Vec<Uuid>, ApiError> {
+    sqlx::query_scalar(
+        "SELECT id FROM backfills WHERE job_id = $1 AND state IN ('running', 'stopping') ORDER BY id FOR UPDATE",
+    )
+    .bind(job)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(sql_error)
 }
 
 /// The list token's key: the last item's creation time (micros) and id.

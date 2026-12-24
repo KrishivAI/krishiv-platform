@@ -3070,6 +3070,145 @@ async fn a_backfill_runs_each_step_and_finishes() -> Result<(), Box<dyn Error>> 
     let plan = send(&app, "POST", &start, Some(again), None).await?;
     assert_eq!(plan.body["succeeded_steps"], 3, "{}", plan.body);
     assert_eq!(plan.body["runs"], 0, "{}", plan.body);
+
+    // Without `skip_succeeded` they are listed and run again.
+    let mut listed = three_days();
+    listed["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(listed), None).await?;
+    assert_eq!(plan.body["succeeded_steps"], 3, "{}", plan.body);
+    assert_eq!(plan.body["runs"], 3, "{}", plan.body);
+    Ok(())
+}
+
+/// Starts a backfill of `range` of the job `Nightly`; its id.
+async fn backfilled(app: &Router, ws: &str, range: Value) -> Result<String, Box<dyn Error>> {
+    let jobs = format!("/api/v1/w/{ws}/jobs/Nightly");
+    let accepted = send(app, "POST", &format!("{jobs}:backfill"), Some(range), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    let list = send(app, "GET", &format!("{jobs}/backfills"), None, None).await?;
+    Ok(list.body["items"][0]["id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned())
+}
+
+async fn cancels_audited(f: &Fixture) -> Result<i64, Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM audit_records WHERE action = 'backfill.cancel'")
+            .fetch_one(&mut *tx)
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn a_cancel_ends_waiting_runs_and_a_second_one_is_recorded_only_when_it_adds_force()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let id = backfilled(&app, &f.ws, three_days()).await?;
+    let runs = backfill_runs(&app, &f.ws, &id).await?;
+    start(&f, &runs[0].0).await?;
+    end_run(&f, &runs[1].0, "waiting", "NULL").await?;
+
+    let cancel = format!("/api/v1/w/{}/backfills/{id}:cancel", f.ws);
+    let first = send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(first.body["state"], "stopping", "{}", first.body);
+    assert_eq!(first.body["runs"]["cancelled"], 1, "{}", first.body);
+    assert_eq!(cancels_audited(&f).await?, 1);
+    send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(cancels_audited(&f).await?, 1);
+
+    for _ in 0..2 {
+        let forced = send(&app, "POST", &cancel, Some(json!({"force": true})), None).await?;
+        assert_eq!(forced.status, StatusCode::OK, "{}", forced.body);
+    }
+    assert_eq!(cancels_audited(&f).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_has_at_most_five_backfills_that_are_not_over() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    for _ in 0..5 {
+        backfilled(&app, &f.ws, three_days()).await?;
+    }
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let refused = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(
+        refused.body["error"]["class"], "KRISHIV_JOB_LIMIT_EXCEEDED",
+        "{}",
+        refused.body
+    );
+    let mut dry = three_days();
+    dry["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(dry), None).await?;
+    assert_eq!(plan.status, StatusCode::OK, "{}", plan.body);
+    assert_eq!(count(&f, "backfills").await?, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_with_a_backfill_that_is_not_over_is_deleted_only_with_its_runs_cancelled()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let id = backfilled(&app, &f.ws, three_days()).await?;
+    // No run is active, but the third step is still to start.
+    for (run, _, _) in backfill_runs(&app, &f.ws, &id).await? {
+        end_run(&f, &run, "succeeded", "now()").await?;
+    }
+
+    let job = format!("{jobs_uri}/Nightly");
+    let refused = send(&app, "DELETE", &job, None, Some("\"1\"")).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert!(refused.body.to_string().contains(&id), "{}", refused.body);
+    let forced = format!("{job}?cancel_runs=true");
+    let deleted = send(&app, "DELETE", &forced, None, Some("\"1\"")).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(cancels_audited(&f).await?, 1);
+    backfill::pass(&f.db.store).await?;
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    let kept = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(kept.body["state"], "stopped", "{}", kept.body);
+    assert_eq!(count(&f, "runs").await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repair_of_a_backfill_run_opens_its_backfill_again() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let day = json!({"start": "2026-03-01T00:00:00+01:00", "end": "2026-03-02T00:00:00+01:00"});
+    let id = backfilled(&app, &f.ws, day).await?;
+    let run = backfill_runs(&app, &f.ws, &id).await?.remove(0).0;
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    end_run(&f, &run, "failed", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let done = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(done.body["state"], "finished", "{}", done.body);
+
+    let repair = format!("/api/v1/w/{}/runs/{run}:repair", f.ws);
+    let repaired = send(&app, "POST", &repair, None, None).await?;
+    assert_eq!(repaired.status, StatusCode::ACCEPTED, "{}", repaired.body);
+    let open = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(open.body["state"], "running", "{}", open.body);
+    assert!(open.body["ended_at"].is_null(), "{}", open.body);
+
+    end_run(&f, &run, "succeeded", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let again = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(again.body["state"], "finished", "{}", again.body);
+    assert_eq!(again.body["runs"]["succeeded"], 1, "{}", again.body);
     Ok(())
 }
 
@@ -3123,6 +3262,7 @@ async fn a_backfill_refuses_a_bad_range_and_an_unknown_id() -> Result<(), Box<dy
         json!({}),
         json!({"start": day, "end": day}),
         json!({"start": "yesterday", "end": day}),
+        json!({"start": "2026-02-28T00:00:00.5Z", "end": day}),
         json!({"start": day, "end": "2026-03-02T00:00:00Z", "max_concurrency": 51}),
         json!({"start": day, "end": "2026-03-02T00:00:00Z", "step": "often"}),
     ] {

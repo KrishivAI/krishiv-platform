@@ -6,7 +6,7 @@
 //! Locks are taken in the order backfill, job, run.
 
 use jiff::Timestamp;
-use krishiv_platform_api::operation::{self, Outcome, Scope};
+use krishiv_platform_api::operation::{self, OperationState, Outcome, Scope};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, OperationId, PlatformId};
 use serde_json::json;
@@ -143,10 +143,10 @@ pub(crate) async fn advance(
             sqlx::query(
                 "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
                                    actor_principal, run_as_principal, parameters, priority, backfill_id, step_start, \
-                                   step_end, queued_at) \
+                                   step_end, fire_time, queued_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'backfill', $12, \
                          to_timestamp($13::bigint / 1000000.0), to_timestamp($14::bigint / 1000000.0), \
-                         clock_timestamp())",
+                         to_timestamp($13::bigint / 1000000.0), clock_timestamp())",
             )
             .bind(holder.org_id)
             .bind(holder.workspace_id)
@@ -218,7 +218,12 @@ pub(crate) async fn advance(
             Outcome::Cancelled
         };
         let scope = Scope::Workspace(holder.workspace_id);
-        operation::finish(tx, scope, OperationId::from_uuid(held.operation), &outcome).await?;
+        let operation = OperationId::from_uuid(held.operation);
+        // A repair opens an ended backfill again; its operation ended the first time and stays as it is.
+        let state = operation::get(tx, scope, operation).await?.state;
+        if matches!(state, OperationState::Pending | OperationState::Running) {
+            operation::finish(tx, scope, operation, &outcome).await?;
+        }
     }
     Ok(())
 }

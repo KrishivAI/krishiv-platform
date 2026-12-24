@@ -5,6 +5,7 @@
 mod advance;
 mod steps;
 
+pub(crate) use advance::advance;
 pub use advance::pass;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,13 +34,13 @@ use serde_json::json;
 use sqlx::Row as _;
 use uuid::Uuid;
 
-use self::advance::{advance, timestamp};
+use self::advance::timestamp;
 use self::steps::{MAX_STEPS, Step, TooMany, boundaries, zone};
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
 use crate::jobs::{
-    Jobs, Target, WORKSPACE_USE, after_of, bad_field, internal, object_body, parameters_fit,
-    signed_in, sql_error, stored_definition, workspace_of,
+    Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field, internal,
+    object_body, parameters_fit, signed_in, sql_error, stored_definition, workspace_of,
 };
 use crate::metrics::RunEnd;
 use crate::outcome;
@@ -53,6 +54,8 @@ pub const KRISHIV_JOB_BACKFILL_TOO_LARGE: &str = "KRISHIV_JOB_BACKFILL_TOO_LARGE
 const LISTED_STARTS: usize = 1_000;
 /// The most cron fires read to decide which steps already succeeded.
 const MAX_FIRES: usize = 100_000;
+/// The most backfills of one job that are not over.
+const MAX_OPEN: i64 = 5;
 
 /// What `POST /jobs/{job}:backfill` takes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -355,6 +358,11 @@ fn asked(body: &[u8]) -> Result<Asked, ApiError> {
     };
     let start = instant(body.start.as_deref(), "start")?;
     let end = instant(body.end.as_deref(), "end")?;
+    for (field, instant) in [("start", start), ("end", end)] {
+        if instant.subsec_nanosecond() != 0 {
+            return Err(bad_field(field, "must be a whole second"));
+        }
+    }
     if end <= start {
         return Err(bad_field("end", "must be after `start`"));
     }
@@ -508,7 +516,7 @@ async fn estimate(
     let mut seconds: Vec<i64> = sqlx::query_scalar(
         "SELECT extract(epoch FROM ended_at - started_at)::bigint FROM runs \
          WHERE job_id = $1 AND state = 'succeeded' AND started_at IS NOT NULL AND ended_at IS NOT NULL \
-         ORDER BY ended_at DESC LIMIT 20",
+         ORDER BY ended_at DESC LIMIT 30",
     )
     .bind(job)
     .fetch_all(&mut **tx)
@@ -715,8 +723,9 @@ impl Jobs {
             let plan = BackfillPlan {
                 runs,
                 steps_total,
-                succeeded_steps: skipped.len(),
-                succeeded_step_starts: skipped
+                succeeded_steps: found.steps.len(),
+                succeeded_step_starts: found
+                    .steps
                     .iter()
                     .take(LISTED_STARTS)
                     .filter_map(|i| bounds.get(*i))
@@ -730,6 +739,23 @@ impl Jobs {
             let answer = StoredAnswer::new(StatusCode::OK, value);
             idempotency::store_answer(tx, reservation, &answer).await?;
             return Ok(answer);
+        }
+
+        // The job is locked, so two requests do not both take the last place.
+        let open: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM backfills WHERE job_id = $1 AND state IN ('running', 'stopping')",
+        )
+        .bind(row.id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if open >= MAX_OPEN {
+            return Err(ApiError::new(
+                ErrorCode::QuotaExceeded,
+                "A job has at most 5 backfills that are not over.",
+            )
+            .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
+            .with_hint("Wait for one to end, or cancel one."));
         }
 
         let id = Uuid::now_v7();
@@ -937,22 +963,25 @@ impl Jobs {
         } else {
             object_body(body, "a cancel request")?
         };
-        let state: String =
-            sqlx::query_scalar("SELECT state FROM backfills WHERE id = $1 FOR UPDATE")
+        let (state, forced): (String, bool) =
+            sqlx::query_as("SELECT state, force FROM backfills WHERE id = $1 FOR UPDATE")
                 .bind(id)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(sql_error)?;
         let mut ends = Vec::new();
         if state == "running" || state == "stopping" {
-            sqlx::query("UPDATE backfills SET state = 'stopping' WHERE id = $1")
-                .bind(id)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
+            sqlx::query(
+                "UPDATE backfills SET state = 'stopping', force = force OR $2 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(body.force)
+            .execute(&mut **tx)
+            .await
+            .map_err(sql_error)?;
             let runs: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT id FROM runs WHERE backfill_id = $1 AND state IN {ACTIVE} \
-                   AND ($2 OR state = 'queued') ORDER BY id"
+                   AND ($2 OR state IN ('queued', 'waiting')) ORDER BY id"
             )))
             .bind(id)
             .bind(body.force)
@@ -967,15 +996,18 @@ impl Jobs {
                 ends.extend(end);
             }
             advance(tx, &holder, actor(caller), id).await?;
-            let backfill_id = BackfillId::from_uuid(id).to_string();
-            by.job(
-                tx,
-                &CANCEL_BACKFILL,
-                (job, &name),
-                &[],
-                &[("backfill_id", backfill_id.as_str())],
-            )
-            .await?;
+            // A repeat changes nothing, unless it adds `force`.
+            if state == "running" || (body.force && !forced) {
+                let backfill_id = BackfillId::from_uuid(id).to_string();
+                by.job(
+                    tx,
+                    &CANCEL_BACKFILL,
+                    (job, &name),
+                    &[],
+                    &[("backfill_id", backfill_id.as_str())],
+                )
+                .await?;
+            }
         }
         let found = read(tx, id).await?.ok_or_else(not_found)?;
         let value = serde_json::to_value(found).map_err(|_| internal("a backfill is not JSON"))?;

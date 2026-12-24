@@ -28,6 +28,8 @@ CREATE TABLE backfills (
     skipped integer[] NOT NULL DEFAULT '{}',
     next_step integer NOT NULL DEFAULT 0,
     parameters jsonb NOT NULL,
+    -- A cancel asked for the running runs too.
+    force boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     started_at timestamptz,
     ended_at timestamptz,
@@ -40,3 +42,5 @@ SELECT tenancy_apply('backfills', 'workspace');
 
 ALTER TABLE runs ADD COLUMN backfill_id uuid, ADD COLUMN step_start timestamptz, ADD COLUMN step_end timestamptz;
 CREATE INDEX runs_backfill ON runs (org_id, workspace_id, backfill_id, state) WHERE backfill_id IS NOT NULL;
+-- A backfill looks up the fires of a job's succeeded runs to tell which steps succeeded.
+CREATE INDEX runs_fired ON runs (org_id, workspace_id, job_id, fire_time) WHERE state = 'succeeded';
