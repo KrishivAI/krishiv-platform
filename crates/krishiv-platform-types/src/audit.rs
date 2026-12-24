@@ -239,6 +239,46 @@ const COMPUTE_POLICY: &[AuditField] = &[
 /// The mode, and an entry a change added, removed or relabelled.
 const NETWORK_ALLOWLIST: &[AuditField] = &[plain("mode"), plain("entries")];
 
+/// The change of an agent's limits.
+const AGENT_LIMITS: &[AuditField] = &[
+    plain("limits_max_concurrent"),
+    plain("limits_max_queued"),
+    plain("limits_per_query_memory_bytes"),
+    plain("limits_agent_memory_bytes"),
+    plain("limits_scan_budget_bytes"),
+    plain("limits_scan_budget_period"),
+    plain("limits_max_scan_bytes"),
+    plain("limits_max_query_seconds"),
+    plain("limits_max_result_rows"),
+    plain("limits_max_result_bytes"),
+    plain("limits_tool_calls_per_minute"),
+    plain("limits_max_calls_at_once"),
+    plain("default_compute"),
+    plain("allow_trigger_run"),
+];
+
+/// The change of a workspace's settings for agents.
+const AGENT_SETTINGS: &[AuditField] = &[
+    plain("mcp_enabled"),
+    plain("mcp_data_tools"),
+    plain("approval_expiry_seconds"),
+    plain("default_mcp_compute"),
+    plain("defaults_max_concurrent"),
+    plain("defaults_max_queued"),
+    plain("defaults_per_query_memory_bytes"),
+    plain("defaults_agent_memory_bytes"),
+    plain("defaults_scan_budget_bytes"),
+    plain("defaults_scan_budget_period"),
+    plain("defaults_max_scan_bytes"),
+    plain("defaults_max_query_seconds"),
+    plain("defaults_max_result_rows"),
+    plain("defaults_max_result_bytes"),
+    plain("defaults_tool_calls_per_minute"),
+    plain("defaults_max_calls_at_once"),
+    plain("person_tool_calls_per_minute"),
+    plain("person_max_calls_at_once"),
+];
+
 /// A field that is no secret.
 const fn plain(name: &'static str) -> AuditField {
     AuditField {
@@ -316,8 +356,18 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("agent.update", &["update_agent"]),
     action("agent_credential.create", &["create_agent_credential"]),
     action("agent_credential.delete", &["delete_agent_credential"]),
+    changing(
+        "agent_limits.update",
+        &["update_agent_limits"],
+        AGENT_LIMITS,
+    ),
     action("agent_membership.create", &["admit_agent"]),
     action("agent_membership.delete", &["remove_agent"]),
+    changing(
+        "agent_settings.update",
+        &["update_agent_settings"],
+        AGENT_SETTINGS,
+    ),
     action("alert.create", &["create_alert"]),
     action("alert.delete", &["delete_alert"]),
     action("alert.evaluate", &["evaluate_alert"]),
@@ -348,6 +398,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("catalog.purge", &["purge_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
     action("catalog.update", &["patch_catalog"]),
+    action("certification.remove", &["remove_certification"]),
+    action("certification.set", &["set_certification"]),
     action("client.consent", &["decide_client_consent"]),
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
@@ -356,7 +408,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
-        ..action("compute.run", &["run_statement"])
+        ..action("compute.run", &["run_statement", "check_compute_access"])
     },
     action("compute.session_close", &["close_compute_session"]),
     starting("compute.start", &["start_compute"], "compute.start"),
@@ -480,6 +532,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.update", &["update_person"]),
+    action("policy.create", &["create_tag_policy"]),
+    action("policy.delete", &["delete_tag_policy"]),
     AuditAction {
         audited_read: true,
         ..action(

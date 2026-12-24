@@ -91,6 +91,17 @@ pub trait TrashGate: Send + Sync {
         ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<BTreeMap<Uuid, i64>, StoreError>>;
 
+    /// The row filters and column masks that apply to the caller's read of the last step of `path`; none when the
+    /// caller reads it as it is. `foreign` is as in [`TrashRights::may`].
+    fn policed<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+        path: &'a [Step],
+        foreign: bool,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, StoreError>>;
+
     /// The display names of the principals `ids`; one that is no longer in the organization is left out.
     fn names<'a>(
         &'a self,

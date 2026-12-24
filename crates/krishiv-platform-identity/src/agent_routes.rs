@@ -9,7 +9,8 @@
 //!   transaction of the change, and everyone else gets the `404` of an agent that does not exist.
 //! - **Suspending.** The same people suspend and resume one. What an organization admin suspended, only an
 //!   organization admin resumes; an agent nobody answers for is transferred first.
-//! - **A workspace's admin** admits an agent, as a viewer, and takes it out.
+//! - **A workspace's admin** admits an agent, as a viewer, and takes it out. What it may use there is
+//!   [`crate::agent_limits`]'s.
 //! - **A credential** is made from a console session only, and its secret is in that answer only.
 //! - **An agent is no service principal here.** Its id has the same prefix; each module's statements name their kind.
 
@@ -341,9 +342,9 @@ where
         .mount(&WORKSPACE_AGENT_REMOVE, remove)
 }
 
-type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
-fn not_found() -> HttpError {
+pub(crate) fn not_found() -> HttpError {
     HttpError(ApiError::not_found())
 }
 
@@ -355,7 +356,7 @@ fn agent_id(path: Result<Path<String>, PathRejection>) -> Result<ServicePrincipa
 }
 
 /// The two ids of a path; `404` for either malformed.
-fn two_ids<A: std::str::FromStr, B: std::str::FromStr>(
+pub(crate) fn two_ids<A: std::str::FromStr, B: std::str::FromStr>(
     path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<(A, B), HttpError> {
     path.ok()
@@ -364,7 +365,7 @@ fn two_ids<A: std::str::FromStr, B: std::str::FromStr>(
 }
 
 /// The caller's standing on the agent; `404` for none, as for no such agent.
-async fn standing(
+pub(crate) async fn standing(
     tx: &mut TenantTx,
     signed: &Signed,
     id: ServicePrincipalId,
@@ -397,7 +398,7 @@ fn failure(failure: Failure) -> HttpError {
 }
 
 /// What a change answered, or its refusal or failure as the answer.
-fn done<T>(outcome: Outcome<T>) -> Result<T, HttpError> {
+pub(crate) fn done<T>(outcome: Outcome<T>) -> Result<T, HttpError> {
     outcome.map_err(failure)?.map_err(refusal)
 }
 
@@ -575,7 +576,7 @@ async fn create(
 }
 
 /// An agent as a record's object.
-fn object<'a>(id: &'a str, name: Option<&'a str>) -> Object<'a> {
+pub(crate) fn object<'a>(id: &'a str, name: Option<&'a str>) -> Object<'a> {
     Object {
         kind: "agent",
         id: Some(id),
@@ -1020,14 +1021,18 @@ async fn delete_credential(
 }
 
 /// A transaction of the workspace.
-async fn in_workspace(api: &AuthApi, org_id: Uuid, ws: Uuid) -> Result<TenantTx, HttpError> {
+pub(crate) async fn in_workspace(
+    api: &AuthApi,
+    org_id: Uuid,
+    ws: Uuid,
+) -> Result<TenantTx, HttpError> {
     api.store()
         .workspace(org_id, ws)
         .await
         .map_err(|e| store_failure(&e))
 }
 
-fn workspace_id(path: Result<Path<String>, PathRejection>) -> Result<Uuid, HttpError> {
+pub(crate) fn workspace_id(path: Result<Path<String>, PathRejection>) -> Result<Uuid, HttpError> {
     path.ok()
         .and_then(|Path(text)| text.parse::<WorkspaceId>().ok())
         .map(|ws| ws.as_uuid())
