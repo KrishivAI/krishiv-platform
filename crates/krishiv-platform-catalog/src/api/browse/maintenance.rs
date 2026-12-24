@@ -362,6 +362,7 @@ impl BrowseRoutes {
                 message: "Only an admin of the workspace changes its maintenance settings.",
                 action: write.action(),
                 privilege: "MANAGE",
+                policies: Vec::new(),
                 party: (id.to_owned(), principal),
                 kind: "workspace",
             });
