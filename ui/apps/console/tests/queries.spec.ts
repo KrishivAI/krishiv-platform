@@ -171,7 +171,9 @@ test("a query's tag shows in the list and on its page, and the longest one fits 
   const running = { ...QUERIES.find((r) => r.query_id === "q_run1"), query_tag: tag };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [running, tagged], next_page_token: null } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": {
+      json: { items: [running, tagged], next_page_token: null },
+    },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: tagged },
   });
   await page.goto("/w/acme/queries");
