@@ -45,9 +45,9 @@ use uuid::Uuid;
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
 use crate::definition::key_ok;
 use crate::jobs::{
-    Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field, internal, job_of,
-    object_body, parameters_fit, principal, signed_in, sql_error, stored_definition, with_etag,
-    workspace_of,
+    JobFilter, Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field,
+    internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
+    stored_definition, with_etag, workspace_of,
 };
 use crate::metrics::RunEnd;
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
@@ -140,7 +140,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["queued_at, newest first", "id"])
-.query(&[QueryParam::optional("job", "Only this job's runs: `job_…`.")])
+.query(&[QueryParam::optional("job", "Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id.")])
 .text_query(&[
     TextParam {
         name: "state",
@@ -157,7 +157,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 ])
 .doc(Doc {
     operation_id: "list_runs",
-    summary: "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
+    summary: "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`.",
     request: None,
     answers: &[Answer::json(200, "One page of runs.", page_of::<Run>)],
 });
@@ -739,15 +739,7 @@ impl Jobs {
         raw: Option<&str>,
     ) -> Result<Page<Run>, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
-        let job = query
-            .job
-            .as_deref()
-            .map(|text| {
-                text.parse::<JobId>()
-                    .map(|id| id.as_uuid())
-                    .map_err(|_| bad_field("job", "is a `job_` id"))
-            })
-            .transpose()?;
+        let job = query.job.as_deref().map(JobFilter::parse).transpose()?;
         if let Some(state) = query.state.as_deref()
             && RunState::parse(state).is_none()
         {
@@ -783,7 +775,10 @@ impl Jobs {
             text.push_str(&format!(" AND {OWN_RUNS}"));
         }
         if job.is_some() {
-            text.push_str(&format!(" AND r.job_id = ${}", next()));
+            let (id, name) = (next(), next());
+            text.push_str(&format!(
+                " AND r.job_id = coalesce(${id}, (SELECT id FROM jobs WHERE name_key = ${name}))"
+            ));
         }
         if query.state.is_some() {
             text.push_str(&format!(" AND r.state = ${}", next()));
@@ -806,7 +801,7 @@ impl Jobs {
             sql = sql.bind(only);
         }
         if let Some(job) = job {
-            sql = sql.bind(job);
+            sql = sql.bind(job.id).bind(job.name_key);
         }
         if let Some(state) = &query.state {
             sql = sql.bind(state);

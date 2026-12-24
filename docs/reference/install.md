@@ -56,6 +56,16 @@ most 5 minutes (the window in which the statement may still be submitted), and a
 A restart or a resize holds its turn until the old server has finished its queries and the new one runs, so a few long
 drains can keep other starts waiting.
 
+The same file sets how long the logs of the jobs' runs are kept:
+
+```toml
+[jobs]
+log_retention_days = 30       # the days a run's logs are kept after it ended (1 to 3650)
+```
+
+Older logs are deleted within about an hour; the run itself stays in the job's history. The logs of an organization with
+a legal hold stay while the hold does.
+
 The same file can limit how fast the API is called. The limits are off by default:
 
 ```toml

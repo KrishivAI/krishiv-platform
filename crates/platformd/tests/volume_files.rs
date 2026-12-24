@@ -40,6 +40,7 @@ use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
 use platformd::managed::StorageRoot;
 use platformd::object_store::{ObjectStoreConfig, StoreKeys, StsSettings};
 use platformd::serve::{ServeConfig, ServeError, start};
+use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -185,6 +186,7 @@ impl World {
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
             limits: RequestLimits::default(),
+            jobs: JobSettings::default(),
         })
     }
 

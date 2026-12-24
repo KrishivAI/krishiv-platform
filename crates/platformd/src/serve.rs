@@ -138,6 +138,7 @@ use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
@@ -164,14 +165,14 @@ use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use listen::{browser_origin, forwarded, published_on_loopback};
-pub use listen::{check_plain_listener, listen_loopback};
 use reports::{log_diagnoses_failure, memory_of_size};
 
 mod events;
-mod listen;
+mod listeners;
 mod reports;
 mod routes;
+use listeners::{browser_origin, forwarded, published_on_loopback};
+pub use listeners::{check_plain_listener, listen_loopback};
 use routes::{identity_entries, identity_routes};
 
 use crate::access_check::SessionAccess;
@@ -214,11 +215,13 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
-use crate::settings_file::Settings;
+use crate::settings_file::{JobSettings, Settings};
 use crate::statement_access::DecisionStatements;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
+use crate::task_logs::VolumeLogs;
+use crate::task_logs::retention::LogRetention;
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -461,6 +464,8 @@ pub struct ServeConfig {
     pub admission: Admission,
     /// `[limits]` of the settings file: the request points.
     pub limits: RequestLimits,
+    /// `[jobs]` of the same file.
+    pub jobs: JobSettings,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
     /// private hosts); empty: globally routable addresses only.
     pub egress: Egress,
@@ -486,6 +491,7 @@ impl fmt::Debug for ServeConfig {
             .field("samples_dir", &self.samples_dir)
             .field("admission", &self.admission)
             .field("limits", &self.limits)
+            .field("jobs", &self.jobs)
             .finish_non_exhaustive()
     }
 }
@@ -556,6 +562,7 @@ impl ServeConfig {
                 .map(PathBuf::from),
             admission: settings.admission,
             limits: settings.limits,
+            jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
         })
@@ -770,6 +777,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The task logs' route, whose open streams end when the copy stops.
+    run_logs: RunLogs,
 }
 
 impl fmt::Debug for Started {
@@ -1065,6 +1074,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
+    let task_logs = VolumeLogs::open(&store, volumes.as_ref());
+    let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     let job_loops = match (&config.computes, &authority) {
         (Some(_), Some(authority)) => Some(JobLoops {
@@ -1073,6 +1084,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             computes: computes.clone(),
             clock: Arc::clone(&clock),
             metrics: Arc::clone(&metrics),
+            logs: task_logs.clone(),
         }),
         _ => {
             log("job_loops", "not started: a run stays queued");
@@ -1084,7 +1096,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(&metrics),
     );
-    let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
+    let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
     let projects = Projects::new(
         store.clone(),
@@ -1291,6 +1304,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
         store,
@@ -1313,6 +1327,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ingest,
         admission: config.admission,
         job_loops,
+        run_logs,
     })
 }
 
@@ -1815,6 +1830,8 @@ impl Started {
         self.ready.serving.store(false, Ordering::Release);
         // A send fails only when every receiver is gone: nothing is left to stop then.
         let _ = stage.send(1);
+        // The drain waits for every open answer, and a followed log stays open for up to an hour.
+        self.run_logs.stop();
         log("stopping", "draining the public listener");
         let public_ended = match public_ended {
             Some(ended) => ended,
