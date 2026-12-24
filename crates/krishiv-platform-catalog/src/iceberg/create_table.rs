@@ -35,7 +35,7 @@ use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
 use crate::iceberg::routes::{
-    Asked, Call, Caught, IcebergState, Scope, body, caller, json, open, path,
+    Asked, Call, Caught, IcebergState, Scope, Want, body, caller, json, open_for, path,
 };
 use crate::iceberg::store::{self, SchemaRow, StagedTable};
 use crate::iceberg::trace::{Act, Subject};
@@ -73,8 +73,15 @@ async fn create(
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace) = path(names)?;
     let request = body(request)?;
-    let mut scope = open(state, caller, &cap, &prefix).await?;
-    let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+    let want = Want {
+        state,
+        support_id,
+        act: Act::CreateTable,
+        verb: Verb::Create(Kind::Table),
+    };
+    let scope = open_for(&want, caller, &cap, &prefix).await?;
+    let namespace = namespace_from_path(&namespace)?;
+    let (scope, schema) = scope.schema_for(&want, &namespace).await?;
     let mut scope = may_create(state, scope, &schema, support_id).await?;
     let root = state
         .commits

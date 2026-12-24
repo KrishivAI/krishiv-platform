@@ -32,15 +32,16 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Sees everything; may do everything, or nothing.
+/// Sees everything, or all but the schemas; may do everything, or nothing.
 #[derive(Debug, Clone, Copy)]
 struct Open {
     may: bool,
+    sees_schemas: bool,
 }
 
 impl View for Open {
-    fn sees(&self, _: Object<'_>) -> bool {
-        true
+    fn sees(&self, object: Object<'_>) -> bool {
+        self.sees_schemas || !matches!(object, Object::Schema { .. })
     }
     fn may(&self, _: Verb, _: Object<'_>) -> bool {
         self.may
@@ -196,8 +197,11 @@ impl Ws {
         columns: Vec<Column>,
         member_of: Option<Member>,
     ) -> Result<EmptyTable, IcebergError> {
-        self.make_as(Open { may: true }, memory, name, columns, member_of)
-            .await
+        let gate = Open {
+            may: true,
+            sees_schemas: true,
+        };
+        self.make_as(gate, memory, name, columns, member_of).await
     }
 
     async fn make_as(
@@ -440,9 +444,11 @@ async fn a_failed_first_commit_frees_the_name() -> TestResult {
 async fn an_owner_without_the_right_and_a_type_that_cannot_be_read_make_nothing() -> TestResult {
     let w = Ws::new().await?;
     let memory = Memory::default();
-    let refused = w
-        .make_as(Open { may: false }, &memory, "orders", columns(), None)
-        .await;
+    let gate = Open {
+        may: false,
+        sees_schemas: true,
+    };
+    let refused = w.make_as(gate, &memory, "orders", columns(), None).await;
     assert!(refused.is_err(), "{refused:?}");
     let bad = Column {
         name: "c".to_owned(),
@@ -455,5 +461,36 @@ async fn an_owner_without_the_right_and_a_type_that_cannot_be_read_make_nothing(
         "{unread:?}"
     );
     assert_eq!(w.tables().await?, vec![]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_schema_hidden_from_the_owner_is_not_found_and_leaves_a_record() -> TestResult {
+    let w = Ws::new().await?;
+    let gate = Open {
+        may: true,
+        sees_schemas: false,
+    };
+    let memory = Memory::default();
+    let hidden = w.make_as(gate, &memory, "orders", columns(), None).await;
+    assert!(
+        matches!(hidden, Err(IcebergError::NoSuchNamespace(_))),
+        "{hidden:?}"
+    );
+    assert_eq!(w.tables().await?, vec![]);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT action, outcome, object_kind FROM audit_records")
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!(
+        records,
+        [(
+            "object.create".to_owned(),
+            "denied".to_owned(),
+            Some("schema".to_owned())
+        )]
+    );
     Ok(())
 }

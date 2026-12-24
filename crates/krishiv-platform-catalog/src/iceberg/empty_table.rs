@@ -31,8 +31,10 @@ use crate::iceberg::commit::create::{self, NewTable};
 use crate::iceberg::commit::route::read_for_work;
 use crate::iceberg::create_table::{first_commit, may_create};
 use crate::iceberg::error::IcebergError;
-use crate::iceberg::routes::{IcebergState, open};
+use crate::iceberg::gate::{Kind, Verb};
+use crate::iceberg::routes::{IcebergState, Want, open_for};
 use crate::iceberg::store::{self, TableRow};
+use crate::iceberg::trace::Act;
 
 /// The table property that names the pipeline a table belongs to (its id).
 pub const PIPELINE_ID: &str = "krishiv.pipeline.id";
@@ -146,8 +148,15 @@ async fn make(
     let version = create::format_version(&new.properties)?;
     let prefix = format!("{}.{}", at.workspace_id, at.catalog_id);
     // No token asked for this: the feature's own route applied a token's cap.
-    let mut scope = open(state, owner, &Cap::default(), &prefix).await?;
-    let schema = scope.schema(&at.schema).await?;
+    // As for a `createTable`, a catalog or a schema that the owner does not see leaves a record.
+    let want = Want {
+        state,
+        support_id,
+        act: Act::CreateTable,
+        verb: Verb::Create(Kind::Table),
+    };
+    let scope = open_for(&want, owner, &Cap::default(), &prefix).await?;
+    let (scope, schema) = scope.schema_for(&want, &at.schema).await?;
     let mut scope = may_create(state, scope, &schema, support_id).await?;
     if let Some(table) = store::find_table(&mut scope.tx, schema.id, &at.name).await? {
         scope.tx.rollback().await?;
