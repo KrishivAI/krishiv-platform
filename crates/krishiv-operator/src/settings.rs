@@ -568,23 +568,35 @@ mod tests {
     /// pass through `engine.conf` as one `--conf` each.
     #[test]
     fn the_member_trust_platformd_writes_passes() -> Result<(), String> {
+        use krishiv_platform_identity::authority::AdminTrust;
+
         let authority = krishiv_platform_identity::authority::Authority::create(
             "inst-1",
             std::time::SystemTime::now(),
         )
         .map_err(|e| e.to_string())?;
-        let trust = authority
-            .member_trust("statements")
-            .map_err(|e| e.to_string())?;
-        assert!(trust.settings.iter().any(|(k, _)| k.contains("spiffe://")));
-        let text = k8s_settings::engine_conf(&trust.settings);
-        let args = conf_args(IMAGE, &raw(&text), &config()?).map_err(|r| format!("{r:?}"))?;
-        assert_eq!(args.len(), trust.settings.len() * 2);
-        for (k, _) in &trust.settings {
+        for admin in [AdminTrust::Both, AdminTrust::Manager] {
+            let trust = authority.member_trust(admin);
+            assert!(trust.settings.iter().any(|(k, _)| k.contains("spiffe://")));
             assert!(
-                args.iter().any(|a| a.starts_with(&format!("{k}="))),
-                "{k} missing"
+                trust
+                    .settings
+                    .contains(&("krishiv.flightSql.enabled".to_owned(), "false".to_owned()))
             );
+            let text = k8s_settings::engine_conf(&trust.settings);
+            let args = conf_args(IMAGE, &raw(&text), &config()?).map_err(|r| format!("{r:?}"))?;
+            assert_eq!(args.len(), trust.settings.len() * 2);
+            for (k, v) in &trust.settings {
+                // `engine_conf` makes the client certificate optional in a Pod and `conf_args` writes the trust
+                // anchor's path; the rest is as given.
+                let v = if k == k8s_settings::CLIENT_CERTIFICATES_KEY {
+                    k8s_settings::CLIENT_CERTIFICATES.to_owned()
+                } else {
+                    let client_ca = format!("{}/{}", paths::IDENTITY, paths::CLIENT_CA_FILE);
+                    v.replace(CLIENT_CA_PATH, &client_ca)
+                };
+                assert!(args.contains(&format!("{k}={v}")), "{k}={v} missing");
+            }
         }
         Ok(())
     }
