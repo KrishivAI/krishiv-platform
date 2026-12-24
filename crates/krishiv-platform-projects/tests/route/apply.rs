@@ -3,8 +3,16 @@
 //! The apply loop: it makes an accepted deployment's changes in order, writes what the target manages, marks what
 //! fails or may not run, and ends the deployment.
 
+use std::time::Duration;
+
+use jiff::Timestamp;
+use krishiv_platform_api::Caller;
 use krishiv_platform_api::project_kind::ProjectKind;
-use krishiv_platform_projects::apply::{Apply, END, NOT_ALLOWED, REFUSED, RESOURCE, STOPPED};
+use krishiv_platform_projects::apply::{
+    Apply, END, MAX_PASS_TIME, NOT_ALLOWED, REFUSED, RESOURCE, STOPPED, STOPPED_HERE,
+};
+use krishiv_platform_projects::by::By;
+use krishiv_platform_projects::deploy::cancel;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_types::ErrorCode;
 use krishiv_platform_types::clock::{Clock, SystemClock};
@@ -351,6 +359,7 @@ async fn a_database_error_delays_only_its_deployment_and_ends_it_after_five() ->
     tx.commit().await?;
     assert_eq!(states[0].0, "failed", "{states:?}");
     assert!(states[0].1.is_some(), "{states:?}");
+    assert_eq!(errors(&w).await?[0].as_deref(), Some(STOPPED_HERE));
     assert!(states[1..].iter().all(|s| s.0 == "not_run"), "{states:?}");
     Ok(())
 }
@@ -467,4 +476,142 @@ async fn an_object_another_target_manages_is_refused_at_once() -> TestResult {
     tx.commit().await?;
     assert_eq!(class.as_deref(), Some(REFUSED));
     Ok(())
+}
+
+fn looped(w: &World, kinds: &Arc<Schemas>) -> Apply {
+    let kind: Arc<dyn ProjectKind> = kinds.clone();
+    Apply::new(
+        w.db.store.clone(),
+        Arc::new(MAKER_ANN(w)),
+        [kind],
+        Arc::new(|_, _| {}),
+    )
+}
+
+async fn one_step(w: &World, apply: &Apply, now: Timestamp) -> TestResult<Step> {
+    let mut tx = w.db.store.cross_organization().await?;
+    let step = apply.run(&mut tx, now).await?;
+    tx.commit().await?;
+    Ok(step)
+}
+
+#[tokio::test]
+async fn a_pass_ends_at_its_limit_of_steps_or_time() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    let start = SystemClock.now();
+    let apply = looped(&w, &kinds).with_pass_steps(2);
+    assert_eq!(one_step(&w, &apply, start).await?, Step::More);
+    assert_eq!(one_step(&w, &apply, start).await?, Step::Done);
+    assert_eq!(state(&w).await?.0, "applying");
+    // The next pass counts from nothing, and ends when its time is up.
+    assert_eq!(one_step(&w, &apply, start).await?, Step::More);
+    let late = start.checked_add(MAX_PASS_TIME)?;
+    assert_eq!(one_step(&w, &apply, late).await?, Step::Done);
+    assert_eq!(state(&w).await?.0, "applying");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_that_is_not_ready_is_given_up_with_the_last_refusal() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(
+        &w,
+        &kinds,
+        json!([{"address": "schema/w.edited", "spec": {"comment": "b"}}]),
+    )
+    .await?;
+    if let Ok(mut failing) = kinds.failing.lock() {
+        *failing = Some(("w.edited".to_owned(), ErrorCode::NotReady));
+    }
+    for _ in 0..3 {
+        run(&w, MAKER_ANN(&w), &kinds).await?;
+        assert_eq!(
+            errors(&w).await?[0],
+            Some("The fake kind says no.".to_owned())
+        );
+        wake(&w).await?;
+    }
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    let (outcome, rows) = state(&w).await?;
+    assert_eq!(outcome, "partial", "{rows:?}");
+    assert_eq!(rows[0], row("schema/w.edited", "failed", Some(STOPPED)));
+    let words = errors(&w).await?.remove(0).unwrap_or_default();
+    assert!(
+        words.ends_with("the last refusal: The fake kind says no."),
+        "{words}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_ends_the_wait_after_a_failed_step() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    if let Ok(mut failing) = kinds.failing.lock() {
+        *failing = Some(("w.new".to_owned(), ErrorCode::NotReady));
+    }
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    let id = first_id(&w).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let target: Uuid = sqlx::query_scalar("SELECT target_id FROM project_deployments")
+        .fetch_one(&mut *tx)
+        .await?;
+    let by = By {
+        caller: Caller {
+            org_id: w.org,
+            principal_id: w.ann,
+        },
+        token: None,
+        support: None,
+    };
+    cancel(&mut tx, by, target, id).await?;
+    tx.commit().await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    let (outcome, rows) = state(&w).await?;
+    assert_eq!(outcome, "cancelled", "{rows:?}");
+    assert!(state(&w).await?.1.iter().all(|r| r.1 == "not_run"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_between_two_transactions_counts_an_attempt() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    // Holds the last transaction of the first try, which then is dropped as a stopped process drops it.
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::raw_sql("BEGIN; LOCK TABLE managed_objects IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut admin)
+        .await?;
+    let apply = looped(&w, &kinds);
+    let stopped = tokio::time::timeout(
+        Duration::from_secs(2),
+        one_step(&w, &apply, SystemClock.now()),
+    )
+    .await;
+    assert!(stopped.is_err(), "the step did not wait for the lock");
+    sqlx::raw_sql("ROLLBACK").execute(&mut admin).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let tried: Vec<(i16, String)> =
+        sqlx::query_as("SELECT attempts, state FROM project_deployment_resources ORDER BY turn")
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    assert_eq!(tried[0], (1, "pending".to_owned()));
+    Ok(())
+}
+
+/// Each resource's last refusal or failure words, by turn.
+async fn errors(w: &World) -> TestResult<Vec<Option<String>>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows =
+        sqlx::query_scalar("SELECT coalesce(error_message, last_refusal) FROM project_deployment_resources ORDER BY turn")
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(rows)
 }

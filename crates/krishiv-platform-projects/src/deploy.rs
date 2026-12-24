@@ -330,7 +330,8 @@ async fn hold(
 }
 
 /// Asks the loop to cancel the deployment `id` of the target row `target` (design note "Cancel"): the resource in
-/// progress finishes, the others are marked not run. Asking again changes nothing and writes no second record.
+/// progress finishes, the others are marked not run. A deployment that waits after a failed step stops waiting, so the
+/// cancel takes effect at the next pass. Asking again changes nothing and writes no second record.
 ///
 /// # Errors
 /// `404` if the target has no such deployment, `409` ([`ENDED`]) if it has ended; the store refused.
@@ -356,11 +357,17 @@ pub async fn cancel(tx: &mut TenantTx, by: By, target: Uuid, id: Uuid) -> Result
     if asked {
         return Ok(());
     }
-    sqlx::query("UPDATE project_deployments SET cancel_asked_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&mut **tx)
-        .await
-        .map_err(refused)?;
+    // The lease of a deployment with failed steps is a wait. A holder that still works on it is fenced by its number.
+    sqlx::query(
+        "UPDATE project_deployments SET cancel_asked_at = now(), \
+           lease_holder = CASE WHEN step_failures > 0 THEN NULL ELSE lease_holder END, \
+           lease_until = CASE WHEN step_failures > 0 THEN NULL ELSE lease_until END \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await
+    .map_err(refused)?;
     let text = ProjectDeploymentId::from_uuid(id).to_string();
     let signature = by.signature(tx).await?;
     let mut record = AuditRecord::new(

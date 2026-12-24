@@ -9,10 +9,12 @@
 //! deployer's rights again, makes the change through its [`ProjectKind`], and writes the `managed_objects` row, the
 //! state and the audit record together. A refusal marks the resource failed. Any other error of a step is counted on
 //! the deployment, which then waits longer each time and after [`MAX_STEP_FAILURES`] ends with the error's class.
+//! A pass ends after [`MAX_PASS_STEPS`] steps or [`MAX_PASS_TIME`], so that the other housekeeping and a shutdown get
+//! their turn.
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::HoldsCheck;
@@ -63,6 +65,16 @@ const LEASE_SECONDS: i32 = 30;
 /// The failed steps in a row after which a deployment ends.
 pub const MAX_STEP_FAILURES: i16 = 5;
 
+/// The most steps of one pass.
+pub const MAX_PASS_STEPS: u32 = 100;
+
+/// How long one pass may take new steps.
+pub const MAX_PASS_TIME: SignedDuration = SignedDuration::from_secs(10);
+
+/// The words of the resource at which a deployment whose steps kept failing stopped. They do not blame it: the loop
+/// read no row to know.
+pub const STOPPED_HERE: &str = "the deployment stopped here because its steps kept failing; the cause may not be this resource";
+
 /// How often the loop looks for work: a deployment should not wait long.
 const PERIOD: SignedDuration = SignedDuration::from_secs(5);
 
@@ -76,6 +88,15 @@ pub struct Apply {
     kinds: Kinds,
     holder: Uuid,
     on_error: OnError,
+    pass_steps: u32,
+    pass: Mutex<Pass>,
+}
+
+/// The pass that is running: when it began and the steps it took.
+#[derive(Debug, Default)]
+struct Pass {
+    since: Option<Timestamp>,
+    steps: u32,
 }
 
 impl fmt::Debug for Apply {
@@ -114,6 +135,8 @@ struct Resource {
     seen_version: String,
     state: String,
     attempts: i16,
+    /// The last refusal of a pending resource that is tried again.
+    last_refusal: Option<String>,
 }
 
 impl Apply {
@@ -131,7 +154,28 @@ impl Apply {
             kinds: kinds.into_iter().map(|k| (k.kind(), k)).collect(),
             holder: Uuid::new_v4(),
             on_error,
+            pass_steps: MAX_PASS_STEPS,
+            pass: Mutex::default(),
         }
+    }
+
+    /// Sets the most steps of a pass, at least one; tests shorten it.
+    #[must_use]
+    pub fn with_pass_steps(mut self, steps: u32) -> Self {
+        self.pass_steps = steps.max(1);
+        self
+    }
+
+    /// Counts the step taken at `now`. A pass that is at a limit ends, and the next one counts from nothing.
+    fn counted(&self, now: Timestamp) -> Step {
+        let mut pass = self.pass.lock().unwrap_or_else(PoisonError::into_inner);
+        let since = *pass.since.get_or_insert(now);
+        pass.steps += 1;
+        if pass.steps < self.pass_steps && now.duration_since(since) < MAX_PASS_TIME {
+            return Step::More;
+        }
+        *pass = Pass::default();
+        Step::Done
     }
 
     /// One step of `due`: nothing if another holder has it.
@@ -162,8 +206,11 @@ impl Apply {
                 Some(&rows[at])
             }
             order::Step::GiveUp(at) => {
-                let failure = (STOPPED, order::GAVE_UP);
-                fail(&mut tx, due, &leased, &rows[at], failure).await?;
+                let words = match &rows[at].last_refusal {
+                    Some(refusal) => format!("{}; the last refusal: {refusal}", order::GAVE_UP),
+                    None => order::GAVE_UP.to_owned(),
+                };
+                fail(&mut tx, due, &leased, &rows[at], (STOPPED, &words)).await?;
                 release(&mut tx, due.id).await?;
                 None
             }
@@ -175,7 +222,7 @@ impl Apply {
                 None
             }
             order::Step::End(ended) => {
-                end(&mut tx, due, &leased, ended).await?;
+                end(&mut tx, due, &leased, ended, None).await?;
                 None
             }
         };
@@ -232,15 +279,26 @@ impl Apply {
                 release(&mut tx, due.id).await?;
                 tx.commit().await.map_err(store_error)
             }
-            Err(error)
-                if matches!(
-                    error.code(),
-                    ErrorCode::Internal
-                        | ErrorCode::Unavailable
-                        | ErrorCode::NotReady
-                        | ErrorCode::RateLimited
-                ) =>
-            {
+            Err(error) if matches!(error.code(), ErrorCode::Internal | ErrorCode::Unavailable) => {
+                Err(error)
+            }
+            // Tried again. The words stay on the resource, so that giving up on it can say why.
+            Err(error) if matches!(error.code(), ErrorCode::NotReady | ErrorCode::RateLimited) => {
+                tx.rollback().await.map_err(store_error)?;
+                let mut tx = self.workspace(due).await?;
+                if held(&mut tx, due.id, number).await?.is_some() {
+                    sqlx::query(
+                        "UPDATE project_deployment_resources SET last_refusal = $3 \
+                         WHERE deployment_id = $1 AND address = $2",
+                    )
+                    .bind(due.id)
+                    .bind(&row.address)
+                    .bind(error.message())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(refused)?;
+                    tx.commit().await.map_err(store_error)?;
+                }
                 Err(error)
             }
             Err(error) => {
@@ -429,7 +487,7 @@ impl Work for Apply {
     fn run<'a>(
         &'a self,
         tx: &'a mut CrossOrgTx,
-        _now: Timestamp,
+        now: Timestamp,
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
             // The one with the fewest steps that nobody holds, so that a large deployment does not go before every
@@ -442,6 +500,7 @@ impl Work for Apply {
             .fetch_optional(&mut **tx)
             .await?;
             let Some((org, workspace, id)) = due else {
+                *self.pass.lock().unwrap_or_else(PoisonError::into_inner) = Pass::default();
                 return Ok(Step::Done);
             };
             let due = Due { org, workspace, id };
@@ -455,7 +514,7 @@ impl Work for Apply {
                     )));
                 }
             }
-            Ok(Step::More)
+            Ok(self.counted(now))
         })
     }
 }
@@ -534,8 +593,9 @@ async fn fail(
     record(tx, due, leased.deployed_by, (RESOURCE, outcome), &details).await
 }
 
-/// Ends a deployment whose steps keep failing: its first pending resource fails with the class of `error`, the rest
-/// are not run. It reads no row, so that one the loop cannot read does not stop it.
+/// Ends a deployment whose steps keep failing: it stops at its first pending resource, which is recorded with the
+/// class of `error` and words that do not blame it, and the rest are not run. It parses no row, so that one the loop
+/// cannot read does not stop it.
 async fn abandon(
     tx: &mut TenantTx,
     due: Due,
@@ -544,17 +604,33 @@ async fn abandon(
 ) -> Result<(), ApiError> {
     let class = error.class().unwrap_or(STOPPED);
     if !leased.cancel_asked {
-        sqlx::query(
+        let stopped: Option<(String, String, Option<Uuid>)> = sqlx::query_as(
             "UPDATE project_deployment_resources SET state = 'failed', error_class = $2, error_message = $3 \
              WHERE deployment_id = $1 AND turn = (SELECT min(turn) FROM project_deployment_resources \
-               WHERE deployment_id = $1 AND state = 'pending')",
+               WHERE deployment_id = $1 AND state = 'pending') \
+             RETURNING address, action, object_id",
         )
         .bind(due.id)
         .bind(class)
-        .bind(error.message())
-        .execute(&mut **tx)
+        .bind(STOPPED_HERE)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(refused)?;
+        if let Some((address, action, object)) = stopped {
+            let object = object.map(|id| id.to_string()).unwrap_or_default();
+            let details = [
+                ("address", address.as_str()),
+                ("action", action.as_str()),
+                ("object_id", object.as_str()),
+                ("state", "failed"),
+                ("error_class", class),
+                ("by", BY_LOOP),
+            ];
+            let outcome = Outcome::Failed {
+                reason_class: class,
+            };
+            record(tx, due, leased.deployed_by, (RESOURCE, outcome), &details).await?;
+        }
     }
     sqlx::query(
         "UPDATE project_deployment_resources SET state = 'not_run' \
@@ -569,7 +645,7 @@ async fn abandon(
     } else {
         order::Ended::Partial
     };
-    end(tx, due, leased, ended).await
+    end(tx, due, leased, ended, Some(class)).await
 }
 
 /// The lease of `id` while its number is `number`, locked until `tx` ends.
@@ -603,6 +679,7 @@ async fn end(
     due: Due,
     leased: &Leased,
     ended: order::Ended,
+    error_class: Option<&str>,
 ) -> Result<(), ApiError> {
     sqlx::query(
         "UPDATE project_deployments SET outcome = $2, ended_at = clock_timestamp(), lease_holder = NULL, \
@@ -613,7 +690,8 @@ async fn end(
     .execute(&mut **tx)
     .await
     .map_err(refused)?;
-    let details = [("outcome", ended.as_str()), ("by", BY_LOOP)];
+    let mut details = vec![("outcome", ended.as_str()), ("by", BY_LOOP)];
+    details.extend(error_class.map(|class| ("error_class", class)));
     record(
         tx,
         due,
@@ -626,7 +704,7 @@ async fn end(
 
 async fn resources(tx: &mut TenantTx, id: Uuid) -> Result<Vec<Resource>, ApiError> {
     sqlx::query_as(
-        "SELECT address, turn, action, object_id, seen_version, state, attempts \
+        "SELECT address, turn, action, object_id, seen_version, state, attempts, last_refusal \
          FROM project_deployment_resources WHERE deployment_id = $1 ORDER BY turn",
     )
     .bind(id)
@@ -642,7 +720,8 @@ async fn set_state(
     state: order::State,
 ) -> Result<(), ApiError> {
     sqlx::query(
-        "UPDATE project_deployment_resources SET state = $3 WHERE deployment_id = $1 AND address = $2",
+        "UPDATE project_deployment_resources SET state = $3 \
+         WHERE deployment_id = $1 AND address = $2",
     )
     .bind(id)
     .bind(address)
