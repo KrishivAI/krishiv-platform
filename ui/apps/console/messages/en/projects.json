@@ -63,5 +63,6 @@
   "crumbJobs": "Jobs",
   "notDeployedByYou": "You have not deployed it",
   "currentBy": "Deployed by {who}, {time}",
-  "currentRunAs": "Jobs run as {who}"
+  "currentRunAs": "Jobs run as {who}",
+  "seeDrift": "Changes outside the project"
 }

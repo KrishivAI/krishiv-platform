@@ -72,6 +72,49 @@ export const PROD = {
   people_truncated: false,
 };
 
+/** What was changed outside the project since: a job edited, a secret's value, a table's columns, and a schema gone. */
+export const DRIFT = {
+  deployment: PARTIAL,
+  checked_at: "2026-11-28T17:41:00Z",
+  items: [
+    {
+      address: "job/daily_device_stats",
+      object_id: "job_daily_device_stats",
+      change: "edited",
+      fields: [
+        { name: "schedule", hidden: false, deployed: "0 6 * * *", now: "0 7 * * *" },
+        { name: "timeout_seconds", hidden: false, deployed: null, now: 3600 },
+      ],
+    },
+    { address: "schema/staging", object_id: null, change: "deleted", fields: [] },
+    {
+      address: "secret/warehouse_password",
+      object_id: "sec_warehouse",
+      change: "edited",
+      fields: [{ name: "value", hidden: true, deployed: null, now: null }],
+    },
+    {
+      address: "table/orders",
+      object_id: "tbl_orders",
+      change: "edited",
+      fields: [
+        {
+          name: "columns",
+          hidden: false,
+          deployed: [
+            { name: "id", type: "bigint" },
+            { name: "total", type: "decimal(10,2)" },
+          ],
+          now: [
+            { name: "id", type: "bigint" },
+            { name: "total", type: "decimal(18,2)" },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
 /** The per-person target as an admin reads it who has deployed nothing there. */
 export const DEV = {
   project: "sales",
@@ -119,6 +162,8 @@ export function projectAnswer(path: string, params: URLSearchParams): unknown {
       return PROJECTS;
     case "/sales/targets/prod":
       return PROD;
+    case "/sales/targets/prod/drift":
+      return DRIFT;
     case "/sales/targets/prod/deployments":
       return { items: [PARTIAL, SECOND, FIRST], next_page_token: null };
     case "/sales/targets/prod/deployments/pdep_3":

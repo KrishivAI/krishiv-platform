@@ -2370,6 +2370,7 @@ dependencies = [
  "krishiv-platform-types",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "utoipa",
  "uuid",
@@ -2380,7 +2381,9 @@ name = "krishiv-platform-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-ext",
  "krishiv-platform-http",
  "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
@@ -2389,6 +2392,7 @@ dependencies = [
  "krishiv-sandbox-protocol",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -2637,6 +2641,7 @@ version = "0.1.0"
 dependencies = [
  "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-types",
  "rustix",
  "serde_json",
  "sha2",
@@ -2652,6 +2657,8 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-ext",
+ "krishiv-platform-types",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -2717,12 +2724,15 @@ name = "krishiv-platform-jobs"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "jiff 0.2.46",
  "krishiv-platform-api",
+ "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
  "krishiv-platform-telemetry",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
  "rustix",
  "serde",
  "serde_json",
@@ -2861,6 +2871,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -3805,6 +3816,7 @@ dependencies = [
  "hyper-util",
  "jiff 0.2.46",
  "krishiv-platform-access",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-catalog",
  "krishiv-platform-collector",
@@ -6014,6 +6026,7 @@ dependencies = [
  "proc-macro2",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 

@@ -36,6 +36,7 @@ The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on the fi
 git clone https://github.com/KrishivAI/krishiv-platform && cd krishiv-platform
 git config core.hooksPath .githooks          # once per clone: the commit and push hooks
 cargo build --workspace
+cargo xtask doctor                           # what is missing on this machine, with the fix for each
 ```
 
 Maintainers also name their private-terms list, a file outside the repository, once per clone:
@@ -56,6 +57,17 @@ cargo nextest run --workspace --all-features --locked --profile ci
 ```
 
 If port 5432 is taken, publish another port and use it in the URL.
+
+The OIDC sign-in tests also need a Keycloak, and fail without one. To leave them out, add
+`-E 'not test(keycloak)'` to the command above. To run them:
+
+```text
+docker run --rm -d --name krishiv-platform-keycloak -p 127.0.0.1:8080:8080 -e KC_HOSTNAME=https://keycloak.test \
+  -e KC_HTTP_ENABLED=true -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=dev \
+  quay.io/keycloak/keycloak:26.4 start-dev
+export KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:8080
+export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
+```
 
 CI on a pull request leaves out the slow database and compute test binaries, among them the store's slowest three
 tenant-isolation and row-security ones, `tenancy`, `catalog_check` and `records_denials` (`.github/workflows/ci.yml`,

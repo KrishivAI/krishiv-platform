@@ -13,15 +13,18 @@
 //! - [`sigv4`]: AWS Signature Version 4 for the `static` and `sts` backends.
 //! - [`s3`]: an S3-compatible store behind an injected [`S3Transport`], and key mode `static` on it.
 //! - [`sts`]: key mode `sts`, keys from `AssumeRole` scoped by lock 1, with the cutter's cache.
+//! - [`KeyRecorder`]: where `sts` records each key before it hands it out.
 
 pub mod checksum;
 mod error;
 pub mod folder;
+mod limits;
 mod mode;
 mod object;
 pub mod policy;
 mod prefix;
 mod read_url;
+mod record;
 pub mod s3;
 pub mod sigv4;
 pub mod sts;
@@ -36,6 +39,7 @@ pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
 pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
 pub use read_url::{ReadUrl, check_read_url};
+pub use record::{KeyCut, KeyRecorder, RecordError};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
 pub use upload::{
@@ -256,6 +260,7 @@ pub trait StorageBackend: Send + Sync {
     /// Starts an upload in parts onto the staging key `key`, each part to carry its own SHA-256 and the
     /// object to get the store's composite; the upload id. Every upload call is checked by [`check_upload`]
     /// and signed with a key cut for `request` (mode `write` on `key` alone).
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`]: nobody could send its parts.
     fn start_upload(
         &self,
         request: &KeyRequest,
@@ -418,6 +423,48 @@ async fn within_write_timeout(
                 key: key.to_string(),
             })
         })
+}
+
+/// The shape of a key the task-log writes take: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>`,
+/// every segment non-empty and none starting with `.`. `platformd`'s `task_logs` builds it; change the two together.
+fn check_log_chunk(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, task, attempt, chunk]
+            if [org, ws, volume, run, task, attempt, chunk]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one chunk of a task log, o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>",
+        })
+    }
+}
+
+/// The shape of the folder the removal of a run's logs takes: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/`, every segment
+/// non-empty and none starting with `.`, so it reaches the logs of one run and nothing beside them.
+fn check_run_logs(folder: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = folder.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, ""]
+            if [org, ws, volume, run]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && folder.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: folder.to_string(),
+            expected: "the logs of one run, o/<org>/w/<ws>/v/<volume>/jobs/<run>/",
+        })
+    }
 }
 
 /// The check every backend runs first in [`StorageBackend::put_new`], so it holds in the key modes with no lock 1
