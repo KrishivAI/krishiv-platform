@@ -12,6 +12,7 @@ pub mod context;
 pub mod fold_version;
 pub mod iceberg;
 pub mod location;
+pub mod maintenance;
 pub mod names;
 pub mod paths;
 pub mod proposals;
