@@ -53,7 +53,7 @@ export const graphQuery = (
       node,
       body(
         await api.GET("/api/v1/w/{ws}/lineage/graph", {
-          params: { path: { ws }, query: { node, direction, depth, copies } },
+          params: { path: { ws }, query: { node, direction, depth: String(depth), copies: copies ? "true" : "false" } },
           signal,
         }),
       ),
@@ -88,16 +88,17 @@ export async function renameObject(ws: string, id: string, name: string): Promis
   return body(await api.POST("/api/v1/w/{ws}/objects/{id}:rename", { params: { path: { ws, id } }, body: { name } }));
 }
 
-/** A node's page, or nothing where there is none: a dropped object, or a branch, whose name is that of the main line. */
+/** A node's page, or nothing where there is none: a dropped object, or a branch, whose name is that of the main line.
+ * The server leaves out a name or a branch that is not there. */
 export const pageOf = (ws: string, n: Pick<LineageNode, "name" | "dropped" | "branch_id">): string | undefined =>
-  n.name === null || n.dropped || n.branch_id !== null ? undefined : addressOf(ws, ...nameParts(n.name));
+  !n.name || n.dropped || n.branch_id ? undefined : addressOf(ws, ...nameParts(n.name));
 
 /** What a node is called: its full name, or its key when no name was recorded before it was dropped. */
 export const nameOf = (n: Pick<LineageNode, "id" | "name">): string => n.name ?? n.id;
 
 /** A node's name in two parts: what to read first, and where it is. */
 export function titleOf(n: Pick<LineageNode, "id" | "name">): { title: string; within: string } {
-  if (n.name === null) return { title: n.id, within: "" };
+  if (!n.name) return { title: n.id, within: "" };
   const parts = nameParts(n.name);
   return { title: parts.at(-1) ?? n.name, within: parts.slice(0, -1).join(".") };
 }

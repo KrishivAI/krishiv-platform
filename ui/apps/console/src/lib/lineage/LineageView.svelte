@@ -118,7 +118,7 @@
 
 {#snippet marks(n: LineageNode)}
   {#if n.dropped}<span class="k-badge k-badge--warn">{m.dropped()}</span>{/if}
-  {#if n.branch_id !== null}<span class="k-badge" title={n.branch_id}>{branchText(n.branch_id)}</span>{/if}
+  {#if n.branch_id}<span class="k-badge" title={n.branch_id}>{branchText(n.branch_id)}</span>{/if}
 {/snippet}
 
 {#snippet end(node: string)}
