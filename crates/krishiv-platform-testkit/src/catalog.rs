@@ -692,6 +692,17 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "budget_alerts",
         &["org_id", "workspace_id", "budget_id", "month"],
     ),
+    // `statements.budget_stop` finds the budgets that stop queries now (CO-1).
+    (
+        "budget_stops",
+        &[
+            "org_id",
+            "workspace_id",
+            "budget_id",
+            "confirmed_at",
+            "valid_until",
+        ],
+    ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
     // The retention delete ages an event by its day and ends its batch at a row's number (LI-1a); the purge's `WHERE`
@@ -802,6 +813,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "owner_principal",
             "updated_at",
             "writes",
+            "cancel_marked_at",
+            "cancel_recorded_at",
+            "cancel_copied_at",
         ],
     ),
 ];

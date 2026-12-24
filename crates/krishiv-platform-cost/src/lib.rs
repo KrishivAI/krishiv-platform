@@ -9,6 +9,7 @@ use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 pub mod budgets;
 pub mod evaluate;
 mod record;
+mod stop;
 pub mod tags;
 pub mod watch;
 

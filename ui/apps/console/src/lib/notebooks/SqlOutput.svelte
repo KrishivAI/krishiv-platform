@@ -4,7 +4,7 @@
      stored. Both are one table of text. `note` says why a shown result is not the stored one. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { durationText } from "#lib/format.ts";
+  import { durationText, monthText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { cellValue } from "#lib/notebooks/render.ts";
@@ -43,6 +43,10 @@
       if (s.state === "pending") return m.queued({ compute: s.compute });
       if (s.state === "running") return s.stage ?? m.running();
       if (s.state === "succeeded") return m.succeeded({ time: durationText(s.elapsed_ms ?? 0, locale()) });
+      if (s.stopped_by_budget) {
+        const { name, month } = s.stopped_by_budget;
+        return m.stoppedByBudget({ name, month: monthText(month, locale()) });
+      }
       return s.state === "cancelled" ? m.cancelled() : m.failed();
     }
     if (stored?.cancelled) return m.cancelled();

@@ -37,6 +37,7 @@ fn a_repeat_may_submit_only_while_pending_inside_the_window() -> Result<(), jiff
         state: StatementState::Pending,
         error_class: None,
         error: None,
+        cancel_detail: None,
         created_at: at,
         submitted_at: None,
         finished_at: None,

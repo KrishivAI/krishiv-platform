@@ -101,6 +101,7 @@
   "queued": "Queued on {compute}",
   "succeeded": "Done in {time}",
   "cancelled": "Cancelled",
+  "stoppedByBudget": "Stopped: the budget \"{name}\" is used up for {month}.",
   "failed": "Failed",
   "rowsShown": "Showing {shown} of {total} rows",
   "noRows": "No rows",

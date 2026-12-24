@@ -23,8 +23,8 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{
-    ApiError, ComputeId, ErrorCode, PersonId, PlatformId, ServicePrincipalId, SupportId,
-    audit_action,
+    ApiError, ComputeId, ErrorCode, PersonId, PlatformId, ServicePrincipalId, StatementId,
+    SupportId, audit_action,
 };
 
 use uuid::Uuid;
@@ -246,6 +246,56 @@ pub async fn record_operation_end(
             changes: &[],
             details: &[("operation", &operation.id.to_string()), ("state", state)],
             compute_id: (target.kind == ComputeId::KIND).then_some(id.as_str()),
+        },
+    )
+    .await
+}
+
+/// Records that a budget cancelled the statement `id` of the compute `compute`: `query.cancel`, by the platform's
+/// budget itself and not by a person. `budget` and `month` name the budget (its id) and the month (`2026-12`)
+/// that was used up; `owner` is the principal the statement ran for.
+///
+/// # Errors
+/// [`ErrorCode::Internal`] when the record cannot be written.
+pub async fn record_budget_cancel(
+    tx: &mut TenantTx,
+    id: Uuid,
+    compute: Uuid,
+    owner: Uuid,
+    (budget, month): (&str, &str),
+) -> Result<(), ApiError> {
+    let id = StatementId::from_uuid(id).to_string();
+    let compute = ComputeId::from_uuid(compute).to_string();
+    let (_, owner) = party(tx, owner).await?;
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        "query.cancel",
+        Outcome::Allowed,
+    );
+    record.principal = Some(Party {
+        id: "krishiv-budget",
+        name: Some("Budget"),
+        kind: PrincipalKind::Service,
+    });
+    write(
+        tx,
+        record,
+        &Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: StatementId::KIND.name,
+                id: Some(&id),
+                name: None,
+            },
+            changes: &[],
+            details: &[
+                ("budget_id", budget),
+                ("month", month),
+                ("owner", &owner),
+                ("reason", "budget"),
+            ],
+            compute_id: Some(&compute),
         },
     )
     .await

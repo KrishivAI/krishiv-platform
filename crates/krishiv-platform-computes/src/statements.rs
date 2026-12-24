@@ -269,6 +269,9 @@ pub struct Statement {
     /// `error`: SQLSTATE and position (`{"sqlstate", "start", "stop"}`), or one of the platform's fixed messages
     /// (`{"message"}`); never the engine's message ([`ErrorDetail`]).
     pub error: Option<Value>,
+    /// `cancel_detail`: the budget that stopped a cancelled statement, as `{"id", "name", "month"}`; null for every
+    /// other end.
+    pub cancel_detail: Option<Value>,
     /// `created_at`.
     pub created_at: Timestamp,
     /// `submitted_at`.
@@ -370,8 +373,10 @@ impl ErrorDetail {
 pub enum End {
     /// With a result.
     Succeeded,
-    /// Cancelled.
+    /// Cancelled by a person, an agent or a timeout: a budget's mark on the row goes.
     Cancelled,
+    /// Cancelled as the engine says when asked, or by a budget: a budget's mark on the row stays.
+    EngineCancelled,
     /// With an error class and its object.
     Failed {
         /// The engine's class, or a `KRISHIV_STATEMENT_*` one.
@@ -387,10 +392,15 @@ impl End {
     const fn state(&self) -> StatementState {
         match self {
             Self::Succeeded => StatementState::Succeeded,
-            Self::Cancelled => StatementState::Cancelled,
+            Self::Cancelled | Self::EngineCancelled => StatementState::Cancelled,
             Self::Failed { .. } => StatementState::Failed,
             Self::NotStarted => StatementState::NotStarted,
         }
+    }
+
+    /// Someone else than a budget ended the statement, so the row must not name one.
+    const fn clears_mark(&self) -> bool {
+        matches!(self, Self::Cancelled)
     }
 
     fn class(&self) -> Option<&str> {
@@ -450,6 +460,7 @@ struct Raw {
     state: String,
     error_class: Option<String>,
     error: Option<Value>,
+    cancel_detail: Option<Value>,
     created_us: i64,
     submitted_us: Option<i64>,
     finished_us: Option<i64>,
@@ -478,6 +489,7 @@ impl Raw {
                 .map_err(|e| StoreError::Refused(format!("console_statements: {e}")))?,
             error_class: self.error_class,
             error: self.error,
+            cancel_detail: self.cancel_detail,
             created_at: time(self.created_us, "created_at")?,
             submitted_at: opt_time(self.submitted_us, "submitted_at")?,
             finished_at: opt_time(self.finished_us, "finished_at")?,
@@ -593,6 +605,7 @@ pub async fn insert(
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
                 operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                cancel_detail, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -629,6 +642,7 @@ pub async fn get(store: &Store, owner: &Owner, id: Uuid) -> Result<Option<Statem
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
                 operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                cancel_detail, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -823,7 +837,10 @@ pub(crate) async fn finish_in(
     let done = sqlx::query!(
         "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
-             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)) \
+             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)), \
+             cancel_reason = CASE WHEN $10::boolean THEN NULL ELSE cancel_reason END, \
+             cancel_detail = CASE WHEN $10::boolean THEN NULL ELSE cancel_detail END, \
+             cancel_marked_at = CASE WHEN $10::boolean THEN NULL ELSE cancel_marked_at END \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
            AND state IN ('pending', 'running')",
         owner.org_id,
@@ -835,6 +852,7 @@ pub(crate) async fn finish_in(
         end.error(),
         at.as_microsecond(),
         expires.as_microsecond(),
+        end.clears_mark(),
     )
     .execute(&mut **tx)
     .await?;
@@ -1008,7 +1026,10 @@ pub(crate) async fn end_pending_in(
     let done = sqlx::query!(
         "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
-             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)) \
+             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)), \
+             cancel_reason = CASE WHEN $11::boolean THEN NULL ELSE cancel_reason END, \
+             cancel_detail = CASE WHEN $11::boolean THEN NULL ELSE cancel_detail END, \
+             cancel_marked_at = CASE WHEN $11::boolean THEN NULL ELSE cancel_marked_at END \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
            AND state = 'pending' AND (NOT $10::boolean OR member_id IS NULL)",
         owner.org_id,
@@ -1021,6 +1042,7 @@ pub(crate) async fn end_pending_in(
         at.as_microsecond(),
         expires.as_microsecond(),
         which == Unsubmitted::Only,
+        end.clears_mark(),
     )
     .execute(&mut **tx)
     .await?;
@@ -1453,6 +1475,50 @@ impl From<HeldRow> for HeldOperation {
     }
 }
 
+/// The open statements of a budget's stop, oldest first, without the ones in `tried`; with each, whether it is a
+/// load's append, which a budget leaves alone. `dimension` and `value` are the budget's: the whole workspace, or
+/// one compute by its id. A team's stop matches no statement until a compute has an owner team.
+///
+/// # Errors
+/// [`StoreError::Database`].
+pub(crate) async fn open_in_scope(
+    tx: &mut TenantTx,
+    (org, workspace): (Uuid, Uuid),
+    (dimension, value): (&str, &str),
+    tried: &[Uuid],
+    limit: i64,
+) -> Result<Vec<(HeldOperation, bool)>, StoreError> {
+    let rows = sqlx::query_as::<_, HeldRow>(
+        "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS mcp, s.origin = 'load' AS load, s.compute_id, \
+             s.member_id, m.address, coalesce(m.act_as_path = 'statement', false) AS act_as_statement, \
+             (extract(epoch FROM s.created_at) * 1000000)::bigint AS created_us, s.owner_principal, s.session_id, \
+             s.operation_id, s.writes, s.engine_handle \
+         FROM console_statements s \
+         LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
+             AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
+         WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') \
+           AND ($3 = 'workspace' OR ($3 = 'compute' AND s.compute_id::text = $4)) \
+           AND s.id <> ALL($5) \
+         ORDER BY s.created_at, s.id LIMIT $6",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(dimension)
+    .bind(value)
+    .bind(tried)
+    .bind(limit)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(StoreError::Database)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let append = row.load && row.writes;
+            (HeldOperation::from(row), append)
+        })
+        .collect())
+}
+
 /// The statements' housekeeping, registered in the install's housekeeping loop: every [`HOUSEKEEPING_PERIOD`],
 /// one workspace a step, it removes final rows past `expires_at`, ends `running` rows whose member is gone (no
 /// row, or `stopped`/`failed`: a draining member serves until its grace ends) with [`MEMBER_LOST`], and ends
@@ -1742,7 +1808,8 @@ impl StatementHousekeeping {
             "UPDATE console_statements s SET \
                  state = CASE WHEN s.state = 'pending' AND s.member_id IS NULL THEN 'not_started' ELSE 'cancelled' END, \
                  finished_at = to_timestamp($4::bigint / 1000000.0), updated_at = to_timestamp($4::bigint / 1000000.0), \
-                 expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)) \
+                 expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)), \
+                 cancel_reason = NULL, cancel_detail = NULL, cancel_marked_at = NULL \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin = 'mcp' AND s.state IN ('pending', 'running') \
                AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
              RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS mcp, s.origin = 'load' AS load, s.compute_id, s.member_id, \

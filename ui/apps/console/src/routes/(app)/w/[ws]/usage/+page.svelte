@@ -15,6 +15,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import BudgetStops from "#lib/usage/BudgetStops.svelte";
   import { usageKeys as keys } from "#lib/usage/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -104,6 +105,7 @@
       <a class="k-btn" href={resolve("/(app)/w/[ws]/usage/budgets", { ws })}>{m.budgets()}</a>
     </div>
   </div>
+  <BudgetStops {ws} />
   <div class="us-filters">
     <label class="us-filter">
       <span>{m.period()}</span>

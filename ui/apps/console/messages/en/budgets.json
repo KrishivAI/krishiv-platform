@@ -1,6 +1,6 @@
 {
   "title": "Budgets",
-  "intro": "A budget watches what {ws} uses in a calendar month, in UTC, and raises an alert here when it passes a share of its amount. It only alerts: nothing is stopped, and alerts are not sent anywhere yet.",
+  "intro": "A budget watches what {ws} uses in a calendar month, in UTC, and raises an alert here when it passes a share of its amount. It can also stop running queries once it is used up. Alerts are not sent anywhere yet.",
   "usage": "Usage",
   "newBudget": "New budget",
   "listLabel": "Budgets",
@@ -44,6 +44,9 @@
   "thresholdsWrong": "Type one to five different whole numbers from 1 to 1000, for example 50, 80, 100.",
   "forecast": "Alert when the month is on its way past the amount",
   "anomaly": "Alert on a day that used more than twice what its weekday usually does",
+  "stops": "Stop running queries when it is used up",
+  "stopsHelp": "It usually stops queries within 20 minutes after the budget is used up; it is not a hard limit. New queries can still start, and queries that load data and jobs are left alone.",
+  "stopsNow": "This budget is used up already. After you save, running queries that it counts are stopped within minutes.",
   "create": "Create budget",
   "creating": "Creating",
   "save": "Save",
@@ -91,5 +94,15 @@
   "alertAnomaly": "An unusual day",
   "alertAnomalyOn": "An unusual day: {day}",
   "alertOfMonth": "{alert} ({month})",
-  "alertIncomplete": "The use could not be worked out"
+  "alertIncomplete": "The use could not be worked out",
+  "stopsNote": "Stops running queries when it is used up.",
+  "stoppingSince": "It is used up, and has stopped running queries since {time} UTC.",
+  "stoppedCount": "Queries stopped: {n}",
+  "stoppedLast": "Last one stopped: {time} UTC",
+  "stopFailed": "Queries that could not be stopped: {n}",
+  "stopLoads": "Left running because they load data: {n}",
+  "stopUnknown": "Running queries that did not come through the console or an agent, which it cannot stop: {n}",
+  "stopNoProgress": "These computes do not say what their queries use: {computes}.",
+  "stopsHere": "Running queries are being stopped, because these budgets are used up: {names}.",
+  "seeBudgets": "See the budgets"
 }

@@ -11,6 +11,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import BudgetForm from "./BudgetForm.svelte";
   import {
     alertText,
@@ -35,6 +36,9 @@
   // A budget's month and its days are in UTC, whatever the reader's time zone.
   const day = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", dateStyle: "medium" }));
   const month = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", month: "long", year: "numeric" }));
+  const time = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" }),
+  );
   const monthOf = (of: string) => month.format(new Date(`${of}-01T00:00:00Z`));
   const badge = { over: "k-badge--err", heading: "k-badge--warn", under: "k-badge--ok", incomplete: "k-badge--warn" };
   const word = { over: m.over, heading: m.heading, under: m.under, incomplete: m.incomplete };
@@ -88,6 +92,7 @@
     </p>
     {#if b.scope_state === "deleted"}<p class="bu-quiet">{m.deletedScopeNote()}</p>{/if}
     {#if b.scope_state === "not_declared"}<p class="bu-quiet">{m.undeclaredNote()}</p>{/if}
+    {#if b.on_exceeded === "cancel_queries"}<p class="bu-quiet">{m.stopsNote()}</p>{/if}
 
     {#if status.isPending}
       <Loading lines={3} />
@@ -96,6 +101,22 @@
     {:else}
       {@const s = status.data}
       <p class="bu-quiet">{monthOf(s.month)}</p>
+      {#if s.stopping_since}
+        <div class="k-callout k-callout--warn">
+          <Icon name="warn" />
+          <div>
+            <p>{m.stoppingSince({ time: time.format(new Date(s.stopping_since)) })}</p>
+            {#if s.cancelled > 0}<p>{m.stoppedCount({ n: nf.format(s.cancelled) })}</p>{/if}
+            {#if s.last_cancel_at}<p>{m.stoppedLast({ time: time.format(new Date(s.last_cancel_at)) })}</p>{/if}
+            {#if s.failed > 0}<p>{m.stopFailed({ n: nf.format(s.failed) })}</p>{/if}
+            {#if s.not_cancellable > 0}<p>{m.stopLoads({ n: nf.format(s.not_cancellable) })}</p>{/if}
+            {#if s.without_statement > 0}<p>{m.stopUnknown({ n: nf.format(s.without_statement) })}</p>{/if}
+            {#if s.no_progress.length > 0}
+              <p>{m.stopNoProgress({ computes: list.format(s.no_progress) })}</p>
+            {/if}
+          </div>
+        </div>
+      {/if}
       {#if standing(b, s) === "incomplete" || s.spent == null}
         <p>{m.amountIs({ amount: amountText(b.amount, b.unit, nf) })}</p>
         {#if s.cores_missing_sizes.length > 0}

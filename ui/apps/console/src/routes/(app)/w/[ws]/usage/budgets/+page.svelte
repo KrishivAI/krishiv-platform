@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Budgets of a workspace, `/w/{ws}/usage/budgets`: a card for each with how its month stands. A budget alerts and
-     stops nothing, and the page says so. An admin sees all of them, others those of their teams; the server decides
+<!-- Budgets of a workspace, `/w/{ws}/usage/budgets`: a card for each with how its month stands. A budget alerts,
+     and may stop running queries once it is used up. An admin sees all of them, others those of their teams; the server decides
      who may change one. -->
 <script lang="ts">
   import { resolve } from "$app/paths";

@@ -118,7 +118,9 @@ use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
-use krishiv_platform_computes::statement_api::{EngineReattach, StatementApi, StatementEngine};
+use krishiv_platform_computes::statement_api::{
+    BudgetStops, EngineReattach, StatementApi, StatementEngine,
+};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
@@ -1600,7 +1602,11 @@ impl Started {
                 &self.store,
             ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
-            .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
+            .chain(statements_work(Arc::new(EngineReattach::new(
+                self.engine.clone(),
+            ))))
+            // The queries that a used-up budget stops, with the same engine.
+            .chain([Arc::new(BudgetStops::new(self.store.clone(), self.engine)) as _])
             .chain([Arc::new(crate::trash::trash_purge(|held| {
                 log("trash_purge_held", held)
             })) as _])

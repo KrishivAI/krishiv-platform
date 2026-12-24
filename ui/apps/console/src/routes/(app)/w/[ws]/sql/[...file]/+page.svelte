@@ -43,6 +43,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { monthText } from "#lib/format.ts";
   import { keys } from "#lib/query.ts";
   import {
     canRun,
@@ -891,7 +892,12 @@
 
 {#snippet cancelled()}
   <p class="sqlx-ok" role="status">
-    <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
+    <span class="k-badge">{m.stateCancelled()}</span>
+    <span>
+      {s?.stopped_by_budget
+        ? m.stoppedByBudget({ name: s.stopped_by_budget.name, month: monthText(s.stopped_by_budget.month, locale()) })
+        : m.cancelledBody()}
+    </span>
   </p>
 {/snippet}
 

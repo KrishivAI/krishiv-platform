@@ -319,18 +319,21 @@ async fn a_budget_is_made_read_changed_deleted_and_recorded() -> TestResult {
     assert_eq!(read.body["scope_state"], "active");
     assert_eq!(read.body["thresholds"], json!([50, 80, 100]));
     assert_eq!(read.body["forecast"], true);
+    assert_eq!(read.body["on_exceeded"], "alert");
+    assert_eq!(read.body["include_jobs"], false);
 
     let same = json!({ "name": "Data team", "thresholds": [100, 50, 80] });
     let same = f.call(f.admin, "PATCH", &path, Some(same), None).await?;
     assert_eq!(same.etag.as_deref(), Some("\"1\""), "nothing has changed");
 
-    let change = json!({ "amount": 250, "anomaly": false });
+    let change = json!({ "amount": 250, "anomaly": false, "on_exceeded": "cancel_queries" });
     let changed = f
         .call(f.admin, "PATCH", &path, Some(change.clone()), Some("\"1\""))
         .await?;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     assert_eq!(changed.etag.as_deref(), Some("\"2\""));
     assert_eq!(changed.body["amount"], 250);
+    assert_eq!(changed.body["on_exceeded"], "cancel_queries");
     for (method, body) in [("PATCH", Some(change)), ("DELETE", None)] {
         let stale = f.call(f.admin, method, &path, body, Some("\"1\"")).await?;
         assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED, "{method}");
@@ -347,7 +350,7 @@ async fn a_budget_is_made_read_changed_deleted_and_recorded() -> TestResult {
     assert_eq!(actions, ["budget.create", "budget.update", "budget.delete"]);
     let update = records[1].1.to_string();
     assert!(
-        update.contains("amount") && update.contains("anomaly"),
+        update.contains("amount") && update.contains("anomaly") && update.contains("on_exceeded"),
         "{update}"
     );
     assert!(
@@ -415,6 +418,7 @@ async fn what_cannot_work_is_refused_with_its_field() -> TestResult {
         ("thresholds", json!([0]), "thresholds"),
         ("thresholds", json!([1, 2, 3, 4, 5, 6]), "thresholds"),
         ("destination_ids", json!(["x"]), "destination_ids"),
+        ("include_jobs", json!(true), "include_jobs"),
         ("unit", json!("cost"), "unit"),
         ("scope", team(stranger), "scope.id"),
         ("scope", team(f.member), "scope.id"),
@@ -442,12 +446,30 @@ async fn what_cannot_work_is_refused_with_its_field() -> TestResult {
         let answer = f.create(with(field, value.clone())).await?;
         assert_eq!(answer.refused(), [named], "{field} = {value}");
     }
+    let tag = json!({
+        "name": "tag", "scope": { "kind": "tag", "key": "team", "value": "data" }, "unit": "core_hours",
+        "amount": 100
+    });
+    let mut stops = tag.clone();
+    stops["on_exceeded"] = "cancel_queries".into();
+    assert_eq!(f.create(stops).await?.refused(), ["on_exceeded"]);
     let both = json!({
         "name": " ", "scope": { "kind": "team" }, "unit": "core_hours", "amount": 0
     });
     let answer = f.create(both).await?;
     assert_eq!(answer.refused(), ["name", "amount", "scope.id"]);
     assert!(f.records().await?.is_empty(), "nothing was made");
+
+    let tag = f.create(tag).await?;
+    assert_eq!(tag.status, StatusCode::CREATED, "{}", tag.body);
+    let path = format!("/{}", tag.body["id"].as_str().ok_or("an id")?);
+    for (body, named) in [
+        (json!({ "on_exceeded": "cancel_queries" }), "on_exceeded"),
+        (json!({ "include_jobs": true }), "include_jobs"),
+    ] {
+        let answer = f.call(f.admin, "PATCH", &path, Some(body), None).await?;
+        assert_eq!(answer.refused(), [named]);
+    }
 
     f.rates = true;
     let cost = f.create(with("unit", json!("cost"))).await?;
@@ -533,5 +555,109 @@ async fn the_status_says_what_the_job_says() -> TestResult {
         alerts,
         [(&json!(80), &json!(true)), (&json!(50), &json!(false))]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_the_budget_ends_its_stop() -> TestResult {
+    let f = Fixture::new().await?;
+    let hour = 3_600_000_000_i64;
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    // 4 cores for 30 hours: 120 of 100.
+    sqlx::query(
+        "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
+         quantity_us, final_us) VALUES ($1, $2, 'workspace', '', '2026-12-09', 'S', 4, $3, 0)",
+    )
+    .bind(f.org)
+    .bind(f.workspace)
+    .bind(30 * hour)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let job = BudgetWatch::new(f.db.store.clone(), f.sizes());
+
+    for (name, method, change, reason) in [
+        (
+            "raised",
+            "PATCH",
+            Some(json!({ "amount": 500 })),
+            "budget_changed",
+        ),
+        (
+            "alert",
+            "PATCH",
+            Some(json!({ "on_exceeded": "alert" })),
+            "budget_changed",
+        ),
+        ("deleted", "DELETE", None, "budget_deleted"),
+    ] {
+        let path = f.made(name, json!({ "kind": "workspace" })).await?;
+        let id: BudgetId = path.trim_start_matches('/').parse()?;
+        let key = Key {
+            org: f.org,
+            workspace: f.workspace,
+            id: id.as_uuid(),
+        };
+        let status = format!("{path}/status");
+        let stops = json!({ "on_exceeded": "cancel_queries" });
+        let on = f.call(f.admin, "PATCH", &path, Some(stops), None).await?;
+        assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+        job.evaluate_one(key, "2026-12-10".parse()?).await?;
+        let read = f.call(f.admin, "GET", &status, None, None).await?;
+        assert!(
+            read.body["stopping_since"].is_null(),
+            "not confirmed: {}",
+            read.body
+        );
+
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        sqlx::query(
+            "UPDATE budget_stops SET over_since = over_since - interval '5 minutes', cancelled = 2 \
+             WHERE budget_id = $1",
+        )
+        .bind(key.id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        job.evaluate_one(key, "2026-12-10".parse()?).await?;
+        let read = f.call(f.admin, "GET", &status, None, None).await?;
+        assert!(
+            read.body["stopping_since"].is_string(),
+            "{name}: {}",
+            read.body
+        );
+        assert_eq!(read.body["cancelled"], 2);
+        assert_eq!(read.body["without_statement"], 0);
+        assert_eq!(read.body["no_progress"], json!([]));
+
+        // Another field leaves it alone.
+        let other = json!({ "anomaly": false });
+        f.call(f.admin, "PATCH", &path, Some(other), None).await?;
+        let read = f.call(f.admin, "GET", &status, None, None).await?;
+        assert!(
+            read.body["stopping_since"].is_string(),
+            "{name}: {}",
+            read.body
+        );
+
+        let done = f.call(f.admin, method, &path, change, None).await?;
+        assert!(done.status.is_success(), "{name}: {}", done.body);
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        let (left, ended, actor): (i64, String, String) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM budget_stops WHERE budget_id = $1), data->>'reason', actor::text \
+             FROM outbox WHERE subject_type = 'budget' AND subject_id = $1 AND type = 'budget.stop_ended'",
+        )
+        .bind(key.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        drop(tx);
+        assert_eq!((left, ended.as_str()), (0, reason), "{name}");
+        assert!(actor.contains("principal"), "{name}: {actor}");
+        if method == "PATCH" {
+            let read = f.call(f.admin, "GET", &status, None, None).await?;
+            assert!(read.body["stopping_since"].is_null());
+            assert_eq!(read.body["cancelled"], 2, "what it did this month stays");
+        }
+    }
     Ok(())
 }

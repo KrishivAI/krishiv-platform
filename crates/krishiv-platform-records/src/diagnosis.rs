@@ -46,6 +46,8 @@ pub enum Cause {
     TimeLimit,
     /// A person cancelled it.
     CancelledByPerson,
+    /// A budget that stops queries was used up.
+    Budget,
     /// The compute was stopped while the query ran.
     ComputeStopped,
     /// The compute's member was lost while the query ran.
@@ -74,6 +76,7 @@ impl Cause {
             Self::OutOfMemory => "out_of_memory",
             Self::TimeLimit => "time_limit",
             Self::CancelledByPerson => "cancelled_by_person",
+            Self::Budget => "budget",
             Self::ComputeStopped => "compute_stopped",
             Self::ComputeLost => "compute_lost",
             Self::Storage => "storage",
@@ -177,7 +180,7 @@ pub struct Facts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_class: Option<String>,
     /// The engine's cancel reason (`user`, `timeout`, `admin`, `quota`, `drain`, `client_gone`, `scan_limit`,
-    /// `result_limit`).
+    /// `result_limit`), or the platform's own: `budget`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_reason: Option<String>,
     /// Who wrote the end.
@@ -632,6 +635,13 @@ pub const RULES: &[Rule] = &[
         None,
         (Cause::QueryError, Owner::Admin, Action::RaiseLimit, AFTER),
     ),
+    // Run again, it would be stopped again while the budget is over.
+    rule(
+        "cancel.budget",
+        Covers::CancelReasons(&["budget"]),
+        None,
+        (Cause::Budget, Owner::Admin, Action::RaiseLimit, AFTER),
+    ),
     rule(
         "cancel.user.author",
         Covers::CancelReasons(&["user"]),
@@ -776,7 +786,7 @@ mod tests {
 
     #[test]
     fn every_cause_word_is_one_the_table_allows() {
-        // The `query_diagnoses.cause` CHECK (migration `records_diagnoses`).
+        // The `query_diagnoses.cause` CHECK (migration `budget_stops`).
         let allowed = [
             "query_error",
             "data_error",
@@ -785,6 +795,7 @@ mod tests {
             "out_of_memory",
             "time_limit",
             "cancelled_by_person",
+            "budget",
             "compute_stopped",
             "compute_lost",
             "storage",
@@ -874,6 +885,13 @@ mod tests {
                 cancelled("timeout"),
                 "cancel.timeout",
                 Cause::TimeLimit,
+                Action::RaiseLimit,
+                Retry::AfterChange,
+            ),
+            (
+                cancelled("budget"),
+                "cancel.budget",
+                Cause::Budget,
                 Action::RaiseLimit,
                 Retry::AfterChange,
             ),
