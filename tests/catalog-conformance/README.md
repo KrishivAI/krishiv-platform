@@ -19,8 +19,8 @@ KRISHIV_PLATFORM_TEST_DATABASE_URL=postgres://... ./run.sh        # extra argume
 
 `run.sh` builds and starts the catalog crate's `conformance_server` example (the Iceberg routes on a fresh test
 database with workspace `Acme` and its catalogs, a gate that grants every verb, one signed-in caller), runs the
-suite against `http://<addr>/iceberg` with warehouse `Acme/Acme` and stops the server. `platformd` does not mount the
-router yet (it waits on the gate over the decision function, ID1-6); the runner points at `platformd` once it does.
+suite against `http://<addr>/iceberg` with warehouse `Acme/Acme` and stops the server. `platformd` serves the
+same routes behind its own sign-in and access checks, which this server leaves out.
 
 Against any other catalog:
 
@@ -41,12 +41,15 @@ vended keys, and adds Spark (Iceberg runtime) and our engine as clients.
 A call to an operation the server does not advertise skips its test (`rest.py` checks every request method, setup
 calls included). A skipped test counts as neither passing nor failing in the coverage section. **So that a skip
 cannot hide a regression**, `run.sh` passes `expected/krishiv.txt` (`CONFORMANCE_EXPECTED`). The run fails when an
-operation listed there is not exercised by passing tests only. The list holds what main serves. The PR that serves an operation adds it. The file is read before any test runs, so an unknown operation
-name stops the run at once. For a subset run (`-k`, `-m`, a node id) switch the gate off with an empty value:
+operation listed there is not exercised by passing tests only. The list holds what main serves. The PR
+that serves an operation adds it. The file is read before any test runs, so an unknown operation name stops the run at
+once. For a subset run (`-k`, `-m`, a node id) switch the gate off with an empty value:
 `CONFORMANCE_EXPECTED= ./run.sh -k test_x` (unset takes `expected/krishiv.txt`).
 
-Against main, every operation in `expected/krishiv.txt` passes. `registerTable` is not on the list: a managed catalog
-refuses it with `KRISHIV_REGISTER_NOT_ALLOWED`, a decision of the catalog, and the suite's warehouse is one.
+Against main, every operation in `expected/krishiv.txt` passes and no test fails. A test of an operation that main does
+not serve is skipped. That includes `test_vended_credentials_on_load`, which needs `loadCredentials` (CT-T3b part 2).
+`test_register_table_from_metadata` is skipped as well: a managed catalog refuses `registerTable` with
+`KRISHIV_REGISTER_NOT_ALLOWED`, by decision. Against a catalog that allows it, the test runs.
 
 Without `S3_ENDPOINT`, `run.sh` points PyIceberg at a closed local port and skips the write test
 (`CONFORMANCE_NO_STORE`). Set `S3_ENDPOINT` to a store the catalog's keys are good for to run that test.
