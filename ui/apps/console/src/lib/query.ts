@@ -53,6 +53,8 @@ export const keys = {
   systemHealth: () => ["org", "system", "health"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
   analyticsSettings: () => ["org", "setting", "analytics"] as const,
+  /** Whether the sample data is there: under `object`, so a change of the catalog asks again. */
+  sampleLoaded: (ws: string) => ["w", ws, "object", "sample"] as const,
   // The access page's keys: members, the roles bound to them, and grants by object.
   accessMembers: (ws: string) => ["w", ws, "workspace_member", "list"] as const,
   /** The picker's answer for Add members: what it finds follows no event. */
