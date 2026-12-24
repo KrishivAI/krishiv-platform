@@ -148,6 +148,7 @@ use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
+use krishiv_platform_records::lineage_graph::mount_lineage;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
@@ -709,6 +710,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_records::lineage_graph::lineage_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
@@ -1068,6 +1070,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
     let router = krishiv_platform_computes::compute_api::mount(router)?;
+    // Lineage (LI-1c): what a reader sees of the graph is asked of the catalog and the grants.
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -1383,6 +1386,9 @@ fn workspace_routes(
     let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
+    // The lineage graph and impact of a change (LI-1c), filtered to what the caller may see.
+    let lineage = crate::lineage_sight::lineage_routes(store.clone());
+    let router = mount_lineage(router, &lineage)?;
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
     let alert_rules = AlertRules::new(
         store.clone(),

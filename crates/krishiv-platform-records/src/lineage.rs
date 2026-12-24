@@ -496,9 +496,30 @@ async fn store_part(
         record.pipeline_id,
         head.is_copy,
     )
-    .execute(conn)
+    .execute(&mut *conn)
     .await
     .map_err(database_error)?;
+    if !head.is_copy {
+        // The same pairs as above. The rows are locked by the upsert of this transaction, so no order is needed.
+        sqlx::query(
+            "UPDATE lineage_edges AS e SET has_original = true \
+             FROM unnest($3::bigint[], $4::bigint[]) AS p (s, t) \
+             JOIN unnest($5::text[]) WITH ORDINALITY AS f (node, n) ON f.n = p.s \
+             JOIN unnest($6::text[]) WITH ORDINALITY AS g (node, n) ON g.n = p.t \
+             WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.source_node = f.node AND e.target_node = g.node \
+               AND e.kind = $7 AND NOT e.has_original",
+        )
+        .bind(record.org)
+        .bind(record.workspace)
+        .bind(&from_index)
+        .bind(&to_index)
+        .bind(&from.node)
+        .bind(&to.node)
+        .bind(head.kind)
+        .execute(conn)
+        .await
+        .map_err(database_error)?;
+    }
     Ok(stored.rows_affected())
 }
 

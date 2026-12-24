@@ -26,6 +26,8 @@
 //! OP-1 piece 5 so far: [`alerts`], the alert rules a workspace admin writes.
 //!
 //! LI-1a: [`lineage`], the sink that stores what a run read and wrote, and what a workspace's lineage covers.
+//!
+//! LI-1c: [`lineage_graph`], the graph and impact API, which shows a reader only what they may see.
 
 pub mod alert_routes;
 pub mod alerts;
@@ -42,6 +44,8 @@ pub mod ingest;
 mod job;
 pub mod late;
 pub mod lineage;
+pub mod lineage_graph;
+mod lineage_walk;
 pub mod queries;
 pub mod serve;
 pub mod split;
