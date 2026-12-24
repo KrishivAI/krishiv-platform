@@ -1,1 +1,1 @@
-- Usage: the queries of SQL tasks now count under their job (`job_attribution.task_kinds` is `["sql"]`).
+- Changed: usage counts the queries of SQL tasks under their job (`job_attribution.task_kinds` is `["sql"]`).
