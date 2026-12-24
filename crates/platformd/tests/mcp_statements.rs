@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::serve::bind_unix;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::admission::Admission;
@@ -917,6 +918,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
