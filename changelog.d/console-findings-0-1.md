@@ -13,3 +13,4 @@
 - Fixed: the console's start page opens a workspace that is ready. When the only one is still being created it says so
   and opens it once it is ready, and an organization admin can start the creation again there.
 - Fixed: on a phone, a person with nothing to do no longer shows an empty Actions line in People.
+- Fixed: the New compute form refuses a name that starts with a digit, as the server does, and says so at the field.

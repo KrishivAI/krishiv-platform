@@ -138,9 +138,9 @@ export const formNewSub = (): string => msg("computes", "formNewSub", "A compute
 export const formEditTitle = (values: { name: string | number }): string => msg("computes", "formEditTitle", "Edit {name}", values);
 export const basics = (): string => msg("computes", "basics", "Basics");
 export const name = (): string => msg("computes", "name", "Name");
-export const nameHelp = (): string => msg("computes", "nameHelp", "Lower case, digits and dashes. People connect with it.");
+export const nameHelp = (): string => msg("computes", "nameHelp", "Lower-case letters, digits and dashes, starting with a letter. People connect with it.");
 export const nameRequired = (): string => msg("computes", "nameRequired", "Enter a name.");
-export const nameInvalid = (): string => msg("computes", "nameInvalid", "Use 1 to 63 lower-case letters, digits and dashes, not starting or ending with a dash.");
+export const nameInvalid = (): string => msg("computes", "nameInvalid", "Use 1 to 63 lower-case letters, digits and dashes. Start with a letter and do not end with a dash.");
 export const nameReserved = (): string => msg("computes", "nameReserved", "The name default is kept for the workspace's first compute.");
 export const nameTaken = (): string => msg("computes", "nameTaken", "A compute with this name exists in this workspace.");
 export const size = (): string => msg("computes", "size", "Size");
