@@ -111,7 +111,7 @@ impl Views {
         state.commits = Arc::new(self.c.memory.clone());
         let app = router(state).layer(Extension(Caller {
             principal_id: Uuid::new_v4(),
-            ..w.caller.clone()
+            ..w.caller
         }));
         call(&app, Method::POST, &self.uri("/namespaces/n/views/v"), body).await
     }

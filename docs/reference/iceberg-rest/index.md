@@ -95,7 +95,7 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 A view is a stored query. The catalog keeps its text as the client sent it and does not run or check it.
 
 - **Names.** Views and tables of a namespace share their names: a create or a rename to a name that either has is
-  `409 AlreadyExistsException`. A view is in no list of tables, and `loadTable` on its name is `404`; the same
+  `409 AlreadyExistsException`, also when you cannot see the object that has it. A view is in no list of tables, and `loadTable` on its name is `404`; the same
   holds for a table on the view routes.
 - **Whose rights the text runs with.** The property `security` is `definer` (the owner's rights, the default) or
   `invoker` (the reader's). Any other value is `400`. The catalog stores the choice, and an engine has to apply it:
@@ -103,6 +103,9 @@ A view is a stored query. The catalog keeps its text as the client sent it and d
 - **Changes that only the owner makes.** On a `definer` view, only its owner changes which version is current
   (a new text, a new default namespace or catalog, or going back to an older version). Only the owner changes `security`,
   in either direction. Anyone else with `MANAGE` gets `403 ForbiddenException`; other properties are open to them.
+- **A replace that changes nothing** is `200` with the view as it is, and leaves no audit record.
+- **Views without metadata.** A view that was not made through these routes is in the list, but loading or replacing it
+  is `404`.
 - **Dialects.** A version holds one text per SQL dialect. A view without a `spark` text is stored and shown.
 - **Limits.** A text holds at most 256 KiB, and the whole metadata 1 MiB. A view keeps at most its last 10 versions.
 - **Two changes at once.** A replace that builds on a version that is no longer the newest, or whose
@@ -118,7 +121,8 @@ Every call is made as the signed-in caller (a bearer token). A call without a cr
 accepts is `401 NotAuthorizedException`.
 
 A workspace, catalog, namespace, table or view that you cannot see gets the same `404` as one that does not exist, so
-an answer never tells you that a hidden object exists. You get `403 ForbiddenException` when you can see the
+a lookup never tells you that a hidden object exists. The exception is a create or a rename to a name that a hidden
+table or view has: it is `409`, because the name is taken. You get `403 ForbiddenException` when you can see the
 object but lack the privilege the operation needs (the table above). A write, a register or a load
 whose `404` hides such an object leaves a `denied` record of it in the audit log for administrators; the answer does
 not tell the caller.

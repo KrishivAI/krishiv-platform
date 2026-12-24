@@ -185,16 +185,22 @@ pub async fn read_view(conn: &mut PgConnection, id: Uuid) -> Result<Option<Store
 }
 
 /// [`read_view`] with both of its rows locked until the transaction ends, so that changes of one view follow each
-/// other and each sees the one before.
+/// other and each sees the one before. `None` also when `view` has another name or schema by now: the caller's rights
+/// were checked where it was.
 ///
 /// # Errors
 /// As [`read_view`].
-pub async fn lock_view(conn: &mut PgConnection, id: Uuid) -> Result<Option<Stored>, sqlx::Error> {
+pub async fn lock_view(
+    conn: &mut PgConnection,
+    view: &ViewRow,
+) -> Result<Option<Stored>, sqlx::Error> {
     let row = sqlx::query(from_views!(
         "o.owner_id, v.security, v.metadata_location, v.metadata::text AS metadata",
-        "AND o.id = $1 FOR UPDATE"
+        "AND o.id = $1 AND o.schema_id = $2 AND o.name_key = $3 FOR UPDATE"
     ))
-    .bind(id)
+    .bind(view.id)
+    .bind(view.schema_id)
+    .bind(&view.name_key)
     .fetch_optional(&mut *conn)
     .await?;
     row.as_ref().map_or(Ok(None), stored)

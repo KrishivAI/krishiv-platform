@@ -230,7 +230,7 @@ pub(crate) async fn create_view(
             act: Act::CreateView,
             verb: Verb::Create(Kind::View),
         };
-        let scope = open_for(&want, caller.clone(), &cap, &prefix).await?;
+        let scope = open_for(&want, caller, &cap, &prefix).await?;
         let namespace = namespace_from_path(&namespace)?;
         let (scope, schema) = scope.schema_for(&want, &namespace).await?;
         let mut scope = scope
@@ -369,7 +369,7 @@ pub(crate) async fn replace_view(
             act: Act::ReplaceView,
             verb: Verb::Manage,
         };
-        let scope = open_for(&want, caller.clone(), &cap, &prefix).await?;
+        let scope = open_for(&want, caller, &cap, &prefix).await?;
         let namespace = namespace_of_table(&namespace, &name).map_err(as_view)?;
         let (scope, schema) = scope.schema_for(&want, &namespace).await?;
         let (scope, view) = scope.view_for(&want, &schema, &name).await?;
@@ -380,7 +380,7 @@ pub(crate) async fn replace_view(
             return Err(IcebergError::ReadOnlyCatalog);
         }
         admitted(&state, &caller, &mut scope, &schema).await?;
-        let stored = store::lock_view(&mut scope.tx, view.id)
+        let stored = store::lock_view(&mut scope.tx, &view)
             .await?
             .ok_or_else(|| no_view(&schema, &name))?;
         let change = stored
