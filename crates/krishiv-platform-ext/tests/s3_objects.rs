@@ -12,9 +12,9 @@ use std::sync::Mutex;
 
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
-    AccessMode, Caller, HASH_RANGE, HttpResponse, KeyRequest, ObjectStat, Prefix, S3Store,
-    S3Transport, StaticBackend, StorageBackend, StorageError, StoredPart, StsBackend, VendedKey,
-    WRITE_TIMEOUT,
+    AccessMode, Caller, HASH_RANGE, HttpResponse, KeyCut, KeyRecorder, KeyRequest, ObjectStat,
+    Prefix, RecordError, S3Store, S3Transport, StaticBackend, StorageBackend, StorageError,
+    StoredPart, StsBackend, VendedKey, WRITE_TIMEOUT,
 };
 
 /// Answers in order and records every request; with no answer left it never answers.
@@ -85,12 +85,23 @@ fn t0() -> jiff::Timestamp {
     "2026-12-01T10:00:00Z".parse().unwrap()
 }
 
-fn sts(script: &Script) -> StsBackend<&Script> {
-    StsBackend::new(
+/// Takes every record and keeps none (the records are `s3_backends.rs`'s).
+#[derive(Debug)]
+struct Unkept;
+
+impl KeyRecorder for Unkept {
+    async fn record(&self, _: KeyCut) -> Result<(), RecordError> {
+        Ok(())
+    }
+}
+
+fn sts(script: &Script) -> StsBackend<&Script, Unkept> {
+    StsBackend::with_recorder(
         store(script),
         "http://sts:1",
         None,
         jiff::SignedDuration::from_secs(900),
+        Unkept,
     )
     .unwrap()
 }
@@ -305,13 +316,14 @@ async fn a_lost_connection_is_unknown_only_under_the_put() {
     }
     for (answers, unknown) in [(vec![vended()], true), (vec![], false)] {
         let lost = Lost(Mutex::new(answers.into()));
-        let backend = StsBackend::new(
+        let backend = StsBackend::with_recorder(
             S3Store::new(&lost, "http://s3:1", "r", "lake", "", key())
                 .unwrap()
                 .with_clock(t0),
             "http://sts:1",
             None,
             jiff::SignedDuration::from_secs(900),
+            Unkept,
         )
         .unwrap();
         let got = backend.put_new(&commit(), &file(), vec![1]).await;
@@ -320,6 +332,61 @@ async fn a_lost_connection_is_unknown_only_under_the_put() {
             "{got:?}"
         );
     }
+}
+
+/// A task log's chunk is create-only, signed with the store's own key, and refused at any other place.
+#[tokio::test]
+async fn a_log_chunk_is_create_only_and_stays_in_its_volume() {
+    let chunk = Prefix::key("o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000").unwrap();
+    let script = script(vec![answer(200, &[], ""), answer(412, &[], "")]);
+    let logs = store(&script);
+    logs.put_log_chunk(&chunk, b"{}".to_vec()).await.unwrap();
+    let again = logs.put_log_chunk(&chunk, b"{}".to_vec()).await;
+    assert!(
+        matches!(again, Err(StorageError::AlreadyExists { .. })),
+        "{again:?}"
+    );
+    let elsewhere = logs.put_log_chunk(&file(), b"{}".to_vec()).await;
+    assert!(
+        matches!(elsewhere, Err(StorageError::WrongShape { .. })),
+        "{elsewhere:?}"
+    );
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].method, Method::Put);
+    assert!(sent[0].path.ends_with(chunk.as_str()), "{}", sent[0].path);
+    assert_eq!(sent[0].header("if-none-match"), Some("*"));
+    assert_eq!(sent[0].header("x-amz-security-token"), None);
+}
+
+/// The removal of a run's logs lists that run's folder and deletes what is in it; any other place sends nothing.
+#[tokio::test]
+async fn a_runs_logs_are_removed_and_nothing_beside_them() {
+    let chunk = "root/o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000";
+    let script = script(vec![listed(chunk), answer(204, &[], "")]);
+    let logs = store(&script);
+    for refused in [
+        Prefix::folder("o/a/w/b/v/v1/jobs/").unwrap(),
+        Prefix::folder("o/a/w/b/v/v1/files/r1/").unwrap(),
+        Prefix::folder("o/a/w/b/v/v1/jobs/r1/load/").unwrap(),
+        Prefix::key("o/a/w/b/v/v1/jobs/r1").unwrap(),
+        file(),
+    ] {
+        let got = logs.remove_run_logs(&refused).await;
+        assert!(
+            matches!(got, Err(StorageError::WrongShape { .. })),
+            "{refused}: {got:?}"
+        );
+    }
+    assert!(script.sent().is_empty());
+    logs.remove_run_logs(&Prefix::folder("o/a/w/b/v/v1/jobs/r1/").unwrap())
+        .await
+        .unwrap();
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].method, Method::Get);
+    assert_eq!(sent[1].method, Method::Delete);
+    assert!(sent[1].path.ends_with(chunk), "{}", sent[1].path);
 }
 
 /// The transport is told the bound, and its cut-off is the object's size, not a store failure.
@@ -733,6 +800,62 @@ async fn a_hash_refuses_a_first_range_with_no_etag_and_a_later_416() {
     assert!(
         matches!(&got, Err(StorageError::BadResponse { reason, .. }) if reason.contains("changed")),
         "{got:?}"
+    );
+}
+
+/// A range asks once, with the caller's `ETag`, and takes only the exact bytes asked for.
+#[tokio::test]
+async fn a_range_read_is_exact_and_conditional() {
+    let transport = ranged(10, usize::MAX);
+    let got = ranged_store(&transport)
+        .read_range(&file(), "\"v1\"", 3, 4)
+        .await;
+    assert_eq!(got.unwrap(), [3, 4, 5, 6]);
+    assert_eq!(
+        *transport.if_match.lock().unwrap(),
+        [Some("\"v1\"".to_owned())]
+    );
+
+    let gone = "<Error><Code>NoSuchKey</Code></Error>";
+    let denied = "<Error><Code>AccessDenied</Code></Error>";
+    let whole = |body| answer(200, &[], body);
+    let part = |range, body| answer(206, &[("Content-Range", range)], body);
+    for (offset, reply, want) in [
+        (0, whole("abcd"), "ok"),
+        (0, whole("abcde"), "whole object"),
+        (1, whole("abcd"), "whole object"),
+        (1, answer(206, &[], "abcd"), "does not say its range"),
+        (1, part("bytes 0-3/9", "abcd"), "not the range"),
+        (1, part("bytes 1-3/4", "abc"), "not the range"),
+        (1, part("bytes 1-4/9", "abc"), "not the range"),
+        (1, part("bytes 1-4/4", "abcd"), "not the range"),
+        (1, answer(412, &[], ""), "changed"),
+        (1, answer(416, &[], ""), "changed"),
+        (1, answer(404, &[], gone), "NotFound"),
+        (1, answer(403, &[], denied), "AccessDenied"),
+    ] {
+        let script = script(vec![reply]);
+        let got = StaticBackend::new(store(&script))
+            .read_range(&file(), "\"v1\"", offset, 4)
+            .await;
+        let text = got.map_or_else(
+            |e| format!("{e:?}"),
+            |body| {
+                assert_eq!(body, b"abcd");
+                "ok".to_owned()
+            },
+        );
+        assert!(text.contains(want), "{want}: {text}");
+    }
+
+    // Nothing asked for costs no request; a range past the largest object is refused before one.
+    let script = script(vec![]);
+    let backend = StaticBackend::new(store(&script));
+    assert_eq!(backend.read_range(&file(), "e", 5, 0).await.unwrap(), b"");
+    let past = backend.read_range(&file(), "e", u64::MAX, 2).await;
+    assert!(
+        matches!(past, Err(StorageError::BadResponse { .. })),
+        "{past:?}"
     );
 }
 

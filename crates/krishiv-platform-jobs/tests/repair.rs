@@ -168,8 +168,23 @@ async fn a_repair_runs_what_failed_and_what_follows_it_and_keeps_the_rest() -> T
     step(&db, &[("a", End::Succeeded), ("z", End::Succeeded)]).await?;
     step(&db, &[("b", failed())]).await?;
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    let mut conn = db.connect_admin().await?;
+    sqlx::query("UPDATE runs SET logs_removed_at = now()")
+        .execute(&mut conn)
+        .await?;
 
     let body = repaired(&db, w, Value::Null).await?;
+    // The repaired run writes logs again, so they are due again once it is old.
+    let removed: Vec<bool> = sqlx::query_scalar("SELECT logs_removed_at IS NOT NULL FROM runs")
+        .fetch_all(&mut conn)
+        .await?;
+    assert_eq!(removed, [false]);
+    let records: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', action, outcome, object_kind) FROM audit_records WHERE action = 'run.repair'",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    assert_eq!(records, ["run.repair allowed run"]);
     assert_eq!(
         (
             &body["state"],
@@ -296,10 +311,11 @@ async fn a_repaired_run_has_its_whole_timeout_again() -> TestResult {
     )
     .await?;
     assert_eq!(sweeper.time_out().await.timed_out.len(), 1);
-    repaired(&db, w, json!({})).await?;
     // The timed-out attempt's session is closed before the task runs again.
-    assert!(claim(&db).await?.is_empty());
+    let open = (StatusCode::CONFLICT, "KRISHIV_JOB_SESSION_OPEN");
+    refused(&db, w, json!({}), open).await?;
     executor(&db).session_closed(&timed_out).await?;
+    repaired(&db, w, json!({})).await?;
     assert_eq!(claim(&db).await?.len(), 1);
     assert!(sweeper.time_out().await.timed_out.is_empty());
     assert_counted(
@@ -360,7 +376,11 @@ async fn the_current_version_runs_as_its_own_principal_with_its_new_tasks_and_th
     assert_eq!(missing.0, StatusCode::BAD_REQUEST, "{}", missing.1);
 
     let body = repaired(&db, w, json!({"tasks": ["c"]})).await?;
-    assert_eq!(body["job_version"], 2);
+    // The version `original` runs is still told once the run is at another.
+    assert_eq!(
+        (&body["job_version"], &body["first_job_version"]),
+        (&json!(2), &json!(1))
+    );
     assert_eq!(body["parameters"], json!({"day": "monday", "region": "eu"}));
     assert_eq!(texts(&db, w, RUNS_AS).await?, ["2 own"]);
     step(&db, &[("b", End::Succeeded)]).await?;
@@ -372,12 +392,57 @@ async fn the_current_version_runs_as_its_own_principal_with_its_new_tasks_and_th
         (&body["job_version"], &body["repair_pass"]),
         (&json!(1), &json!(2))
     );
+    assert_eq!(body["first_job_version"], 1);
     assert_eq!(texts(&db, w, RUNS_AS).await?, ["1 own"]);
     step(&db, &[("c", End::Succeeded), ("old", failed())]).await?;
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
 
     // The current version has no `old`, so its failure is not the run's any more; nothing of it is left to run.
     refused(&db, w, json!({}), NOTHING).await
+}
+
+/// A repair of a task whose session is not confirmed closed is refused, and runs at once when the person accepts that
+/// the old statement may still finish; the sessions of the new pass are waited for as before.
+#[tokio::test]
+async fn a_repair_waits_for_the_old_session_or_for_a_person_to_accept_it() -> TestResult {
+    let (db, w) = run(json!([sql("a"), sql("b")])).await?;
+    let claims = claim(&db).await?;
+    for c in &claims {
+        executor(&db).end(c, &failed()).await?;
+    }
+    let b = claims
+        .iter()
+        .find(|c| c.attempt.task_key == "b")
+        .ok_or("b")?;
+    executor(&db).session_closed(b).await?;
+
+    let open = (StatusCode::CONFLICT, "KRISHIV_JOB_SESSION_OPEN");
+    refused(&db, w, json!({}), open).await?;
+    refused(&db, w, json!({"accept_unfinished": false}), open).await?;
+    assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+
+    repaired(&db, w, json!({"accept_unfinished": true})).await?;
+    let mut conn = db.connect_admin().await?;
+    let accepted: Vec<String> = sqlx::query_scalar(
+        "SELECT details ->> 'accept_unfinished' FROM audit_records \
+         WHERE action = 'run.repair' AND outcome = 'allowed' AND principal_id IS NOT NULL",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    assert_eq!(accepted, ["true"]);
+    let waived = "SELECT task_key || ' ' || repair_pass FROM task_attempts WHERE close_waived_at IS NOT NULL";
+    assert_eq!(texts(&db, w, waived).await?, ["a 0"]);
+    // Still owed: the Sweeper goes on closing it.
+    let owed = "SELECT task_key FROM task_attempts WHERE close_waived_at IS NOT NULL AND session_closed_at IS NULL";
+    assert_eq!(texts(&db, w, owed).await?, ["a"]);
+    let again = claim(&db).await?;
+    let keys: Vec<&str> = again.iter().map(|c| c.attempt.task_key.as_str()).collect();
+    assert_eq!(keys, ["a", "b"]);
+    for c in &again {
+        executor(&db).end(c, &failed()).await?;
+    }
+    // The acceptance was for the first pass only.
+    refused(&db, w, json!({}), open).await
 }
 
 #[tokio::test]

@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, runningClock, NOW, SECRETS, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const PATH = "/w/acme/settings/secrets";
@@ -218,6 +219,7 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
   const remove = async () => {
     await page.getByRole("button", { name: "Delete: main.ops.pg_password" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete pg_password?" });
+    await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("does not go to Recently deleted");
     await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
     await dialog.getByLabel("Type pg_password to confirm").fill("pg_password");

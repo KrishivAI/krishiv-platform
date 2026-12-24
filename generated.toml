@@ -20,3 +20,9 @@ path = "sdks/python/src/krishiv_platform/_generated.py"
 generate = "cargo xtask sdks"
 check = "cargo xtask sdks --check"
 spec = "api section 2, TA1.7"
+
+[[file]]
+path = "ui/apps/console/src/lib/api/idempotent.gen.ts"
+generate = "cargo xtask idempotency"
+check = "cargo xtask idempotency --check"
+spec = "api section 2, TA4.6"

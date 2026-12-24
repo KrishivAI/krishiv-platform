@@ -8,9 +8,10 @@
 //! [`Verb::Manage`] and [`Cache::put`] keeps nothing for it.
 //!
 //! **What an event drops** ([`Cache::on_event`], *mine; the drop is a superset, never finer than the event can
-//! name): `grant.changed`, `grant.revoked`, `membership.ended` and `role.changed` drop every entry of the event's
-//! workspace, or of the organization when the event names none; `team.member_removed` drops the organization's (a
-//! team holds grants in any workspace); `principal.state_changed` drops every entry of its subject, the principal,
+//! name): `grant.changed`, `grant.revoked`, `membership.ended`, `role.changed`, `policy.created`,
+//! `policy.deleted`, `tag.assignment_changed` and `tag.deleted` (a grant on a tag reads what carries it) drop every
+//! entry of the event's workspace, or of the organization when the event names none; `team.member_removed` drops the
+//! organization's (a team holds grants in any workspace); `principal.state_changed` drops every entry of its subject, the principal,
 //! in every workspace. Any other kind drops nothing. A reader told to reload (the outbox's `Read::Reload`: it may
 //! have missed events) calls [`Cache::clear`]. An event that adds a right (`grant.changed` included) also drops,
 //! so a new grant is seen at once on a replica that got the event and within [`TTL`] on one that did not.
@@ -208,14 +209,19 @@ impl Cache {
     pub fn on_event(&self, event: &Event) {
         let org = event.org_id;
         match event.kind.as_str() {
-            "grant.changed" | "grant.revoked" | "membership.ended" | "role.changed" => {
-                match event.workspace_id {
-                    Some(workspace) => {
-                        self.drop_where(|key| key.org == org && key.workspace == workspace)
-                    }
-                    None => self.drop_where(|key| key.org == org),
+            "grant.changed"
+            | "grant.revoked"
+            | "membership.ended"
+            | "role.changed"
+            | "policy.created"
+            | "policy.deleted"
+            | "tag.assignment_changed"
+            | "tag.deleted" => match event.workspace_id {
+                Some(workspace) => {
+                    self.drop_where(|key| key.org == org && key.workspace == workspace)
                 }
-            }
+                None => self.drop_where(|key| key.org == org),
+            },
             "team.member_removed" => self.drop_where(|key| key.org == org),
             "principal.state_changed" => {
                 let principal = event.subject_id;
@@ -533,6 +539,10 @@ mod tests {
             "grant.revoked",
             "membership.ended",
             "role.changed",
+            "policy.created",
+            "policy.deleted",
+            "tag.assignment_changed",
+            "tag.deleted",
         ] {
             let cache = Cache::default();
             let (k1, k2, k3) = (

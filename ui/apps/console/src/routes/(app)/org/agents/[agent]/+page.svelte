@@ -26,7 +26,7 @@
   import TextField from "#lib/agents/TextField.svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { objectHistory, searchOf } from "#lib/audit/model.ts";
+  import { objectHistory, searchOf } from "#lib/audit/search.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/agents.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";

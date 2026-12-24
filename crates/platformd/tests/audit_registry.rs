@@ -57,29 +57,14 @@ fn the_registry_names_only_operations_that_make_the_action() {
         .into_iter()
         .filter_map(|e| Some((e.doc?.operation_id, recorded(e)?.0)))
         .collect();
-    let mut problems: Vec<String> = AUDIT_ACTIONS
+    let problems: Vec<String> = AUDIT_ACTIONS
         .iter()
         .flat_map(|a| a.operations.iter().map(move |o| (a.action, *o)))
-        .filter(|(_, operation)| !NOT_SERVED_YET.contains(operation))
         .filter(|(action, operation)| routes.get(operation) != Some(action))
         .map(|(action, operation)| format!("{action}: `{operation}` is no route that makes it"))
         .collect();
-    problems.extend(
-        NOT_SERVED_YET
-            .iter()
-            .filter(|operation| routes.contains_key(*operation))
-            .map(|operation| {
-                format!("`{operation}` is served now: take it out of `NOT_SERVED_YET`")
-            }),
-    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
-
-/// Registered operations whose routes are written but that `serve` does not mount yet, so this test cannot see them:
-/// the projects routes (`krishiv-platform-projects`), whose own route tests hold their records. The list only shrinks.
-/// Whoever mounts them takes the entry out of this list and adds the routes' new path parameters to `OBJECT_PARAMS`
-/// (or, for a secret, to `SECRET_PARAMS`) where a recorded route has them.
-const NOT_SERVED_YET: [&str; 1] = ["get_project_deployment_bundle"];
 
 /// The path parameters whose value no denied record may hold: a code is a secret, and a file's path is text of the
 /// caller's, so the record names its volume.
@@ -96,7 +81,11 @@ fn every_path_parameter_is_an_object_a_denied_record_may_name_or_a_secret() {
                 .skip(1)
                 .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
                 .filter(|name| {
-                    OBJECT_PARAMS.iter().any(|(param, _)| param == name)
+                    OBJECT_PARAMS
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .any(|(param, _)| param == name)
                         == SECRET_PARAMS.contains(name)
                 })
                 .map(move |name| format!("{name}\t{} {}", e.method, e.path))

@@ -23,6 +23,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{self, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
@@ -31,6 +32,7 @@ use krishiv_platform_api::{
     TextParam, store_error, time_text,
 };
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, JobId, Page, PageSize, PageToken, PlatformId, RunId, WorkspaceId,
@@ -43,12 +45,14 @@ use uuid::Uuid;
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
 use crate::definition::key_ok;
 use crate::jobs::{
-    Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, WORKSPACE_USE, after_of, bad_field, internal, job_of,
-    object_body, parameters_fit, principal, signed_in, sql_error, stored_definition, with_etag,
-    workspace_of,
+    JobFilter, Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field,
+    internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
+    stored_definition, with_etag, workspace_of,
 };
+use crate::metrics::RunEnd;
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
 use crate::outcome;
+use crate::record::By;
 use crate::repair::REPAIR_RUN;
 use crate::scheduler::{ACTIVE, Actor, Holder, event, insert_root_attempts};
 
@@ -136,7 +140,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["queued_at, newest first", "id"])
-.query(&[QueryParam::optional("job", "Only this job's runs: `job_…`.")])
+.query(&[QueryParam::optional("job", "Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id.")])
 .text_query(&[
     TextParam {
         name: "state",
@@ -153,7 +157,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 ])
 .doc(Doc {
     operation_id: "list_runs",
-    summary: "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
+    summary: "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`.",
     request: None,
     answers: &[Answer::json(200, "One page of runs.", page_of::<Run>)],
 });
@@ -248,9 +252,16 @@ struct PageQuery {
     page_token: Option<PageToken>,
 }
 
-/// The columns [`run_of`] reads, over `runs r`, the version `v` (gone with a deleted job) and the actor `p`.
+/// The columns [`run_of`] reads, over `runs r`, the version `v` (gone with a deleted job) and the actor `p`. The
+/// attempts of pass 0 keep the version the run started with; a run without one was never repaired.
 const RUN_SELECT: &str = "\
-    SELECT r.id, r.job_id, r.job_name, v.number, r.state, r.wait_reason, r.trigger_kind, \
+    SELECT r.id, r.job_id, r.job_name, v.number, \
+           coalesce((SELECT f.number FROM task_attempts a \
+                     JOIN job_versions f ON f.org_id = a.org_id AND f.workspace_id = a.workspace_id \
+                                        AND f.id = a.job_version_id \
+                     WHERE a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id \
+                       AND a.repair_pass = 0 LIMIT 1), v.number) AS first_number, \
+           r.state, r.wait_reason, r.trigger_kind, \
            (extract(epoch FROM r.fire_time) * 1000000)::bigint AS fire_us, r.parameters::text AS parameters, \
            r.actor_principal, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
            (extract(epoch FROM r.queued_at) * 1000000)::bigint AS queued_us, \
@@ -271,7 +282,13 @@ fn optional_time(micros: Option<i64>) -> Result<Option<String>, ApiError> {
 fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let get = |e: sqlx::Error| sql_error(e);
     let id: Uuid = r.try_get("id").map_err(get)?;
-    let number: Option<i32> = r.try_get("number").map_err(get)?;
+    let version = |column: &str| {
+        r.try_get::<Option<i32>, _>(column)
+            .map_err(get)?
+            .map(u32::try_from)
+            .transpose()
+            .map_err(|_| internal("a stored number is out of range"))
+    };
     let state: String = r.try_get("state").map_err(get)?;
     let wait: Option<String> = r.try_get("wait_reason").map_err(get)?;
     let parameters: String = r.try_get("parameters").map_err(get)?;
@@ -284,10 +301,8 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         id: RunId::from_uuid(id).to_string(),
         job_id: JobId::from_uuid(r.try_get("job_id").map_err(get)?).to_string(),
         job_name: r.try_get("job_name").map_err(get)?,
-        job_version: number
-            .map(u32::try_from)
-            .transpose()
-            .map_err(|_| internal("a stored number is out of range"))?,
+        job_version: version("number")?,
+        first_job_version: version("first_number")?,
         state: run_state_text(&state).to_owned(),
         wait_reason: wait.map(|w| known(&w, |t| WaitReason::parse(t).map(WaitReason::as_str))),
         trigger_kind: known(&r.try_get::<String, _>("trigger_kind").map_err(get)?, |t| {
@@ -399,13 +414,14 @@ impl Jobs {
 
     async fn run_job(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         job: &str,
         key: Option<String>,
         body: &[u8],
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
+        let caller = by.caller;
         let body: RunJob = if body.trim_ascii().is_empty() {
             RunJob::default()
         } else {
@@ -416,8 +432,37 @@ impl Jobs {
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let row = self.readable(&mut tx, &caller, ws, job, true).await?;
-        if !self.may(&caller, "run", ws, row.owner).await? {
+        let target = Target::read(&mut tx, job).await?;
+        let mut attempt = audited::Attempt::begin(tx)
+            .await
+            .map_err(|HttpError(e)| e)?;
+        let made = self
+            .run_in(
+                attempt.tx(),
+                &by,
+                ws,
+                job,
+                (key.as_deref(), body),
+                reservation.as_ref(),
+            )
+            .await;
+        let answer = by.end(attempt, &RUN_JOB, target.object(), made).await?;
+        Ok(answer.into_response())
+    }
+
+    /// The manual run, in its transaction, with the answer of its `key`.
+    async fn run_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        job: &str,
+        (key, body): (Option<&str>, RunJob),
+        reservation: Option<&idempotency::Reservation>,
+    ) -> Result<StoredAnswer, ApiError> {
+        let caller = &by.caller;
+        let row = self.readable(tx, caller, ws, job, true).await?;
+        if !self.may(caller, "run", ws, row.owner).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Running this job needs RUN on it.",
@@ -429,8 +474,8 @@ impl Jobs {
             .map_err(|_| internal("run parameters do not serialize"))?;
         // A key that made a run answers it before the body is checked against today's definition, which may
         // no longer take the same values. The job's row is locked, so no other call makes one meanwhile.
-        let made = match &key {
-            Some(key) => replayed(&mut tx, row.id, key, caller.principal_id, &asked).await?,
+        let made = match key {
+            Some(key) => replayed(tx, row.id, key, caller.principal_id, &asked).await?,
             None => None,
         };
         let run_id = if let Some(id) = made {
@@ -442,7 +487,7 @@ impl Jobs {
                 "SELECT pg_advisory_xact_lock({ADMISSION})"
             )))
             .bind(row.id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
             let id = Uuid::now_v7();
@@ -463,8 +508,8 @@ impl Jobs {
         .bind(caller.principal_id)
         .bind(row.run_as)
         .bind(serde_json::to_value(&parameters).map_err(|_| internal("run parameters do not serialize"))?)
-        .bind(&key)
-        .fetch_one(&mut *tx)
+        .bind(key)
+        .fetch_one(&mut **tx)
         .await
         .map_err(sql_error)?;
             // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
@@ -472,7 +517,7 @@ impl Jobs {
                 "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
             )))
             .bind(row.id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await
             .map_err(sql_error)?;
             if active > MAX_ACTIVE_RUNS {
@@ -488,21 +533,26 @@ impl Jobs {
                 "trigger_kind": TriggerKind::Manual.as_str(),
             });
             event(
-                &mut tx,
-                &holder(&caller, ws),
-                actor(&caller),
+                tx,
+                &holder(caller, ws),
+                actor(caller),
                 id,
                 "run.state",
                 detail,
             )
             .await
             .map_err(store_error)?;
-            insert_root_attempts(&mut tx, caller.org_id, ws, id, row.version_id, &definition)
+            insert_root_attempts(tx, caller.org_id, ws, id, row.version_id, &definition)
                 .await
                 .map_err(sql_error)?;
+            let run = RunId::from_uuid(id).to_string();
+            let trigger = TriggerKind::Manual.as_str();
+            let details = [("run_id", run.as_str()), ("trigger", trigger)];
+            by.job(tx, &RUN_JOB, (row.id, &row.name), &[], &details)
+                .await?;
             id
         };
-        let run = Self::find_run(&mut tx, run_id)
+        let run = Self::find_run(tx, run_id)
             .await?
             .ok_or_else(|| internal("the run just inserted is not found"))?;
         let location = format!("/api/v1/w/{}/runs/{}", WorkspaceId::from_uuid(ws), run.id);
@@ -511,8 +561,8 @@ impl Jobs {
             serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
         )
         .location(location);
-        idempotency::commit(tx, reservation.as_ref(), &answer).await?;
-        Ok(answer.into_response())
+        idempotency::store_answer(tx, reservation, &answer).await?;
+        Ok(answer)
     }
 
     pub(crate) async fn find_run(tx: &mut TenantTx, run: Uuid) -> Result<Option<Run>, ApiError> {
@@ -531,7 +581,7 @@ impl Jobs {
     /// Pauses (`paused`) or resumes the job: its flag and its triggers, one version up; no change when it is so.
     async fn set_paused(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         job: &str,
         paused: bool,
@@ -539,11 +589,41 @@ impl Jobs {
     ) -> Result<Response, ApiError> {
         let mut tx = self
             .store
-            .workspace(caller.org_id, ws)
+            .workspace(by.caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let row = self.readable(&mut tx, &caller, ws, job, true).await?;
-        if !self.may(&caller, "manage", ws, row.owner).await? {
+        let target = Target::read(&mut tx, job).await?;
+        let entry = if paused { &PAUSE_JOB } else { &RESUME_JOB };
+        let mut attempt = audited::Attempt::begin(tx)
+            .await
+            .map_err(|HttpError(e)| e)?;
+        let made = self
+            .set_paused_in(
+                attempt.tx(),
+                &by,
+                ws,
+                job,
+                (paused, entry),
+                reservation.as_ref(),
+            )
+            .await;
+        let job = by.end(attempt, entry, target.object(), made).await?;
+        Ok(with_etag(job))
+    }
+
+    /// The pause or resume, in its transaction.
+    async fn set_paused_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        job: &str,
+        (paused, entry): (bool, &'static RouteEntry),
+        reservation: Option<&idempotency::Reservation>,
+    ) -> Result<Job, ApiError> {
+        let caller = &by.caller;
+        let row = self.readable(tx, caller, ws, job, true).await?;
+        if !self.may(caller, "manage", ws, row.owner).await? {
             let verb = if paused { "Pausing" } else { "Resuming" };
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
@@ -552,17 +632,20 @@ impl Jobs {
         }
         if row.paused != paused {
             sqlx::query(
-                "UPDATE jobs SET paused = $2, version = version + 1, updated_at = now() WHERE id = $1",
+                "UPDATE jobs SET paused = $2, version = version + 1, updated_at = now(), \
+                                 resumed_at = CASE WHEN $2 THEN resumed_at ELSE now() END \
+                 WHERE id = $1",
             )
             .bind(row.id)
             .bind(paused)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
-            Self::turn_triggers(&mut tx, row.id, !paused).await?;
+            Self::turn_triggers(tx, row.id, !paused).await?;
+            by.job(tx, entry, (row.id, &row.name), &[], &[]).await?;
         }
         let id_text = JobId::from_uuid(row.id).to_string();
-        let row = Self::find(&mut tx, &id_text, false)
+        let row = Self::find(tx, &id_text, false)
             .await?
             .ok_or_else(|| internal("the job just changed is not found"))?;
         let job = job_of(&row)?;
@@ -571,48 +654,81 @@ impl Jobs {
             serde_json::to_value(&job).map_err(|_| internal("a job does not serialize"))?,
         )
         .etag(format!("\"{}\"", job.version));
-        idempotency::commit(tx, reservation.as_ref(), &answer).await?;
-        Ok(with_etag(job))
+        idempotency::store_answer(tx, reservation, &answer).await?;
+        Ok(job)
     }
 
     async fn cancel_run(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         run: &str,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
-        let mut tx = self
+        let id = run.parse::<RunId>().map_err(|_| run_not_found(run))?;
+        let tx = self
             .store
-            .workspace(caller.org_id, ws)
+            .workspace(by.caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        self.readable_run(&mut tx, &caller, ws, run).await?;
-        let id = run
-            .parse::<RunId>()
-            .map_err(|_| run_not_found(run))?
-            .as_uuid();
-        if !self.may_run(&mut tx, &caller, ws, id).await? {
+        let mut attempt = audited::Attempt::begin(tx)
+            .await
+            .map_err(|HttpError(e)| e)?;
+        let made = self
+            .cancel_in(
+                attempt.tx(),
+                &by,
+                ws,
+                (run, id.as_uuid()),
+                reservation.as_ref(),
+            )
+            .await;
+        let id = id.to_string();
+        let object = Object {
+            kind: "run",
+            id: Some(&id),
+            name: None,
+        };
+        let (answer, end) = by.end(attempt, &CANCEL_RUN, object, made).await?;
+        if let Some(end) = end {
+            end.count(&self.metrics);
+        }
+        Ok(answer.into_response())
+    }
+
+    /// The cancel, in its transaction, with the run's end for the caller to count after the commit.
+    async fn cancel_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        (run, id): (&str, Uuid),
+        reservation: Option<&idempotency::Reservation>,
+    ) -> Result<(StoredAnswer, Option<RunEnd>), ApiError> {
+        let caller = &by.caller;
+        self.readable_run(tx, caller, ws, run).await?;
+        if !self.may_run(tx, caller, ws, id).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Cancelling this run needs RUN on its job.",
             ));
         }
-        let end = outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), id)
+        let (cancelled, end) = outcome::cancel(tx, &holder(caller, ws), actor(caller), id)
             .await
             .map_err(store_error)?;
-        let run = Self::find_run(&mut tx, id)
+        let run = Self::find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just cancelled is not found"))?;
+        if cancelled {
+            by.run(tx, &CANCEL_RUN, id, &[("job_id", &run.job_id)])
+                .await?;
+        }
         let answer = StoredAnswer::new(
             StatusCode::OK,
             serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
         );
-        idempotency::commit(tx, reservation.as_ref(), &answer).await?;
-        if let Some(end) = end {
-            end.count(&self.metrics);
-        }
-        Ok(answer.into_response())
+        idempotency::store_answer(tx, reservation, &answer).await?;
+        Ok((answer, end))
     }
 
     async fn list_runs(
@@ -623,15 +739,7 @@ impl Jobs {
         raw: Option<&str>,
     ) -> Result<Page<Run>, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
-        let job = query
-            .job
-            .as_deref()
-            .map(|text| {
-                text.parse::<JobId>()
-                    .map(|id| id.as_uuid())
-                    .map_err(|_| bad_field("job", "is a `job_` id"))
-            })
-            .transpose()?;
+        let job = query.job.as_deref().map(JobFilter::parse).transpose()?;
         if let Some(state) = query.state.as_deref()
             && RunState::parse(state).is_none()
         {
@@ -667,7 +775,10 @@ impl Jobs {
             text.push_str(&format!(" AND {OWN_RUNS}"));
         }
         if job.is_some() {
-            text.push_str(&format!(" AND r.job_id = ${}", next()));
+            let (id, name) = (next(), next());
+            text.push_str(&format!(
+                " AND r.job_id = coalesce(${id}, (SELECT id FROM jobs WHERE name_key = ${name}))"
+            ));
         }
         if query.state.is_some() {
             text.push_str(&format!(" AND r.state = ${}", next()));
@@ -690,7 +801,7 @@ impl Jobs {
             sql = sql.bind(only);
         }
         if let Some(job) = job {
-            sql = sql.bind(job);
+            sql = sql.bind(job.id).bind(job.name_key);
         }
         if let Some(state) = &query.state {
             sql = sql.bind(state);
@@ -980,13 +1091,14 @@ where
         .mount(
             &RUN_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   headers: HeaderMap,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
-                run.run_job(caller, ws, &job, idempotency_key(&headers), &body, reservation)
+                run.run_job(by, ws, &job, idempotency_key(&headers), &body, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -994,12 +1106,13 @@ where
         .mount(
             &PAUSE_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 pause
-                    .set_paused(caller, ws, &job, true, reservation)
+                    .set_paused(by, ws, &job, true, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -1007,12 +1120,13 @@ where
         .mount(
             &RESUME_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 resume
-                    .set_paused(caller, ws, &job, false, reservation)
+                    .set_paused(by, ws, &job, false, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -1020,12 +1134,13 @@ where
         .mount(
             &CANCEL_RUN,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, run)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 cancel
-                    .cancel_run(caller, ws, &run, reservation)
+                    .cancel_run(by, ws, &run, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -1033,13 +1148,14 @@ where
         .mount(
             &REPAIR_RUN,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, run)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 repair
-                    .repair_run(caller, ws, &run, &body, reservation)
+                    .repair_run(by, ws, &run, &body, reservation)
                     .await
                     .map_err(HttpError)
             },

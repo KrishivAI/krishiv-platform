@@ -13,15 +13,18 @@
 //! - [`sigv4`]: AWS Signature Version 4 for the `static` and `sts` backends.
 //! - [`s3`]: an S3-compatible store behind an injected [`S3Transport`], and key mode `static` on it.
 //! - [`sts`]: key mode `sts`, keys from `AssumeRole` scoped by lock 1, with the cutter's cache.
+//! - [`KeyRecorder`]: where `sts` records each key before it hands it out.
 
 pub mod checksum;
 mod error;
 pub mod folder;
+mod limits;
 mod mode;
 mod object;
 pub mod policy;
 mod prefix;
 mod read_url;
+mod record;
 pub mod s3;
 pub mod sigv4;
 pub mod sts;
@@ -36,6 +39,7 @@ pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
 pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
 pub use read_url::{ReadUrl, check_read_url};
+pub use record::{KeyCut, KeyRecorder, RecordError};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
 pub use upload::{
@@ -182,6 +186,23 @@ pub trait StorageBackend: Send + Sync {
         max: u64,
     ) -> impl Future<Output = Result<[u8; 32], StorageError>> + Send;
 
+    /// Exactly the `len` bytes from byte `offset` of the object at one exact key, with the backend's own key, for
+    /// a caller that brings a large object over in pieces and knows its size and `etag` from [`Self::stat`]. No
+    /// bytes for a `len` of 0. [`StorageError::NotFound`] when it is not there; [`StorageError::BadResponse`] when
+    /// the object ends before `offset + len`, or on S3 when it no longer has `etag`.
+    ///
+    /// The folder store does **not** compare `etag`: it is the hash of the whole file, so each piece would cost the
+    /// whole file. A caller there reads a key nothing writes twice, or hashes the bytes it brought over.
+    ///
+    /// **Cost:** one `GetObject` on S3; up to `len` bytes are held.
+    fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> impl Future<Output = Result<Vec<u8>, StorageError>> + Send;
+
     /// Whether this store's `ETag` is the SHA-256 of the object's bytes (the folder store), so two objects with
     /// the same `ETag` hold the same bytes. `false` on S3, where an `ETag` is not a content hash a caller may rely on.
     fn etag_is_content_sha256(&self) -> bool {
@@ -239,6 +260,7 @@ pub trait StorageBackend: Send + Sync {
     /// Starts an upload in parts onto the staging key `key`, each part to carry its own SHA-256 and the
     /// object to get the store's composite; the upload id. Every upload call is checked by [`check_upload`]
     /// and signed with a key cut for `request` (mode `write` on `key` alone).
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`]: nobody could send its parts.
     fn start_upload(
         &self,
         request: &KeyRequest,
@@ -401,6 +423,48 @@ async fn within_write_timeout(
                 key: key.to_string(),
             })
         })
+}
+
+/// The shape of a key the task-log writes take: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>`,
+/// every segment non-empty and none starting with `.`. `platformd`'s `task_logs` builds it; change the two together.
+fn check_log_chunk(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, task, attempt, chunk]
+            if [org, ws, volume, run, task, attempt, chunk]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one chunk of a task log, o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>",
+        })
+    }
+}
+
+/// The shape of the folder the removal of a run's logs takes: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/`, every segment
+/// non-empty and none starting with `.`, so it reaches the logs of one run and nothing beside them.
+fn check_run_logs(folder: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = folder.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, ""]
+            if [org, ws, volume, run]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && folder.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: folder.to_string(),
+            expected: "the logs of one run, o/<org>/w/<ws>/v/<volume>/jobs/<run>/",
+        })
+    }
 }
 
 /// The check every backend runs first in [`StorageBackend::put_new`], so it holds in the key modes with no lock 1

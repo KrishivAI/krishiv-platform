@@ -7,7 +7,7 @@
 //! `succeeded` where the compute is there already; a refusal writes nothing. The create (slice 1c): `201` with
 //! the compute and its `Location`, its defaults, each refusal's class.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
@@ -18,26 +18,35 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::Outcome;
+use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
-    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
+    self, AdminMember, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, JobRefused,
+    MOST_JOB_COMPUTES, MemberAdmin, NewJobCompute, Privilege, SetupCompute, Started,
 };
 use krishiv_platform_computes::engine::{EngineCatalog, Version};
 use krishiv_platform_computes::operations::{self, EndAnswer};
+use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
+use krishiv_platform_computes::resource_groups::{self, MemberGroups};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
-use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::start::{Outside, ask_stop};
+use krishiv_platform_computes::statement_api::{
+    ConnectEngine, ConnectSessions, KEEP_EVERY, RunDecision, StatementAccess,
+};
+use krishiv_platform_engine_client::{AdminClient, fake, proto};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -115,6 +124,15 @@ impl ComputeAccess for Access {
         })
     }
 
+    /// Every principal but the one of the sessions' test, [`AGENT`], is a person.
+    fn agents<'a>(
+        &'a self,
+        _org_id: Uuid,
+        principals: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashSet<Uuid>, ApiError>> {
+        Box::pin(async move { Ok(principals.iter().copied().filter(|p| *p == AGENT).collect()) })
+    }
+
     fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
         Box::pin(async move { Ok(self.outside_now()) })
     }
@@ -131,6 +149,42 @@ impl ComputeAccess for Access {
                 name: "Asha".to_owned(),
             })
         })
+    }
+}
+
+/// The one agent.
+const AGENT: Uuid = Uuid::from_u128(0xa9e7);
+
+/// The members' admin service, at one address; none until a test sets it.
+#[derive(Default)]
+struct Engine(Mutex<Option<String>>);
+
+impl Engine {
+    /// A fake engine that every member now answers with.
+    async fn serve(&self) -> Result<fake::Fake, Box<dyn Error>> {
+        let (fake, address) = fake::serve().await?;
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(address.to_string());
+        Ok(fake)
+    }
+
+    fn address(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl MemberAdmin for Engine {
+    fn client<'a>(&'a self, _member: &'a AdminMember) -> BoxFuture<'a, Option<AdminClient>> {
+        Box::pin(async move { AdminClient::connect_lazy(&self.address()?, None).ok() })
+    }
+
+    fn trust_roots(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move { self.address().map(|_| "the roots".to_owned()) })
     }
 }
 
@@ -164,6 +218,7 @@ struct World {
     ws: Uuid,
     principal: Uuid,
     access: Arc<Access>,
+    engine: Arc<Engine>,
     app: Router,
     metrics: Arc<Metrics>,
 }
@@ -214,7 +269,9 @@ impl World {
         .await?;
         tx.commit().await?;
         let access = Arc::new(Access::default());
-        let api = ComputeApi::new(db.store.clone(), access.clone(), rules);
+        let engine = Arc::new(Engine::default());
+        let mut api = ComputeApi::new(db.store.clone(), access.clone(), rules);
+        api.engine = Some(Arc::clone(&engine) as Arc<dyn MemberAdmin>);
         let metrics = Arc::clone(&api.metrics);
         let table = RouteTable::new(compute_api::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
@@ -232,6 +289,7 @@ impl World {
             ws,
             principal: Uuid::new_v4(),
             access,
+            engine,
             app,
             metrics,
         })
@@ -308,6 +366,37 @@ impl World {
         .bind(self.ws)
         .bind(compute)
         .bind(endpoints)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The pass wrote every member on `engine_version` the compute's group document of now.
+    async fn hold_limits(&self, compute: Uuid, engine_version: &str) -> TestResult {
+        let key = ComputeKey {
+            org_id: self.org,
+            workspace_id: self.ws,
+            compute_id: compute,
+        };
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let (document, _) = resource_groups::compute_document(&mut tx, &key, Some(engine_version))
+            .await?
+            .ok_or("a local compute takes groups")?;
+        let stamp = MemberGroups {
+            limits_version: resource_groups::version(&document),
+            document,
+        }
+        .stamp();
+        sqlx::query(
+            "UPDATE compute_members SET groups_version = $4 WHERE org_id = $1 AND workspace_id = $2 \
+             AND compute_id = $3 AND engine_version = $5",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(compute)
+        .bind(stamp)
+        .bind(engine_version)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -516,6 +605,49 @@ async fn one_compute_by_name_with_its_generation_and_no_cache() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_capabilities_follow_the_serving_members_engine_and_need_use() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl/capabilities", w.base());
+    let views = |on: bool| {
+        serde_json::json!({
+            "advisor": {"available": false, "since": null},
+            "sessions": {"available": on, "since": "0.3.0"},
+            "workload": {"available": on, "since": "0.3.0"},
+        })
+    };
+
+    // Stopped: no member answers for an engine.
+    let (status, headers, body) = w
+        .get(&uri, Some(w.principal), Some(("if-none-match", "*")))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(body["views"], views(false), "{body}");
+
+    w.running_member(id, r#"{"spark_connect": "db.example:15002"}"#)
+        .await?;
+    let (_, _, body) = w.read(&uri).await?;
+    assert_eq!(body["views"], views(true), "{body}");
+
+    // An engine before 0.3 lists neither sessions nor resource groups.
+    w.exec(
+        "UPDATE compute_members SET engine_version = '0.2.1' \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, body) = w.read(&uri).await?;
+    assert_eq!(body["views"], views(false), "{body}");
+
+    // Without `USE` the compute is absent; without a caller `401`.
+    w.access.set(id, vec![Privilege::Run]);
+    assert_eq!(w.read(&uri).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_running_compute_answers_its_serving_member() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
@@ -580,6 +712,57 @@ async fn a_running_compute_answers_its_serving_member() -> TestResult {
     assert_eq!(c["endpoints"], Value::Null);
     assert_eq!(c["wake"], Value::Null);
     assert_eq!(c["statements"]["reason"], "job_compute");
+    Ok(())
+}
+
+/// The events page: newest first by `seq`, only this compute's, the platform's own work without an actor and a
+/// principal's with its name; `RUN` without `USE` is hidden, so absent.
+#[tokio::test]
+async fn events_are_paged_newest_first_and_a_hidden_compute_has_none() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let other = w.compute("bi", "shared", 'f').await?;
+    let uri = format!("{}/etl/events", w.base());
+    let (status, _, page) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page, json!({"items": [], "next_page_token": null}));
+    let person = Uuid::new_v4();
+    let insert = format!(
+        "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, seq, reason, message, \
+             actor, at) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'etl', n.seq, n.reason, n.message, n.actor, '2026-12-12T13:05:00Z' \
+         FROM (VALUES (1, 'MemberCreated', 'member created (start)', 'platform'), \
+             (2, 'MemberFailed', 'exited with status 1', 'platform'), \
+             (3, 'MemberCreated', 'member created (start)', '{person}')) n (seq, reason, message, actor)"
+    );
+    w.exec(&insert, id).await?;
+    w.exec(&insert, other).await?;
+    let (_, _, page) = w.read(&format!("{uri}?page_size=2")).await?;
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(2), "{page}");
+    assert_eq!(page["items"][0]["seq"], 3);
+    assert_eq!(page["items"][0]["actor"]["name"], "Asha");
+    assert_eq!(
+        page["items"][0]["actor"]["id"],
+        PersonId::from_uuid(person).to_string()
+    );
+    assert_eq!(
+        page["items"][1],
+        json!({"seq": 2, "reason": "MemberFailed", "message": "exited with status 1", "actor": null,
+            "at": "2026-12-12T13:05:00Z"})
+    );
+    let token = page["next_page_token"].as_str().ok_or("a next page")?;
+    let (_, _, last) = w
+        .read(&format!("{uri}?page_size=2&page_token={token}"))
+        .await?;
+    assert_eq!(last["items"].as_array().map(Vec::len), Some(1), "{last}");
+    assert_eq!(last["items"][0]["seq"], 1);
+    assert_eq!(last["next_page_token"], Value::Null);
+
+    w.access.set(id, vec![Privilege::Run]);
+    let (status, _, _) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = w.read(&format!("{}/none/events", w.base())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     Ok(())
 }
 
@@ -1056,6 +1239,142 @@ async fn a_stop_with_a_live_member_waits_and_a_start_cancels_it() -> TestResult 
     // The member still runs and takes new sessions: the start is there at once.
     assert_eq!(start["state"], "succeeded");
     assert_eq!(w.claim(id).await?.1, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_stores_the_size_and_answers_with_its_mode() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let medium = json!({ "size": "M" });
+
+    // Stopped: the size is written and the operation is done at once.
+    let (status, headers, body) = w.json("POST", &uri, &medium, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(headers.contains_key(header::LOCATION));
+    assert_eq!(body["kind"], "compute.resize");
+    assert_eq!(body["state"], "succeeded");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let (cause, held, desired, generation) = w.claim(id).await?;
+    assert_eq!((cause, held, desired.as_str()), (None, None, "stopped"));
+
+    // Running: the pass is left the cause, and the operation waits for a member of the new size.
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    w.exec(
+        "UPDATE compute_members SET size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "S" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        body["state"], "succeeded",
+        "the member has that size: {body}"
+    );
+    let (status, _, body) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+    assert_eq!(body["progress"]["mode"], "stop_start");
+    let resize = op_id(&body)?;
+    let (cause, held, _, moved) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("resize"));
+    assert!(held.is_some() && moved > generation);
+
+    // The same ask and a `:start` answer the resize in flight.
+    let (_, _, again) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(op_id(&again)?, resize);
+    let (_, _, start) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(op_id(&start)?, resize);
+    assert_eq!(w.claim(id).await?.0.as_deref(), Some("resize"));
+    Ok(())
+}
+
+/// A stop-then-start resize whose new member failed: asking for the stored size again does not say it is done.
+#[tokio::test]
+async fn a_resize_to_the_stored_size_with_no_member_of_it_does_not_succeed() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let large = json!({ "size": "L" });
+    w.json("POST", &uri, &large, None).await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &large, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+
+    // With a start in flight the same ask answers with it, and does not cancel it.
+    let other = w.compute("job", "shared", 'j').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        other,
+    )
+    .await?;
+    let (_, _, start) = w.post(&format!("{}/job:start", w.base())).await?;
+    assert_eq!(start["state"], "running", "{start}");
+    let stored = json!({ "size": "S" });
+    let (_, _, same) = w
+        .json("POST", &format!("{}/job:resize", w.base()), &stored, None)
+        .await?;
+    assert_eq!(op_id(&same)?, op_id(&start)?, "{same}");
+    assert!(w.claim(other).await?.1.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_past_the_owners_policy_is_refused_and_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    a_person_under_a_policy(&w, 5).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET max_size = 'M' WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let before = w.claim(id).await?.3;
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "L" }), None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(
+        answer
+            .to_string()
+            .contains("KRISHIV_COMPUTE_POLICY_VIOLATION"),
+        "{answer}"
+    );
+    assert_eq!(w.claim(id).await?.3, before);
+    let (status, _, answer) = w.json("POST", &uri, &json!({ "size": "M" }), None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_refuses_a_bad_body_and_needs_manage() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    for body in [
+        json!({}),
+        json!({ "size": "huge" }),
+        json!({ "size": "M", "x": 1 }),
+    ] {
+        let (status, _, answer) = w.json("POST", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    let (status, _, answer) = w
+        .json("POST", &uri, &json!({ "size": "medium" }), None)
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     Ok(())
 }
 
@@ -1785,7 +2104,9 @@ async fn auto_never_holds_a_field_that_a_person_named() -> TestResult {
         made["effective"],
         serde_json::json!({ "idle_timeout": 600, "concurrency": 6 })
     );
-    assert_eq!(made["enforcement"]["concurrency"], "pending");
+    // RT2-c: a local compute's members get the platform's group document, so Auto's value is in force from the
+    // start: the first value it applies is `concurrency_max`, here 6.
+    assert_eq!(made["enforcement"]["concurrency"], "locked");
 
     let id = made["id"]
         .as_str()
@@ -1929,6 +2250,60 @@ async fn a_compute_of_0_1_and_a_registered_one_are_fixed() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_limits_are_locked_only_while_every_running_member_holds_them() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    let change = serde_json::json!({ "limits": { "time_limit_seconds": 60, "max_queued": 3 } });
+    let (status, _, after) = w.json("PATCH", &uri, &change, None).await?;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(
+        after["enforcement"]["time_limit_seconds"], "pending",
+        "no member yet"
+    );
+    assert_eq!(after["enforcement"]["max_queued"], "locked", "{after}");
+
+    // A member on engine 0.4 takes `perQueryExecutionTimeLimit`.
+    w.running_member(id, r#"{"spark_connect": "db.example:15002"}"#)
+        .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    for limit in ["time_limit_seconds", "max_queued"] {
+        assert_eq!(c["enforcement"][limit], "pending", "no document yet: {c}");
+    }
+    // The pass wrote it the group document.
+    w.hold_limits(id, "0.4.0").await?;
+    let (_, _, c) = w.read(&uri).await?;
+    for limit in ["time_limit_seconds", "max_queued"] {
+        assert_eq!(c["enforcement"][limit], "locked", "{c}");
+    }
+
+    // A limit is edited: the member holds the older document until the pass writes the new one.
+    let change = serde_json::json!({ "limits": { "max_queued": 5 } });
+    let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    assert_eq!(c["enforcement"]["max_queued"], "pending", "{c}");
+    w.hold_limits(id, "0.4.0").await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["enforcement"]["max_queued"], "locked", "{c}");
+
+    // A second live member on 0.2 would refuse the key, so its document leaves the limit out.
+    w.running_member(id, r#"{"spark_connect": "db.example:15012"}"#)
+        .await?;
+    w.exec(
+        "UPDATE compute_members SET engine_version = '0.2.1' WHERE org_id = $1 AND workspace_id = $2 \
+         AND id = (SELECT id FROM compute_members WHERE compute_id = $3 \
+                   AND client_endpoints->>'spark_connect' = 'db.example:15012')",
+        id,
+    )
+    .await?;
+    w.hold_limits(id, "0.2.1").await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["enforcement"]["time_limit_seconds"], "pending", "{c}");
+    assert_eq!(c["enforcement"]["max_queued"], "locked", "{c}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
@@ -1954,8 +2329,9 @@ async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() ->
     assert_eq!(
         after["enforcement"],
         serde_json::json!({ "concurrency": "pending", "memory_per_query_bytes": null,
-                            "time_limit_seconds": "pending", "max_queued": "pending" }),
-        "no limit reaches a member yet"
+                            "time_limit_seconds": "pending", "max_queued": "locked" }),
+        "the group document holds the limits an admin named (max_queued), not one stored by 0.1 (concurrency); \
+         no member enforces a time limit yet"
     );
     assert_eq!(
         after["generation"],
@@ -3055,8 +3431,10 @@ mod auto_loop {
             serde_json::json!({ "idle_timeout": 450 })
         );
         let text = metrics.render();
+        // Both of the held compute's steps wait on its claim row: the idle one and, its members taking the group
+        // document, the concurrency one.
         assert!(
-            text.contains("krishiv_platform_auto_step_errors_total 1"),
+            text.contains("krishiv_platform_auto_step_errors_total 2"),
             "{text}"
         );
         Ok(())
@@ -3136,6 +3514,12 @@ mod auto_loop {
 
         let w = World::new().await?;
         let key = auto_compute(&w, "etl", 'h').await?;
+        // A Kubernetes compute's members do not take the group document yet (KB1-h).
+        w.exec(
+            "UPDATE computes SET backend = 'kubernetes' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
         let now = Timestamp::now();
         let m = member(&w, &key, "running").await?;
         full_with_a_queue(&w, &key, m, now).await?;
@@ -3179,7 +3563,7 @@ mod auto_loop {
         let dead = member(&w, &key, "stopped").await?;
         live(&w, &key, dead, "d0", now, 600, Some(600)).await?;
         live(&w, &key, dead, "d1", now, 600, None).await?;
-        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let loop_ = steps(&w, 86_400)?;
         assert_eq!(
             loop_
                 .concurrency_step(&key, now, &mut HashMap::new())
@@ -3266,7 +3650,7 @@ mod auto_loop {
         assert_eq!(status, StatusCode::OK, "{c}");
         let (_, _, since) = stored(&w, &key).await?;
         assert!(!since.starts_with("2026-12-10"), "{since}");
-        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let loop_ = steps(&w, 86_400)?;
         assert_eq!(
             loop_
                 .concurrency_step(&key, now, &mut HashMap::new())
@@ -3305,8 +3689,7 @@ mod auto_loop {
             IdleRange::up_to(86_400)?,
             S,
             Some(Arc::clone(&metrics)),
-        )
-        .assume_concurrency_enforced();
+        );
         let mut tx = w.db.store.cross_organization().await?;
         loop_.run(&mut tx, now).await?;
         tx.rollback().await?;
@@ -3356,7 +3739,7 @@ mod auto_loop {
             .execute(&mut admin)
             .await?;
         }
-        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let loop_ = steps(&w, 86_400)?;
         let step = loop_
             .concurrency_step(&key, now, &mut HashMap::new())
             .await?;
@@ -3380,6 +3763,278 @@ mod auto_loop {
                 .await?,
             ConcurrencyStep::Held(Hold::Oom)
         );
+        Ok(())
+    }
+}
+
+/// What the routes that ask a member's engine answer.
+mod engine_views {
+    use super::*;
+
+    const ENDPOINTS: &str = r#"{"spark_connect": "db.example:15002"}"#;
+
+    fn session(id: &str, principal: Uuid, opened_at: i64, running: i64) -> proto::AdminSession {
+        let at = |seconds| Some(proto::Timestamp { seconds, nanos: 0 });
+        proto::AdminSession {
+            session_id: id.to_owned(),
+            principal: principal.to_string(),
+            transport: "connect".to_owned(),
+            state: "open".to_owned(),
+            created: at(opened_at),
+            last_active: at(opened_at + 60),
+            queries_running: running,
+            ..Default::default()
+        }
+    }
+
+    fn ids<'a>(body: &'a Value, field: &str) -> Vec<&'a str> {
+        body["items"]
+            .as_array()
+            .map(|items| items.iter().filter_map(|i| i[field].as_str()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A running compute `etl` and the fake engine of its member.
+    async fn running(w: &World) -> Result<(Uuid, fake::Fake), Box<dyn Error>> {
+        let id = w.compute("etl", "shared", 'e').await?;
+        w.running_member(id, ENDPOINTS).await?;
+        Ok((id, w.engine.serve().await?))
+    }
+
+    #[tokio::test]
+    async fn every_view_refuses_in_the_same_order() -> TestResult {
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        for view in ["sessions", "workload"] {
+            let uri = format!("{}/etl/{view}", w.base());
+            let refused = async |status: StatusCode, of: &str| -> TestResult {
+                let (got, headers, body) = w.read(&uri).await?;
+                assert_eq!((got, class(&body)), (status, of), "{view}: {body}");
+                assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{view}");
+                Ok(())
+            };
+            refused(StatusCode::CONFLICT, "KRISHIV_COMPUTE_NOT_RUNNING").await?;
+            w.exec(
+                "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true' \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+                id,
+            )
+            .await?;
+            refused(StatusCode::NOT_FOUND, "KRISHIV_COMPUTE_VIEW_UNAVAILABLE").await?;
+            // Without `USE` it is a compute that is not there, whatever its engine.
+            w.access.set(id, vec![Privilege::Run]);
+            let (status, _, body) = w.read(&uri).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{view}: {body}");
+            assert_ne!(class(&body), "KRISHIV_COMPUTE_VIEW_UNAVAILABLE", "{view}");
+            assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
+            w.access
+                .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+            w.exec(
+                "UPDATE computes SET backend = 'local', url = NULL \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+                id,
+            )
+            .await?;
+        }
+
+        w.running_member(id, ENDPOINTS).await?;
+        for view in ["sessions", "workload"] {
+            // The member runs and nothing answers for it.
+            let (status, _, body) = w.read(&format!("{}/etl/{view}", w.base())).await?;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{view}: {body}");
+        }
+        w.exec(
+            "UPDATE compute_members SET engine_version = '0.2.1' \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            id,
+        )
+        .await?;
+        for view in ["sessions", "workload"] {
+            let (status, _, body) = w.read(&format!("{}/etl/{view}", w.base())).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{view}: {body}");
+            assert_eq!(class(&body), "KRISHIV_COMPUTE_VIEW_UNAVAILABLE", "{view}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_sessions_are_the_callers_own_without_manage_and_page_by_age() -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        let mut engines_own = session("engine", AGENT, 1, 0);
+        "krishiv-platform".clone_into(&mut engines_own.principal);
+        let mut closed = session("closed", w.principal, 2, 0);
+        "closed".clone_into(&mut closed.state);
+        fake.lock().admin_sessions = vec![
+            session("third", w.principal, 1_766_000_300, 0),
+            engines_own,
+            closed,
+            session("first", w.principal, 1_766_000_100, 1),
+            session("second", AGENT, 1_766_000_200, 0),
+        ];
+        let uri = format!("{}/etl/sessions", w.base());
+        let (status, headers, body) = w.read(&uri).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(ids(&body, "id"), ["first", "second", "third"], "{body}");
+        assert_eq!(
+            body["items"][0],
+            json!({
+                "id": "first",
+                "principal": {"kind": "person", "id": PersonId::from_uuid(w.principal).to_string(),
+                              "name": "Asha", "agent": false},
+                "client": "pyspark",
+                "opened_at": "2025-12-17T19:35:00Z",
+                "running": true,
+                "closable": true,
+            })
+        );
+        assert_eq!(body["items"][1]["principal"]["agent"], true, "{body}");
+        assert_eq!(body["items"][1]["idle_since"], "2025-12-17T19:37:40Z");
+
+        let (_, _, page) = w.read(&format!("{uri}?page_size=2")).await?;
+        assert_eq!(ids(&page, "id"), ["first", "second"]);
+        let token = page["next_page_token"].as_str().ok_or("a next page")?;
+        let (_, _, last) = w
+            .read(&format!("{uri}?page_size=2&page_token={token}"))
+            .await?;
+        assert_eq!(ids(&last, "id"), ["third"], "{last}");
+        assert_eq!(last["next_page_token"], Value::Null);
+
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        let (_, _, own) = w.read(&uri).await?;
+        assert_eq!(ids(&own, "id"), ["first", "third"], "{own}");
+        w.access.set(id, vec![Privilege::Use]);
+        assert_eq!(w.read(&uri).await?.0, StatusCode::FORBIDDEN);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_close_ends_the_session_and_answers_its_operation() -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        fake.lock().admin_sessions = vec![
+            session("mine", w.principal, 1_766_000_100, 0),
+            session("theirs", AGENT, 1_766_000_200, 0),
+        ];
+        let state = |of: &str| {
+            fake.lock()
+                .admin_sessions
+                .iter()
+                .find(|s| s.session_id == of)
+                .map(|s| s.state.clone())
+        };
+        let close = |of: &str| format!("{}/etl/sessions/{of}:close", w.base());
+
+        // With `RUN` alone another's session is one that is not there, and stays open.
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        assert_eq!(w.post(&close("theirs")).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(state("theirs").as_deref(), Some("open"));
+        let (status, _, body) = w.post(&close("mine")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(state("mine").as_deref(), Some("killed"));
+        // Closed, it is not listed, so a second close finds none.
+        assert_eq!(w.post(&close("mine")).await?.0, StatusCode::NOT_FOUND);
+
+        w.access
+            .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+        let (status, _, body) = w.post(&close("theirs")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(state("theirs").as_deref(), Some("killed"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_close_that_fails_leaves_its_record() -> TestResult {
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        let uri = format!("{}/etl/sessions/any:close", w.base());
+        let (status, _, body) = w.post(&uri).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        // The member runs and nothing answers for it.
+        w.running_member(id, ENDPOINTS).await?;
+        let (status, _, body) = w.post(&uri).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(
+            audit(&w).await?.0,
+            [
+                serde_json::json!([
+                    "compute.session_close",
+                    "failed",
+                    "KRISHIV_COMPUTE_NOT_RUNNING"
+                ]),
+                serde_json::json!(["compute.session_close", "failed", "unavailable"]),
+            ]
+        );
+        // Without the right to close, the one record is the access check's.
+        w.access.set(id, vec![Privilege::Use]);
+        assert_eq!(w.post(&uri).await?.0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            audit(&w).await?.0[2..],
+            [serde_json::json!([
+                "compute.session_close",
+                "denied",
+                "permission_denied"
+            ])]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_workload_shows_its_counters_with_manage_and_pages_by_the_engines_token()
+    -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        fake.lock().resource_groups = ["root", "root.a", "root.b"]
+            .map(|group| proto::ResourceGroup {
+                group_id: group.to_owned(),
+                running: Some(0),
+                ..Default::default()
+            })
+            .into();
+        let uri = format!("{}/etl/workload", w.base());
+        let (status, headers, first) = w.read(&uri).await?;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(ids(&first, "group_id"), ["root", "root.a"]);
+        assert_eq!(first["items"][0]["running"], 0, "{first}");
+        let token = first["next_page_token"].as_str().ok_or("a next page")?;
+        let next = format!("{uri}?page_token={token}");
+        let (_, _, last) = w.read(&next).await?;
+        assert_eq!(ids(&last, "group_id"), ["root.b"], "{last}");
+        assert_eq!(last["next_page_token"], Value::Null);
+
+        // The counters are for `MANAGE`; the groups' settings for `USE`.
+        w.access.set(id, vec![Privilege::Use]);
+        let (_, _, settings) = w.read(&uri).await?;
+        assert_eq!(ids(&settings, "group_id"), ["root", "root.a"]);
+        assert_eq!(settings["items"][0]["running"], Value::Null, "{settings}");
+
+        // A token the engine no longer knows, and one of a member that is gone, are the caller's to drop.
+        fake.lock().resource_groups.clear();
+        assert_eq!(w.read(&next).await?.0, StatusCode::BAD_REQUEST);
+        w.exec(
+            "UPDATE compute_members SET id = gen_random_uuid() \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            id,
+        )
+        .await?;
+        assert_eq!(w.read(&next).await?.0, StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_trust_roots_are_one_pem_answer() -> TestResult {
+        let w = World::new().await?;
+        let uri = format!("/api/v1/w/{}/trust-roots.pem", WorkspaceId::from_uuid(w.ws));
+        assert_eq!(w.read(&uri).await?.0, StatusCode::SERVICE_UNAVAILABLE);
+        w.engine.serve().await?;
+        let (status, headers, _) = w.read(&uri).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "application/x-pem-file");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
         Ok(())
     }
 }
@@ -3593,5 +4248,354 @@ async fn a_policy_is_checked_on_create_and_a_null_patch_removes_a_restriction() 
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert_eq!(patched["sizes_allowed"], Value::Null);
     assert_eq!(patched["max_computes"], 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let run_id = Uuid::now_v7();
+    let size = rules()?
+        .sizes
+        .all()
+        .first()
+        .map(|s| s.name.clone())
+        .ok_or("no size")?;
+    let asked = NewJobCompute {
+        org_id: w.org,
+        workspace_id: w.ws,
+        run_id,
+        run_as: w.principal,
+        size: &size,
+        outside: Outside {
+            plan: false,
+            spending_cap: false,
+            quota: false,
+            org_certificate_issued: true,
+            in_operations_workspace: false,
+        },
+    };
+    // Two at once, as two copies of the scheduler ask.
+    let (made, again) = tokio::join!(api.make_job_compute(&asked), api.make_job_compute(&asked));
+    let made = started(made)?;
+    assert_eq!(made, started(again)?, "one compute per run");
+
+    let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        held.iter()
+            .map(|c| (c.run_id, c.key.compute_id))
+            .collect::<Vec<_>>(),
+        vec![(run_id, made)]
+    );
+    let uri = format!("{}/job-{}", w.base(), run_id.simple());
+    let (status, _, body) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (&body["kind"], &body["state"], &body["profile"]),
+        (&json!("job"), &json!("starting"), &json!("batch")),
+        "{body}"
+    );
+
+    for _ in 0..2 {
+        api.remove_job_compute(w.org, w.ws, run_id)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    let (status, _, _) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A repaired run gets a new compute.
+    let next = started(api.make_job_compute(&asked).await)?;
+    assert_ne!(next, made);
+
+    // A run repaired under another run-as identity does not take over the first one's compute.
+    let other = NewJobCompute {
+        run_as: Uuid::now_v7(),
+        outside: asked.outside,
+        ..asked
+    };
+    let theirs = started(api.make_job_compute(&other).await)?;
+    assert_ne!(theirs, next);
+    let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        held.iter().map(|c| c.key.compute_id).collect::<Vec<_>>(),
+        vec![theirs]
+    );
+    let gone = api
+        .start_made_job_compute(w.org, w.ws, run_id, asked.run_as, &asked.outside)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(gone.is_none());
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    Ok(())
+}
+
+fn started(answer: Result<Started, ApiError>) -> Result<Uuid, Box<dyn Error>> {
+    answer
+        .map_err(|e| format!("{e:?}"))?
+        .map_err(|why| format!("refused: {why:?}").into())
+}
+
+/// A run of `w` that needs a compute of the smallest size.
+fn job<'a>(w: &World, size: &'a str) -> NewJobCompute<'a> {
+    NewJobCompute {
+        org_id: w.org,
+        workspace_id: w.ws,
+        run_id: Uuid::now_v7(),
+        run_as: w.principal,
+        size,
+        outside: Outside {
+            plan: false,
+            spending_cap: false,
+            quota: false,
+            org_certificate_issued: true,
+            in_operations_workspace: false,
+        },
+    }
+}
+
+/// A run-as identity that may run nothing: no open of the test below comes as far as asking.
+struct NoRun;
+
+impl StatementAccess for NoRun {
+    fn name_key(&self, name: &str) -> String {
+        name.to_lowercase()
+    }
+
+    fn run<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _recorder: &'a Recorder,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async { Ok(RunDecision::Hidden) })
+    }
+
+    fn record_hidden<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _recorder: &'a Recorder,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async {
+            Ok(Outside {
+                plan: false,
+                spending_cap: false,
+                quota: false,
+                org_certificate_issued: true,
+                in_operations_workspace: false,
+            })
+        })
+    }
+}
+
+/// The task of a run opens its session as soon as the compute is made: its start has no slot yet, and the open waits.
+#[tokio::test]
+async fn a_task_session_waits_for_the_queued_start_of_its_job_compute() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let asked = job(&w, "XS");
+    let id = started(api.make_job_compute(&asked).await)?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let desired: String = sqlx::query_scalar("SELECT desired_state FROM computes WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(desired, "stopped", "no slot yet");
+    let sessions = ConnectSessions::new(
+        w.db.store.clone(),
+        ConnectEngine::plain(KEEP_EVERY),
+        Arc::new(NoRun),
+    );
+    let session = TaskSession {
+        org_id: w.org,
+        workspace_id: w.ws,
+        compute_id: id,
+        session_id: Uuid::now_v7(),
+        engine: None,
+        run_as: w.principal,
+        tags: std::collections::BTreeMap::new(),
+    };
+    assert_eq!(sessions.open(&session).await, OpenAnswer::NoAnswer);
+    api.remove_job_compute(w.org, w.ws, asked.run_id)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(sessions.open(&session).await, OpenAnswer::Gone);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_compute_does_not_count_toward_max_computes() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    started(api.make_job_compute(&job(&w, "XS")).await)?;
+    let body = serde_json::json!({ "name": "one", "size": "XS" });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_compute_is_held_to_the_size_of_the_run_as_policy_and_nothing_else() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    // `sql` only and XS only: a job compute is `batch`, so the profile does not hold it.
+    sqlx::query(
+        "UPDATE compute_policies SET sizes_allowed = ARRAY['XS'], profiles_allowed = ARRAY['sql'] \
+         WHERE workspace_id = $1",
+    )
+    .bind(w.ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    assert_eq!(
+        api.make_job_compute(&job(&w, "S"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Policy)
+    );
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty(),
+        "a refused size leaves no compute"
+    );
+    let asked = job(&w, "XS");
+    let id = started(api.make_job_compute(&asked).await)?;
+
+    // A stricter policy afterwards does not take the compute already made from its run.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET sizes_allowed = ARRAY['S'] WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(started(api.make_job_compute(&asked).await)?, id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_compute_the_gate_refuses_is_an_answer_not_a_failure() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let mut asked = job(&w, "XS");
+    asked.outside.quota = true;
+    let refusal = JobRefused::Gate(GateRefusal::Stopped(StartRefusal::Quota));
+    assert_eq!(
+        api.make_job_compute(&asked)
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(refusal)
+    );
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty(),
+        "a refused start leaves no compute"
+    );
+
+    // One a person stopped is not handed to the run again.
+    asked.outside.quota = false;
+    let id = started(api.make_job_compute(&asked).await)?;
+    let key = ComputeKey {
+        org_id: w.org,
+        workspace_id: w.ws,
+        compute_id: id,
+    };
+    ask_stop(&w.db.store, &key, &asked.outside).await?;
+    assert_eq!(
+        api.make_job_compute(&asked)
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Gate(GateRefusal::Stopped(
+            StartRefusal::StoppedByUser
+        )))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_holds_at_most_500_job_computes() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, idle_timeout, owner_principal, created_by, job_run_id) \
+         SELECT $1, $2, gen_random_uuid(), 'job-' || n, 'job-' || n, translate(lpad(n::text, 26, '0'), '0123456789', 'abcdefghij'), 'job', 'XS', 'batch', \
+         'local', '4.1', 60, $3, $3, gen_random_uuid() FROM generate_series(1, $4) n",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.principal)
+    .bind(MOST_JOB_COMPUTES)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(
+        api.make_job_compute(&job(&w, "XS"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Limit)
+    );
+    // A size the policy refuses is said as that, not as the limit: it does not pass by waiting.
+    a_person_under_a_policy(&w, 1).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET sizes_allowed = ARRAY['XS'] WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(
+        api.make_job_compute(&job(&w, "S"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Policy)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_of_kind_job_a_person_made_is_left_alone() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    w.compute("mine", "job", 'm').await?;
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    assert!(
+        api.named_compute(w.org, w.ws, "mine")
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_none(),
+        "no job names a job compute"
+    );
     Ok(())
 }

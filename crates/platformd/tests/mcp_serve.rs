@@ -3,7 +3,8 @@
 //! An agent's whole way in through `platformd serve`, over its public listener: a client registers itself, a person
 //! signed in to the console consents, the client changes the code for a token, opens an MCP session at the workspace's
 //! address, lists the tools and calls one. The same token opens nothing at another workspace, and nothing at all after
-//! the person signed out everywhere.
+//! the person signed out everywhere. An agent with a credential of its own gets there without a person, until it is
+//! suspended.
 //!
 //! The last test runs a real `SELECT`, on a compute `serve` starts itself. It is ignored unless asked for:
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(mcp_serve)'`.
@@ -23,10 +24,12 @@ use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
 use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
 use platformd::init::{self, parse_args};
 use platformd::serve::{ServeConfig, ServeError, start};
+use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -108,12 +111,14 @@ fn config(
         compute_internal: None,
         authority_dir: Some(base.join("authority")),
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {
                 artifact: EngineArtifact::Binary(engine.into()),
                 version: "0.3.1".into(),
                 member_id: false,
                 catalogs: false,
+                statements: false,
             },
             local: LocalConfig {
                 root: base.join("computes"),
@@ -319,6 +324,74 @@ impl World {
         }
     }
 
+    /// An agent of the signed-in person's, admitted to the workspace: its address, and a credential's id and secret.
+    async fn agent(&self) -> Result<(String, String, String), Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let person: Uuid =
+            sqlx::query_scalar("SELECT id FROM principals WHERE email = 'asha@example.com'")
+                .fetch_one(&mut admin)
+                .await?;
+        let body = json!({
+            "name": "Support", "purpose": "Answers questions.",
+            "owner": {"kind": "person", "id": PersonId::from_uuid(person).to_string()},
+        });
+        let answer = self.console("/api/v1/org/agents", &body).await?;
+        assert_eq!(answer.status, 201, "{}", answer.body);
+        let made = answer.json()?;
+        let id = made["id"].as_str().ok_or("no agent id")?;
+        let uri = format!("/api/v1/org/agents/{id}");
+
+        let members = format!("/api/v1/w/{}/agents", WorkspaceId::from_uuid(self.ws));
+        let answer = self.console(&members, &json!({"agent": id})).await?;
+        assert!(
+            (200..300).contains(&answer.status),
+            "{} {}",
+            answer.status,
+            answer.body
+        );
+        let answer = self
+            .console(&format!("{uri}/credentials"), &json!({}))
+            .await?;
+        assert_eq!(answer.status, 201, "{}", answer.body);
+        let made = answer.json()?;
+        let field = |name: &str| {
+            made[name]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or("no credential")
+        };
+        Ok((uri, field("client_id")?, field("client_secret")?))
+    }
+
+    /// The token route's answer to an agent that signs in with its own credential at the workspace's address, asked
+    /// again while the signer is not there yet.
+    async fn agent_sign_in(&self, id: &str, secret: &str) -> Result<Answer, Box<dyn Error>> {
+        let resource = self.advertised("/w/default/mcp").await?;
+        let form = [
+            ("grant_type", "client_credentials"),
+            ("client_id", id),
+            ("client_secret", secret),
+            ("resource", &resource),
+        ]
+        .map(|(key, value)| format!("{key}={}", encode(value)))
+        .join("&");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let answer = http(
+                self.public,
+                "POST",
+                "/api/v1/auth/mcp-token",
+                &[("content-type", "application/x-www-form-urlencoded")],
+                &form,
+            )
+            .await?;
+            if answer.status != 503 || Instant::now() >= deadline {
+                return Ok(answer);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
     async fn mcp(
         &self,
         path: &str,
@@ -505,6 +578,49 @@ async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_o
         .mcp("/w/default/mcp", &token, Some(&session), list)
         .await?;
     assert_eq!(answer.status, 401, "{}", answer.body);
+    w.stop().await
+}
+
+/// No person, browser or consent: the agent's own credential opens the workspace's tools.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_signs_in_with_its_own_credential_and_uses_the_tools_until_it_is_suspended()
+-> TestResult {
+    let w = World::new("/nonexistent/krishiv", 21_530..=21_539).await?;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE workspace_agent_settings SET default_mcp_compute_id = NULL WHERE workspace_id = $1",
+    )
+    .bind(w.ws)
+    .execute(&mut admin)
+    .await?;
+    let (uri, id, secret) = w.agent().await?;
+    let answer = w.agent_sign_in(&id, &secret).await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let body = answer.json()?;
+    let token = body["access_token"].as_str().ok_or("no access_token")?;
+
+    // The statement reaches the program-internal route as the agent: the answer is that no compute is chosen.
+    let session = w.open(token).await?;
+    let call = run_query(&json!({"sql": "SELECT 1"}));
+    let answer = w
+        .mcp("/w/default/mcp", token, Some(&session), call.clone())
+        .await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let text = answer.tool_text()?;
+    assert!(text.contains("KRISHIV_MCP_NO_COMPUTE"), "{text}");
+
+    // Suspended, its token ends at once and its credential buys no other.
+    let answer = w.console(&format!("{uri}:suspend"), &json!({})).await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let answer = w.mcp("/w/default/mcp", token, Some(&session), call).await?;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    let answer = w.agent_sign_in(&id, &secret).await?;
+    assert!(
+        (400..500).contains(&answer.status),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
     w.stop().await
 }
 

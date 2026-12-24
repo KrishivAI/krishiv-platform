@@ -5,7 +5,8 @@
 //! and the callback (section 8 "OIDC": a callback with a valid `state` and no cookie, or another browser's cookie,
 //! is refused, D 5; a pending person is not bound by a token with `email_verified: false`, is bound by one with
 //! `true`, and a second subject with the same email is refused, F 19; a subject change), against a migrated database
-//! and a fake provider. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
+//! and a fake provider; the module `keycloak` runs them against a real one. Needs
+//! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
 use std::error::Error;
 use std::net::SocketAddr;
@@ -37,6 +38,9 @@ use krishiv_platform_types::{OidcProviderId, PersonId, PlatformId as _};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[path = "oidc_sign_in/keycloak.rs"]
+mod keycloak;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -117,17 +121,23 @@ impl World {
     }
 
     async fn limited(limits: SignInLimits) -> Result<Self, Box<dyn Error>> {
-        Self::built(limits, None).await
+        Self::built(limits, None, None).await
     }
 
     /// A world whose console is configured at `origin` (`AuthApi::with_origin`).
     async fn at(origin: &str) -> Result<Self, Box<dyn Error>> {
-        Self::built(SignInLimits::default(), Some(origin)).await
+        Self::built(SignInLimits::default(), Some(origin), None).await
     }
 
-    async fn built(limits: SignInLimits, origin: Option<&str>) -> Result<Self, Box<dyn Error>> {
+    /// A world whose sign-ins go through `client`, or through [`Fake`] without one.
+    async fn built(
+        limits: SignInLimits,
+        origin: Option<&str>,
+        client: Option<Arc<dyn OidcClient>>,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let fake = Arc::new(Fake::default());
+        let client = client.unwrap_or_else(|| Arc::clone(&fake) as Arc<dyn OidcClient>);
         let lines: Arc<Mutex<Vec<ErrorLine>>> = Arc::default();
         let kept = Arc::clone(&lines);
         let table =
@@ -144,7 +154,7 @@ impl World {
                     "https://krishiv.example.com",
                     "Krishiv",
                 )?)
-                .with_oidc(Arc::clone(&fake) as Arc<dyn OidcClient>)
+                .with_oidc(client)
                 .with_limits(limits)
                 // Denials are counted in this clock's minute: pinned, so a slow case never splits over two.
                 .with_clock(Arc::new(ManualClock::at(Timestamp::now()))),
@@ -318,6 +328,8 @@ impl World {
 
 /// What a `:begin` handed the browser and the provider.
 struct Begun {
+    /// The authorization address the browser is sent to.
+    url: String,
     cookie: String,
     state: String,
     nonce: String,
@@ -415,6 +427,7 @@ impl World {
             .and_then(|c| c.split(';').next())
             .ok_or("no cookie")?;
         Ok(Begun {
+            url: url.to_owned(),
             cookie: cookie.to_owned(),
             state: param(url, "state").ok_or("no state")?.to_owned(),
             nonce: param(url, "nonce").ok_or("no nonce")?.to_owned(),
@@ -1389,5 +1402,86 @@ async fn two_subjects_with_one_address_at_once_bind_the_first_only() -> TestResu
     let answer = second.await?.map_err(|e| e.to_string())?;
     assert_eq!(answer, Err(Refusal::NotAdded));
     assert_eq!(world.person(org, ann).await?.2, ["sub-a"]);
+    Ok(())
+}
+
+/// `oidc_only`: the accept sends the person to the provider with the state cookie, and the code stays live for the
+/// sign-in there to use up.
+#[tokio::test]
+async fn an_accept_under_oidc_only_answers_the_providers_address() -> TestResult {
+    let world = World::new().await?;
+    let org = world.organization().await?;
+    world.setting(org, "oidc_only").await?;
+    let bo = world.pending(org, "Bo Li", "bo@example.com").await?;
+    let text = krishiv_platform_types::OrgId::from_uuid(org).to_string();
+    let code = format!(
+        "kinv_{}_{}",
+        text.strip_prefix("org_").ok_or("no prefix")?,
+        "a".repeat(52)
+    );
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query("UPDATE invitations SET hash = $2 WHERE principal_id = $1")
+        .bind(bo)
+        .bind(krishiv_platform_identity::invitation::hash(&code).as_slice())
+        .execute(&mut admin)
+        .await?;
+    let uri = format!("/api/v1/auth/invitations/{code}:accept");
+
+    // Before an admin switches a provider on there is nowhere to send the person.
+    let none = world.call("POST", &uri, None).await?;
+    assert_eq!(
+        none.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        none.body
+    );
+    assert!(none.cookies.is_empty());
+
+    world.provider(org, "Okta", ISSUER, true).await?;
+    let password = world
+        .call(
+            "POST",
+            &uri,
+            Some(json!({"password": "correct horse battery"})),
+        )
+        .await?;
+    assert_eq!(
+        password.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        password.body
+    );
+
+    let answer = world.call("POST", &uri, None).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert!(answer.body.get("state").is_none(), "{}", answer.body);
+    let url = answer.body["authorization_url"]
+        .as_str()
+        .ok_or("no authorization_url")?;
+    assert!(
+        url.starts_with("https://idp.example.com/authorize?"),
+        "{url}"
+    );
+    assert!(param(url, "state").is_some());
+    assert_eq!(answer.cookies.len(), 1);
+
+    let (state, live): (String, bool) = sqlx::query_as(
+        "SELECT p.state, i.used_at IS NULL FROM principals p \
+         JOIN invitations i ON i.org_id = p.org_id AND i.principal_id = p.id WHERE p.id = $1",
+    )
+    .bind(bo)
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!((state.as_str(), live), ("pending", true));
+    let records: Vec<Option<Value>> =
+        sqlx::query_scalar("SELECT details FROM org_audit_records WHERE action = 'person.accept'")
+            .fetch_all(&mut admin)
+            .await?;
+    assert_eq!(
+        records,
+        [Some(
+            json!({"purpose": "invite", "method": "oidc", "state": "redirect"})
+        )]
+    );
     Ok(())
 }

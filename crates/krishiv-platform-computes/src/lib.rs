@@ -25,6 +25,7 @@ pub mod catalog_settings;
 pub mod claims;
 pub mod compute_api;
 pub mod compute_state;
+pub mod customer_code;
 pub mod engine;
 pub mod health;
 pub mod home;
@@ -71,6 +72,7 @@ pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
     kind: "'compute'",
     owner: "owner_principal",
     touch: "generation = generation + 1, updated_at = now()",
+    live: "deleted_at IS NULL",
 }];
 
 /// A stored word that names no known value.

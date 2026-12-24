@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
 // capability report and the version. A route that no row serves yet has no answer here, as on the server, so a page
-// that calls one fails its tests (src/lib/api/served.test.ts holds the list). `settled` waits for the frame's reads
+// that calls one fails its tests (src/lib/api/served.test.ts holds the list); the setup read has one, all steps done, so Home stays Home. `settled` waits for the frame's reads
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
@@ -10,6 +10,7 @@ import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
+import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
 export const ME = {
   id: "m-1",
@@ -28,6 +29,8 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's quotas: 64 vCPUs running at once. */
+export const QUOTAS = { compute_vcpus: 64, version: 2 };
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -60,13 +63,16 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
-/** Each organization setting the sign-in page edits: the defaults of identity section 6a, one of them set. */
+/** Each organization setting the console edits: the sign-in page's (the defaults of identity section 6a, one of them
+ * set) and the product analytics of the settings page. */
 export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
+      { key: "analytics.events", value: "off", version: 0 },
+      { key: "analytics.retention_days", value: 90, version: 2 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -107,6 +113,110 @@ export const AUDIT_OVERRIDES = {
   "GET /api/v1/me": { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35a" } },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
     json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "audit"] },
+  },
+};
+
+/** The Monitoring page's answer (`GET …/health`): one compute failed beside running ones, queries in order. */
+export const HEALTH = {
+  state: "attention",
+  checked_at: "2026-11-28T17:40:56Z",
+  parts: [
+    {
+      part: "computes",
+      state: "attention",
+      reason: "compute_failed",
+      counts: { failed: 1, running: 2, stopped: 1 },
+    },
+    {
+      part: "queries",
+      state: "ok",
+      window: "PT24H",
+      counts: { cancelled: 6, failed: 31, finished: 1842, not_own: 4, undiagnosed: 0 },
+      queue_wait_p95_ms: 840,
+      top_failures: [
+        { error_class: "TABLE_OR_VIEW_NOT_FOUND", count: 14 },
+        { error_class: "UNRESOLVED_COLUMN.WITH_SUGGESTION", count: 9 },
+        { error_class: "KRISHIV_RESOURCE_EXHAUSTED", count: 4 },
+      ],
+    },
+  ],
+};
+
+/** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
+export const SYSTEM_HEALTH = {
+  state: "failing",
+  checked_at: "2026-11-28T17:40:56Z",
+  version: { platform: "0.2.0", release: "0.2", schema_release: "0.2", oldest_release: "0.1" },
+  parts: [
+    { part: "database", state: "ok", counts: { answer_ms: 3, app_pool_idle: 4, app_pool_max: 20, app_pool_size: 6 } },
+    {
+      part: "storage",
+      state: "failing",
+      reason: "not_writable",
+      fix: "the folder `KRISHIV_STORAGE_ROOT` names must be a folder `platformd` can write, on the disk the install chose; see the install guide's storage section",
+    },
+    {
+      part: "signing_key",
+      state: "attention",
+      reason: "renewal_due",
+      counts: { seconds_left: 1_036_800 },
+      fix: "see `platformd`'s log for `install_authority_*`",
+    },
+    {
+      part: "collector",
+      state: "unavailable",
+      reason: "not_running",
+      fix: "nothing to do: this release's `platformd` starts no records collector",
+    },
+    { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
+  ],
+};
+
+/** The backup schedule: daily, kept in the install's own object store, which is on the same machine. */
+export const BACKUP_SCHEDULE = {
+  enabled: true,
+  cron: "0 2 * * *",
+  timezone: "UTC",
+  keep: 7,
+  target: "install",
+  targets: [
+    { name: "install", same_machine: true },
+    { name: "offsite", same_machine: false },
+  ],
+  next_at: "2026-11-29T02:00:00Z",
+  version: 3,
+};
+
+const backup = (id: string, day: string, more: object) => ({
+  id: `bkp_01jde6x3rgf8xsrbaebxn7${id}`,
+  state: "complete",
+  trigger: "schedule",
+  target: "install",
+  platform_version: "0.3.0",
+  requested_at: `${day}T02:00:00Z`,
+  started_at: `${day}T02:00:04Z`,
+  finished_at: `${day}T02:01:16Z`,
+  size_bytes: 48_234_496,
+  ...more,
+});
+export const BACKUP_ASKED = {
+  id: "bkp_01jde6x3rgf8xsrbaebxn7q9zz",
+  state: "queued",
+  trigger: "manual",
+  target: "install",
+  requested_at: "2026-11-28T17:41:00Z",
+};
+/** The backups, newest first: one that failed, one made by the schedule, and one before an upgrade that was tried. */
+export const BACKUPS = [
+  backup("q9c3", "2026-11-28", { state: "failed", reason: "target_unreachable", size_bytes: null }),
+  backup("q9c2", "2026-11-27", {}),
+  backup("q9c1", "2026-11-26", { trigger: "upgrade", target: "offsite", verified_at: "2026-11-26T09:30:00Z" }),
+];
+
+/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+export const MONITORING_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: ["etl-m"] },
   },
 };
 
@@ -556,6 +666,40 @@ export const SERVICE_TOKENS = {
   ],
 };
 
+/** Two rules of `ci-deploy`: a GitHub branch, used, and a cluster's workload with pasted keys and no end. */
+export const TRUST_RULES = {
+  items: [
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3ca",
+      provider: "github",
+      issuer: "https://token.actions.githubusercontent.com",
+      claims: { repository_id: "702913345", repository_owner_id: "1843201", ref: "refs/heads/main" },
+      scope: "run",
+      workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37a"],
+      token_minutes: 15,
+      expires_at: "2027-01-12T09:00:00Z" as string | undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-10-14T09:00:00Z",
+      last_used_at: "2026-11-28T02:00:00Z" as string | undefined,
+      keys_pasted: false,
+    },
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cb",
+      provider: "kubernetes",
+      issuer: "https://kubernetes.default.svc.cluster.local",
+      claims: { sub: "system:serviceaccount:etl:nightly" },
+      scope: "read",
+      workspaces: [],
+      token_minutes: 60,
+      expires_at: undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-11-02T09:00:00Z",
+      last_used_at: undefined,
+      keys_pasted: true,
+    },
+  ],
+};
+
 /** The person's credentials: a password, an authenticator app, two passkeys, eight recovery codes left. */
 export const CREDENTIALS = {
   items: [
@@ -874,10 +1018,11 @@ export const WS_MEMBERS = {
 
 /** A service principal that is not a member of acme. */
 export const NIGHTLY = { id: "sp_01jde6x3rgf8xsrbaebxn7q3ad", kind: "service_principal", name: "nightly-load" };
+/** An agent of acme: only the search of the workspace, which the Share dialog uses, answers agents. */
+const FORECASTER = { id: "agt_01jde6x3rgf8xsrbaebxn7q3ae", kind: "agent", name: "forecaster" };
 /** The principal picker over the organization (`GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals`): the active people, the teams with an
  * active person and the service principals whose name or address starts with `q`, at most 20. */
 function found(query: URLSearchParams): { items: { id: string; kind: string; name: string; email?: string }[] } {
-  if (query.get("scope") !== "organization") return { items: [] };
   const q = (query.get("q") ?? "").toLowerCase();
   const all: { id: string; kind: string; name: string; email?: string }[] = [
     ...PEOPLE.items
@@ -885,7 +1030,7 @@ function found(query: URLSearchParams): { items: { id: string; kind: string; nam
       .map((p) => ({ id: p.id, kind: "person", name: p.name, email: p.email })),
     ...TEAMS.items.filter((t) => t.member_count > 0).map((t) => ({ id: t.id, kind: "team", name: t.name })),
     { id: "sp_01jde6x3rgf8xsrbaebxn7q3aa", kind: "service_principal", name: "ci-deploy" },
-    NIGHTLY,
+    query.get("scope") === "organization" ? NIGHTLY : FORECASTER,
   ];
   const starts = (text: string | undefined) => text?.toLowerCase().startsWith(q) ?? false;
   return { items: all.filter((p) => starts(p.name) || starts(p.email)).slice(0, 20) };
@@ -987,6 +1132,59 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   cat_samples: { items: [] },
 };
+
+/** The workspace's governed tags: one with a list of values, one that takes none. */
+export const TAGS = {
+  items: [
+    {
+      id: "tag_level",
+      key: "sensitivity",
+      allowed_values: ["public", "internal", "personal data"],
+      description: "How careful to be with the data.",
+      owner: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+      version: 3,
+    },
+    {
+      id: "tag_reviewed",
+      key: "reviewed",
+      allowed_values: [],
+      owner: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-02T09:00:00Z",
+      version: 1,
+    },
+  ],
+} satisfies { items: components["schemas"]["Tag"][] };
+/** Where the tag with values is: a table, and one column of another. The list gives an object's last name only. */
+export const TAGGED = {
+  items: [
+    {
+      id: "tga_order",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "table/tbl_order",
+      name: "order",
+      value: "internal",
+      assigned_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      assigned_at: "2026-11-20T09:00:00Z",
+    },
+    {
+      id: "tga_email",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "view/tbl_people",
+      name: "people",
+      column: "email",
+      value: "personal data",
+      assigned_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      assigned_at: "2026-11-21T09:00:00Z",
+    },
+  ],
+} satisfies components["schemas"]["TagAssignmentPage"];
 
 /** The workspace's compute policies: a team's, a service principal's, and one for someone who is no member. */
 export const COMPUTE_POLICIES = {
@@ -1180,6 +1378,133 @@ export const VOLUME_PAGE: Overrides = {
       folders: ["incoming/"],
     },
   },
+};
+/** A metric view as a person with READ on it sees it: its definition, and the one source they may see. */
+export const METRIC_VIEW = {
+  ...OBJECT_ORDER,
+  id: "mv_sales",
+  kind: "metric_view",
+  name: "sales_metrics",
+  full_name: "main.sales.sales_metrics",
+  comment: "Sales, measured one way.",
+  details: {
+    spec_version: "1.1",
+    dimension_count: 2,
+    measure_count: 2,
+    source: {
+      type: "asset",
+      text: "main.sales.order",
+      objects: [{ id: "tbl_order", full_name: "main.sales.order" }],
+    },
+    filter: "amount > 0",
+    dimensions: [
+      { name: "Order month", expr: "date_trunc('MONTH', order_date)" },
+      { name: "region", expr: "region" },
+    ],
+    measures: [
+      { name: "Revenue", expr: "sum(amount)" },
+      { name: "order_count", expr: "count(1)" },
+    ],
+    yaml: "version: 1.1\nsource: main.sales.order\nfilter: amount > 0\n",
+  },
+  columns: [
+    { name: "order_month", type: "timestamp", nullable: true, comment: null, masked: false, field: "Order month" },
+    { name: "region", type: "string", nullable: true, comment: null, masked: false, field: "region" },
+    {
+      name: "revenue",
+      type: "decimal(22,2)",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "Revenue",
+      measure: true,
+    },
+    {
+      name: "order_count",
+      type: "bigint",
+      nullable: true,
+      comment: null,
+      masked: false,
+      field: "order_count",
+      measure: true,
+    },
+  ],
+};
+export const METRIC_VIEW_PAGE: Overrides = {
+  ...lookedUp("mv_sales", "metric_view", "main.sales.sales_metrics"),
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales": { json: METRIC_VIEW },
+};
+/** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
+const volume = (id: string, schema: string, name: string) => ({
+  ...object(id, "volume", name, { managed: true }),
+  full_name: `main.${schema}.${name}`,
+});
+export const FILES_PAGE: Overrides = {
+  ...VOLUME_PAGE,
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": {
+    json: { items: [volume("vol_invoices", "sales", "invoices")] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
+    json: { items: [volume("vol_landing", "raw", "landing")] },
+  },
+};
+/** What two teams were given on a table, a volume and a secret (the secret has no page to open). */
+export const SHARED_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared": {
+    json: {
+      items: [
+        { id: "g1", object: "table/tbl_order", name: "main.sales.order", verb: "READ" },
+        { id: "g2", object: "table/tbl_order", name: "main.sales.order", verb: "WRITE" },
+        { id: "g3", object: "volume/vol_landing", name: "main.raw.landing", verb: "READ" },
+        { id: "g4", object: "secret/sec_smtp", name: "smtp", verb: "READ", expires_at: "2027-01-31T09:00:00Z" },
+      ].map((x) => ({
+        ...x,
+        kind: "",
+        grantee: { kind: "group", id: "grp_eng", name: "data-eng" },
+        granted_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+        granted_at: "2026-11-20T09:00:00Z",
+      })),
+    },
+  },
+};
+/** Two requests that wait for the caller, and two of the caller's own. */
+const accessRequest = (id: string, object: string, name: string, verbs: string[], more: object = {}) => ({
+  id,
+  object,
+  name,
+  verbs,
+  requester: { kind: "person", id: "usr_ravi", name: "Ravi Shah" },
+  message: "",
+  state: "open",
+  created_at: "2026-11-20T09:00:00Z",
+  version: 1,
+  ...more,
+});
+const MINE = { requester: { kind: "person", id: ME.id, name: ME.name } };
+export const ACCESS_REQUESTS_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests": {
+    json: {
+      items: [
+        accessRequest("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"], {
+          message: "I am on call this week and need to run the health checks.",
+        }),
+        accessRequest("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"]),
+        accessRequest("arq_3", "saved_query/sqry_churn", "churn by region", ["READ"], MINE),
+        accessRequest("arq_4", "dashboard/dash_ops", "Operations", ["READ", "WRITE"], {
+          ...MINE,
+          state: "approved",
+          decided_by: { kind: "person", id: "usr_meera", name: "Meera Kapoor" },
+          decided_at: "2026-11-21T09:00:00Z",
+          version: 2,
+        }),
+      ],
+    },
+  },
+};
+/** A workspace without a volume. */
+export const NO_VOLUMES: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": { json: { items: [] } },
 };
 /** A dropped schema with a table dropped with it, and a table on its own whose name was taken since. */
 export const DROPPED_PAGE: Overrides = {
@@ -1408,10 +1733,42 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
+/** A returning person's Home: the newest is a query the list still knows, the last one is not. */
+export const HOME: components["schemas"]["HomeBody"] = {
+  workspace_id: WORKSPACE.id,
+  recent: [
+    { kind: "query", id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1", state: "running", at: "2026-11-28T17:40:40Z" },
+    { kind: "query", id: "stmt_2", state: "failed", at: "2026-11-28T17:38:51Z" },
+    { kind: "query", id: "stmt_3", state: "succeeded", at: "2026-11-28T17:20:00Z" },
+    { kind: "query", id: "stmt_4", state: "cancelled", at: "2026-11-28T17:10:00Z" },
+  ],
+  failed_runs: [],
+  first_steps: {
+    done: 1,
+    total: 3,
+    steps: [
+      { step: "mcp_connected", at: "2026-11-20T09:00:00Z" },
+      { step: "data_connected", at: null },
+      { step: "first_query", at: null },
+    ],
+  },
+  compute: { name: "default", state: "running", size: "XS", idle_timeout_seconds: 1800 },
+};
+
 export const CAPABILITIES_CREATE_COMPUTE = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
+
+const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
+
+/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default, so Home stays Home. */
+export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
+  sample: { state: extra.sample ?? "absent", operation: null },
+  dismissed: extra.dismissed ?? false,
+});
 
 /** Every request to the API, in order, for the tests that check what was sent. */
 /** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
@@ -1438,7 +1795,6 @@ export const NOTEBOOK_SESSION = {
   id: "nbs_1",
   file_id: NB_FILE,
   compute: "default",
-  connect_session_id: "cs-7f3a",
   kernels: [],
   created_at: NOW,
 };
@@ -1460,6 +1816,7 @@ export const NB_VERSIONS = {
     {
       version: "s14",
       kind: "save",
+      current: true,
       committed_at: "2026-11-28T17:30:00Z",
       size: 900,
       written_by: { kind: "person", id: "p-1", name: "Asha Rao" },
@@ -1467,11 +1824,12 @@ export const NB_VERSIONS = {
     {
       version: "s9",
       kind: "save",
+      current: false,
       committed_at: "2026-11-27T09:12:00Z",
       size: 640,
       written_by: { kind: "person", id: "usr_bea", name: "Bea Lindqvist" },
     },
-    { version: "x7f2c", kind: "outside", committed_at: "2026-11-20T16:05:00Z", size: 512 },
+    { version: "x7f2c", kind: "outside", current: false, committed_at: "2026-11-20T16:05:00Z", size: 512 },
   ],
 };
 /** Bea's earlier version `s9`, as the relay's `?version=` read gives it. */
@@ -1502,8 +1860,12 @@ export type Stubs = {
   idle: () => Promise<void>;
 };
 
-/** Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204). */
-export type Overrides = Record<string, { status?: number; json?: unknown }>;
+export type Answer = { status?: number; json?: unknown };
+/**
+ * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
+ * A list answers one call each, in order; its last goes on answering.
+ */
+export type Overrides = Record<string, Answer | Answer[]>;
 
 /** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
  * console read again what it watches. */
@@ -1586,6 +1948,7 @@ export const fullRun = (i: number, state: string, extra: Record<string, unknown>
   job_id: "job_daily_device_stats",
   job_name: "daily_device_stats",
   job_version: 3,
+  first_job_version: 3,
   parameters: {},
   state,
   trigger_kind: "cron",
@@ -1672,6 +2035,62 @@ export const JOB_RUNS = {
   items: [fullRun(212, "failed"), fullRun(211, "succeeded", { trigger_kind: "manual" })],
 };
 
+const COMPARED = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const compared = (task_key: string, seconds: number, extra: Record<string, unknown> = {}) => ({
+  id: `att_${task_key}`,
+  task_key,
+  task_kind: "sql",
+  repair_pass: 0,
+  attempt: 1,
+  state: "succeeded",
+  query_ids: [],
+  error_class: null,
+  started_at: "2026-11-27T02:01:00Z",
+  ended_at: new Date(Date.UTC(2026, 10, 27, 2, 1, seconds)).toISOString().replace(".000Z", "Z"),
+  ...extra,
+});
+const AGGREGATE = compared("aggregate", 20, { task_kind: "python" });
+const version = (number: number, average: string) => ({
+  id: `jv_${number}`,
+  number,
+  source: "ui",
+  created_by: "usr_ada",
+  created_at: "2026-11-26T09:00:00Z",
+  definition: {
+    tasks: [
+      { key: "prepare", kind: "sql", statements: ["SELECT 1"] },
+      {
+        key: "extract",
+        kind: "sql",
+        after: ["prepare"],
+        statements: [`SELECT region,\n  ${average} AS avg_temp\nFROM main.ops.readings_daily`],
+      },
+      { key: "aggregate", kind: "python", file: "jobs/aggregate.py", after: ["extract"] },
+    ],
+  },
+});
+/** Compare runs, 211 with 212: version 3 divides by zero in `extract`, so `aggregate` has no attempt in 212. */
+export const COMPARE_PAGE = {
+  [`GET ${COMPARED}/runs/run_211`]: {
+    json: fullRun(211, "succeeded", { job_version: 2, trigger_kind: "manual", parameters: { day: "2026-11-26" } }),
+  },
+  [`GET ${COMPARED}/runs/run_212`]: { json: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }) },
+  [`GET ${COMPARED}/runs/run_211/tasks`]: {
+    json: { items: [compared("prepare", 42), compared("extract", 40), AGGREGATE] },
+  },
+  [`GET ${COMPARED}/runs/run_212/tasks`]: {
+    json: {
+      items: [
+        compared("prepare", 43),
+        compared("extract", 41, { attempt: 2, state: "failed", error_class: "DIVIDE_BY_ZERO" }),
+      ],
+    },
+  },
+  [`GET ${COMPARED}/jobs/job_daily_device_stats/versions`]: {
+    json: { items: [version(3, "sum(temp_c) / count(*)"), version(2, "try_divide(sum(temp_c), count(*))")] },
+  },
+} satisfies Overrides;
+
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
 /** The Admin area's frame also reads the organization, for its name. */
 const ADMIN_READ = "/api/v1/org";
@@ -1689,6 +2108,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let quietSince = Date.now();
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
+  const decisions: Decisions = new Map();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -1728,12 +2148,18 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
-    (route) => route.fulfill({ json: { cells: [] } }),
+    (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
+  /** How many calls each override has answered. */
+  const overrideCalls = new Map<string, number>();
   async function reply(route: Route, method: string, url: URL) {
-    const override = overrides[`${method} ${url.pathname}`];
+    const key = `${method} ${url.pathname}`;
+    const own = overrides[key];
+    const nth = overrideCalls.get(key) ?? 0;
+    const override = Array.isArray(own) ? own[Math.min(nth, own.length - 1)] : own;
     if (override) {
+      overrideCalls.set(key, nth + 1);
       await (override.json === undefined
         ? route.fulfill({ status: override.status ?? 200 })
         : route.fulfill({ status: override.status ?? 200, json: override.json }));
@@ -1746,6 +2172,17 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       return;
     }
     // A password change: a current password starting with `wrong` is `400 wrong_password`, any other a 204.
+    if (method === "PUT" && url.pathname === "/api/v1/org/system/backup-schedule") {
+      const set = route.request().postDataJSON() as object;
+      await route.fulfill({ json: { ...BACKUP_SCHEDULE, ...set, version: BACKUP_SCHEDULE.version + 1 } });
+      answer(url);
+      return;
+    }
+    if (method === "POST" && url.pathname === "/api/v1/org/system/backups") {
+      await route.fulfill({ status: 202, json: BACKUP_ASKED });
+      answer(url);
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/v1/me/credentials/password:change") {
       const { current } = route.request().postDataJSON() as { current: string };
       await (current.startsWith("wrong")
@@ -1773,8 +2210,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
-    // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
-    if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
+    // A service principal, its tokens and its trust rules: a delete is a 204; a name another has (any case) is a 409.
+    if (
+      method === "DELETE" &&
+      /^\/api\/v1\/org\/service-principals\/[^/]+(\/(tokens|trust-rules)\/[^/]+)?$/.test(url.pathname)
+    ) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -1825,7 +2265,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         return;
       }
     }
-    const json = answerFor(method, url, route.request());
+    const json = answerFor(method, url, route.request(), decisions);
     if (json === undefined) {
       await route.fulfill({
         status: 404,
@@ -1868,7 +2308,7 @@ function servicePrincipalConflict(method: string, path: string, request: Request
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
 }
 
-function answerFor(method: string, url: URL, request: Request): unknown {
+function answerFor(method: string, url: URL, request: Request, decisions: Decisions): unknown {
   const path = url.pathname;
   if (method === "GET") {
     switch (path) {
@@ -1876,6 +2316,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/quotas":
+        return QUOTAS;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
@@ -1893,6 +2335,9 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
+        return onboarding();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -1903,6 +2348,12 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CREDENTIALS;
       case "/api/v1/me/sessions":
         return MY_SESSIONS;
+      case "/api/v1/org/system/health":
+        return SYSTEM_HEALTH;
+      case "/api/v1/org/system/backup-schedule":
+        return BACKUP_SCHEDULE;
+      case "/api/v1/org/system/backups":
+        return { items: BACKUPS };
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -1911,6 +2362,12 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
+        return TAGS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level":
+        return TAGS.items[0];
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/assignments":
+        return TAGGED;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies":
         return COMPUTE_POLICIES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies/compliance":
@@ -1921,6 +2378,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
         return OBJECT_ORDER;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
+        return HEALTH;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
+        return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
@@ -2031,6 +2492,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
+  const proposal = proposalAnswer(method, path, decisions);
+  if (proposal) return proposal;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
@@ -2039,7 +2502,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       version: 1,
       created_at: NOW,
     };
-  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens)?$/.exec(path);
+  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens|\/trust-rules)?$/.exec(path);
   const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
   if (sp && spPath[2] === undefined && method === "GET") return sp;
   if (sp && spPath[2] === undefined && method === "PATCH")
@@ -2056,6 +2519,24 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       // Not shaped like a real token: the secret scan reads test files too.
       secret: "ksat_example_example_example",
     };
+  if (sp && spPath[2] === "/trust-rules" && method === "GET")
+    return sp.name === "ci-deploy" ? TRUST_RULES : { items: [] };
+  if (sp && spPath[2] === "/trust-rules" && method === "POST") {
+    const sent = request.postDataJSON() as { claims?: Record<string, string> };
+    const rule = {
+      ...TRUST_RULES.items[0],
+      issuer: "https://token.actions.githubusercontent.com",
+      scope: "read",
+      workspaces: [],
+      token_minutes: 15,
+      ...sent,
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cz",
+      last_used_at: undefined,
+    };
+    return sent.claims?.environment
+      ? { rule, warning: "Give the environment deployment branch rules in GitHub: the platform cannot see them." }
+      : { rule };
+  }
   const teamPath = /^\/api\/v1\/org\/teams\/([^/]+)(\/members)?$/.exec(path);
   const team = teamPath && TEAMS.items.find((t) => t.id === teamPath[1]);
   if (team && teamPath[2] === undefined && method === "GET") return team;
@@ -2108,14 +2589,21 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org/quotas" && method === "PUT")
+    return { ...request.postDataJSON(), version: QUOTAS.version + 1 };
   if (path === "/api/v1/org" && method === "PATCH")
     return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
+  // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
+      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+        url.searchParams.get("object") ?? "",
+      )
       ? GRANTS
       : undefined;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
@@ -2176,3 +2664,34 @@ function teamConflict(method: string, path: string, request: Request): boolean {
   }
   return false;
 }
+
+/** An external Postgres, registered as the catalog `crm`. */
+export const FOREIGN = {
+  id: "cat_crm",
+  name: "crm",
+  kind: "foreign",
+  owner: "usr_asha",
+  comment: null,
+  created_at: NOW,
+  version: 1,
+  connection: "con_crm",
+};
+
+export const CRM = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+    json: { items: [{ id: "cat_crm", kind: "catalog", full_name: "crm" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm": { json: FOREIGN },
+  // As the server lists them: no id, a schema is its name.
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas": {
+    json: { items: [{ name: "public" }, { name: "sales" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas/sales/tables": {
+    json: {
+      items: [
+        { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
+        { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
+      ],
+    },
+  },
+};

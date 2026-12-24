@@ -30,9 +30,9 @@ test("a short password is refused before any call", async ({ page }) => {
     if (r.url().endsWith(":accept")) accepted = true;
   });
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password").fill("too short");
+  await page.getByLabel("New password").fill("short");
   await page.getByRole("button", { name: "Set password and continue" }).click();
-  await expect(page.getByText("Use 12 characters or more.")).toBeVisible();
+  await expect(page.getByText("Use 8 characters or more.")).toBeVisible();
   expect(accepted).toBe(false);
 });
 
@@ -123,6 +123,7 @@ test("passkey only: accepting enrols a passkey, then the console (0.1 shows no r
   });
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "acme"));
+  await page.addInitScript(() => localStorage.setItem("krishiv.setupShown", "ws_01jde6x3rgf8xsrbaebxn7q37a"));
   await page.goto("/invite/c0de");
   const sent = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
     page.getByRole("button", { name: "Accept and add a passkey" }).click(),
@@ -134,6 +135,8 @@ test("passkey only: accepting enrols a passkey, then the console (0.1 shows no r
   expect(finish).toEqual({ challenge_id: "ch-passkey", credential: { id: "new-passkey", type: "public-key" } });
   if (ONE_TIME_CODES_SERVED) await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
+  // What an earlier person's sign-in left here is forgotten: Home may open the setup page for this one.
+  expect(await page.evaluate(() => localStorage.getItem("krishiv.setupShown"))).toBeNull();
 });
 
 test("an unknown, used or expired code is one state, not an error page", async ({ page }) => {

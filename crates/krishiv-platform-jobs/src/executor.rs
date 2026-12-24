@@ -12,11 +12,13 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use krishiv_platform_api::task_session::EngineSession;
 use krishiv_platform_store::records::job_query::{self, QueryKey, Work};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
 use sqlx::Row as _;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::dispatch::Claim;
@@ -76,7 +78,7 @@ impl Statement {
     }
 }
 
-/// What a holder of a SQL task's attempt starts from.
+/// What a holder of an attempt starts from.
 #[derive(Debug)]
 pub(crate) struct Started {
     /// The job, and its definition with it, is gone: there is nothing to run.
@@ -85,15 +87,23 @@ pub(crate) struct Started {
     pub(crate) run_as: Uuid,
     pub(crate) parameters: BTreeMap<String, String>,
     pub(crate) statements: Vec<String>,
+    /// A `python` task's file.
+    pub(crate) file: Option<String>,
+    /// The run-as principal is a service principal.
+    pub(crate) service: bool,
+    /// What runs the attempt outside this copy: the id of a `python` task's sandbox.
+    pub(crate) executor_ref: Option<String>,
     pub(crate) timeout: Option<Duration>,
     /// How long the attempt runs already.
     pub(crate) running_for: Duration,
-    /// [`crate::sql_task::now`] taken just before the read of `running_for` was sent: never later than the database
+    /// [`crate::held::now`] taken just before the read of `running_for` was sent: never later than the database
     /// sampled it, so a deadline from it does not pass the timeout, and after the transaction's other reads, so their
     /// time is not taken off the statements' share.
     pub(crate) asked: Duration,
     /// The query ids of the statements started so far, in their order.
     pub(crate) query_ids: Vec<String>,
+    /// The engine's side of the session, stored before the first statement.
+    pub(crate) engine: Option<EngineSession>,
     /// How many statements have a recorded outcome; all of them succeeded, or the attempt would be over.
     pub(crate) ended: usize,
 }
@@ -177,6 +187,37 @@ impl Executor<'_> {
         Ok(lease)
     }
 
+    /// Stores what the engine answered to the open of the attempt's session. Every statement is marked after it.
+    pub(crate) async fn opened(
+        &self,
+        claim: &Claim,
+        engine: &EngineSession,
+    ) -> Result<Ended, StoreError> {
+        let key = &claim.attempt;
+        let mut tx = self.begin(claim).await?;
+        if self.fence(&mut tx, claim).await?.is_none() {
+            tx.rollback().await?;
+            return Ok(Ended::TakenOver);
+        }
+        sqlx::query(
+            "UPDATE task_attempts SET engine_server_session_id = $5, engine_member_id = $6 \
+             WHERE org_id = $7 AND workspace_id = $8 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4",
+        )
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .bind(&engine.server_id)
+        .bind(engine.member_id)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ended::Written)
+    }
+
     /// What the attempt of `claim` runs and how far it came.
     pub(crate) async fn started(&self, claim: &Claim) -> Result<Started, StoreError> {
         let key = &claim.attempt;
@@ -184,9 +225,12 @@ impl Executor<'_> {
         let task = outcome::definition(&mut tx, &claim.holder, claim.job_version_id)
             .await?
             .and_then(|d| d.tasks.into_iter().find(|t| t.key == key.task_key));
-        let asked = crate::sql_task::now();
+        let asked = crate::held::now();
         let row = sqlx::query(
             "SELECT r.job_id, r.run_as_principal, r.parameters, a.query_ids, \
+                    a.engine_server_session_id, a.engine_member_id, a.executor_ref, \
+                    EXISTS (SELECT 1 FROM principals p WHERE p.org_id = r.org_id AND p.id = r.run_as_principal \
+                            AND p.kind = 'service') AS service, \
                     greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
                     (SELECT count(*) FROM job_run_events e \
                      WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.run_id = a.run_id \
@@ -210,14 +254,18 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, timeout) =
-            task.map_or_else(Default::default, |t| (t.statements, t.timeout_seconds));
+        let (statements, file, timeout) = task.map_or_else(Default::default, |t| {
+            (t.statements, t.file, t.timeout_seconds)
+        });
         Ok(Started {
             deleted,
             job_id: row.try_get("job_id")?,
             run_as: row.try_get("run_as_principal")?,
             parameters: serde_json::from_value(row.try_get("parameters")?).map_err(decode)?,
             statements,
+            file,
+            service: row.try_get("service")?,
+            executor_ref: row.try_get("executor_ref")?,
             timeout: timeout.map(|s| Duration::from_secs(u64::from(s))),
             running_for: Duration::try_from_secs_f64(
                 row.try_get::<Option<f64>, _>("running_for")?.unwrap_or(0.0),
@@ -225,8 +273,39 @@ impl Executor<'_> {
             .map_err(decode)?,
             asked,
             query_ids: row.try_get("query_ids")?,
+            engine: engine_session(&row)?,
             ended: usize::try_from(ended).map_err(decode)?,
         })
+    }
+
+    /// Stores `reference` as what runs the attempt, under the fence, unless something is stored: the stored one is the
+    /// answer, so a repeat and a take-over go on with the same work. `None`: another copy holds the attempt.
+    pub(crate) async fn placed(
+        &self,
+        claim: &Claim,
+        reference: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let key = &claim.attempt;
+        let mut tx = self.begin(claim).await?;
+        let kept: Option<String> = sqlx::query_scalar(
+            "UPDATE task_attempts SET executor_ref = coalesce(executor_ref, $7) \
+             WHERE org_id = $8 AND workspace_id = $9 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6 \
+             RETURNING executor_ref",
+        )
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .bind(self.copy)
+        .bind(claim.lease_epoch)
+        .bind(reference)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(kept)
     }
 
     /// Records that `statement` ended and another one follows. A repeat writes nothing more.
@@ -405,6 +484,18 @@ impl Executor<'_> {
         )
         .await
     }
+}
+
+/// The engine's side of an attempt's session, from a row with its two columns.
+pub(crate) fn engine_session(row: &PgRow) -> Result<Option<EngineSession>, StoreError> {
+    let server_id: Option<String> = row.try_get("engine_server_session_id")?;
+    let member_id: Option<Uuid> = row.try_get("engine_member_id")?;
+    Ok(server_id
+        .zip(member_id)
+        .map(|(server_id, member_id)| EngineSession {
+            server_id,
+            member_id,
+        }))
 }
 
 fn decode(e: impl std::error::Error + Send + Sync + 'static) -> StoreError {

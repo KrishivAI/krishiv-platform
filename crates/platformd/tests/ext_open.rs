@@ -14,6 +14,7 @@ use krishiv_platform_testkit::TestDb;
 use platformd::Extensions;
 use platformd::ext::{OneWorkspace, tenancy_suite};
 use platformd::serve::ServeConfig;
+use platformd::settings_file::JobSettings;
 
 fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
     let any: SocketAddr = "127.0.0.1:0".parse()?;
@@ -35,6 +36,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -52,6 +54,7 @@ async fn one_workspace_passes_the_suite() -> Result<(), Box<dyn Error>> {
     let db = TestDb::new().await?;
     tenancy_suite(&config(&db)?, || Extensions {
         tenancy: Arc::new(OneWorkspace),
+        events: None,
     })
     .await?;
     Ok(())

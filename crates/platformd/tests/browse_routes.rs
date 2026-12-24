@@ -591,6 +591,99 @@ async fn an_objects_columns_and_definition_take_read() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_metric_views_definition_takes_read_and_names_only_the_sources_the_caller_sees()
+-> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let metric = w
+        .object(w.schema, "metric_view", "relation", "orders_mv")
+        .await?;
+    // A second source that only the owner sees.
+    let hidden = w.object(w.schema, "view", "relation", "hidden").await?;
+    w.run(
+        &format!(
+            r#"INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type,
+                   source_text, source_ids, resolved_in, parse_options, fields, schema_json,
+                   created_by_statement, created_by)
+               VALUES ($1, $2, $3, 'version: 0.1', '0.1', 'asset', 'main.sales.Orders',
+                   ARRAY['{table}'::uuid, '{hidden}'::uuid], '{{}}', '{{}}',
+                   '{{"filter": "id > 0", "dimensions": [{{"name": "Id", "expr": "id"}}],
+                     "measures": [{{"name": "Orders", "expr": "count(*)"}}]}}',
+                   '{{"fields": [{{"id": 1, "name": "id", "required": false, "type": "long"}},
+                                {{"id": 2, "name": "n", "required": false, "type": "long"}}]}}',
+                   $3, $3)"#
+        ),
+        metric,
+    )
+    .await?;
+    w.enter().await?;
+
+    let full = w.ok(w.boss, &format!("objects/{metric}")).await?;
+    assert_eq!(
+        full["details"],
+        json!({
+            "spec_version": "0.1", "dimension_count": 1, "measure_count": 1,
+            "source": {"type": "asset", "text": "main.sales.Orders", "objects": [
+                {"id": table.to_string(), "full_name": "main.sales.Orders"},
+                {"id": hidden.to_string(), "full_name": "main.sales.hidden"},
+            ]},
+            "filter": "id > 0",
+            "dimensions": [{"name": "Id", "expr": "id"}],
+            "measures": [{"name": "Orders", "expr": "count(*)"}],
+            "yaml": "version: 0.1",
+        })
+    );
+    assert_eq!(
+        full["columns"],
+        json!([
+            {"name": "id", "type": "bigint", "nullable": true, "comment": null, "masked": false,
+             "field": "Id"},
+            {"name": "n", "type": "bigint", "nullable": true, "comment": null, "masked": false,
+             "field": "Orders", "measure": true},
+        ])
+    );
+
+    // A list counts the fields and shows no definition.
+    let listed = w
+        .ok(
+            w.boss,
+            &format!("schemas/{}/objects?kind=metric_view", w.schema),
+        )
+        .await?;
+    assert_eq!(
+        listed["items"][0]["details"],
+        json!({"spec_version": "0.1", "dimension_count": 1, "measure_count": 1})
+    );
+
+    // `WRITE` shows the metric view and reads nothing of it.
+    w.grant(w.reader, "WRITE", "metric_view", metric).await?;
+    let seen = w.ok(w.reader, &format!("objects/{metric}")).await?;
+    assert_eq!(
+        seen["details"],
+        json!({"spec_version": "0.1", "dimension_count": 1, "measure_count": 1})
+    );
+    assert!(seen.get("columns").is_none(), "{seen}");
+
+    // `READ` on the metric view names the sources the reader sees, and no id of another.
+    w.grant(w.reader, "READ", "metric_view", metric).await?;
+    w.grant(w.reader, "READ", "table", table).await?;
+    let read = w.ok(w.reader, &format!("objects/{metric}")).await?;
+    assert_eq!(
+        read["details"]["source"]["objects"],
+        json!([{"id": table.to_string(), "full_name": "main.sales.Orders"}])
+    );
+    assert!(!read.to_string().contains(&hidden.to_string()), "{read}");
+
+    // The object's deletion takes the row with it.
+    w.run(
+        "DELETE FROM objects WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        metric,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_lookup_finds_every_visible_securable_of_the_name() -> TestResult {
     let w = world().await?;
     let table = w.table("2.json").await?;
@@ -774,6 +867,42 @@ async fn the_stats_trend_comes_newest_first_to_who_may_read_the_table_and_shows_
     let at = muted["muted_at"].clone();
     assert!(at.is_string());
     assert_eq!(w.ok(w.boss, &path).await?["muted_at"], at);
+    Ok(())
+}
+
+/// The statistics count every row, so a table with a row filter gives them to nobody, its admin included.
+#[tokio::test]
+async fn the_stats_of_a_table_with_a_row_filter_are_refused() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let path = format!("tables/{table}/stats");
+    assert_eq!(w.get(w.boss, &path).await?.0, 200);
+    let tag = Uuid::new_v4();
+    w.run(
+        "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'region', 'region', gen_random_uuid(), gen_random_uuid())",
+        tag,
+    )
+    .await?;
+    w.run(
+        "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'row_filter', 'true', gen_random_uuid())",
+        tag,
+    )
+    .await?;
+    // The policy alone, on no table, refuses nothing.
+    assert_eq!(w.get(w.boss, &path).await?.0, 200);
+    w.run(
+        &format!(
+            "INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'table', '{table}', gen_random_uuid())"
+        ),
+        tag,
+    )
+    .await?;
+    let (status, _, body) = w.get(w.boss, &path).await?;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(w.traces().await?, ["table.read denied"]);
     Ok(())
 }
 
@@ -961,11 +1090,19 @@ async fn a_written_token_answers_about_no_row_of_another_list() -> TestResult {
         (format!("catalogs/{}/schemas", w.catalog), w.schema, 200),
     ] {
         let filters = krishiv_platform_api::page::filters_of(None);
-        let key = vec![Value::Null, id.to_string().into()];
+        let key = vec!["bytes".into(), Value::Null, id.to_string().into()];
         let token = krishiv_platform_api::page::encode(key, &filters, now);
         let path = format!("{list}?page_token={}", token.as_str());
         assert_eq!(w.get(w.reader, &path).await?.0, status, "{path}");
     }
+    // A token from before the lists went by the bytes of the names.
+    let old = vec![Value::Null, own.to_string().into()];
+    let filters = krishiv_platform_api::page::filters_of(None);
+    let token = krishiv_platform_api::page::encode(old, &filters, now);
+    let path = format!("schemas/{}/objects?page_token={}", w.schema, token.as_str());
+    let (status, _, body) = w.get(w.reader, &path).await?;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("no longer valid"), "{body}");
     Ok(())
 }
 

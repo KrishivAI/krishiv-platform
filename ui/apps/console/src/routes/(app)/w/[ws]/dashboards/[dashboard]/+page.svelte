@@ -23,6 +23,9 @@
   import { meQuery } from "#lib/session.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import ShareActions from "#lib/share/ShareActions.svelte";
+  import { offerOf } from "#lib/requests/offer.ts";
+  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -49,6 +52,7 @@
   const panels = $derived(d ? (phone.current ? phoneOrder(d.panels) : d.panels) : []);
   const title = $derived(d?.title || object.data?.name || m.untitled());
   const refused = $derived(noCompute(run.error));
+  const offer = $derived(object.data ? undefined : offerOf(object.error));
   const missing = $derived(object.error instanceof ApiError && object.error.status === 404);
   const every = $derived(d ? refreshText(d.refresh) : null);
   let now = $state(Date.now());
@@ -90,6 +94,8 @@
 <div class="k-page k-page--full db-page">
   {#if object.isPending}
     <Loading lines={5} />
+  {:else if offer}
+    <Refused {ws} {offer} />
   {:else if missing}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" actions={toList} />
   {:else if !object.data || !d}
@@ -110,6 +116,7 @@
         </p>
       </div>
       <div class="actions">
+        <ShareActions {ws} object={`dashboard/${id}`} name={d.title} />
         {#if d.panels.some(hasRows)}
           <button class="k-btn" disabled={run.isFetching} onclick={() => run.refetch()}>
             <Icon name="refresh" small />{m.refresh()}

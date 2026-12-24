@@ -15,8 +15,8 @@ use krishiv_platform_computes::statements::{
     self, End, ErrorDetail, FOLLOW_BATCH, FOLLOW_EVERY, ForStatement, HOUSEKEEPING_PERIOD,
     HeldOperation, Inserted, MCP_LIFE, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
     OUTCOME_UNKNOWN, Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach,
-    Reattached, Sqlstate, Statement, StatementError, StatementHousekeeping, StatementState,
-    Submitting, statements_work,
+    Reattached, STATEMENT_TIME_LIMIT, Sqlstate, Statement, StatementError, StatementHousekeeping,
+    StatementState, Submitting, TIME_LIMIT, TIME_LIMIT_MESSAGE, statements_work,
 };
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::LoadStep;
@@ -107,6 +107,17 @@ async fn member(db: &TestDb, k: &ComputeKey, state: &str) -> Result<Uuid, Box<dy
     .await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// The member's catalog calls take a statement's signed assertion from now on (C-6).
+async fn act_as_statement(db: &TestDb, k: &ComputeKey, id: Uuid) -> TestResult {
+    let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
+    sqlx::query("UPDATE compute_members SET act_as_path = 'statement' WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn set_member_state(db: &TestDb, k: &ComputeKey, id: Uuid, state: &str) -> TestResult {
@@ -528,7 +539,18 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
         statements::start_for_statement(&db.store, &k, &CLEAR, &Admission::default()).await?,
         ForStatement::Serving {
             member_id: m,
-            address: "127.0.0.1:15003".to_owned()
+            address: "127.0.0.1:15003".to_owned(),
+            act_as_statement: false,
+        }
+    );
+    // A member started on the statement path says so: its calls carry the statement's assertion.
+    act_as_statement(&db, &k, m).await?;
+    assert_eq!(
+        statements::start_for_statement(&db.store, &k, &CLEAR, &Admission::default()).await?,
+        ForStatement::Serving {
+            member_id: m,
+            address: "127.0.0.1:15003".to_owned(),
+            act_as_statement: true,
         }
     );
     Ok(())
@@ -864,15 +886,25 @@ impl Reattach for Stops {
 #[tokio::test]
 async fn an_mcp_row_left_open_is_ended_and_stopped_after_its_life_and_never_followed() -> TestResult
 {
+    let origin = Origin::Mcp {
+        jti: "j".to_owned(),
+    };
+    left_open_is_ended_after_its_life("mcplife", origin).await
+}
+
+#[tokio::test]
+async fn a_lineage_row_left_open_is_ended_as_an_mcp_row_is() -> TestResult {
+    left_open_is_ended_after_its_life("lineagelife", Origin::Lineage).await
+}
+
+async fn left_open_is_ended_after_its_life(label: &str, origin: Origin) -> TestResult {
     let db = TestDb::new().await?;
-    let k = compute(&db, "mcplife").await?;
+    let k = compute(&db, label).await?;
     let o = owner(&k, Uuid::new_v4());
     let m = member(&db, &k, "running").await?;
     let t0 = at(0)?;
     let mcp = |key: &str| NewStatement {
-        origin: Origin::Mcp {
-            jti: "j".to_owned(),
-        },
+        origin: origin.clone(),
         ..new_statement(&k, key, 1, t0)
     };
     let (waiting, submitting, running, ended) = (
@@ -1055,6 +1087,7 @@ struct Follows {
     ends: std::collections::HashMap<Uuid, End>,
     asked: std::sync::Mutex<Vec<HeldOperation>>,
     released: std::sync::Mutex<Vec<HeldOperation>>,
+    cancelled: std::sync::Mutex<Vec<HeldOperation>>,
 }
 
 impl Reattach for Follows {
@@ -1072,6 +1105,12 @@ impl Reattach for Follows {
     fn release(&self, removed: Vec<HeldOperation>) {
         if let Ok(mut released) = self.released.lock() {
             released.extend(removed);
+        }
+    }
+
+    fn cancel(&self, timed_out: Vec<HeldOperation>) {
+        if let Ok(mut cancelled) = self.cancelled.lock() {
+            cancelled.extend(timed_out);
         }
     }
 }
@@ -1135,10 +1174,12 @@ async fn running_rows_are_followed_each_turn_and_end_as_the_engine_says() -> Tes
             (
                 first.owner_principal,
                 first.member_id,
-                first.address.is_some()
+                first.address.is_some(),
+                first.act_as_statement,
+                first.created_at,
             ),
-            (o.principal, Some(m), true),
-            "the session's user and the member's address"
+            (o.principal, Some(m), true, false, t0),
+            "the session's user, the member's address and path, the row's creation"
         );
     }
     let mut both = vec![runs.id, ends.id];
@@ -1447,6 +1488,32 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
     Ok(())
 }
 
+/// The look at a view is the platform's own query: its failure is nobody's history and is not diagnosed.
+#[tokio::test]
+async fn the_end_of_the_platforms_own_look_at_a_view_writes_no_history_and_no_diagnosis()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "h2").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let m = member(&db, &k, "running").await?;
+    let t0 = at(0)?;
+    let look = NewStatement {
+        origin: Origin::Lineage,
+        ..new_statement(&k, "f", 1, t0)
+    };
+    statements::insert(&db.store, &o, &look).await?;
+    statements::submitted(&db.store, &o, look.id, m, None, t0).await?;
+    let end = End::Failed {
+        class: "DIVIDE_BY_ZERO".to_owned(),
+        error: None,
+    };
+    assert!(statements::finish(&db.store, &o, look.id, &end, t0).await?);
+    let (rows, live) = history_of(&db, &k, &look).await?;
+    assert!(rows.is_empty() && live.is_none());
+    assert_eq!(due_of(&db, &k, &look).await?, 0);
+    Ok(())
+}
+
 /// A failed or cancelled end keeps its class; an MCP statement is an agent's source; a row that never named a member
 /// (never submitted, so no engine query) writes nothing.
 #[tokio::test]
@@ -1636,5 +1703,111 @@ async fn an_end_hours_after_the_submit_is_left_for_the_late_usage() -> TestResul
         .await?;
         assert_eq!(late, 1);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn open_rows_end_at_the_time_limit_from_submission_and_are_cancelled() -> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "limit1").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let m = member(&db, &k, "running").await?;
+    act_as_statement(&db, &k, m).await?;
+    let t0 = at(0)?;
+    let hour = SignedDuration::from_hours(1);
+    // Created an hour before its submission: the limit counts from the submission.
+    let old = new_statement(&k, "old", 1, t0.checked_sub(hour)?);
+    let young = new_statement(&k, "young", 1, t0.checked_add(hour)?);
+    statements::insert(&db.store, &o, &old).await?;
+    statements::submitted(&db.store, &o, old.id, m, Some("h"), t0).await?;
+    statements::insert(&db.store, &o, &young).await?;
+    statements::submitted(&db.store, &o, young.id, m, None, t0.checked_add(hour)?).await?;
+    let follows = Arc::new(Follows::default());
+    let work = StatementHousekeeping::new(follows.clone());
+    let limit = t0.checked_add(STATEMENT_TIME_LIMIT)?;
+
+    // A second before the limit: both run on.
+    housekeeping(&db, &work, limit.checked_sub(SignedDuration::from_secs(1))?).await?;
+    assert_eq!(read(&db, &o, old.id).await?.state, StatementState::Running);
+    assert!(follows.cancelled.lock().map_err(|_| "lock")?.is_empty());
+
+    // Never submitted, created at the same time: queue time counts, and the limit ends it before its reattach
+    // answer (which would end it `NOT_RUN`).
+    let queued = new_statement(&k, "queued", 1, t0);
+    statements::insert(&db.store, &o, &queued).await?;
+
+    housekeeping(&db, &work, limit).await?;
+    for id in [old.id, queued.id] {
+        let ended = read(&db, &o, id).await?;
+        assert_eq!(
+            (
+                ended.state,
+                ended.error_class.as_deref(),
+                ended.finished_at,
+                ended.expires_at
+            ),
+            (
+                StatementState::Failed,
+                Some(TIME_LIMIT),
+                Some(limit),
+                limit.checked_add(RESULT_LIFE)?
+            )
+        );
+        assert_eq!(
+            ended.error,
+            Some(serde_json::json!({ "message": TIME_LIMIT_MESSAGE }))
+        );
+    }
+    assert_eq!(
+        read(&db, &o, young.id).await?.state,
+        StatementState::Running
+    );
+    // Only the row that names a reachable member is cancelled in the engine, under its ids.
+    let cancelled = std::mem::take(&mut *follows.cancelled.lock().map_err(|_| "lock")?);
+    assert_eq!(
+        cancelled
+            .iter()
+            .map(|s| (
+                s.id,
+                s.member_id,
+                s.engine_handle.as_deref(),
+                s.address.is_some(),
+                s.act_as_statement,
+                s.created_at,
+            ))
+            .collect::<Vec<_>>(),
+        vec![(
+            old.id,
+            Some(m),
+            Some("h"),
+            true,
+            true,
+            t0.checked_sub(hour)?
+        )],
+        "the member's path and the row's creation: the cancel acts for the statement"
+    );
+
+    // Ended once: the next turn cancels nothing again (the young row's limit is half an hour on).
+    housekeeping(
+        &db,
+        &work,
+        limit.checked_add(SignedDuration::from_mins(30))?,
+    )
+    .await?;
+    assert!(follows.cancelled.lock().map_err(|_| "lock")?.is_empty());
+    assert_eq!(
+        read(&db, &o, young.id).await?.state,
+        StatementState::Running
+    );
+
+    // A process with no engine client still ends the row at its limit; it has nothing to cancel.
+    let no_engine = StatementHousekeeping::new(Arc::new(NoReattach));
+    let young_limit = limit.checked_add(hour)?;
+    housekeeping(&db, &no_engine, young_limit).await?;
+    let ended = read(&db, &o, young.id).await?;
+    assert_eq!(
+        (ended.state, ended.error_class.as_deref()),
+        (StatementState::Failed, Some(TIME_LIMIT))
+    );
     Ok(())
 }

@@ -19,6 +19,11 @@
 //! ([`Verb::columns`], [`Verb::from_columns`]). A row whose verb or kind is none of these fails the read
 //! ([`StoreError::Schema`]) rather than being skipped.
 //!
+//! **Grants on a tag** (design `platform-id2-governed-tags.md` section 3): the same statement reads the holders'
+//! `READ` rows on governed tags that a node of the paths carries, and answers each as a row on the carrying node
+//! ([`HeldGrant::tag`]). A grant on `<tag>` counts for every value of the assignment, one on `<tag>=<value>` for that
+//! value only; an assignment to a column gives nothing.
+//!
 //! **A grant's end** (`grants.expires_at`): a row past its end is not read, by the table's own policy, so no reader
 //! compares it. The read answers each row's end, for the chain, and [`Read::holds_for`], the time the first of its
 //! rows still lives by the database's clock, so that a kept decision does not outlive the rows it was made from.
@@ -100,6 +105,8 @@ pub struct HeldGrant {
     pub grantee: Uuid,
     /// When the grant ends, if it does.
     pub expires_at: Option<Timestamp>,
+    /// The governed tag the grant is on, when the node only carries that tag.
+    pub tag: Option<Uuid>,
 }
 
 /// What one read gives: the subject, whether the workspace is live, and the grant rows by node.
@@ -118,7 +125,63 @@ pub struct Read {
     pub stamp: Stamp,
 }
 
+/// Which children of one node a list needs to read ([`Read::children`]): never fewer than the caller sees, so a
+/// list that puts this in its SQL loses nothing, and at times more, so the decision is still made for each row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Children {
+    /// Every child: a right on a node above reaches all of them.
+    All,
+    /// Only the children with one of these ids, and those `owner` owns.
+    Only {
+        /// The ids the caller holds a row on, itself or through a tag, sorted, each once.
+        ids: Vec<String>,
+        /// The caller.
+        owner: Uuid,
+    },
+    /// No child: the caller is not active, or does not hold `USE` on every node above.
+    None,
+}
+
 impl Read {
+    /// Which children of kind `kind` under `parent` (a path from the workspace down) the subject can see. It asks
+    /// [`Read::decide`] about a child that has no owner and no row of its own: if that one is visible, so is every
+    /// other. If it is not, a child is visible only through what sits on the child itself.
+    ///
+    /// Only a read that holds every row of the subject ([`read_workspace`]) may be asked: one made for given paths
+    /// lacks the rows on children it was not given.
+    #[must_use]
+    pub fn children(&self, workspace: Uuid, parent: &[Node], kind: Kind) -> Children {
+        // No object has the empty id, so no row is on this node.
+        let bare = Node {
+            kind,
+            id: String::new(),
+            owner: None,
+        };
+        let path: Vec<Node> = parent.iter().cloned().chain([bare]).collect();
+        let decision = self.decide(workspace, &path, Verb::Use);
+        match decision.outcome {
+            Outcome::Allowed | Outcome::Denied => return Children::All,
+            Outcome::Inactive(_) => return Children::None,
+            Outcome::Hidden => {}
+        }
+        // The chain ends at the first node that lacks its link; only the child's own may be the one missing.
+        if decision.chain.len() != path.len() {
+            return Children::None;
+        }
+        let mut ids: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|row| row.kind == kind)
+            .map(|row| row.id.clone())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        Children::Only {
+            ids,
+            owner: self.subject.id,
+        }
+    }
+
     /// The decision of `verb` on `path`'s last node over this read.
     #[must_use]
     pub fn decide(&self, workspace: Uuid, path: &[Node], verb: Verb) -> Decision {
@@ -146,6 +209,7 @@ impl Read {
                         verb: row.verb,
                         grantee: row.grantee,
                         expires_at: row.expires_at,
+                        tag: row.tag,
                     })
             })
             .collect();
@@ -171,6 +235,8 @@ struct Row {
     grantees: Vec<Uuid>,
     /// Each row's end in microseconds since the epoch.
     ends: Vec<Option<i64>>,
+    /// The tag each row is on, for a row the node has through a tag.
+    tags: Vec<Option<Uuid>>,
     /// The microseconds to the first end from the statement's start.
     first_end_in: Option<i64>,
     permissions: i64,
@@ -356,10 +422,18 @@ async fn read_rows(
            WHERE workspace_id = $2 AND principal_id IN (SELECT id FROM holders) \
          ), \
          rows AS ( \
-           SELECT g.id, g.object_type, g.object_id, g.verb, g.kind, g.grantee_id, g.expires_at \
+           SELECT g.id, g.object_type, g.object_id, g.verb, g.kind, g.grantee_id, g.expires_at, \
+             NULL::uuid AS tag_id, NULL::uuid AS assignment \
            FROM grants g \
            WHERE g.workspace_id = $2 AND g.grantee_id IN (SELECT id FROM holders) \
              AND ($5::bool OR (g.object_type, g.object_id) IN (SELECT * FROM unnest($3::text[], $4::text[]))) \
+           UNION ALL \
+           SELECT g.id, a.object_type, a.object_id, g.verb, g.kind, g.grantee_id, g.expires_at, a.tag_id, a.id \
+           FROM tag_assignments a \
+           JOIN grants g ON g.workspace_id = a.workspace_id AND g.object_type = 'tag' AND g.verb = 'READ' \
+             AND g.object_id IN (a.tag_id::text, a.tag_id::text || '=' || a.value) \
+           WHERE a.workspace_id = $2 AND a.column_name = '' AND g.grantee_id IN (SELECT id FROM holders) \
+             AND ($5::bool OR (a.object_type, a.object_id) IN (SELECT * FROM unnest($3::text[], $4::text[]))) \
          ) \
          SELECT \
            (SELECT state FROM principals WHERE id = $1) AS state, \
@@ -372,13 +446,14 @@ async fn read_rows(
            EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1) AS member, \
            coalesce((SELECT array_agg(role ORDER BY role, principal_id) FROM roles), '{}') AS role_words, \
            coalesce((SELECT array_agg(principal_id ORDER BY role, principal_id) FROM roles), '{}') AS role_holders, \
-           coalesce((SELECT array_agg(object_type ORDER BY id) FROM rows), '{}') AS types, \
-           coalesce((SELECT array_agg(object_id ORDER BY id) FROM rows), '{}') AS objects, \
-           coalesce((SELECT array_agg(verb ORDER BY id) FROM rows), '{}') AS verbs, \
-           coalesce((SELECT array_agg(kind ORDER BY id) FROM rows), '{}') AS verb_kinds, \
-           coalesce((SELECT array_agg(grantee_id ORDER BY id) FROM rows), '{}') AS grantees, \
-           coalesce((SELECT array_agg((extract(epoch FROM expires_at) * 1000000)::bigint ORDER BY id) FROM rows), \
+           coalesce((SELECT array_agg(object_type ORDER BY id, assignment) FROM rows), '{}') AS types, \
+           coalesce((SELECT array_agg(object_id ORDER BY id, assignment) FROM rows), '{}') AS objects, \
+           coalesce((SELECT array_agg(verb ORDER BY id, assignment) FROM rows), '{}') AS verbs, \
+           coalesce((SELECT array_agg(kind ORDER BY id, assignment) FROM rows), '{}') AS verb_kinds, \
+           coalesce((SELECT array_agg(grantee_id ORDER BY id, assignment) FROM rows), '{}') AS grantees, \
+           coalesce((SELECT array_agg((extract(epoch FROM expires_at) * 1000000)::bigint ORDER BY id, assignment) FROM rows), \
              '{}') AS ends, \
+           coalesce((SELECT array_agg(tag_id ORDER BY id, assignment) FROM rows), '{}') AS tags, \
            (SELECT (extract(epoch FROM min(expires_at) - statement_timestamp()) * 1000000)::bigint FROM rows) \
              AS first_end_in, ",
         stamp_columns!()
@@ -406,6 +481,7 @@ async fn read_rows(
         verb_kinds,
         grantees,
         ends,
+        tags,
         first_end_in,
         permissions,
         event_seq,
@@ -431,13 +507,14 @@ async fn read_rows(
         roles.push((role, holder));
     }
     let mut rows = Vec::with_capacity(types.len());
-    for (((((object_type, object_id), verb), kind), grantee), end) in types
+    for ((((((object_type, object_id), verb), kind), grantee), end), tag) in types
         .into_iter()
         .zip(objects)
         .zip(verbs)
         .zip(verb_kinds)
         .zip(grantees)
         .zip(ends)
+        .zip(tags)
     {
         let node_kind = Kind::from_word(&object_type)
             .ok_or_else(|| StoreError::Schema(format!("grant object type {object_type:?}")))?;
@@ -453,6 +530,7 @@ async fn read_rows(
             verb,
             grantee,
             expires_at,
+            tag,
         });
     }
     Ok(Read {

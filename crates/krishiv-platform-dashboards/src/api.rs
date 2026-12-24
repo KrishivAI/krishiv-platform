@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The bodies the saved query and dashboard routes share. Each kind's own bodies are in [`crate::routes`].
 
+use std::collections::BTreeMap;
+
 use krishiv_platform_api::openapi::Schemas;
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::schema::AdditionalProperties;
@@ -39,6 +41,25 @@ pub struct ObjectAuthor {
     pub kind: String,
     /// `usr_…`, or `sp_…` for a service principal.
     pub id: String,
+    /// The display name; the id again when the principal is gone.
+    pub name: String,
+}
+
+/// What the caller may do with an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum ObjectPrivilege {
+    /// Reads it and its versions.
+    Read,
+    /// Changes and restores it.
+    Write,
+    /// Deletes it.
+    Manage,
+}
+
+impl ObjectPrivilege {
+    /// What the one who made an object may do with it.
+    pub(crate) const ALL: [Self; 3] = [Self::Read, Self::Write, Self::Manage];
 }
 
 /// One object in a list, without its document.
@@ -58,6 +79,8 @@ pub struct ObjectSummary {
     pub updated_at: String,
     /// The current version, also the object's `ETag`.
     pub version: u64,
+    /// What the caller may do with it.
+    pub privileges: Vec<ObjectPrivilege>,
 }
 
 /// One kept version. A save takes the place of the newest version when the same person made that one and it was
@@ -96,4 +119,14 @@ pub struct RestoreVersion {
     /// A note for the new version, at most 500 characters.
     #[serde(default)]
     pub note: Option<String>,
+}
+
+/// An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct ObjectExport {
+    /// `<kind>/<name>`, as the project's deployment names the object.
+    pub address: String,
+    /// The fields of the object's document.
+    #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
+    pub spec: BTreeMap<String, serde_json::Value>,
 }

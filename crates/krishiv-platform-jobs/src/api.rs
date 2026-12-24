@@ -139,6 +139,10 @@ pub struct RepairRun {
     /// The job version the repaired tasks run.
     #[serde(default)]
     pub version: RepairVersion,
+    /// Repairs a task although the engine has not confirmed that its earlier statements ended: one of them may still
+    /// finish, next to the repaired task.
+    #[serde(default)]
+    pub accept_unfinished: bool,
 }
 
 /// The job version a repair runs.
@@ -175,6 +179,9 @@ pub struct Run {
     pub job_name: String,
     /// The job version's number; `None` once the job (and so its versions) is deleted.
     pub job_version: Option<u32>,
+    /// The number of the version it started with, which a repair with `original` runs; `job_version` is the version
+    /// of the last repair. `None` once the job is deleted.
+    pub first_job_version: Option<u32>,
     /// The state ([`crate::model::RunState`]).
     pub state: String,
     /// Why it waits, when it does ([`crate::model::WaitReason`]).
@@ -220,6 +227,30 @@ pub struct Attempt {
     pub started_at: Option<String>,
     /// When it ended.
     pub ended_at: Option<String>,
+}
+
+/// One line of a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct LogLine {
+    /// The offset after it: where the next line starts.
+    pub offset: u64,
+    /// The line as it was stored, a JSON object as text.
+    pub line: String,
+}
+
+/// `GET /runs/{run}/logs` without `follow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct LogPage {
+    /// The lines, in the order of the log.
+    pub items: Vec<LogLine>,
+    /// The `after` of the next page.
+    pub next_after: u64,
+    /// The repair pass of the attempt whose log it is.
+    pub repair_pass: u32,
+    /// The attempt in the pass.
+    pub attempt: u32,
+    /// The attempt has ended and no line follows.
+    pub ended: bool,
 }
 
 /// One move in `GET /runs/{run}/events`, the run's timeline.

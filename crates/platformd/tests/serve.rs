@@ -37,10 +37,11 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PersonId, PlatformId as _, TeamId, WorkspaceId};
 use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
-use platformd::object_store::ObjectStoreConfig;
+use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::serve::{
     CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
 };
+use platformd::settings_file::JobSettings;
 use sqlx::{Connection as _, Executor as _, PgConnection};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -74,6 +75,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -476,6 +478,7 @@ async fn serves_a_console_directory_and_refuses_a_broken_one() -> TestResult {
         bucket: "krishiv".to_owned(),
         make_bucket: false,
         region: "us-east-1".to_owned(),
+        keys: StoreKeys::Static,
         access_key_id: "id".to_owned(),
         secret_access_key: "secret".to_owned(),
     });
@@ -793,6 +796,134 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
         format!(r#"{{"object":"compute/{compute}","grantee":"{grantee}","verbs":["RUN"]}}"#);
     let (status, _, body) = call(public, "POST", &grants, &auth, &on_compute).await?;
     assert_eq!(status, 404, "{body}");
+    running.stop().await
+}
+
+/// Over serve, the capabilities report says who may create dashboards and alerts: the workspace's admin may, and a
+/// member without a role may not, so the console offers each button only to a caller whose request would pass.
+#[tokio::test]
+async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let member = bearer(&db, acme.org, acme.ravi).await?;
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let path = format!("/api/v1/w/{}/me/capabilities", acme.ws);
+    for (auth, held) in [
+        (&admin, serde_json::json!(["CREATE"])),
+        (&member, serde_json::json!([])),
+    ] {
+        let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body)?;
+        for kind in ["dashboard", "alert"] {
+            assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
+        }
+    }
+    running.stop().await
+}
+
+/// Over serve, grants and tags take a table: a member without a role reads the table while it carries a tag they hold
+/// `READ` on, `access:explain` names that tag, and the table is absent for them again once the tag is off.
+#[tokio::test]
+async fn a_tag_on_a_table_opens_it_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let own = bearer(&db, acme.org, acme.ravi).await?;
+    let [catalog, schema, table] = std::array::from_fn(|_| Uuid::now_v7());
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    for (sql, ids) in [
+        (
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $4, $3)",
+            vec![acme.ravi],
+        ),
+        (
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, $4, 'main', 'main', 'managed', $3, $3)",
+            vec![catalog],
+        ),
+        (
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $4, $5, 'sales', 'sales', $3, $3)",
+            vec![schema, catalog],
+        ),
+        (
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, $4, $5, 'table', 'relation', 'orders', 'orders', $3, $3)",
+            vec![table, schema],
+        ),
+        (
+            "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+             VALUES ($1, $2, $4, 'iceberg', 's3://b/orders', true, $3)",
+            vec![table],
+        ),
+    ] {
+        let mut query = sqlx::query(sql)
+            .bind(acme.org)
+            .bind(acme.ws.as_uuid())
+            .bind(acme.admin);
+        for id in ids {
+            query = query.bind(id);
+        }
+        query.execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let public = running.public;
+    let base = format!("/api/v1/w/{}", acme.ws);
+    let ravi = PersonId::from_uuid(acme.ravi);
+
+    let tags = format!("{base}/tags");
+    let (status, _, body) = call(public, "POST", &tags, &admin, r#"{"key":"pii"}"#).await?;
+    assert_eq!(status, 201, "{body}");
+    let made: serde_json::Value = serde_json::from_str(&body)?;
+    let tag = made["id"].as_str().ok_or("a tag without an id")?.to_owned();
+    let grants = format!("{base}/grants");
+    // The tag gives nothing above the table: `USE` on the catalog, which flows to the schema, is its own grant.
+    for (object, verb) in [
+        (format!("tag/{tag}"), "READ"),
+        (format!("catalog/{catalog}"), "USE"),
+    ] {
+        let grant = format!(r#"{{"object":"{object}","grantee":"{ravi}","verbs":["{verb}"]}}"#);
+        let (status, _, body) = call(public, "POST", &grants, &admin, &grant).await?;
+        assert_eq!(status, 200, "{object}: {body}");
+    }
+
+    let object = format!("{base}/objects/{table}");
+    let on = format!("{base}/objects/table/{table}/tags/{tag}");
+    let explain = format!("{base}/access:explain");
+    let ask = format!(r#"{{"principal":"{ravi}","verb":"READ","object":"table/{table}"}}"#);
+    for (step, method, answer, seen) in [
+        ("before the tag", None, 0, false),
+        ("with the tag", Some("PUT"), 200, true),
+        ("after the tag", Some("DELETE"), 204, false),
+    ] {
+        if let Some(method) = method {
+            let sent = if method == "PUT" { "{}" } else { "" };
+            let (status, _, body) = call(public, method, &on, &admin, sent).await?;
+            assert_eq!(status, answer, "{step}: {body}");
+        }
+        let (status, _, body) = call(public, "POST", &explain, &admin, &ask).await?;
+        assert_eq!(status, 200, "{step}: {body}");
+        let said: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(said["allowed"], seen, "{step}: {body}");
+        assert_eq!(body.contains(&tag), seen, "{step}: {body}");
+        let (status, _, body) = call(public, "GET", &object, &own, "").await?;
+        assert_eq!(status, if seen { 200 } else { 404 }, "{step}: {body}");
+    }
     running.stop().await
 }
 
@@ -1542,7 +1673,22 @@ async fn the_samples_install_copies_the_bundle_into_the_managed_folder() -> Test
     })
     .await??;
     let (state, class, catalog) = ended;
-    assert_eq!((state.as_str(), class), ("installed", None));
+    // What stopped a failed install is on its operation only.
+    let mut tx = db.store.workspace(org, ws).await?;
+    let cause: Vec<String> = sqlx::query_scalar(
+        "SELECT error::text FROM operations \
+             WHERE org_id = $1 AND workspace_id = $2 AND error IS NOT NULL",
+    )
+    .bind(org)
+    .bind(ws)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(
+        (state.as_str(), class),
+        ("installed", None),
+        "stopped by {cause:?}"
+    );
     let catalog = catalog.ok_or("the row names its catalog")?;
 
     let nation = format!("{ICEBERG_ROOT}/v1/{ws}.{catalog}/namespaces/tpch/tables/nation");
@@ -1868,7 +2014,7 @@ async fn a_serve_started_before_init_makes_the_authority_at_its_first_use_after(
 
     // Before `init` there is no install to name: no authority, no certificate, no record.
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_none());
+    assert!(started.statements_certificate().await?.is_none());
     assert!(!dir.exists());
     assert!(authority_rows(&db).await?.is_empty());
 
@@ -1878,12 +2024,12 @@ async fn a_serve_started_before_init_makes_the_authority_at_its_first_use_after(
 
     // The same process, no restart: the first use after `init` makes it, with one record.
     let certificate = started
-        .program_certificate()
+        .statements_certificate()
         .await?
         .ok_or("no program certificate after init")?;
     let issued = certificate.current(std::time::SystemTime::now())?;
     assert!(issued.chain_pem.contains("BEGIN CERTIFICATE"));
-    let again = started.program_certificate().await?.ok_or("kept")?;
+    let again = started.statements_certificate().await?.ok_or("kept")?;
     assert!(std::sync::Arc::ptr_eq(&certificate, &again));
     let fingerprint = certificate.authority().root_sha256()?;
     assert_eq!(
@@ -1917,7 +2063,7 @@ async fn the_install_authority_is_recorded_once_and_never_made_twice() -> TestRe
     let now = std::time::SystemTime::now();
     let (made, _) = Authority::load_or_create(&dir, &install, now)?;
     let started = start(&config).await?;
-    let certificate = started.program_certificate().await?.ok_or("none")?;
+    let certificate = started.statements_certificate().await?.ok_or("none")?;
     assert_eq!(certificate.authority().root_pem(), made.root_pem());
     drop(started);
     let created = (
@@ -1932,7 +2078,7 @@ async fn the_install_authority_is_recorded_once_and_never_made_twice() -> TestRe
     let file = dir.join("keys.json");
     let kept = std::fs::read(&file)?;
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_some());
+    assert!(started.statements_certificate().await?.is_some());
     drop(started);
     assert_eq!(std::fs::read(&file)?, kept);
     assert_eq!(authority_rows(&db).await?, vec![created.clone()]);
@@ -2102,7 +2248,7 @@ async fn the_kept_fingerprint_outlives_the_audit_record() -> TestResult {
     let install = identity.org_id.to_string();
 
     let started = start(&config).await?;
-    let certificate = started.program_certificate().await?.ok_or("none")?;
+    let certificate = started.statements_certificate().await?.ok_or("none")?;
     let fingerprint = certificate.authority().root_sha256()?;
     drop(started);
     assert_eq!(kept_fingerprint(&db).await?, Some(fingerprint.clone()));
@@ -2189,7 +2335,7 @@ async fn a_record_without_a_fingerprint_gets_one_at_the_next_start() -> TestResu
     assert_eq!(kept_fingerprint(&db).await?, None);
 
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_some());
+    assert!(started.statements_certificate().await?.is_some());
     drop(started);
     let fingerprint = made.root_sha256()?;
     assert_eq!(kept_fingerprint(&db).await?, Some(fingerprint.clone()));
@@ -2422,6 +2568,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2531,6 +2678,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2553,7 +2701,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         .to_owned();
     let started = start(&config).await?;
     let certificate = started
-        .program_certificate()
+        .statements_certificate()
         .await?
         .ok_or("no program certificate after init")?;
     let running = run(started)?;
@@ -2603,6 +2751,8 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         user_id: &user,
         groups: STATEMENT_GROUPS,
         mode: krishiv_platform_engine_client::SessionMode::Read,
+        assertion: None,
+        observed: None,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
     let mut responses = 0;
@@ -2753,4 +2903,56 @@ async fn the_query_history_shows_an_admin_every_query_and_a_member_their_own() -
         "a member sees their own only: {body}"
     );
     running.stop().await
+}
+
+/// Every file under `dir`, at any depth.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(files_under(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn an_organization_with_analytics_on_has_its_events_staged_at_shutdown() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let auth = bearer(&db, acme.org, acme.admin).await?;
+    let mut tx = db.store.organization(acme.org).await?;
+    sqlx::query(
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'analytics.events', '\"on\"')",
+    )
+    .bind(acme.org)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let base = std::env::temp_dir().join(format!("krishiv-events-{}", Uuid::new_v4()));
+    let mut with_root = config(&db)?;
+    with_root.storage_root = Some(StorageRoot::parse(&format!(
+        "file://{}",
+        base.join("lake").display()
+    ))?);
+    let running = run(start(&with_root).await?)?;
+
+    let batch = r#"{"events":[{"event":"console.page_view","route":"/w/{ws}/dashboards"}]}"#;
+    let path = "/api/v1/me/product-events";
+    let (status, _, body) = call(running.public, "POST", path, &auth, batch).await?;
+    assert_eq!(status, 202, "{body}");
+    running.stop().await?;
+
+    let mut staged = String::new();
+    for file in files_under(&base) {
+        if file.extension().is_some_and(|e| e == "ndjson") {
+            staged.push_str(&std::fs::read_to_string(file)?);
+        }
+    }
+    assert!(staged.contains("console.page_view"), "{staged}");
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
 }

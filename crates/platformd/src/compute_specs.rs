@@ -11,7 +11,7 @@
 //! - **The size.** The member row's size from the install's size list, CPU in thousandths of a core.
 //! - **The trust** (CS13 (2)). A server certificate of the install authority's server key whose one DNS name is the
 //!   member's [`server_name`], so every caller checks this member's certificate and no other; the client trust
-//!   anchor is the program issuing certificate ([`Authority::member_trust`] for [`ROLE_STATEMENTS`], whose settings
+//!   anchor is the program issuing certificate ([`Authority::member_trust`] with [`AdminTrust::Both`], whose settings
 //!   go in the engine configuration); the verification keys and the member's compute-internal token come from the
 //!   [`MemberCredentials`]. The certificate is kept per member in memory and issued again when 14 days of it are
 //!   left ([`RENEW_LEFT`]) or after a restart of `platformd` (the next pass then renews the member's material in
@@ -21,6 +21,7 @@
 //! - **The activity**: `ListQueries` on the member's admin port (`local`'s `backend_ref` `admin_port` at the
 //!   member's host), with the program certificate.
 
+use krishiv_platform_agent::limits::{BudgetPeriod, Limits as AgentLimits, capped, with_agents};
 use krishiv_platform_compute_kubernetes::backend::{self as kubernetes, ADMIN_PORT};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -32,22 +33,23 @@ use krishiv_platform_computes::backend::{
     BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
     TrustMaterial,
 };
-use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
+use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_computes::local::{self, server_name};
 use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::refusal::RefusalCauses;
-use krishiv_platform_computes::resource_groups;
+use krishiv_platform_computes::resource_groups::{self, MemberGroups};
 use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
 use krishiv_platform_ext::storage::folder::FolderBackend;
-use krishiv_platform_identity::authority::{
-    Authority, Issued, ProgramCertificate, ROLE_STATEMENTS,
-};
+use krishiv_platform_identity::authority::{AdminTrust, Authority, Issued, StatementsCertificate};
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
 use serde_json::Value;
+use sqlx::Row as _;
 
 use crate::log_text::error_text;
 
@@ -73,6 +75,9 @@ pub struct MemberEngine {
     /// Whether it takes the catalog settings ([`krishiv_platform_computes::catalog_settings`]: a `token` read
     /// per request and `option.actAsUser`, engine PR #1239); an older engine refuses them at start.
     pub catalogs: bool,
+    /// Whether it takes the signed-assertion and delegated catalog settings (built with `oidc`; design C-6): a new
+    /// member with catalogs then takes the statement path ([`ActAsPath::Statement`]).
+    pub statements: bool,
 }
 
 impl MemberEngine {
@@ -113,19 +118,25 @@ pub struct CatalogWiring {
     /// The managed storage root's folder (`KRISHIV_STORAGE_ROOT`); a workspace's managed folder is
     /// `<folder>/o/<org>/w/<ws>/`.
     pub storage_folder: PathBuf,
+    /// The compute-internal listener's root as a member reaches it (`http://127.0.0.1:<port>`, no final `/`): the
+    /// statement path's issuer and the root of its keys and token routes.
+    pub listener_root: String,
 }
 
 /// The spec resolver (see the module doc).
 pub struct PlatformSpecs {
     engine: MemberEngine,
     sizes: SizeList,
-    certificate: Arc<ProgramCertificate>,
+    certificate: Arc<StatementsCertificate>,
     credentials: Arc<dyn MemberCredentials>,
     /// Each member's certificate, under the fingerprint of the server-certificate CA in its chain.
     issued: Mutex<HashMap<MemberId, (String, Issued)>>,
     /// With [`PlatformSpecs::with_catalogs`]: the store the workspace's name and catalogs are read from, and the
     /// wiring. `None`: a member declares no catalog.
     catalogs: Option<(Store, CatalogWiring)>,
+    /// With [`PlatformSpecs::with_groups`]: the store a compute's limits and its workspace's agents are read from, for
+    /// the members' resource groups. `None`: the pass sets no group on a member.
+    groups: Option<Store>,
 }
 
 impl std::fmt::Debug for PlatformSpecs {
@@ -155,7 +166,7 @@ impl PlatformSpecs {
     pub fn new(
         engine: MemberEngine,
         sizes: SizeList,
-        certificate: Arc<ProgramCertificate>,
+        certificate: Arc<StatementsCertificate>,
         credentials: Arc<dyn MemberCredentials>,
     ) -> Self {
         Self {
@@ -165,7 +176,16 @@ impl PlatformSpecs {
             credentials,
             issued: Mutex::new(HashMap::new()),
             catalogs: None,
+            groups: None,
         }
+    }
+
+    /// The pass sets each compute's limits in force, and the groups of its workspace's agents, on its running members
+    /// (T8 RT2-c; [`Specs::resource_groups`]): read from `store` on every pass that applies them.
+    #[must_use]
+    pub fn with_groups(mut self, store: Store) -> Self {
+        self.groups = Some(store);
+        self
     }
 
     /// Members declare their workspace's catalogs ([`catalog_settings`]): read from `store` when each member's spec
@@ -176,10 +196,12 @@ impl PlatformSpecs {
         self
     }
 
-    /// The catalog settings of a member of workspace `key`, or none without [`PlatformSpecs::with_catalogs`].
+    /// The catalog settings of `member` of workspace `key`, or none without [`PlatformSpecs::with_catalogs`]: by the
+    /// member's act-as path, a member token or the statement assertion's exchange.
     async fn catalog_config(
         &self,
         key: &ComputeKey,
+        member: &MemberRow,
     ) -> Result<Vec<(String, String)>, BackendError> {
         let Some((store, wiring)) = &self.catalogs else {
             return Ok(Vec::new());
@@ -194,6 +216,13 @@ impl PlatformSpecs {
             workspace_name: &workspace,
             catalogs: &catalogs,
             managed_folder: &folder,
+            auth: match member.act_as_path {
+                ActAsPath::Statement => CatalogAuth::Statement {
+                    listener_root: &wiring.listener_root,
+                    member: member.id,
+                },
+                ActAsPath::MemberToken => CatalogAuth::MemberToken,
+            },
         })
         .map_err(invalid)?;
         // The engine refuses at start an allowed root that is not an existing folder, and a workspace's folder is
@@ -265,15 +294,11 @@ impl PlatformSpecs {
 
     fn trust(&self, key: &ComputeKey, member: MemberId) -> Result<TrustMaterial, BackendError> {
         let certificate = self.member_certificate(member)?;
-        let anchor = self
-            .authority()
-            .member_trust(ROLE_STATEMENTS)
-            .map_err(unavailable)?;
         Ok(TrustMaterial {
             verification_keys: self.credentials.verification_keys()?,
             certificate_pem: certificate.chain_pem,
             private_key_pem: certificate.key_pem.to_string(),
-            client_ca_pem: anchor.program_ca_pem,
+            client_ca_pem: self.authority().program_ca_pem().to_owned(),
             member_token: self.credentials.member_token(key, member)?,
         })
     }
@@ -281,11 +306,7 @@ impl PlatformSpecs {
     /// The engine configuration of member `member`: the client-certificate settings of the program trust and, when
     /// the engine takes it, the member id. Sorted by key.
     fn engine_config(&self, member: MemberId) -> Result<Vec<(String, String)>, BackendError> {
-        let anchor = self
-            .authority()
-            .member_trust(ROLE_STATEMENTS)
-            .map_err(unavailable)?;
-        let mut config = anchor.settings;
+        let mut config = self.authority().member_trust(AdminTrust::Both).settings;
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
@@ -332,12 +353,137 @@ async fn workspace_catalogs(
     Ok((name, catalogs))
 }
 
-/// The TLS material for `member` from the program certificate `certificate` (see [`PlatformSpecs::member_tls`]).
+/// The columns of one set of agent limits, in [`AgentLimits`]'s order, under the table alias `t`.
+macro_rules! limit_columns {
+    ($t:literal) => {
+        concat!(
+            $t,
+            ".max_concurrent, ",
+            $t,
+            ".max_queued, ",
+            $t,
+            ".per_query_memory_bytes, ",
+            $t,
+            ".agent_memory_bytes, ",
+            $t,
+            ".scan_budget_bytes, ",
+            $t,
+            ".scan_budget_period, ",
+            $t,
+            ".max_scan_bytes, ",
+            $t,
+            ".max_query_seconds, ",
+            $t,
+            ".max_result_rows, ",
+            $t,
+            ".max_result_bytes"
+        )
+    };
+}
+
+/// One set of agent limits as stored (an agent's own, or its workspace's defaults); a null is not set there.
+type StoredLimits = (
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
+/// The agent limits of `stored`. Tool-call limits are no group's, so they stay unset.
+fn agent_limits(stored: StoredLimits) -> Result<AgentLimits, StoreError> {
+    let (concurrent, queued, per_query, agent_memory, budget, period, scan, seconds, rows, bytes) =
+        stored;
+    let count = |v: Option<i64>| v.and_then(|v| u64::try_from(v).ok());
+    let scan_budget_period = period
+        .map(|p| {
+            serde_json::from_value::<BudgetPeriod>(Value::String(p))
+                .map_err(|e| StoreError::Refused(format!("agent limits: scan_budget_period: {e}")))
+        })
+        .transpose()?;
+    Ok(AgentLimits {
+        max_concurrent: count(concurrent),
+        max_queued: count(queued),
+        per_query_memory_bytes: count(per_query),
+        agent_memory_bytes: count(agent_memory),
+        scan_budget_bytes: count(budget),
+        scan_budget_period,
+        max_scan_bytes: count(scan),
+        max_query_seconds: count(seconds),
+        max_result_rows: count(rows),
+        max_result_bytes: count(bytes),
+        ..AgentLimits::default()
+    })
+}
+
+/// The agents a compute of workspace `key` gives a group, each with the limits in force for it: the admitted ones,
+/// and those removed whose last token has not ended (`leaves_at`). An agent's own limit, else the workspace's
+/// default, else the platform's ([`AgentLimits::PLATFORM`]); its memory per query at most `per_query_cap`, the
+/// compute's own.
+async fn workspace_agents(
+    conn: &mut sqlx::PgConnection,
+    key: &ComputeKey,
+    per_query_cap: Option<u64>,
+) -> Result<Vec<(ServicePrincipalId, AgentLimits)>, StoreError> {
+    let defaults: Option<StoredLimits> = sqlx::query_as(concat!(
+        "SELECT ",
+        limit_columns!("s"),
+        " FROM workspace_agent_settings s WHERE s.org_id = $1 AND s.workspace_id = $2"
+    ))
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let defaults = defaults.map(agent_limits).transpose()?.unwrap_or_default();
+    let rows = sqlx::query(concat!(
+        "SELECT a.id, ",
+        limit_columns!("l"),
+        " FROM agents a \
+         LEFT JOIN agent_workspace_limits l \
+                ON l.org_id = a.org_id AND l.workspace_id = $2 AND l.agent_id = a.id \
+         WHERE a.org_id = $1 \
+           AND (EXISTS (SELECT 1 FROM role_bindings b WHERE b.org_id = a.org_id AND b.workspace_id = $2 \
+                                                        AND b.principal_id = a.id) \
+                OR l.leaves_at > now()) \
+         ORDER BY a.id"
+    ))
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut agents = Vec::with_capacity(rows.len());
+    for row in rows {
+        // An agent with no limits of its own has a null in every column.
+        let own: StoredLimits = (
+            row.try_get(1)?,
+            row.try_get(2)?,
+            row.try_get(3)?,
+            row.try_get(4)?,
+            row.try_get(5)?,
+            row.try_get(6)?,
+            row.try_get(7)?,
+            row.try_get(8)?,
+            row.try_get(9)?,
+            row.try_get(10)?,
+        );
+        let mut limits = agent_limits(own)?.or(defaults).or(AgentLimits::PLATFORM);
+        limits.per_query_memory_bytes = capped(limits.per_query_memory_bytes, per_query_cap).0;
+        agents.push((ServicePrincipalId::from_uuid(row.try_get(0)?), limits));
+    }
+    Ok(agents)
+}
+
+/// The TLS material for `member` from the statements certificate `certificate` (see [`PlatformSpecs::member_tls`]).
 ///
 /// # Errors
-/// [`BackendError::Unavailable`] when the program certificate cannot be renewed.
+/// [`BackendError::Unavailable`] when the certificate cannot be renewed.
 pub fn program_tls(
-    certificate: &ProgramCertificate,
+    certificate: &StatementsCertificate,
     member: MemberId,
 ) -> Result<TlsMaterial, BackendError> {
     let pair = certificate
@@ -399,7 +545,7 @@ impl Specs for PlatformSpecs {
             .map_err(|e| invalid(format!("size {:?}: {e}", member.size)))?;
         let id = MemberId(member.id);
         let mut engine_config = self.engine_config(id)?;
-        engine_config.extend(self.catalog_config(key).await?);
+        engine_config.extend(self.catalog_config(key, member).await?);
         engine_config.push((
             RESULT_CACHE_KEY.to_owned(),
             result_cache(compute.profile).to_string(),
@@ -429,6 +575,15 @@ impl Specs for PlatformSpecs {
             // The pass sets it from the member row.
             run_as: None,
         })
+    }
+
+    /// The statement path when the engine takes it and members declare catalogs; else the member token.
+    fn act_as_path(&self) -> ActAsPath {
+        if self.engine.statements && self.catalogs.is_some() {
+            ActAsPath::Statement
+        } else {
+            ActAsPath::MemberToken
+        }
     }
 
     async fn refusal_causes(&self, _key: &ComputeKey) -> Result<RefusalCauses, StoreError> {
@@ -497,14 +652,10 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<String, BackendError> {
         let certificate = self.member_certificate(MemberId(member.id))?;
-        let anchor = self
-            .authority()
-            .member_trust(ROLE_STATEMENTS)
-            .map_err(unavailable)?;
         Ok(krishiv_platform_computes::backend::trust_version(
             &self.credentials.verification_keys()?,
             &certificate.chain_pem,
-            &anchor.program_ca_pem,
+            self.authority().program_ca_pem(),
         ))
     }
 
@@ -515,6 +666,66 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<TrustMaterial, BackendError> {
         self.trust(key, MemberId(member.id))
+    }
+
+    async fn resource_groups(
+        &self,
+        key: &ComputeKey,
+        _compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> Result<Option<MemberGroups>, BackendError> {
+        let Some(store) = &self.groups else {
+            return Ok(None);
+        };
+        // The text reaches the log: without the database's own words.
+        let read = async {
+            let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+            let Some((document, limits)) =
+                resource_groups::compute_document(&mut tx, key, member.engine_version.as_deref())
+                    .await?
+            else {
+                tx.commit().await?;
+                return Ok(None);
+            };
+            let agents = workspace_agents(&mut tx, key, limits.memory_per_query_bytes).await?;
+            tx.commit().await?;
+            Ok::<_, StoreError>(Some((document, agents)))
+        };
+        let Some((document, agents)) = read.await.map_err(|e| unavailable(error_text(&e)))? else {
+            return Ok(None);
+        };
+        let limits_version = resource_groups::version(&document);
+        let document = with_agents(document, resource_groups::ROOT, &agents).map_err(invalid)?;
+        Ok(Some(MemberGroups {
+            document,
+            limits_version,
+        }))
+    }
+
+    async fn apply_groups(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+        member: &MemberRow,
+        document: &Value,
+    ) -> Result<(), BackendError> {
+        let tls = self.member_tls(MemberId(member.id))?;
+        let client = AdminClient::connect_lazy(
+            &admin_address(member.address.as_deref(), member.backend_ref.as_ref())?,
+            Some(&tls),
+        )
+        .map_err(unavailable)?;
+        let held = client.resource_groups().await.map_err(unavailable)?;
+        if resource_groups::in_force(&held.document, document) {
+            return Ok(());
+        }
+        // One change per content held and content wanted: a repeat after a lost answer is the same change.
+        let request_id = format!("{}-{}", held.etag, resource_groups::version(document));
+        client
+            .replace_resource_groups(&document.to_string(), &held.etag, &request_id)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 }
 
@@ -536,6 +747,24 @@ mod tests {
         assert_eq!(
             krishiv_platform_computes::backend::CLIENT_CA_PATH,
             krishiv_platform_identity::authority::CLIENT_CA_PATH
+        );
+    }
+
+    #[test]
+    fn the_statement_settings_name_the_routes_audiences_the_platform_uses() {
+        use krishiv_platform_computes::catalog_settings as settings;
+        assert_eq!(
+            settings::STATEMENT_ROOT,
+            crate::statement_exchange::STATEMENT_ROOT
+        );
+        assert_eq!(
+            settings::COMPUTE_INTERNAL_AUDIENCE,
+            krishiv_platform_http::internal::COMPUTE_INTERNAL_AUDIENCE
+        );
+        let member = Uuid::from_u128(7);
+        assert_eq!(
+            settings::member_audience(member),
+            krishiv_platform_identity::signer::statement::member_audience(member)
         );
     }
 }

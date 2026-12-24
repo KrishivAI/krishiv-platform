@@ -66,6 +66,8 @@ async fn run(lab: &Lab, who: Uuid, load: LoadPlan) -> Result<Result<i64, String>
         user_id: &user,
         groups: groups(mode),
         mode,
+        assertion: None,
+        observed: None,
     };
     let mut stream = match client.execute_load(ids, load).await {
         Ok(stream) => stream,
@@ -167,5 +169,29 @@ async fn a_value_that_does_not_fit_fails_the_load_or_becomes_empty() -> TestResu
         "{refused:?}"
     );
     assert_eq!(snapshots_of(&lab, "eve").await?, 0);
+    Ok(())
+}
+
+/// Why a load into a new table makes the table first and does not stage it: the catalog shows no staged table, so the
+/// engine has none to append to.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_load_cannot_append_to_a_staged_table() -> TestResult {
+    let lab = Lab::new(&["lab"], false).await?;
+    lab.post("/namespaces", &serde_json::json!({"namespace": ["n"]}))
+        .await?;
+    lab.post(
+        "/namespaces/n/tables",
+        &serde_json::json!({"name": "t", "stage-create": true, "schema": {"type": "struct", "schema-id": 0,
+            "fields": [{"id": 1, "name": "a", "required": false, "type": "long"}]}}),
+    )
+    .await?;
+    let source = file(&lab, "a\n1\n")?;
+    let refused = run(&lab, lab.asha, into_t(&source, Misfit::Fail, "staged")?).await?;
+    let why = format!("{refused:?}");
+    assert!(
+        refused.is_err() && why.contains("TABLE_OR_VIEW_NOT_FOUND"),
+        "{why}"
+    );
     Ok(())
 }

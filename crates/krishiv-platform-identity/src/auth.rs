@@ -186,9 +186,13 @@ pub enum GrantType {
     DeviceCode,
     /// The browser flow's code, with PKCE (RFC 7636).
     AuthorizationCode,
+    /// A CI job's own signed token, exchanged for a service principal's token (RFC 8693).
+    #[serde(rename = "urn:ietf:params:oauth:grant-type:token-exchange")]
+    TokenExchange,
 }
 
-/// `POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code.
+/// `POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code, or a pipeline exchanges an
+/// outside token for a service principal's token (RFC 8693).
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TokenRequest {
@@ -210,6 +214,35 @@ pub struct TokenRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub redirect_uri: Option<String>,
+    /// For the token exchange: the CI job's signed token (a JWT, at most 16 KiB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub subject_token: Option<krishiv_platform_types::Secret>,
+    /// For the token exchange: `urn:ietf:params:oauth:token-type:jwt` or `urn:ietf:params:oauth:token-type:id_token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub subject_token_type: Option<String>,
+    /// For the token exchange: the service principal's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub client_id: Option<String>,
+    /// For the token exchange: `<origin>/org/<org id>`, which the subject token's `aud` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub audience: Option<String>,
+    /// For the token exchange: `read`, `run` or `write`, no wider than the trust rule's scope (the rule's when
+    /// missing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub scope: Option<String>,
+    /// Refused: the exchange makes no delegated token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub actor_token: Option<krishiv_platform_types::Secret>,
+    /// For the token exchange: only `urn:ietf:params:oauth:token-type:access_token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub requested_token_type: Option<String>,
 }
 
 /// The CLI's token.
@@ -221,20 +254,32 @@ pub struct IssuedToken {
     pub token_type: String,
     /// Seconds until it ends.
     pub expires_in: u64,
+    /// For the token exchange: `urn:ietf:params:oauth:token-type:access_token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub issued_token_type: Option<String>,
+    /// For the token exchange: the token's scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub scope: Option<String>,
 }
 
-/// `POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
-/// a missing one is answered as the RFC says; a field not named here is ignored.
+/// `POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3, 4.4 and 6, RFC 8707). Every field may be missing here, so
+/// that a missing one is answered as the RFC says; a field not named here is ignored.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct McpTokenRequest {
-    /// `authorization_code` or `refresh_token`.
+    /// `authorization_code`, `refresh_token` or `client_credentials`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub grant_type: Option<String>,
-    /// The client's id, as registered.
+    /// The client's id, as registered. For `client_credentials`: the client id of an agent's credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub client_id: Option<String>,
+    /// For `client_credentials`: the secret of the agent's credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub client_secret: Option<krishiv_platform_types::Secret>,
     /// The MCP address of the workspace the token is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -266,8 +311,10 @@ pub struct McpToken {
     pub token_type: String,
     /// Seconds until the access token ends.
     pub expires_in: u64,
-    /// Buys the next pair, once.
-    pub refresh_token: krishiv_platform_types::Secret,
+    /// Buys the next pair, once. Absent for `client_credentials`: an agent asks again with its secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub refresh_token: Option<krishiv_platform_types::Secret>,
 }
 
 /// Why no token was issued (RFC 6749 section 5.2).
@@ -648,11 +695,15 @@ pub static TOKEN: RouteEntry = RouteEntry::new(
 .phase(1)
 .doc(Doc {
     operation_id: "issue_cli_token",
-    summary: "Redeems an approved device code or a browser flow's code for the CLI's token; a device code not \
-              redeemed answers `400` `invalid_request` with `error.class` `KRISHIV_AUTHORIZATION_PENDING` (poll \
-              again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds to the interval), \
-              `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or \
-              `KRISHIV_UNSUPPORTED_GRANT_TYPE`.",
+    summary: "Redeems an approved device code or a browser flow's code for the CLI's token, or exchanges a \
+              service principal's outside token (RFC 8693) for a short `kxat_` token under one of its trust rules; \
+              a device code not redeemed answers `400` `invalid_request` with `error.class` \
+              `KRISHIV_AUTHORIZATION_PENDING` (poll again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds \
+              to the interval), `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or \
+              `KRISHIV_UNSUPPORTED_GRANT_TYPE`; an exchange not accepted answers `400` `invalid_request` with \
+              `KRISHIV_INVALID_SUBJECT_TOKEN` (one answer for every reason), `KRISHIV_INVALID_SCOPE` for a scope \
+              wider than the rule's, and `503` when the issuer's keys could not be fetched and no other rule \
+              matched.",
     request: Some(schema::<TokenRequest>),
     answers: &[Answer::json(200, "The token.", schema::<IssuedToken>)],
 });
@@ -672,8 +723,8 @@ pub static MCP_TOKEN: RouteEntry = RouteEntry::new(
 })
 .doc(Doc {
     operation_id: "issue_mcp_token",
-    summary: "Redeems an MCP client's code, or its refresh token, for an access token of one workspace's MCP \
-              address. A refresh token is good once; a second use ends the sign-in.",
+    summary: "Redeems an MCP client's code, its refresh token or an agent's credential for an access token of one \
+              workspace's MCP address. A refresh token is good once; a second use ends the sign-in.",
     request: Some(schema::<McpTokenRequest>),
     answers: &[Answer::json(200, "The tokens.", schema::<McpToken>)],
 });

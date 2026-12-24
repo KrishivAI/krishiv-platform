@@ -149,6 +149,10 @@ macro_rules! objects {
         objects!(@ "(CASE o.kind \
                 WHEN 'view' THEN jsonb_build_object('dialects', w.dialects, 'schema', w.schema_json) \
                 WHEN 'function' THEN jsonb_build_object('signature', f.signature, 'body', f.body) \
+                WHEN 'metric_view' THEN jsonb_strip_nulls(jsonb_build_object( \
+                    'source', jsonb_build_object('type', m.source_type, 'text', m.source_text), \
+                    'filter', m.fields -> 'filter', 'dimensions', m.fields -> 'dimensions', \
+                    'measures', m.fields -> 'measures', 'yaml', m.yaml, 'schema', m.schema_json)) \
                 END)::text", $tail)
     };
     (@ $secured:literal, $tail:literal) => {
@@ -164,6 +168,9 @@ macro_rules! objects {
                 WHEN 'volume' THEN jsonb_build_object('kind', v.kind, 'versions', v.versions) \
                 WHEN 'view' THEN jsonb_build_object('security', w.security) \
                 WHEN 'function' THEN jsonb_build_object('language', f.language, 'security', f.security) \
+                WHEN 'metric_view' THEN jsonb_build_object('spec_version', m.spec_version, \
+                    'dimension_count', jsonb_array_length(m.fields -> 'dimensions'), \
+                    'measure_count', jsonb_array_length(m.fields -> 'measures')) \
                 ELSE '{}' END)::text AS details, ",
             $secured,
             " AS secured, \
@@ -177,6 +184,8 @@ macro_rules! objects {
              LEFT JOIN views w ON w.org_id = o.org_id AND w.workspace_id = o.workspace_id AND w.object_id = o.id \
              LEFT JOIN functions f ON f.org_id = o.org_id AND f.workspace_id = o.workspace_id \
                                   AND f.object_id = o.id \
+             LEFT JOIN metric_views m ON m.org_id = o.org_id AND m.workspace_id = o.workspace_id \
+                                     AND m.object_id = o.id \
              WHERE o.deleted_at IS NULL AND o.state = 'live' AND s.deleted_at IS NULL AND c.deleted_at IS NULL \
                AND NOT starts_with(o.name_key, '__') AND NOT starts_with(s.name_key, '__') ",
             $tail
@@ -241,6 +250,19 @@ impl Row {
 
     pub(super) fn may(&self, rights: &dyn TrashRights, need: Need) -> Result<bool, ApiError> {
         Ok(rights.may(need, &self.path()?, self.c_kind == "foreign"))
+    }
+
+    /// The row filters and column masks that apply to the caller's read of it.
+    async fn policed(
+        &self,
+        gate: &dyn TrashGate,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        workspace: Uuid,
+    ) -> Result<Vec<Uuid>, Stop> {
+        let path = self.path()?;
+        let foreign = self.c_kind == "foreign";
+        Ok(gate.policed(tx, caller, workspace, &path, foreign).await?)
     }
 
     fn full_name(&self) -> String {
@@ -325,6 +347,10 @@ enum Of {
 /// Where a list goes on: after the key and id of a row, the key `None` for a hidden row (module doc).
 type After = (Option<String>, Uuid);
 
+/// The first value of a list token's key: the list was in the order of its names' bytes. A token from before that order
+/// has only the key and id, and going on from it could skip rows without a word, so it is refused.
+const BYTE_ORDER: &str = "bytes";
+
 /// `?page_size=&page_token=`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -367,6 +393,8 @@ pub(super) enum Stop {
         message: &'static str,
         action: &'static str,
         privilege: &'static str,
+        /// The policies that made it, when the caller has the right.
+        policies: Vec<Uuid>,
         party: (String, PrincipalKind),
         /// The refused object's kind word ([`Refusal::kind`]).
         kind: &'static str,
@@ -386,6 +414,26 @@ impl Stop {
             message,
             action,
             privilege,
+            policies: Vec::new(),
+            party: (id.to_owned(), principal),
+            kind: kind.word(),
+        }
+    }
+
+    /// The refusal of a caller who may read the object, but not past the row filters and column masks `policies`.
+    fn policed(
+        rights: &dyn TrashRights,
+        kind: SecurableKind,
+        action: &'static str,
+        privilege: &'static str,
+        policies: Vec<Uuid>,
+    ) -> Self {
+        let (id, principal) = rights.party();
+        Self::Denied {
+            message: "A row filter or a column mask applies to your reads of this table, so its statistics are not shown.",
+            action,
+            privilege,
+            policies,
             party: (id.to_owned(), principal),
             kind: kind.word(),
         }
@@ -501,7 +549,7 @@ impl BrowseRoutes {
         }
         tx.commit().await?;
         let next = next.filter(|_| more).map(|(key, id)| {
-            let key = vec![key.into(), id.to_string().into()];
+            let key = vec![BYTE_ORDER.into(), key.into(), id.to_string().into()];
             page::encode(key, &request.filters, self.clock.now())
         });
         Ok((kept, next))
@@ -536,18 +584,18 @@ impl BrowseRoutes {
         row: Row,
         rights: &dyn TrashRights,
     ) -> Result<ObjectItem, Stop> {
-        let table = table_of(&mut tx, &row, rights).await?;
+        let loaded = loaded(&mut tx, &row, rights).await?;
         tx.commit().await?;
-        self.shown(caller, row, rights, table).await
+        self.shown(caller, row, rights, loaded).await
     }
 
-    /// The item of `row` as `rights` show it, with the columns of `table`: the one [`table_of`] gave.
+    /// The item of `row` as `rights` show it, with what [`loaded`] read for it.
     async fn shown(
         &self,
         caller: &Caller,
         row: Row,
         rights: &dyn TrashRights,
-        table: Option<TableRow>,
+        loaded: Loaded,
     ) -> Result<ObjectItem, Stop> {
         let function = row.kind()? == SecurableKind::Function;
         let reads = row.may(rights, if function { Need::Run } else { Need::Read })?;
@@ -562,15 +610,27 @@ impl BrowseRoutes {
         if let (Some(Value::Object(secured)), Some(details)) =
             (secured, item.details.as_object_mut())
         {
-            for (key, value) in secured {
+            for (key, mut value) in secured {
                 if key == "schema" {
                     item.columns = columns::of_schema(&value);
                 } else if key != "body" || body {
+                    // A metric view's source names the objects of it the caller sees.
+                    if key == "source"
+                        && let (Some(source), Some(objects)) =
+                            (value.as_object_mut(), &loaded.sources)
+                    {
+                        source.insert("objects".to_owned(), objects.clone());
+                    }
                     details.insert(key, value);
                 }
             }
         }
-        if let Some(table) = table {
+        if item.kind == SecurableKind::MetricView
+            && let Some(columns) = item.columns.as_mut()
+        {
+            columns::name_fields(columns, &item.details);
+        }
+        if let Some(table) = loaded.table {
             let metadata = self.metadata(caller, &table).await;
             item.columns = metadata.as_ref().and_then(columns::of_table);
         }
@@ -811,14 +871,14 @@ impl BrowseRoutes {
                 row.updated_at = updated_at;
                 altered(tx, caller, workspace, &row, kind, recorder).await?;
             }
-            table_of(tx, &row, rights.as_ref()).await
+            loaded(tx, &row, rights.as_ref()).await
         }
         .await
         .map_err(unrecorded);
-        let table = attempt
+        let loaded = attempt
             .end(recorder, &routes::OBJECT_PATCH, &on, made)
             .await?;
-        self.shown(caller, row, rights.as_ref(), table).await
+        self.shown(caller, row, rights.as_ref(), loaded).await
     }
 
     /// The answer of a request on `id`, its refusal recorded.
@@ -837,6 +897,7 @@ impl BrowseRoutes {
                 message,
                 action,
                 privilege,
+                policies,
                 party,
                 kind,
             }) => {
@@ -845,6 +906,7 @@ impl BrowseRoutes {
                     workspace,
                     action,
                     privilege,
+                    policies: &policies,
                     party: &party,
                     kind,
                     id: &id.to_string(),
@@ -853,25 +915,67 @@ impl BrowseRoutes {
                 .record(&self.store, self.clock.now())
                 .await
                 .map_err(|e| HttpError(failure(&e)))?;
+                let hint = if policies.is_empty() {
+                    format!("Ask its owner for {privilege} on it.")
+                } else {
+                    "Ask who manages the tag's policy to except one of your teams.".to_owned()
+                };
                 Err(HttpError(
-                    ApiError::new(ErrorCode::PermissionDenied, message)
-                        .with_hint(format!("Ask its owner for {privilege} on it.")),
+                    ApiError::new(ErrorCode::PermissionDenied, message).with_hint(hint),
                 ))
             }
         }
     }
 }
 
-/// The table row of `row`, read in `tx`, when `rights` let the caller read it and it is no function.
-async fn table_of(
-    tx: &mut TenantTx,
-    row: &Row,
-    rights: &dyn TrashRights,
-) -> Result<Option<TableRow>, Stop> {
-    if row.kind()? == SecurableKind::Function || !row.may(rights, Need::Read)? {
-        return Ok(None);
+/// What an object's answer reads beside its row, all of it for who has `READ`.
+#[derive(Default)]
+struct Loaded {
+    /// The table's row, for its metadata file.
+    table: Option<TableRow>,
+    /// A metric view's `details.source.objects`: its sources that the caller sees.
+    sources: Option<Value>,
+}
+
+/// What [`Loaded`] holds for `row`, read in `tx`, when `rights` let the caller read it and it is no function.
+async fn loaded(tx: &mut TenantTx, row: &Row, rights: &dyn TrashRights) -> Result<Loaded, Stop> {
+    let kind = row.kind()?;
+    if kind == SecurableKind::Function || !row.may(rights, Need::Read)? {
+        return Ok(Loaded::default());
     }
-    Ok(table_by_id(tx, row.id).await?)
+    let sources = match kind {
+        SecurableKind::MetricView => Some(sources_of(tx, row.id, rights).await?),
+        _ => None,
+    };
+    Ok(Loaded {
+        table: table_by_id(tx, row.id).await?,
+        sources,
+    })
+}
+
+/// The sources of the metric view `id` that are live and that the caller sees, as `{id, full_name}`, in the order
+/// they were written. One the caller does not see is left out, so its id is never handed out.
+async fn sources_of(tx: &mut TenantTx, id: Uuid, rights: &dyn TrashRights) -> Result<Value, Stop> {
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT unnest(source_ids) FROM metric_views WHERE object_id = $1")
+            .bind(id)
+            .fetch_all(&mut **tx)
+            .await?;
+    let rows: Vec<Row> = sqlx::query_as(objects!("AND o.id = ANY($1)"))
+        .bind(&ids)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut seen = Vec::new();
+    for source in &ids {
+        if let Some(row) = rows.iter().find(|r| r.id == *source)
+            && row.may(rights, Need::See)?
+        {
+            seen.push(
+                serde_json::json!({ "id": row.id.to_string(), "full_name": row.full_name() }),
+            );
+        }
+    }
+    Ok(Value::Array(seen))
 }
 
 /// The record and the event of a changed comment; neither holds its text.
@@ -959,6 +1063,31 @@ pub(super) async fn seen(
     }
 }
 
+/// The binds of the list queries: the parent's id, an object kind, the key and id the round starts after, and the rows
+/// of the round. The names go by their bytes (`COLLATE "C"`), as in the lists of the Iceberg REST catalog and in the
+/// indexes that serve both.
+const LIST_CATALOGS: &str = catalogs!(
+    "AND $1::uuid IS NULL AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (c.name_key COLLATE \"C\", c.id) > ($3, $4::uuid)) \
+     ORDER BY c.name_key COLLATE \"C\", c.id LIMIT $5"
+);
+
+/// One round of a catalog's schemas; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_SCHEMAS: &str = schemas!(
+    "AND s.catalog_id = $1 AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (s.name_key COLLATE \"C\", s.id) > ($3, $4::uuid)) \
+     ORDER BY s.name_key COLLATE \"C\", s.id LIMIT $5"
+);
+
+/// One round of a schema's objects; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_OBJECTS: &str = objects!(
+    list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
+     AND ($3::text IS NULL OR (o.name_key COLLATE \"C\", o.id) > ($3, $4::uuid)) \
+     ORDER BY o.name_key COLLATE \"C\", o.id LIMIT $5"
+);
+
 /// One round of a list: the rows after `after`, one more than [`ROUND_ROWS`] at most.
 async fn round(
     tx: &mut TenantTx,
@@ -966,30 +1095,9 @@ async fn round(
     after: Option<&(String, Uuid)>,
 ) -> Result<Vec<Row>, Stop> {
     let (sql, parent) = match request.of {
-        Of::Catalogs => (
-            catalogs!(
-                "AND $1::uuid IS NULL AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (c.name_key, c.id) > ($3, $4::uuid)) \
-                 ORDER BY c.name_key, c.id LIMIT $5"
-            ),
-            None,
-        ),
-        Of::Schemas(id) => (
-            schemas!(
-                "AND s.catalog_id = $1 AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (s.name_key, s.id) > ($3, $4::uuid)) \
-                 ORDER BY s.name_key, s.id LIMIT $5"
-            ),
-            Some(id),
-        ),
-        Of::Objects(id) => (
-            objects!(
-                list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
-                 AND ($3::text IS NULL OR (o.name_key, o.id) > ($3, $4::uuid)) \
-                 ORDER BY o.name_key, o.id LIMIT $5"
-            ),
-            Some(id),
-        ),
+        Of::Catalogs => (LIST_CATALOGS, None),
+        Of::Schemas(id) => (LIST_SCHEMAS, Some(id)),
+        Of::Objects(id) => (LIST_OBJECTS, Some(id)),
     };
     Ok(sqlx::query_as(sql)
         .bind(parent)
@@ -1152,9 +1260,16 @@ pub(super) fn bad_token() -> ApiError {
     refused("page_token", "is not valid")
 }
 
-/// The key of a list's token; one this list did not write is refused.
+/// The key of a list's token; one this list did not write is refused, and so is one from before [`BYTE_ORDER`].
 fn after_of(key: &[Value]) -> Result<After, ApiError> {
-    let (name, id) = match key {
+    match key {
+        [Value::String(order), row @ ..] if order == BYTE_ORDER && row.len() == 2 => row_of(row),
+        _ => Err(row_of(key).map_or_else(|e| e, |_| page::no_longer_valid())),
+    }
+}
+
+fn row_of(row: &[Value]) -> Result<After, ApiError> {
+    let (name, id) = match row {
         [Value::Null, Value::String(id)] => (None, id),
         [Value::String(name), Value::String(id)] if !name.contains('\0') => (Some(name), id),
         _ => return Err(bad_token()),
@@ -1687,16 +1802,30 @@ mod tests {
     fn a_token_of_another_list_is_refused() {
         let id = Uuid::from_u128(7).to_string();
         let key = |k: Value| after_of(k.as_array().map_or(&[][..], Vec::as_slice));
-        assert!(key(serde_json::json!(["a", id])).is_ok_and(|a| a.0.as_deref() == Some("a")));
-        assert!(key(serde_json::json!([null, id])).is_ok_and(|a| a.0.is_none()));
+        let named = key(serde_json::json!(["bytes", "a", id]));
+        assert!(named.is_ok_and(|a| a.0.as_deref() == Some("a")));
+        assert!(key(serde_json::json!(["bytes", null, id])).is_ok_and(|a| a.0.is_none()));
         for bad in [
             serde_json::json!([]),
+            serde_json::json!(["bytes"]),
+            serde_json::json!(["bytes", 1, id]),
+            serde_json::json!(["bytes", "a", "b"]),
+            serde_json::json!(["bytes", "a\0", id]),
+            serde_json::json!(["bytes", "a", id, id]),
+            serde_json::json!(["other", "a", id]),
             serde_json::json!([1, id]),
             serde_json::json!(["a", "b"]),
-            serde_json::json!(["a\0", id]),
-            serde_json::json!(["a", id, id]),
         ] {
-            assert!(key(bad).is_err());
+            assert!(key(bad).is_err_and(|e| e == bad_token()));
+        }
+    }
+
+    #[test]
+    fn a_token_from_before_the_order_by_bytes_says_to_start_again() {
+        let id = Uuid::from_u128(7).to_string();
+        for name in [Value::Null, "a".into(), "bytes".into()] {
+            let old = after_of(&[name, id.clone().into()]);
+            assert!(old.is_err_and(|e| e == page::no_longer_valid()));
         }
     }
 }

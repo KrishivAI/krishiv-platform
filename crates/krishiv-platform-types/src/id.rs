@@ -339,8 +339,18 @@ ids! {
     ProjectPlanId => "pln", "project plan";
     /// A zero-copy branch (the catalog's `branches`; the prefix is ours, C2).
     BranchId => "br", "branch";
+    /// A trust rule of a service principal: what an outside token must show to be exchanged for one of its tokens
+    /// (ID2-1; the prefix is ours).
+    TrustRuleId => "trl", "trust rule";
+    /// A governed tag of a workspace: a key with its allowed values, assigned to securables and their columns (ID2-3;
+    /// the prefix is ours).
+    TagId => "tag", "tag";
+    /// An assignment of a governed tag to an object or one of its columns (ID2-3; the prefix is ours).
+    TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
+    TagPolicyId => "tgp", "tag policy";
 }
 
 #[cfg(test)]
