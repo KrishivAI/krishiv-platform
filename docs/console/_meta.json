@@ -3,5 +3,6 @@
   "catalog": "Catalog and files",
   "load-data": "Load data",
   "dashboards-and-alerts": "Dashboards and alerts",
-  "jobs": "Jobs"
+  "jobs": "Jobs",
+  "approvals-and-flags": "Approvals and feature flags"
 }

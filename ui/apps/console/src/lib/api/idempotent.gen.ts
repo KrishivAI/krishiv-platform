@@ -100,6 +100,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/statements",
   "POST /api/v1/w/{ws}/statements/{statement}:cancel",
   "POST /api/v1/w/{ws}/storage-credentials",
+  "POST /api/v1/w/{ws}/table-loads",
   "POST /api/v1/w/{ws}/tags",
   "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move",
   "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:restore",
