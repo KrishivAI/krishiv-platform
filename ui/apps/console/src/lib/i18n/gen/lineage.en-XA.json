@@ -40,11 +40,13 @@
   "changeRename": "[Réñámé ît ··]",
   "changeColumn": "[Dröp á çölümñ ····]",
   "column": "[Çölümñ ·]",
+  "columnNote": "[Lîñéágé îš réçördéd för whölé öbjéçtš, ñöt för çölümñš. Thé lîšt háš évérýthîñg thát dépéñdš öñ thîš öbjéçt, álšö whát döéš ñöt üšé thé çölümñ. ························································]",
   "affects": {
     "one": "[Thîš áfféçtš {count} öbjéçt: ··········]",
     "other": "[Thîš áfféçtš {count} öbjéçtš: ··········]"
   },
   "affectsNone": "[Ñö dépéñdéñt öbjéçt îš réçördéd. ···········]",
+  "affectsCut": "[Théré îš möré lîñéágé tháñ çöüld bé réád, áñd ñö dépéñdéñt öbjéçt wáš föüñd îñ thé párt thát wáš. ·····································]",
   "affectsHidden": "[Théré máý bé éfféçtš öñ öbjéçtš ýöü çáññöt šéé. ·················]",
   "affectsMore": "[Théré áré möré tháñ thé lîšt höldš. ············]",
   "affectsFailed": "[Whát thîš áfféçtš çöüld ñöt bé réád. Yöü çáñ gö öñ wîthöüt ît. ·······················]",

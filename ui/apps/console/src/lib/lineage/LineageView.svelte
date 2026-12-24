@@ -308,6 +308,7 @@
           </div>
         {/if}
       </div>
+      {#if what === "drop_column"}<p class="l-note">{m.columnNote()}</p>{/if}
       {#if change}<ImpactNotice {ws} node={id} of={change} />{/if}
     </section>
   </div>

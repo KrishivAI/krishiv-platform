@@ -58,7 +58,8 @@ with the same content. Choose **+** on a card to see one step more. On a phone o
   lineage may still be in use by something that is not recorded.
 - You see only objects you may see. A connection that runs through others says "Through objects you cannot see".
 - **Check a change** lists what dropping or renaming the object, or dropping one of its columns, would affect. It
-  changes nothing.
+  changes nothing. Lineage is recorded for whole objects, so the list for a column has everything that depends on the
+  object, also what does not use that column.
 
 **Rename** and **Drop** on the page of a table, view or metric view show the same list before they go ahead. If the
 list cannot be read, the console says so and you can go on without it. What can be undone is under
