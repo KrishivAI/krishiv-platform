@@ -338,8 +338,8 @@ impl PlatformSpecs {
 /// confirmed roles without a check.
 ///
 /// - `krishiv.compute.id`, the compute's name in its tokens' audience, which the check requires in the question.
-/// - `platformd`'s own statements certificate keeps what [`Authority::member_trust`] gives it (`trustedRoles`); the
-///   data plane's platform MCP certificate opens a session only when the check confirms it (`confirmedRoles`).
+/// - `platformd`'s own statements certificate opens a session without a confirmation (`trustedRoles`, set here); the
+///   data plane's platform MCP certificate opens one only when the check confirms it (`confirmedRoles`).
 /// - The check's URL on the compute-internal listener and the member's own token, as a plain path.
 #[must_use]
 pub fn access_check_settings(key: &ComputeKey) -> Vec<(String, String)> {

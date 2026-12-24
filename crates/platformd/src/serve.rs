@@ -410,8 +410,8 @@ fn describe(schema: Option<SchemaCompat>) -> String {
 
 /// What `serve` needs: the four roles' connections, the two addresses and the object store.
 ///
-/// The listener rule is checked by [`ServeConfig::from_vars`], which `platformd serve` goes through; a config
-/// built by hand, as in the tests, is not checked.
+/// The rule for the public and ops listeners is checked by [`ServeConfig::from_vars`], which `platformd serve` goes
+/// through; for a config built by hand, as in the tests, [`start`] checks the compute-internal rules only.
 #[derive(Clone)]
 pub struct ServeConfig {
     /// The application role.
