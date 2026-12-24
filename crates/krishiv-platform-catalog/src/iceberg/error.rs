@@ -76,6 +76,12 @@ pub enum IcebergError {
     /// statements exist.
     #[error("{0}")]
     PrincipalRequired(&'static str),
+    /// A row filter or a column mask applies to the caller's read of this table, and an Iceberg client would get
+    /// its files whole.
+    #[error(
+        "a row filter or a column mask applies to your reads of `{0}`, so its files are not handed out; read it through a compute"
+    )]
+    PolicyRequiresEngine(String),
     /// The admission gate refused the commit.
     #[error("{0}")]
     Admission(#[from] AdmissionRefusal),
@@ -163,7 +169,10 @@ impl IcebergError {
             Self::Branch(_) => 400,
             Self::NotOffered(_) => 501,
             Self::NotAuthorized => 401,
-            Self::ReadOnlyCatalog | Self::Forbidden(_) | Self::PrincipalRequired(_) => 403,
+            Self::ReadOnlyCatalog
+            | Self::Forbidden(_)
+            | Self::PrincipalRequired(_)
+            | Self::PolicyRequiresEngine(_) => 403,
             Self::Admission(e) => e.status(),
             Self::Hook(e) => e.status(),
             Self::Store(_) | Self::Transaction(_) => 500,
@@ -203,6 +212,7 @@ impl IcebergError {
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
+            | Self::PolicyRequiresEngine(_)
             | Self::Hook(_) => "ForbiddenException",
             Self::Store(_) | Self::Transaction(_) => "ServiceFailureException",
         }
@@ -228,6 +238,7 @@ impl IcebergError {
             }
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
+            Self::PolicyRequiresEngine(_) => Some("KRISHIV_POLICY_REQUIRES_ENGINE"),
             _ => None,
         }
     }
@@ -401,6 +412,11 @@ mod tests {
             (IcebergError::NotAuthorized, 401, "NotAuthorizedException"),
             (
                 IcebergError::Forbidden("no".into()),
+                403,
+                "ForbiddenException",
+            ),
+            (
+                IcebergError::PolicyRequiresEngine("s.t".into()),
                 403,
                 "ForbiddenException",
             ),
