@@ -41,6 +41,7 @@ use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::serve::{
     CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
 };
+use platformd::settings_file::JobSettings;
 use sqlx::{Connection as _, Executor as _, PgConnection};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -75,6 +76,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         samples_dir: None,
         mcp_spool_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
