@@ -1,0 +1,1 @@
+- Internal: the J-DEV journey runs a bundle upload, a plan and the target reads against `platformd serve`.
