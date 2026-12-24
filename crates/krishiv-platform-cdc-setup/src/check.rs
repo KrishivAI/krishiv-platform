@@ -417,6 +417,9 @@ mod tests {
     use super::*;
     use crate::Identifier;
 
+    /// A change to good facts, and the finding it must give.
+    type Case = (fn(&mut Facts), Code, Severity);
+
     fn setup() -> Result<Setup, Box<dyn Error>> {
         Ok(Setup::new(
             Identifier::new("cdc")?,
@@ -492,7 +495,7 @@ mod tests {
     #[test]
     fn each_fact_of_the_server_has_its_verdict() -> Result<(), Box<dyn Error>> {
         use Severity::{Refuse, Warn};
-        let cases: [(fn(&mut Facts), Code, Severity); 14] = [
+        let cases: [Case; 14] = [
             (|f| f.version = 120_022, Code::VersionTooOld, Refuse),
             (|f| f.version = 130_020, Code::VersionNotTested, Warn),
             (|f| f.version = 190_001, Code::VersionNotTested, Warn),
