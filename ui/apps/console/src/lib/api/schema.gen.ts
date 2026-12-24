@@ -2302,7 +2302,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. */
     get: operations["get_project_drift"];
     put?: never;
     post?: never;

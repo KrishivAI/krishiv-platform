@@ -14,6 +14,8 @@ that owns a kind of object implements the kind trait of `krishiv-platform-api`, 
 - `src/download.rs` a deployment's files as a download: its audit record commits before the first byte.
 - `src/compare.rs` what a plan changes: last applied, there now and declared, compared. Pure; the kinds read and check
   the objects first. It leaves out the identity that jobs run as.
+- `src/drift.rs` what was edited or deleted outside the project since the last deployment: declared objects only, and
+  secret-looking values left out.
 - `src/plan.rs` what a plan request may hold, checked without the database, and the plan's answer. A kind is served only
   when `platformd` hands its `ProjectKind` (`krishiv-platform-api`) to `Projects::with_kinds`; until then a resource of it
   is a problem of the plan. Rollback plans and the identities of jobs come with the deploy route and the job kind.

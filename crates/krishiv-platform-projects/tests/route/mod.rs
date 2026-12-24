@@ -19,6 +19,7 @@ use tower::ServiceExt;
 
 use super::*;
 
+mod drift;
 mod plan;
 mod reads;
 

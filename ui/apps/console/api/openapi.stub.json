@@ -12904,7 +12904,7 @@
             }
           }
         },
-        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project."
       }
     },
     "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments": {

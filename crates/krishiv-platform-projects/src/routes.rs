@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
 use crate::compare::compare;
 use crate::download::{self, By, Files};
+use crate::drift::{self, ProjectDrift};
 use crate::plan::{self, BUNDLE_GONE, Kinds, PLAN_BYTES, PlanRequest, ProjectPlan};
 use crate::planned::{self, Maker, NewPlan};
 use crate::reads::{
@@ -139,6 +140,30 @@ pub static GET_TARGET: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The target.", schema::<ProjectTarget>)],
 });
 
+/// `GET /api/v1/w/{ws}/projects/{project}/targets/{target}/drift`.
+pub static GET_DRIFT: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "get_project_drift",
+    summary: "What differs in the workspace from what was last deployed to the target: fields edited and objects \
+              deleted outside the project.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The differences, by address.",
+        schema::<ProjectDrift>,
+    )],
+});
+
 /// `GET /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments`.
 pub static LIST_DEPLOYMENTS: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -235,6 +260,7 @@ pub fn project_entries() -> Vec<&'static RouteEntry> {
         &MAKE_SUFFIX,
         &LIST_PROJECTS,
         &GET_TARGET,
+        &GET_DRIFT,
         &LIST_DEPLOYMENTS,
         &GET_DEPLOYMENT,
         &GET_BUNDLE,
@@ -457,6 +483,18 @@ impl Projects {
         let target = reads::target(&mut tx, sees, (&at.project, &at.target), found).await?;
         tx.rollback().await.map_err(store_error)?;
         Ok(target)
+    }
+
+    async fn drift(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        person: Option<&str>,
+    ) -> Result<ProjectDrift, ApiError> {
+        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let drift = drift::read(&mut tx, &self.kinds, &found).await?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(drift)
     }
 
     async fn deployments(
@@ -800,6 +838,7 @@ where
         },
     )?;
     let router = mount_reads(router, projects)?;
+    let router = mount_drift(router, projects)?;
     let planner = projects.clone();
     let router = router.mount(
         &PLAN,
@@ -821,6 +860,25 @@ where
             no_fields(&body).map_err(HttpError)?;
             projects
                 .make_suffix(&caller, &ws)
+                .await
+                .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )
+}
+
+fn mount_drift<S>(router: ApiRouter<S>, projects: &Projects) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let drift = projects.clone();
+    router.mount(
+        &GET_DRIFT,
+        move |caller: Option<Extension<Caller>>,
+              Path(at): Path<TargetPath>,
+              ApiQuery(query): ApiQuery<TargetQuery>| async move {
+            drift
+                .drift(&signed_in(caller)?, &at, query.person.as_deref())
                 .await
                 .map(ApiJson)
                 .map_err(HttpError)

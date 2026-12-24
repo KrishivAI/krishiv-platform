@@ -57,7 +57,7 @@ async fn per_person(w: &World, people: &[Uuid]) -> TestResult<Vec<Uuid>> {
 }
 
 /// Two ended deployments of `target` by Bob, the second current: `(old, now)`.
-async fn two_deployments(w: &World, target: Uuid) -> TestResult<(Uuid, Uuid)> {
+pub(super) async fn two_deployments(w: &World, target: Uuid) -> TestResult<(Uuid, Uuid)> {
     let [old, now] = [(); 2].map(|()| Uuid::new_v4());
     w.exec(
         "INSERT INTO project_deployments (org_id, workspace_id, id, target_id, deployed_by, bundle_hash, \

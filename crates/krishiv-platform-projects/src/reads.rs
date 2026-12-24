@@ -250,7 +250,7 @@ pub fn person_of(text: &str) -> Result<Uuid, ApiError> {
 }
 
 /// The id of the object at `address` as its own routes write it. Schemas and secrets have no id form of their own.
-fn object_text(address: &str, id: Uuid) -> String {
+pub(crate) fn object_text(address: &str, id: Uuid) -> String {
     match address.split_once('/').map(|(kind, _)| kind) {
         Some("job") => JobId::from_uuid(id).to_string(),
         Some("table") => TableId::from_uuid(id).to_string(),
@@ -462,6 +462,24 @@ struct PersonRow {
     current_deployment_id: Option<Uuid>,
 }
 
+/// The deployment in force at the target `found`, or `None` before the first.
+///
+/// # Errors
+/// The store refused.
+pub(crate) async fn current(
+    tx: &mut TenantTx,
+    found: &Found,
+) -> Result<Option<ProjectDeployment>, ApiError> {
+    match (found.row, found.current) {
+        (Some(row), Some(id)) => deployment_rows(tx, row, Some(id), None, 1)
+            .await?
+            .pop()
+            .map(deployment)
+            .transpose(),
+        _ => Ok(None),
+    }
+}
+
 /// The answer for the target `found`.
 ///
 /// # Errors
@@ -472,14 +490,7 @@ pub async fn target(
     (project, target): (&str, &str),
     found: Found,
 ) -> Result<ProjectTarget, ApiError> {
-    let current = match (found.row, found.current) {
-        (Some(row), Some(id)) => deployment_rows(tx, row, Some(id), None, 1)
-            .await?
-            .pop()
-            .map(deployment)
-            .transpose()?,
-        _ => None,
-    };
+    let current = current(tx, &found).await?;
     let mut people = None;
     let mut people_truncated = false;
     if sees.admin && found.per_person {
