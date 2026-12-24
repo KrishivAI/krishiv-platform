@@ -21,7 +21,9 @@ use axum::response::Response;
 use crate::iceberg::address::namespace_from_path;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
-use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, body, caller, open, path};
+use crate::iceberg::routes::{
+    Asked, Call, Caught, IcebergState, Want, body, caller, open_for, path,
+};
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::RegisterTableRequest;
 use crate::names::{Name, NameLevel};
@@ -48,11 +50,18 @@ async fn register(
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace) = path(names)?;
     let request = body(request)?;
-    let mut scope = open(state, caller, &cap, &prefix).await?;
+    let want = Want {
+        state,
+        support_id,
+        act: Act::RegisterTable,
+        verb: Verb::Create(Kind::Table),
+    };
+    let scope = open_for(&want, caller, &cap, &prefix).await?;
     if scope.catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
-    let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+    let namespace = namespace_from_path(&namespace)?;
+    let (scope, schema) = scope.schema_for(&want, &namespace).await?;
     if let Err(no) = scope.require(
         Verb::Create(Kind::Table),
         Object::Schema {
