@@ -358,7 +358,7 @@ async fn a_views_definition_edge_takes_read_and_impact_follows_it_anyway() -> Te
 }
 
 #[tokio::test]
-async fn a_copys_edge_is_drawn_when_asked_for() -> TestResult {
+async fn the_edge_of_a_copy_is_drawn_when_asked_for() -> TestResult {
     let w = world().await?;
     let a = w.table("a", true).await?;
     let copy = w.table("copy", true).await?;
