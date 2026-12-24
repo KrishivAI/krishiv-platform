@@ -523,6 +523,8 @@ async fn start_ring(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::panic, reason = "tests")]
+
     use super::*;
 
     fn at(segment: i64, offset: i64) -> At {

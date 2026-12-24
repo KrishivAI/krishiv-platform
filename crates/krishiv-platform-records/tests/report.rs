@@ -362,7 +362,7 @@ async fn a_replay_writes_nothing_and_a_jump_is_a_gap() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_token_is_read_again_in_the_deliverys_transaction() -> TestResult {
+async fn a_token_is_read_again_inside_the_delivery_transaction() -> TestResult {
     let f = fixture().await?;
     let line = [f.finished("q1")];
     let at = ("r1", "0:0", "0:9");

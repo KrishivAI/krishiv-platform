@@ -83,6 +83,8 @@ fn claimed_text(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, clippy::panic, reason = "tests")]
+
     use krishiv_platform_collector::event::{Parsed, parse_line};
     use serde_json::{Value, json};
 
