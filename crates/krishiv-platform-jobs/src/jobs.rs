@@ -1592,8 +1592,10 @@ impl Jobs {
         let caller = &by.caller;
         // Locks are taken in the order backfill, job, run, as the Trigger loop takes them.
         let id = self.readable(tx, caller, ws, job, false).await?.id;
-        open_backfills(tx, id).await?;
-        let row = self.readable(tx, caller, ws, job, true).await?;
+        let backfills = open_backfills(tx, id).await?;
+        // By id: the name may have moved to another job, whose backfills are not locked.
+        let id = JobId::from_uuid(id).to_string();
+        let row = self.readable(tx, caller, ws, &id, true).await?;
         if !self.may(caller, "manage", ws, row.owner).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
@@ -1606,12 +1608,29 @@ impl Jobs {
                     .map_err(|_| internal("a stored number is out of range"))?,
             )
             .map_err(|HttpError(e)| e)?;
-        // Read again: one may have been made before the job was locked. None can be made now.
-        let backfills = open_backfills(tx, row.id).await?;
+        // One may have been made or repaired before the job was locked; none can be now. It is not locked here,
+        // since a backfill is locked before its job.
+        let now_open: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM backfills WHERE job_id = $1 AND state IN ('running', 'stopping')",
+        )
+        .bind(row.id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if now_open
+            .iter()
+            .any(|open| !backfills.iter().any(|b| b.id == *open))
+        {
+            return Err(ApiError::new(
+                ErrorCode::NotReady,
+                "A backfill of the job changed while it was being deleted.",
+            )
+            .with_hint("Delete the job again."));
+        }
         if let Some(open) = backfills.first()
             && !cancel_runs
         {
-            let open = BackfillId::from_uuid(*open);
+            let open = BackfillId::from_uuid(open.id);
             return Err(ApiError::new(
                 ErrorCode::NotReady,
                 format!("The job has a backfill that is not over: {open}."),
@@ -1658,12 +1677,16 @@ impl Jobs {
         // With the job gone, each backfill starts nothing more and ends once its runs do.
         for backfill in backfills {
             sqlx::query("UPDATE backfills SET state = 'stopping', force = true WHERE id = $1")
-                .bind(backfill)
+                .bind(backfill.id)
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
-            advance(tx, &holder(caller, ws), actor(caller), backfill).await?;
-            let backfill_id = BackfillId::from_uuid(backfill).to_string();
+            advance(tx, &holder(caller, ws), actor(caller), backfill.id).await?;
+            // One already cancelled with `force` is recorded already.
+            if backfill.forced {
+                continue;
+            }
+            let backfill_id = BackfillId::from_uuid(backfill.id).to_string();
             let details = [("backfill_id", backfill_id.as_str())];
             by.job(tx, &CANCEL_BACKFILL, (row.id, &row.name), &[], &details)
                 .await?;
@@ -1749,15 +1772,27 @@ impl Jobs {
     }
 }
 
+/// A backfill that is not over.
+struct OpenBackfill {
+    id: Uuid,
+    /// Cancelled with `force` already.
+    forced: bool,
+}
+
 /// The job's backfills that are not over, locked.
-async fn open_backfills(tx: &mut TenantTx, job: Uuid) -> Result<Vec<Uuid>, ApiError> {
-    sqlx::query_scalar(
-        "SELECT id FROM backfills WHERE job_id = $1 AND state IN ('running', 'stopping') ORDER BY id FOR UPDATE",
+async fn open_backfills(tx: &mut TenantTx, job: Uuid) -> Result<Vec<OpenBackfill>, ApiError> {
+    let rows: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, state = 'stopping' AND force FROM backfills \
+         WHERE job_id = $1 AND state IN ('running', 'stopping') ORDER BY id FOR UPDATE",
     )
     .bind(job)
     .fetch_all(&mut **tx)
     .await
-    .map_err(sql_error)
+    .map_err(sql_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, forced)| OpenBackfill { id, forced })
+        .collect())
 }
 
 /// The list token's key: the last item's creation time (micros) and id.

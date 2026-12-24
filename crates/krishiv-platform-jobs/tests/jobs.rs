@@ -3213,6 +3213,66 @@ async fn a_repair_of_a_backfill_run_opens_its_backfill_again() -> Result<(), Box
 }
 
 #[tokio::test]
+async fn a_repaired_backfill_ends_after_its_operation_was_removed() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let day = json!({"start": "2026-03-01T00:00:00+01:00", "end": "2026-03-02T00:00:00+01:00"});
+    let id = backfilled(&app, &f.ws, day).await?;
+    let run = backfill_runs(&app, &f.ws, &id).await?.remove(0).0;
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    end_run(&f, &run, "failed", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let done = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(done.body["state"], "finished", "{}", done.body);
+
+    let repair = format!("/api/v1/w/{}/runs/{run}:repair", f.ws);
+    let repaired = send(&app, "POST", &repair, None, None).await?;
+    assert_eq!(repaired.status, StatusCode::ACCEPTED, "{}", repaired.body);
+    let open = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(open.body["state"], "running", "{}", open.body);
+    assert!(open.body["ended_at"].is_null(), "{}", open.body);
+
+    end_run(&f, &run, "succeeded", "now()").await?;
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query("DELETE FROM operations")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    backfill::pass(&f.db.store).await?;
+    let again = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(again.body["state"], "finished", "{}", again.body);
+    assert_eq!(again.body["runs"]["succeeded"], 1, "{}", again.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_forced_delete_stops_a_backfill_once_its_running_run_ends() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let id = backfilled(&app, &f.ws, three_days()).await?;
+    let run = backfill_runs(&app, &f.ws, &id).await?.remove(0).0;
+    start(&f, &run).await?;
+
+    let forced = format!("{jobs_uri}/Nightly?cancel_runs=true");
+    let deleted = send(&app, "DELETE", &forced, None, Some("\"1\"")).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    let stopping = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(stopping.body["state"], "stopping", "{}", stopping.body);
+
+    end_run(&f, &run, "cancelled", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let stopped = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(stopped.body["state"], "stopped", "{}", stopped.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancelling_a_backfill_ends_its_queued_runs_and_starts_no_more()
 -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;

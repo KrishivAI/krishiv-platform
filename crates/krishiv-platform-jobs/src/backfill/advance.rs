@@ -8,7 +8,7 @@
 use jiff::Timestamp;
 use krishiv_platform_api::operation::{self, OperationState, Outcome, Scope};
 use krishiv_platform_store::{Store, TenantTx};
-use krishiv_platform_types::{ApiError, OperationId, PlatformId};
+use krishiv_platform_types::{ApiError, ErrorCode, OperationId, PlatformId};
 use serde_json::json;
 use sqlx::Row as _;
 use std::collections::BTreeMap;
@@ -219,10 +219,20 @@ pub(crate) async fn advance(
         };
         let scope = Scope::Workspace(holder.workspace_id);
         let operation = OperationId::from_uuid(held.operation);
-        // A repair opens an ended backfill again; its operation ended the first time and stays as it is.
-        let state = operation::get(tx, scope, operation).await?.state;
-        if matches!(state, OperationState::Pending | OperationState::Running) {
-            operation::finish(tx, scope, operation, &outcome).await?;
+        // A repair opens an ended backfill again; its operation ended the first time and stays as it is, or
+        // housekeeping has since removed it.
+        match operation::get(tx, scope, operation).await {
+            Ok(found)
+                if matches!(
+                    found.state,
+                    OperationState::Pending | OperationState::Running
+                ) =>
+            {
+                operation::finish(tx, scope, operation, &outcome).await?;
+            }
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(())

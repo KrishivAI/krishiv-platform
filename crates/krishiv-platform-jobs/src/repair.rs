@@ -302,7 +302,7 @@ impl Jobs {
         // The run is active again, so its backfill is not over; a later cancel reaches it.
         if let Some(backfill) = backfill {
             sqlx::query(
-                "UPDATE backfills SET ended_at = NULL, force = false, \
+                "UPDATE backfills SET ended_at = NULL, force = force AND state = 'stopping', \
                         state = CASE state WHEN 'finished' THEN 'running' WHEN 'stopped' THEN 'stopping' ELSE state END \
                  WHERE id = $1",
             )
