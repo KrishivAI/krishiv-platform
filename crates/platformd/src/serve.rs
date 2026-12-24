@@ -68,7 +68,6 @@
 //! in the role `platform-mcp`: the MCP role of the same process or container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -147,19 +146,21 @@ use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use reports::{log_diagnoses_failure, memory_of_size};
+use routes::identity_entries;
+use sizes::{size_cores, size_rates};
 
 mod events;
 mod listeners;
 mod parts;
 mod reports;
 mod routes;
+mod sizes;
 pub use listeners::{check_plain_listener, listen_loopback};
 use listeners::{forwarded, published_on_loopback};
 use parts::{
     api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
     proposal_routes, with_console,
 };
-use routes::identity_entries;
 
 use crate::access_check::SessionAccess;
 use crate::agent_sessions::MemberSessions;
@@ -198,6 +199,7 @@ use crate::program_engine::{Assertions, ProgramEngine};
 use crate::settings_file::{JobSettings, Settings};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
+use crate::view_lineage::ViewLineage;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
 
@@ -753,6 +755,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The loop that finds out what the views read.
+    view_lineage: ViewLineage,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
 }
@@ -980,6 +984,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
+    // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
+    let view_lineage = ViewLineage::over(&store, &statements, &clock);
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     let task_logs = VolumeLogs::open(&store, volumes.as_ref());
     let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
@@ -1141,6 +1147,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ingest,
         admission: config.admission,
         job_loops,
+        view_lineage,
         run_logs,
     })
 }
@@ -1280,30 +1287,6 @@ async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
     TcpListener::bind(addr)
         .await
         .map_err(|source| ServeError::Bind { addr, source })
-}
-
-/// The cores of each size of the operator's list, on all its machines, for the usage split. A size too large for the
-/// column is left out, as one that is in no list.
-fn size_cores() -> BTreeMap<String, i32> {
-    SizeList::open_default()
-        .all()
-        .iter()
-        .filter_map(|s| {
-            Some((
-                s.name.clone(),
-                s.cpu.checked_mul(s.machines)?.try_into().ok()?,
-            ))
-        })
-        .collect()
-}
-
-/// The operator's cost of an hour of each size that has one, for the usage answer.
-fn size_rates() -> BTreeMap<String, u64> {
-    SizeList::open_default()
-        .all()
-        .iter()
-        .filter_map(|s| Some((s.name.clone(), s.cost_per_hour?)))
-        .collect()
 }
 
 impl Started {
@@ -1611,6 +1594,7 @@ impl Started {
                 }
             }
         });
+        let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1677,6 +1661,9 @@ impl Started {
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut view_lineage).await {
+            log("view_lineage_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

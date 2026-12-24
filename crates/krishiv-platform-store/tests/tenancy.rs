@@ -264,8 +264,6 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
              target_kind, first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id) \
              VALUES ($1, $2, 'path:a', 'path:b', 'ingest', 'path', 'path', now(), now(), 1, gen_random_uuid(), 'p-1')",
-            "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) \
-             VALUES ($1, $2, '00000000-0000-0000-0000-000000000001', 1, 'path:a', 'path')",
             "INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) \
              VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', '{\"seconds\": 600}', 'p-1')",
             "INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) \
@@ -463,6 +461,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 'iceberg', 's3://x/t', true, {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
     SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
+    INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) \
+    SELECT org_id, workspace_id, view_id, 1, 'path:a', 'path' FROM lineage_views; \
     INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
                               resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) \
     SELECT org_id, workspace_id, id, 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}', '{\"dimensions\": [], \"measures\": []}', \
@@ -770,6 +770,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("lineage_events", "org_id", "source_name = 'renamed'"),
     ("lineage_edges", "org_id", "source_name = 'renamed'"),
+    ("lineage_views", "org_id", "attempts = 1"),
     ("lineage_view_edges", "org_id", "incomplete = true"),
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
