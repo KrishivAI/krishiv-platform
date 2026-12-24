@@ -9220,6 +9220,28 @@
         ],
         "type": "object"
       },
+      "ObjectExport": {
+        "description": "An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing.",
+        "properties": {
+          "address": {
+            "description": "`<kind>/<name>`, as the project's deployment names the object.",
+            "type": "string"
+          },
+          "spec": {
+            "additionalProperties": {},
+            "description": "The fields of the object's document.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "address",
+          "spec"
+        ],
+        "type": "object"
+      },
       "ObjectGrants": {
         "description": "The grants of one object (`GET …/grants?object=<kind>/<id>`).",
         "properties": {
@@ -25988,7 +26010,7 @@
             }
           }
         },
-        "summary": "Deletes an alert. `If-Match` takes the `version`.",
+        "summary": "Deletes an alert. `If-Match` takes the `version`. One that a project declares is `409`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -26165,7 +26187,7 @@
             }
           }
         },
-        "summary": "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`).",
+        "summary": "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). A new document for an alert that a project declares is `409` too.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -26273,6 +26295,76 @@
           }
         },
         "summary": "The alert's recent evaluations, newest first.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts/{alert}/export": {
+      "get": {
+        "operationId": "export_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectExport"
+                }
+              }
+            },
+            "description": "The address and the spec.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One alert as a `krishiv.yaml` project writes it: its address and its spec.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -31587,7 +31679,7 @@
             }
           }
         },
-        "summary": "Deletes a dashboard; its name is free at once. `If-Match` takes the `version`.",
+        "summary": "Deletes a dashboard; its name is free at once. `If-Match` takes the `version`. One that a project declares is `409`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -31766,7 +31858,7 @@
             }
           }
         },
-        "summary": "Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`).",
+        "summary": "Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a project declares is `409`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -31856,6 +31948,77 @@
           }
         },
         "summary": "What changed from one kept version to another, by path; a text of several lines also line by line.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}/export": {
+      "get": {
+        "operationId": "export_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectExport"
+                }
+              }
+            },
+            "description": "The address and the spec.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One dashboard as a `krishiv.yaml` project writes it: its address and its spec.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -39561,7 +39724,7 @@
             }
           }
         },
-        "summary": "Deletes a saved query; its name is free at once. `If-Match` takes the `version`.",
+        "summary": "Deletes a saved query; its name is free at once. `If-Match` takes the `version`. One that a project declares is `409`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -39740,7 +39903,7 @@
             }
           }
         },
-        "summary": "Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`).",
+        "summary": "Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a project declares is `409`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -39830,6 +39993,77 @@
           }
         },
         "summary": "What changed from one kept version to another, by path; a text of several lines also line by line.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}/export": {
+      "get": {
+        "operationId": "export_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectExport"
+                }
+              }
+            },
+            "description": "The address and the spec.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One saved query as a `krishiv.yaml` project writes it: its address and its spec.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
