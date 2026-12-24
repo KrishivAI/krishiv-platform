@@ -15,23 +15,44 @@
 //! A console session carries no cap (the frame drops cookies under the Iceberg root), and neither does a
 //! request whose authentication layer inserted none.
 
+use std::net::IpAddr;
+use std::sync::Arc;
+
 use krishiv_platform_api::{CallerToken, CapScope, TokenCap};
+use krishiv_platform_store::records::audit::Client;
 use uuid::Uuid;
 
 use crate::iceberg::gate::Verb;
 
-/// The cap of one request, and the token it came with (both `None` for a caller with its holder's grants).
+/// How a request was sent, for its audit records: the client, the address it came from and its user agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sent {
+    /// The client the call came through; `None` when the authentication layer named none.
+    pub client: Option<Client>,
+    /// The address the call came from.
+    pub address: Option<IpAddr>,
+    /// The call's `User-Agent`.
+    pub user_agent: Option<Arc<str>>,
+}
+
+/// The cap of one request, and the token it came with (both `None` for a caller with its holder's grants), with how
+/// it was sent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cap {
     cap: Option<TokenCap>,
     token: Option<CallerToken>,
+    sent: Sent,
 }
 
 impl Cap {
     /// The cap a token carries, or none.
     #[must_use]
     pub fn new(cap: Option<TokenCap>) -> Self {
-        Self { cap, token: None }
+        Self {
+            cap,
+            token: None,
+            sent: Sent::default(),
+        }
     }
 
     /// The same cap, sent with `token` (the commit's recheck sees it revoked).
@@ -44,6 +65,18 @@ impl Cap {
     #[must_use]
     pub fn token(&self) -> Option<CallerToken> {
         self.token
+    }
+
+    /// The same cap, of a request sent as `sent` says.
+    #[must_use]
+    pub fn with_sent(self, sent: Sent) -> Self {
+        Self { sent, ..self }
+    }
+
+    /// How the request was sent.
+    #[must_use]
+    pub const fn sent(&self) -> &Sent {
+        &self.sent
     }
 
     /// Whether the cap lets the caller into the workspace at all.

@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::iceberg::cap::Cap;
 use crate::iceberg::commit::create::{self, NewTable};
 use crate::iceberg::commit::route::{now_ms, prepare, run, staged_row};
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::commit::updates::Update;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::routes::{IcebergState, open};
@@ -206,7 +207,15 @@ async fn install_table(
     .await?;
     let row = staged_row(&schema, &stage);
     let workspace_id = scope.writer.workspace_id;
-    let step = prepare(state, &mut scope, caller, row.clone(), Some(stage.clone())).await?;
+    let step = prepare(
+        state,
+        &mut scope,
+        caller,
+        &schema,
+        row.clone(),
+        Some(stage.clone()),
+    )
+    .await?;
     record::made_table(&mut scope.tx, workspace_id, operation_id, stage.id).await?;
     scope.tx.commit().await?;
 
@@ -216,7 +225,7 @@ async fn install_table(
     let manifest_list = write_manifests(state, caller, &row, table, snapshot_id, &files).await?;
     let mut updates = creation(table, &stage.table_uuid.to_string(), &stage.location)?;
     updates.extend(snapshot_updates(snapshot_id, &manifest_list, &files)?);
-    run(state, caller, step, &[], &updates, Some(2), support_id)
+    run(state, step, &[], &updates, Some(2), support_id)
         .await
         .map_err(|failed| failed.error)?;
     Ok(stage.id)
@@ -252,7 +261,9 @@ async fn write_manifests(
     snapshot_id: i64,
     files: &[DataFile],
 ) -> Result<String, IcebergError> {
-    let put = state.commits.files(caller, row);
+    let put = state
+        .commits
+        .files(caller.org_id, &Committer::caller(caller, None), row);
     let metadata = format!("{}/metadata", row.location);
     let manifest_path = format!("{metadata}/{}-m0.avro", Uuid::new_v4());
     let manifest = manifest_out::manifest(&table.schema(), snapshot_id, files, sync());

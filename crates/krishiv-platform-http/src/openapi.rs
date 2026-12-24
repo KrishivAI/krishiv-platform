@@ -249,6 +249,9 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         if entry.body_optional && doc.request.is_none() {
             problem("an optional body needs a request schema".to_owned());
         }
+        if entry.form_body && doc.request.is_none() {
+            problem("a form body needs a request schema".to_owned());
+        }
         if entry.bytes_body.is_some() && doc.request.is_some() {
             problem("a body is bytes or has a request schema, not both".to_owned());
         }
@@ -317,13 +320,18 @@ pub fn document_text(table: &RouteTable, surface: Surface) -> Result<String, Vec
 fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas) -> Value {
     let mut parameters = Vec::new();
     for name in path_parameters(entry.path) {
-        let description = if name == "ws" {
+        let pattern = id_pattern(name);
+        let description = if name == "ws" && entry.path.starts_with("/api/v1/w/") {
+            "The workspace's id, not its name."
+        } else if name == "ws" {
             "The workspace's id or its name."
+        } else if pattern.is_some() {
+            "The id, not a name."
         } else {
             "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`)."
         };
         let mut schema = json!({"type": "string"});
-        if let Some(pattern) = id_pattern(name) {
+        if let Some(pattern) = pattern {
             schema["pattern"] = json!(pattern);
         }
         parameters.push(json!({
@@ -351,6 +359,7 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         let schema = match param.kind {
             QueryKind::Text { values: [] } => json!({"type": "string"}),
             QueryKind::Text { values } => json!({"type": "string", "enum": values}),
+            QueryKind::Boolean => json!({"type": "boolean"}),
             QueryKind::Integer {
                 minimum,
                 maximum,
@@ -385,9 +394,7 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
             "schema": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": IDEMPOTENCY_KEY_PATTERN},
         }));
     }
-    if entry.version_field.is_some()
-        && matches!(entry.method, Method::Patch | Method::Put | Method::Delete)
-    {
+    if entry.version_field.is_some() && changes_one(entry.method, entry.path) {
         parameters.push(json!({
             "name": "If-Match", "in": "header", "required": false,
             "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
@@ -427,10 +434,20 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         }
         responses.insert(answer.status.to_string(), response);
     }
+    let (says, error) = match entry.errors {
+        Some(own) => (
+            "An error: `error` is what a program branches on.",
+            to_json(&(own.schema)(schemas)),
+        ),
+        None => (
+            "An error: `code` is what a program branches on.",
+            error.clone(),
+        ),
+    };
     responses.insert(
         "default".to_owned(),
         json!({
-            "description": "An error: `code` is what a program branches on.",
+            "description": says,
             "headers": {header_name(REQUEST_ID.as_str()): request_id},
             "content": {"application/json": {"schema": error}},
         }),
@@ -444,9 +461,14 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         operation["parameters"] = Value::Array(parameters);
     }
     if let Some(request) = doc.request {
+        let media_type = if entry.form_body {
+            "application/x-www-form-urlencoded"
+        } else {
+            "application/json"
+        };
         operation["requestBody"] = json!({
             "required": !entry.body_optional,
-            "content": {"application/json": {"schema": to_json(&request(schemas))}},
+            "content": {media_type: {"schema": to_json(&request(schemas))}},
         });
     }
     if let Some(media_type) = entry.bytes_body {
@@ -512,11 +534,23 @@ const IF_MATCH_PATTERN: &str =
 
 /// The pattern of a path parameter that is always one kind of id (`krishiv-platform-types` `id.rs`: the prefix,
 /// `_`, then 26 characters of the id alphabet whose first carries at most 3 bits), so the document states what
-/// the route refuses with `400`. A parameter not listed here may also be a name, or is checked by its route.
+/// the route refuses with `400`, or answers with `404` as for an id that is not there. A parameter not listed here may also be a name, or is checked by its route.
 fn id_pattern(name: &str) -> Option<&'static str> {
     match name {
+        "dashboard" => Some("^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "op" => Some("^op_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        "saved_query" => Some("^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         _ => None,
+    }
+}
+
+/// Whether the route changes an object that is already there, so it can take `If-Match`: a `POST` creates, except
+/// `:restore`, which saves over the object it names.
+fn changes_one(method: Method, path: &str) -> bool {
+    match method {
+        Method::Patch | Method::Put | Method::Delete => true,
+        Method::Post => path.ends_with(":restore"),
+        _ => false,
     }
 }
 
@@ -687,7 +721,16 @@ fn close_enum(map: &mut Map<String, Value>, known: &BTreeMap<String, Value>) {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{OPEN_MARK, mark_open};
+    use super::{Method, OPEN_MARK, changes_one, mark_open};
+
+    #[test]
+    fn a_restore_takes_if_match_and_a_create_does_not() {
+        assert!(changes_one(Method::Post, "/a/{id}:restore"));
+        assert!(changes_one(Method::Patch, "/a/{id}"));
+        assert!(!changes_one(Method::Post, "/a"));
+        assert!(!changes_one(Method::Post, "/a/{id}:run"));
+        assert!(!changes_one(Method::Get, "/a/{id}"));
+    }
 
     /// A document with each place an enum can sit: an answer, a query parameter, a request body, a component only
     /// requests use, and a component both use.

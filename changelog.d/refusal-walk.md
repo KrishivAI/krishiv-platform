@@ -1,0 +1,1 @@
+- Internal: one test calls every served operation as a member, a viewer and a person in no workspace, and expects each refusal.

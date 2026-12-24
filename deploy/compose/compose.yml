@@ -7,13 +7,16 @@
 # install.sh carries the rendered file's SHA-256 and checks it before use (I2).
 #
 # Ports are published on 127.0.0.1 only: 8470 public (console, API, MCP), 8471 ops (/livez, /readyz,
-# /metrics). The compute-internal listener (8472) and the computes' own ports stay on the platformd
-# container's loopback. Every service has a healthcheck, so `docker compose up --wait` returns once
-# all are healthy.
+# /metrics), 8473 the object store, which browsers on this machine send a volume's files to and read them from (each
+# URL is signed for one object and for minutes; platformd passes no file's content on). The compute-internal listener (8472) and the
+# computes' own ports stay on the platformd container's loopback (TA4.19). Every service has a
+# healthcheck, so `docker compose up --wait` returns once all are healthy.
 #
 # Behind a reverse proxy, set KRISHIV_PUBLIC_TRUSTED_PROXIES, KRISHIV_PUBLIC_TRUSTED_NETWORKS and KRISHIV_CONSOLE_URL on
 # platformd. Without the first two all callers share one address, and one caller's requests can lock sign-in for
-# everyone for 10 minutes (docs/reference/reverse-proxy.md).
+# everyone for 10 minutes (docs/reference/reverse-proxy.md). Volumes' uploads and downloads then also need an address
+# of the object store that browsers reach: KRISHIV_OBJECT_STORE_PUBLIC_URL on platformd, and the console's origin in
+# MINIO_API_CORS_ALLOW_ORIGIN on minio. Until it is set they are refused.
 name: krishiv
 
 services:
@@ -23,7 +26,6 @@ services:
     environment:
       # Lets the public and ops listeners bind the container's address; only this file sets it (A7, I9).
       KRISHIV_PLATFORMD_CONTAINER_PUBLISHED_ON_LOOPBACK: "1"
-      KRISHIV_TELEMETRY: "off"
       # Inside the container; the ports below publish them on the host's loopback only.
       KRISHIV_LISTEN_PUBLIC: 0.0.0.0:8470
       KRISHIV_LISTEN_OPS: 0.0.0.0:8471
@@ -32,8 +34,18 @@ services:
       KRISHIV_DATABASE_POSITION_URL_FILE: /run/secrets/database_position_url
       KRISHIV_DATABASE_HOUSEKEEPING_URL_FILE: /run/secrets/database_housekeeping_url
       KRISHIV_OBJECT_STORE_URL: http://minio:9000
+      # The same store as this machine's browsers reach it (the minio service's port below).
+      KRISHIV_OBJECT_STORE_PUBLIC_URL: http://localhost:8473
       KRISHIV_OBJECT_STORE_BUCKET: krishiv
+      # platformd makes the bucket when it is not there. Only for this file's own minio: in a store of yours, make the
+      # bucket with your own rules and take this line out.
+      KRISHIV_OBJECT_STORE_MAKE_BUCKET: "true"
       KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
+      # Each upload's and download's URL is signed with a key of minutes that minio's STS cuts for that one file, not
+      # with the store's own key above. For a store without an STS set the mode to "static" and take the dialect out;
+      # AWS takes "aws" with KRISHIV_OBJECT_STORE_STS_URL and KRISHIV_OBJECT_STORE_STS_ROLE_ARN.
+      KRISHIV_OBJECT_STORE_KEY_MODE: sts
+      KRISHIV_OBJECT_STORE_STS_DIALECT: minio
       # Managed tables (the Iceberg catalog's commits, the samples) on the platformd volume (storage.md section 3.1).
       # One platformd per database: a second one's start ends a running samples install as failed (retryable), so
       # stop the old container before starting the new one on an upgrade.
@@ -52,12 +64,22 @@ services:
       KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS: "true"
       KRISHIV_COMPUTES_LOCAL_ROOT: /var/lib/krishiv/computes
       KRISHIV_COMPUTES_LOCAL_PORTS: 8480-8499
+      # Each member's stdout and stderr go to its own log writer (the image carries it), which keeps them in a ring
+      # of two 16 MiB files in the member's logs/ folder: a busy compute cannot fill the volume with logs.
+      KRISHIV_COMPUTES_LOCAL_LOG_WRITER: /usr/libexec/krishiv/krishiv-logwriter
       # No address for clients: these ports are not published, so drivers cannot reach a compute (0.1).
       KRISHIV_COMPUTES_LOCAL_ADVERTISED_HOST: none
       # The sample bundle the release image ships (deploy/images/platformd-image.sh). Set only here, where the
       # image has the folder: a missing or broken bundle stops the start, and platformd also needs
       # KRISHIV_STORAGE_ROOT with it (managed storage, where the samples are copied).
       KRISHIV_SAMPLES_DIR: /usr/share/krishiv/samples
+      # Single sign-on (docs/reference/identity/index.md), all optional. Ranges no identity provider may resolve to:
+      # KRISHIV_EGRESS_CELL_RANGES: 172.16.0.0/12
+      # Identity providers on a private network, by host name (their certificate must be from a public authority):
+      # KRISHIV_EGRESS_PRIVATE_HOSTS: login.example.com
+      # Where `file:NAME` client secrets are read, as <dir>/<organization id>/<NAME>; mount it read-only. platformd
+      # does not start when it is set and is not a directory:
+      # KRISHIV_PLATFORM_OIDC_SECRETS_DIR: /run/secrets/oidc
     ports:
       - "127.0.0.1:8470:8470"
       - "127.0.0.1:8471:8471"
@@ -90,7 +112,6 @@ services:
     command: ["migrate"]
     profiles: ["migrate"]
     environment:
-      KRISHIV_TELEMETRY: "off"
       KRISHIV_DATABASE_OWNER_URL_FILE: /run/secrets/database_owner_url
     secrets:
       - database_owner_url
@@ -119,6 +140,10 @@ services:
       MINIO_ROOT_USER_FILE: /run/secrets/minio_user
       MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_password
       MINIO_BROWSER: "off"
+      # The only page that may call the store from a browser: the console's origin, never `*` (MinIO's default).
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:8470
+    ports:
+      - "127.0.0.1:8473:9000"
     volumes:
       - krishiv-minio:/data
     secrets:

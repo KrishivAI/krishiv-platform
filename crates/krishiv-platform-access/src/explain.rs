@@ -36,7 +36,7 @@ use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable, write_record,
 };
-use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, TeamId};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, TagId, TeamId};
 use uuid::Uuid;
 
 use crate::decide::failure;
@@ -233,6 +233,7 @@ fn chain_link(link: &Link, path: &[Named]) -> Option<ChainLink> {
         How::Direct => ("direct", None, None),
         How::Team(t) => ("team", team(t), None),
         How::Role(r, holder) => ("role", holder.and_then(team), Some(r.word().to_owned())),
+        How::Tag { team: t, .. } => ("tag", t.and_then(team), None),
         How::Owner => ("owner", None, None),
         How::Member => ("member", None, None),
         How::OrganizationAdmin => ("organization_admin", None, None),
@@ -244,6 +245,11 @@ fn chain_link(link: &Link, path: &[Named]) -> Option<ChainLink> {
         held_by: held_by.to_owned(),
         through,
         role,
+        tag: match link.how {
+            How::Tag { tag, .. } => Some(TagId::from_uuid(tag).to_string()),
+            _ => None,
+        },
+        expires_at: link.expires_at.map(|at| at.to_string()),
     })
 }
 

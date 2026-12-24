@@ -1,0 +1,1918 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The job routes over HTTP on a real Postgres: journey step 1 (create a SQL job on cron: the job, version 1 and its trigger
+//! rows), read by id and by name, the list's order, cursor and `owner` filter, a change that makes version 2 and
+//! replaces the trigger, `If-Match`, the hard delete, and the refusals (a bad definition with its pointer, a cycle,
+//! a taken name, another run-as, a job someone else owns: absent to read, `403` to change for a reader).
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::{Extension, Router};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::openapi::{Surface, document_text};
+use krishiv_platform_api::page::encode;
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_jobs::OWNED_KINDS;
+use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
+use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
+use krishiv_platform_jobs::runs::{mount_runs, run_entries};
+use krishiv_platform_store::owned;
+use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{PersonId, PlatformId, RunId, WorkspaceId};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct Fixture {
+    db: TestDb,
+    metrics: Arc<Metrics>,
+    org: Uuid,
+    owner: Caller,
+    other: Caller,
+    workspace: Uuid,
+    ws: String,
+}
+
+async fn fixture() -> Result<Fixture, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let org = Uuid::new_v4();
+    let workspace = Uuid::new_v4();
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'w')")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'w', 'w', 'w', 'local')",
+    )
+    .bind(org)
+    .bind(workspace)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Fixture {
+        db,
+        metrics: Arc::new(Metrics::new()),
+        org,
+        owner: Caller {
+            org_id: org,
+            principal_id: Uuid::new_v4(),
+        },
+        other: Caller {
+            org_id: org,
+            principal_id: Uuid::new_v4(),
+        },
+        workspace,
+        ws: WorkspaceId::from_uuid(workspace).to_string(),
+    })
+}
+
+/// Allows every request: which jobs a caller sees is the module's rule, under test here.
+struct Allow;
+
+impl AccessCheck for Allow {
+    fn check<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Holds the listed verbs on every workspace's jobs.
+struct Holds(&'static [&'static str]);
+
+impl HoldsCheck for Holds {
+    fn holds<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        let named_ws = params
+            .iter()
+            .any(|(k, v)| k == "ws" && v.starts_with("ws_"));
+        let held = named_ws && resource_kind == "job" && self.0.contains(&verb);
+        Box::pin(async move { Ok(held) })
+    }
+}
+
+fn app(
+    f: &Fixture,
+    caller: &Caller,
+    holds: &'static [&'static str],
+) -> Result<Router, Box<dyn Error>> {
+    app_with(f, caller, holds, None)
+}
+
+/// [`app`], with the idempotency cache in front of the routes when `keys` is given.
+fn app_with(
+    f: &Fixture,
+    caller: &Caller,
+    holds: &'static [&'static str],
+    keys: Option<Idempotency>,
+) -> Result<Router, Box<dyn Error>> {
+    let mut entries = job_entries();
+    entries.extend(run_entries());
+    entries.extend(fire_entries());
+    let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
+    let router = ApiRouter::new(table, Listener::Public)
+        .access(Arc::new(Allow))
+        .authenticate(Extension(*caller))
+        .denials(Denials::new(f.db.store.clone(), Arc::new(SystemClock)));
+    let router = match keys {
+        Some(keys) => router.idempotency(keys),
+        None => router,
+    };
+    let jobs = Jobs::new(
+        f.db.store.clone(),
+        Arc::new(Holds(holds)),
+        Arc::clone(&f.metrics),
+    );
+    let router = mount_fires(mount_runs(mount_jobs(router, &jobs)?, &jobs)?, &jobs)?;
+    Ok(router.finish((), FrameConfig::default())?)
+}
+
+fn assert_one_cancelled(f: &Fixture) {
+    let text = f.metrics.render();
+    let want = "krishiv_platform_jobs_runs_total{state=\"cancelled\",trigger=\"manual\"} 1";
+    assert!(text.lines().any(|l| l == want), "{text}");
+    assert!(!text.contains("run_duration"), "{text}");
+}
+
+struct Answer {
+    status: StatusCode,
+    etag: Option<String>,
+    body: Value,
+}
+
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    if_match: Option<&str>,
+) -> Result<Answer, Box<dyn Error>> {
+    let headers: Vec<(&str, &str)> = if_match.map(|tag| ("if-match", tag)).into_iter().collect();
+    send_with(app, method, uri, body, &headers).await
+}
+
+async fn send_with(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    headers: &[(&str, &str)],
+) -> Result<Answer, Box<dyn Error>> {
+    let mut request = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = match body {
+        Some(b) => request
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_vec(&b)?))?,
+        None => request.body(Body::empty())?,
+    };
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let etag = response
+        .headers()
+        .get(header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok(Answer { status, etag, body })
+}
+
+fn sql_job(name: &str) -> Value {
+    json!({
+        "name": name,
+        "definition": {
+            "tasks": [
+                {"key": "load", "kind": "sql", "statements": ["INSERT INTO t SELECT * FROM s"]},
+                {"key": "check", "kind": "sql", "statements": ["SELECT count(*) FROM t"], "after": ["load"]}
+            ],
+            "triggers": [{"kind": "cron", "expression": "0 2 * * *", "time_zone": "Europe/Berlin"}],
+            "parameters": {"day": "today"}
+        }
+    })
+}
+
+async fn count(f: &Fixture, table: &str) -> Result<i64, Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let text = format!("SELECT count(*) FROM {table}");
+    let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(text))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    Ok(n)
+}
+
+#[tokio::test]
+async fn step_1_create_a_sql_job_on_cron() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let created = send(&app, "POST", &jobs, Some(sql_job("Nightly")), None).await?;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap_or_default().to_owned();
+    assert!(id.starts_with("job_"), "{id}");
+    assert_eq!(created.body["current_version"], 1);
+    assert_eq!(created.body["version"], 1);
+    assert_eq!(created.etag.as_deref(), Some("\"1\""));
+    assert_eq!(created.body["paused"], false);
+    let me = PersonId::from_uuid(f.owner.principal_id).to_string();
+    assert_eq!(created.body["owner"]["id"], me.as_str());
+    assert_eq!(created.body["run_as"]["id"], me.as_str());
+    assert_eq!(created.body["definition"]["compute"], "auto");
+    assert_eq!(
+        created.body["definition"]["tasks"][1]["after"],
+        json!(["load"])
+    );
+    assert_eq!(
+        (
+            count(&f, "jobs").await?,
+            count(&f, "job_versions").await?,
+            count(&f, "job_triggers").await?
+        ),
+        (1, 1, 1)
+    );
+
+    let by_id = send(&app, "GET", &format!("{jobs}/{id}"), None, None).await?;
+    assert_eq!(by_id.status, StatusCode::OK);
+    assert_eq!(by_id.body, created.body);
+    assert_eq!(by_id.etag.as_deref(), Some("\"1\""));
+    let by_name = send(&app, "GET", &format!("{jobs}/nIGHTLY"), None, None).await?;
+    assert_eq!(by_name.body["id"], id.as_str());
+
+    let taken = send(&app, "POST", &jobs, Some(sql_job("NIGHTLY")), None).await?;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(taken.body["error"]["class"], "KRISHIV_JOB_NAME_TAKEN");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_definition_a_cycle_and_another_run_as_are_refused() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+
+    let mut unknown = sql_job("a");
+    unknown["definition"]["tasks"][0]["colour"] = json!("red");
+    let r = send(&app, "POST", &jobs, Some(unknown), None).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    let mut cycle = sql_job("b");
+    cycle["definition"]["tasks"][0]["after"] = json!(["check"]);
+    let r = send(&app, "POST", &jobs, Some(cycle), None).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_CYCLE");
+
+    let mut empty = sql_job("c");
+    empty["definition"]["tasks"][0]["statements"] = json!([]);
+    let r = send(&app, "POST", &jobs, Some(empty), None).await?;
+    assert_eq!(
+        r.body["error"]["class"], "KRISHIV_JOB_DEFINITION_INVALID",
+        "{}",
+        r.body
+    );
+    let pointer = r.body.to_string();
+    assert!(pointer.contains("/definition/tasks/0"), "{pointer}");
+
+    let mut run_as = sql_job("d");
+    run_as["run_as"] = json!(PersonId::from_uuid(f.other.principal_id).to_string());
+    let r = send(&app, "POST", &jobs, Some(run_as), None).await?;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_RUN_AS_NOT_ALLOWED");
+
+    let mut myself = sql_job("e");
+    myself["run_as"] = json!(PersonId::from_uuid(f.owner.principal_id).to_string());
+    let r = send(&app, "POST", &jobs, Some(myself), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+
+    let r = send(&app, "POST", &jobs, Some(json!([1])), None).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(count(&f, "jobs").await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_makes_a_version_and_a_delete_is_hard() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let created = created(&app, &jobs, sql_job("nightly")).await?;
+    let job = format!("{jobs}/{}", created["id"].as_str().unwrap_or_default());
+
+    let mut definition = sql_job("x")["definition"].clone();
+    definition["triggers"] =
+        json!([{"kind": "cron", "expression": "30 3 * * 1", "time_zone": "UTC"}]);
+    let stale = send(
+        &app,
+        "PATCH",
+        &job,
+        Some(json!({"definition": definition})),
+        Some("\"7\""),
+    )
+    .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    let changed = send(
+        &app,
+        "PATCH",
+        &job,
+        Some(json!({"definition": definition, "name": "Weekly"})),
+        Some("\"1\""),
+    )
+    .await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(changed.body["current_version"], 2);
+    assert_eq!(changed.body["version"], 2);
+    assert_eq!(changed.body["name"], "Weekly");
+    assert_eq!(changed.etag.as_deref(), Some("\"2\""));
+    assert_eq!(
+        changed.body["definition"]["triggers"][0]["expression"],
+        "30 3 * * 1"
+    );
+    assert_eq!(count(&f, "job_triggers").await?, 1);
+
+    let unknown = send(&app, "PATCH", &job, Some(json!({"paused": true})), None).await?;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    let same = send(&app, "PATCH", &job, Some(json!({})), None).await?;
+    assert_eq!(same.body["version"], 2);
+
+    let versions = send(
+        &app,
+        "GET",
+        &format!("{job}/versions?page_size=1"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(versions.status, StatusCode::OK, "{}", versions.body);
+    assert_eq!(versions.body["items"][0]["number"], 2);
+    assert_eq!(versions.body["items"][0]["source"], "api");
+    let token = versions.body["next_page_token"]
+        .as_str()
+        .unwrap_or_default();
+    let older = send(
+        &app,
+        "GET",
+        &format!("{job}/versions?page_size=1&page_token={token}"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(older.body["items"][0]["number"], 1, "{}", older.body);
+    assert_eq!(
+        older.body["items"][0]["definition"]["triggers"][0]["expression"],
+        "0 2 * * *"
+    );
+    assert!(older.body["next_page_token"].is_null());
+
+    let stale = send(&app, "DELETE", &job, None, Some("\"1\"")).await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let deleted = send(&app, "DELETE", &job, None, Some("\"2\"")).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = send(&app, "GET", &job, None, None).await?;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.body["error"]["class"], "KRISHIV_JOB_NOT_FOUND");
+    assert_eq!(
+        (
+            count(&f, "jobs").await?,
+            count(&f, "job_versions").await?,
+            count(&f, "job_triggers").await?
+        ),
+        (0, 0, 0)
+    );
+    Ok(())
+}
+
+/// What a job does is changed only by the principal its runs execute as: else WRITE on a job would be enough to run
+/// one's own SQL as its creator.
+#[tokio::test]
+async fn only_the_run_as_principal_changes_what_a_job_does() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let writer = app(&f, &f.other, &["read", "write", "run"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let created = created(&owner, &jobs, sql_job("nightly")).await?;
+    let job = format!("{jobs}/{}", created["id"].as_str().unwrap_or_default());
+    let me = PersonId::from_uuid(f.owner.principal_id).to_string();
+    let them = PersonId::from_uuid(f.other.principal_id).to_string();
+    let mut definition = sql_job("x")["definition"].clone();
+    definition["tasks"][0]["statements"] = json!(["SELECT * FROM only_the_owner_reads"]);
+
+    // No `run_as`, or the one the job has: the new statements would run as the job's creator.
+    for body in [
+        json!({"definition": definition}),
+        json!({"definition": definition, "name": "renamed"}),
+        json!({"definition": definition, "run_as": me}),
+        json!({"run_as": me}),
+        json!({"run_as": "nobody"}),
+    ] {
+        let r = send(&writer, "PATCH", &job, Some(body.clone()), None).await?;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{body}: {}", r.body);
+        assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_RUN_AS_NOT_ALLOWED");
+    }
+    let unchanged = send(&owner, "GET", &job, None, None).await?;
+    assert_eq!(unchanged.body, created);
+    assert_eq!(count(&f, "job_versions").await?, 1);
+
+    // A name is no part of what the job does.
+    let renamed = send(
+        &writer,
+        "PATCH",
+        &job,
+        Some(json!({"name": "NIGHTLY"})),
+        None,
+    )
+    .await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    assert_eq!(renamed.body["run_as"]["id"], me.as_str());
+
+    // A run that is queued keeps the identity and the version it was made with.
+    let before = new_run(&owner, &jobs).await?;
+
+    let taken = send(
+        &writer,
+        "PATCH",
+        &job,
+        Some(json!({"definition": definition, "run_as": them})),
+        None,
+    )
+    .await?;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    assert_eq!(taken.body["run_as"]["id"], them.as_str());
+    assert_eq!(taken.body["owner"]["id"], me.as_str());
+    assert_eq!(taken.body["current_version"], 2);
+    let after = new_run(&writer, &jobs).await?;
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    for (run, principal, number) in [
+        (&before, f.owner.principal_id, 1),
+        (&after, f.other.principal_id, 2),
+    ] {
+        let ran: (Uuid, i32) = sqlx::query_as(
+            "SELECT r.run_as_principal, v.number FROM runs r JOIN job_versions v ON v.id = r.job_version_id \
+             WHERE r.id = $1",
+        )
+        .bind(run.parse::<RunId>()?.as_uuid())
+        .fetch_one(&mut *tx)
+        .await?;
+        assert_eq!(ran, (principal, number));
+    }
+    tx.rollback().await?;
+
+    // The rule holds for the owner too, who takes the job back by naming themselves; that alone makes no version.
+    let r = send(
+        &owner,
+        "PATCH",
+        &job,
+        Some(json!({"definition": definition})),
+        None,
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    let back = send(&owner, "PATCH", &job, Some(json!({"run_as": me})), None).await?;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    assert_eq!(back.body["run_as"]["id"], me.as_str());
+    assert_eq!(back.body["current_version"], 2);
+    assert_eq!(back.body["version"], 4);
+    let same = send(&owner, "PATCH", &job, Some(json!({"run_as": me})), None).await?;
+    assert_eq!(same.body["version"], 4, "{}", same.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_is_newest_first_with_a_cursor_and_hides_others_jobs() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let other = app(&f, &f.other, &[])?;
+    let reader = app(&f, &f.other, &["read"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    for name in ["a", "b", "c"] {
+        created(&owner, &jobs, sql_job(name)).await?;
+    }
+    created(&other, &jobs, sql_job("theirs")).await?;
+
+    let first = send(&owner, "GET", &format!("{jobs}?page_size=2"), None, None).await?;
+    assert_eq!(names(&first.body), ["c", "b"], "{}", first.body);
+    let token = first.body["next_page_token"].as_str().unwrap_or_default();
+    let second = send(
+        &owner,
+        "GET",
+        &format!("{jobs}?page_size=2&page_token={token}"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(names(&second.body), ["a"]);
+    let other_filter = send(
+        &owner,
+        "GET",
+        &format!("{jobs}?page_size=2&owner=me&page_token={token}"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(other_filter.status, StatusCode::BAD_REQUEST);
+
+    let theirs = send(&other, "GET", &jobs, None, None).await?;
+    assert_eq!(names(&theirs.body), ["theirs"]);
+    let hidden = send(&other, "GET", &format!("{jobs}/a"), None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    let hidden = send(&other, "DELETE", &format!("{jobs}/a"), None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+
+    let all = send(&reader, "GET", &jobs, None, None).await?;
+    assert_eq!(names(&all.body), ["theirs", "c", "b", "a"]);
+    let mine = send(&reader, "GET", &format!("{jobs}?owner=me"), None, None).await?;
+    assert_eq!(names(&mine.body), ["theirs"]);
+    let owners = PersonId::from_uuid(f.owner.principal_id).to_string();
+    let by_owner = send(
+        &reader,
+        "GET",
+        &format!("{jobs}?owner={owners}"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(names(&by_owner.body), ["c", "b", "a"]);
+    let bad = send(&reader, "GET", &format!("{jobs}?owner=ws_x"), None, None).await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let read = send(&reader, "GET", &format!("{jobs}/a"), None, None).await?;
+    assert_eq!(read.status, StatusCode::OK);
+    let change = send(
+        &reader,
+        "PATCH",
+        &format!("{jobs}/a"),
+        Some(json!({"name": "z"})),
+        None,
+    )
+    .await?;
+    assert_eq!(change.status, StatusCode::FORBIDDEN);
+    let delete = send(&reader, "DELETE", &format!("{jobs}/a"), None, None).await?;
+    assert_eq!(delete.status, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+fn names(page: &Value) -> Vec<String> {
+    page["items"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|i| i["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A create, expected to answer `201`; its body.
+async fn created(app: &Router, uri: &str, body: Value) -> Result<Value, Box<dyn Error>> {
+    let answer = send(app, "POST", uri, Some(body), None).await?;
+    if answer.status == StatusCode::CREATED {
+        Ok(answer.body)
+    } else {
+        Err(format!("{}: {}", answer.status, answer.body).into())
+    }
+}
+
+/// Inserts a task attempt of `run` straight into the table.
+async fn attempt(
+    f: &Fixture,
+    run: &str,
+    task: &str,
+    pass: i32,
+    n: i32,
+) -> Result<(), Box<dyn Error>> {
+    let run = run.parse::<RunId>()?.as_uuid();
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query(
+        "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                    task_kind, job_version_id, query_ids, error_class) \
+         SELECT $1, $2, $3, $4, $5, $6, 'failed', 'sql', job_version_id, '{q1}', 'X' FROM runs WHERE id = $3",
+    )
+    .bind(f.org)
+    .bind(f.workspace)
+    .bind(run)
+    .bind(task)
+    .bind(pass)
+    .bind(n)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Every item's `field` across the pages of `uri`, walked with `page_size=1`.
+async fn walk(app: &Router, uri: &str, field: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut seen = Vec::new();
+    let mut listed = Vec::new();
+    let mut token: Option<String> = None;
+    let more = if uri.contains('?') { '&' } else { '?' };
+    loop {
+        let page_uri = match &token {
+            Some(t) => format!("{uri}{more}page_size=1&page_token={t}"),
+            None => format!("{uri}{more}page_size=1"),
+        };
+        let page = send(app, "GET", &page_uri, None, None).await?;
+        if page.status != StatusCode::OK {
+            return Err(format!("{}: {}", page.status, page.body).into());
+        }
+        for item in page.body["items"].as_array().into_iter().flatten() {
+            // A token holds its issue time, so a cursor that repeats shows in the items, not in the text.
+            if listed.contains(item) {
+                return Err(format!("listed twice: {item}").into());
+            }
+            listed.push(item.clone());
+            seen.push(item[field].clone());
+        }
+        match page.body["next_page_token"].as_str() {
+            Some(t) => token = Some(t.to_owned()),
+            None => return Ok(seen),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_manual_run_is_queued_with_its_parameters_and_its_first_event()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let job = created(&owner, &jobs, sql_job("Nightly")).await?;
+    let job_id = job["id"].as_str().unwrap_or_default().to_owned();
+
+    let unknown = send(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"days": "1"}})),
+        None,
+    )
+    .await?;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.body);
+    let headers = [("idempotency-key", "run-1")];
+    let ran = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/nightly:run"),
+        Some(json!({"parameters": {"day": "2026-12-01"}})),
+        &headers,
+    )
+    .await?;
+    assert_eq!(ran.status, StatusCode::ACCEPTED, "{}", ran.body);
+    let run = ran.body["id"].as_str().unwrap_or_default().to_owned();
+    assert!(run.starts_with("run_"), "{run}");
+    assert_eq!(ran.body["state"], "queued");
+    assert_eq!(ran.body["trigger_kind"], "manual");
+    assert_eq!(ran.body["job_id"], job_id.as_str());
+    assert_eq!(ran.body["job_name"], "Nightly");
+    assert_eq!(ran.body["job_version"], 1);
+    assert_eq!(ran.body["parameters"], json!({"day": "2026-12-01"}));
+    let me = PersonId::from_uuid(f.owner.principal_id).to_string();
+    assert_eq!(ran.body["actor"]["id"], me.as_str());
+    // The same key asking for other values is refused.
+    let other = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "2026-12-02"}})),
+        &headers,
+    )
+    .await?;
+    assert_eq!(
+        other.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        other.body
+    );
+    assert_eq!(other.body["error"]["code"], "idempotency_mismatch");
+    // The same key answers the run it made, not a second one.
+    let again = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        None,
+        &headers,
+    )
+    .await?;
+    assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
+    assert_eq!(again.body["id"], run.as_str());
+    assert_eq!(again.body["parameters"], json!({"day": "2026-12-01"}));
+    // Once the stored answer is gone the run still answers, though the job no longer takes `day`.
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query("DELETE FROM idempotency_keys")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let mut without = sql_job("Nightly")["definition"].clone();
+    without["parameters"] = json!({});
+    let changed = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/{job_id}"),
+        Some(json!({"definition": without})),
+        None,
+    )
+    .await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let later = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "2026-12-01"}})),
+        &headers,
+    )
+    .await?;
+    assert_eq!(later.status, StatusCode::ACCEPTED, "{}", later.body);
+    assert_eq!(later.body["id"], run.as_str());
+    let restored = sql_job("Nightly")["definition"].clone();
+    let mut restored_with_day = restored;
+    restored_with_day["parameters"] = json!({"day": "today"});
+    let back = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/{job_id}"),
+        Some(json!({"definition": restored_with_day})),
+        None,
+    )
+    .await?;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    // A NUL is refused before it reaches the database.
+    let nul = send(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "a\u{0}b"}})),
+        None,
+    )
+    .await?;
+    assert_eq!(nul.status, StatusCode::BAD_REQUEST, "{}", nul.body);
+    let keyed = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "a\u{0}b"}})),
+        &[("idempotency-key", "run-nul")],
+    )
+    .await?;
+    assert_eq!(keyed.status, StatusCode::BAD_REQUEST, "{}", keyed.body);
+    let mut bad = sql_job("Nul");
+    bad["definition"]["tasks"][0]["statements"] = json!(["SELECT '\u{0}'"]);
+    let refused = send(&owner, "POST", &jobs, Some(bad), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+
+    // No key, no body: a second run with the defaults.
+    let plain = send(&owner, "POST", &format!("{jobs}/{job_id}:run"), None, None).await?;
+    assert_eq!(plain.status, StatusCode::ACCEPTED, "{}", plain.body);
+    assert_eq!(plain.body["parameters"], json!({"day": "today"}));
+    let plain_id = plain.body["id"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(
+        (
+            count(&f, "runs").await?,
+            count(&f, "job_run_events").await?,
+            count(&f, "outbox").await?
+        ),
+        (2, 2, 2)
+    );
+
+    let runs = format!("/api/v1/w/{}/runs", f.ws);
+    let one = send(&owner, "GET", &format!("{runs}/{run}"), None, None).await?;
+    assert_eq!(one.status, StatusCode::OK);
+    assert_eq!(one.body, ran.body);
+    assert_eq!(
+        walk(&owner, &runs, "id").await?,
+        vec![json!(plain_id), json!(run)]
+    );
+    let filtered = send(
+        &owner,
+        "GET",
+        &format!("{runs}?job={job_id}&state=queued&trigger=manual"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(filtered.body["items"].as_array().map(Vec::len), Some(2));
+    let none = send(&owner, "GET", &format!("{runs}?state=running"), None, None).await?;
+    assert_eq!(none.body["items"], json!([]));
+    for bad in ["state=done", "trigger=hourly", "job=nightly"] {
+        let refused = send(&owner, "GET", &format!("{runs}?{bad}"), None, None).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    let events = walk(&owner, &format!("{runs}/{run}/events"), "kind").await?;
+    assert_eq!(events, vec![json!("run.state")]);
+    let detail = send(&owner, "GET", &format!("{runs}/{run}/events"), None, None).await?;
+    assert_eq!(detail.body["items"][0]["detail"]["state"], "queued");
+    assert_eq!(detail.body["items"][0]["id"], "1");
+
+    // The run was inserted with attempt 1 of its root task, ready now; the later ones are put in by hand.
+    let root = send(&owner, "GET", &format!("{runs}/{run}/tasks"), None, None).await?;
+    assert_eq!(root.body["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(root.body["items"][0]["id"], "0.1.load");
+    assert_eq!(root.body["items"][0]["state"], "pending");
+    attempt(&f, &run, "load", 0, 2).await?;
+    attempt(&f, &run, "check", 0, 1).await?;
+    attempt(&f, &run, "check", 1, 1).await?;
+    assert_eq!(
+        walk(&owner, &format!("{runs}/{run}/tasks"), "id").await?,
+        vec![
+            json!("0.1.check"),
+            json!("0.1.load"),
+            json!("0.2.load"),
+            json!("1.1.check")
+        ]
+    );
+    let tasks = send(&owner, "GET", &format!("{runs}/{run}/tasks"), None, None).await?;
+    assert_eq!(tasks.body["items"][0]["state"], "failed");
+    assert_eq!(tasks.body["items"][0]["query_ids"], json!(["q1"]));
+    assert_eq!(tasks.body["items"][0]["error_class"], "X");
+
+    // Someone else sees neither the job's runs nor the job; a reader sees the runs but may not run the job.
+    let other = app(&f, &f.other, &[])?;
+    let hidden = send(&other, "GET", &format!("{runs}/{run}"), None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.body["error"]["class"], "KRISHIV_JOB_RUN_NOT_FOUND");
+    for sub in ["tasks", "events"] {
+        let hidden = send(&other, "GET", &format!("{runs}/{run}/{sub}"), None, None).await?;
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{sub}");
+    }
+    let garbage = send(&other, "GET", &format!("{runs}/nightly"), None, None).await?;
+    assert_eq!(garbage.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(&other, "GET", &runs, None, None).await?.body["items"],
+        json!([])
+    );
+    let not_yours = send(&other, "POST", &format!("{jobs}/{job_id}:run"), None, None).await?;
+    assert_eq!(not_yours.status, StatusCode::NOT_FOUND);
+    let reader = app(&f, &f.other, &["read"])?;
+    assert_eq!(walk(&reader, &runs, "id").await?.len(), 2);
+    let no_run = send(&reader, "POST", &format!("{jobs}/{job_id}:run"), None, None).await?;
+    assert_eq!(no_run.status, StatusCode::FORBIDDEN, "{}", no_run.body);
+    let runner = app(&f, &f.other, &["read", "run"])?;
+    let theirs = send(&runner, "POST", &format!("{jobs}/{job_id}:run"), None, None).await?;
+    assert_eq!(theirs.status, StatusCode::ACCEPTED, "{}", theirs.body);
+    let them = PersonId::from_uuid(f.other.principal_id).to_string();
+    assert_eq!(theirs.body["actor"]["id"], them.as_str());
+
+    // Runs outlive their job: the reader still sees them, without the version; the owner's view went with the job.
+    let deleted = send(
+        &owner,
+        "DELETE",
+        &format!("{jobs}/{job_id}?cancel_runs=true"),
+        None,
+        Some("\"3\""),
+    )
+    .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let kept = send(&reader, "GET", &format!("{runs}/{run}"), None, None).await?;
+    assert_eq!(kept.status, StatusCode::OK);
+    assert_eq!(kept.body["job_version"], Value::Null);
+    assert_eq!(kept.body["job_name"], "Nightly");
+    let gone = send(&owner, "GET", &format!("{runs}/{run}"), None, None).await?;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Every run and attempt of the workspace, oldest run first, with whether it ended.
+async fn states(f: &Fixture) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let rows = sqlx::query_scalar(
+        "SELECT concat_ws(' ', r.state, r.ended_at IS NOT NULL, a.task_key, a.state, a.ended_at IS NOT NULL) \
+         FROM runs r LEFT JOIN task_attempts a ON a.run_id = r.id ORDER BY r.id, a.task_key",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(rows)
+}
+
+/// Starts `run` and its attempts straight in the tables, as Dispatch does.
+async fn start(f: &Fixture, run: &str) -> Result<(), Box<dyn Error>> {
+    let run = run.parse::<RunId>()?.as_uuid();
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    for text in [
+        "UPDATE runs SET state = 'running', started_at = now() WHERE id = $1",
+        "UPDATE task_attempts SET state = 'running', lease_owner = gen_random_uuid(), lease_epoch = 1, \
+                                  lease_expires_at = now() + interval '30 s', started_at = now() WHERE run_id = $1",
+    ] {
+        sqlx::query(text).bind(run).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn new_run(app: &Router, jobs: &str) -> Result<String, Box<dyn Error>> {
+    run_now(app, &format!("{jobs}/nightly")).await
+}
+
+/// Runs the job at `uri` by hand; the run's id.
+async fn run_now(app: &Router, uri: &str) -> Result<String, Box<dyn Error>> {
+    let ran = send(app, "POST", &format!("{uri}:run"), None, None).await?;
+    assert_eq!(ran.status, StatusCode::ACCEPTED, "{}", ran.body);
+    Ok(ran.body["id"].as_str().unwrap_or_default().to_owned())
+}
+
+/// The limits of a manual run.
+#[tokio::test]
+async fn a_run_past_the_jobs_limits_is_refused() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let run = format!("{jobs}/nightly:run");
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let refused = |r: &Answer| {
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+        assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_LIMIT_EXCEEDED");
+    };
+
+    // Counted on the JSON of the whole map: `{"day":"…"}` is ten bytes and the value.
+    let day = |n: usize| json!({"parameters": {"day": "x".repeat(n)}});
+    let over = (64 << 10) - 9;
+    let r = send(&owner, "POST", &run, Some(day(over)), None).await?;
+    refused(&r);
+    let mut defaults = sql_job("b");
+    defaults["definition"]["parameters"] = day(over)["parameters"].clone();
+    let r = send(&owner, "POST", &jobs, Some(defaults), None).await?;
+    refused(&r);
+    assert_eq!(count(&f, "runs").await?, 0);
+    let r = send(&owner, "POST", &run, Some(day(over - 1)), None).await?;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+
+    for _ in 2..50 {
+        new_run(&owner, &jobs).await?;
+    }
+    let key = [("idempotency-key", "the-50th")];
+    let last = send_with(&owner, "POST", &run, None, &key).await?;
+    assert_eq!(last.status, StatusCode::ACCEPTED, "{}", last.body);
+    let r = send(&owner, "POST", &run, None, None).await?;
+    refused(&r);
+    // The refused run left nothing, and a key that made a run still answers it.
+    assert_eq!(count(&f, "runs").await?, 50);
+    let again = send_with(&owner, "POST", &run, None, &key).await?;
+    assert_eq!(again.body["id"], last.body["id"], "{}", again.body);
+
+    let id = last.body["id"].as_str().unwrap_or_default();
+    let cancel = format!("/api/v1/w/{}/runs/{id}:cancel", f.ws);
+    let r = send(&owner, "POST", &cancel, None, None).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    new_run(&owner, &jobs).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_ends_a_queued_run_and_asks_a_running_one_to_stop() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let runs = format!("/api/v1/w/{}/runs", f.ws);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let run = new_run(&owner, &jobs).await?;
+    let cancel = format!("{runs}/{run}:cancel");
+
+    // Absent to who may not read it; a reader needs RUN.
+    let other = app(&f, &f.other, &[])?;
+    let hidden = send(&other, "POST", &cancel, None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.body["error"]["class"], "KRISHIV_JOB_RUN_NOT_FOUND");
+    let reader = app(&f, &f.other, &["read"])?;
+    let refused = send(&reader, "POST", &cancel, None, None).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let garbage = send(
+        &owner,
+        "POST",
+        &format!("{runs}/nightly:cancel"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(garbage.status, StatusCode::NOT_FOUND);
+    assert_eq!(states(&f).await?, ["queued f load pending f"]);
+
+    let done = send(&owner, "POST", &cancel, None, None).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body["state"], "cancelled");
+    assert!(done.body["ended_at"].is_string(), "{}", done.body);
+    assert_eq!(states(&f).await?, ["cancelled t load cancelled t"]);
+    // The timeline has the moves in order, and the outbox names the caller. A second cancel adds nothing.
+    for _ in 0..2 {
+        let events = walk(&owner, &format!("{runs}/{run}/events"), "detail").await?;
+        let moves: Vec<&Value> = events.iter().map(|e| &e["state"]).collect();
+        assert_eq!(moves, ["queued", "cancelled", "cancelled"]);
+        let again = send(&owner, "POST", &cancel, None, None).await?;
+        assert_eq!(again.status, StatusCode::OK);
+        assert_eq!(again.body, done.body);
+    }
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let by: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT actor->>'principal' FROM outbox WHERE type LIKE '%.state'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(by, [f.owner.principal_id.to_string()]);
+
+    // A running one is `cancelling`: its task's holder stops it and ends the run.
+    let run = new_run(&owner, &jobs).await?;
+    start(&f, &run).await?;
+    let runner = app(&f, &f.other, &["read", "run"])?;
+    for _ in 0..2 {
+        let asked = send(&runner, "POST", &format!("{runs}/{run}:cancel"), None, None).await?;
+        assert_eq!(asked.status, StatusCode::OK, "{}", asked.body);
+        assert_eq!(asked.body["state"], "cancelling");
+        assert_eq!(asked.body["ended_at"], Value::Null);
+    }
+    assert_eq!(states(&f).await?[1], "cancelling f load running f");
+    // Only the one that ended is counted, once, and it never started.
+    assert_one_cancelled(&f);
+    let events = walk(&owner, &format!("{runs}/{run}/events"), "detail").await?;
+    assert_eq!(events.len(), 2, "{events:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_with_an_active_run_is_deleted_only_with_its_runs_cancelled()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let first = new_run(&owner, &jobs).await?;
+    start(&f, &first).await?;
+    new_run(&owner, &jobs).await?;
+
+    let job = format!("{jobs}/nightly");
+    for uri in [job.clone(), format!("{job}?cancel_runs=false")] {
+        let refused = send(&owner, "DELETE", &uri, None, Some("\"1\"")).await?;
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+        assert_eq!(refused.body["error"]["code"], "not_ready");
+    }
+    let unknown = send(
+        &owner,
+        "DELETE",
+        &format!("{job}?force=true"),
+        None,
+        Some("\"1\""),
+    )
+    .await?;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.body);
+    let before = ["running f load running f", "queued f load pending f"];
+    assert_eq!(states(&f).await?, before);
+    assert_eq!(count(&f, "jobs").await?, 1);
+
+    let deleted = send(
+        &owner,
+        "DELETE",
+        &format!("{job}?cancel_runs=true"),
+        None,
+        Some("\"1\""),
+    )
+    .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(count(&f, "jobs").await?, 0);
+    let after = [
+        "cancelling f load running f",
+        "cancelled t load cancelled t",
+    ];
+    assert_eq!(states(&f).await?, after);
+    assert_one_cancelled(&f);
+    Ok(())
+}
+
+/// Puts the database's clock five days ahead of this process's, and stops it there: `clock_timestamp()` is found in a schema before
+/// `pg_catalog`, on every connection made from now on; those already open are ended, and the pool makes new ones.
+/// Five, as the audit's partitions end eight days ahead.
+async fn database_five_days_ahead(f: &Fixture) -> Result<(), Box<dyn Error>> {
+    let mut admin = f.db.connect_admin().await?;
+    let path = format!(
+        "ALTER DATABASE {} SET search_path = ahead, pg_catalog, public",
+        f.db.name
+    );
+    // One instant, so creation, resume and the assertions all see the same time.
+    let frozen: String =
+        sqlx::query_scalar("SELECT (pg_catalog.clock_timestamp() + interval '5 days')::text")
+            .fetch_one(&mut admin)
+            .await?;
+    let function = format!(
+        "CREATE FUNCTION ahead.clock_timestamp() RETURNS timestamptz LANGUAGE sql \
+         AS $$ SELECT '{frozen}'::timestamptz $$"
+    );
+    for text in [
+        "CREATE SCHEMA ahead",
+        "GRANT USAGE ON SCHEMA ahead TO PUBLIC",
+        &function,
+        &path,
+        "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid()",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(text.to_owned()))
+            .execute(&mut admin)
+            .await?;
+    }
+    Ok(())
+}
+
+/// A copy whose own clock is wrong must not move a trigger: a new job and a resumed one take the first fire after the
+/// database's time.
+#[tokio::test]
+async fn the_next_fire_follows_the_databases_clock() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    database_five_days_ahead(&f).await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    // The clock is read before the write it judges: a fire that passes in between is still later than it.
+    let clock = || async {
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        let at: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok::<_, Box<dyn Error>>(at)
+    };
+    let by_the_database = |before: String| async {
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        // `now()` is not moved: it stands for this process's clock.
+        let yes: bool = sqlx::query_scalar(
+            "SELECT bool_and(next_fire_at > $1::timestamptz \
+                             AND next_fire_at <= clock_timestamp() + interval '25 hours' \
+                             AND next_fire_at > now() + interval '4 days') FROM job_triggers",
+        )
+        .bind(before)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok::<_, Box<dyn Error>>(yes)
+    };
+    let before = clock().await?;
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    assert!(by_the_database(before).await?);
+    let before = clock().await?;
+    for verb in ["pause", "resume"] {
+        let uri = format!("{jobs}/nightly:{verb}");
+        let answer = send(&owner, "POST", &uri, None, None).await?;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    }
+    assert!(by_the_database(before).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pause_and_resume_turn_the_triggers_off_and_on() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let since = jiff::Timestamp::now().to_string();
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let enabled = |f: &Fixture| {
+        let (org, ws, store) = (f.org, f.workspace, f.db.store.clone());
+        let since = since.clone();
+        async move {
+            let mut tx = store.workspace(org, ws).await?;
+            // On means a next fire at 02:00 Berlin within a day of `since`; off means none.
+            let on: bool = sqlx::query_scalar(
+                "SELECT bool_and(enabled) FROM job_triggers \
+                 HAVING bool_and(CASE WHEN enabled THEN next_fire_at > $1::timestamptz \
+                                           AND next_fire_at <= now() + interval '25 hours' \
+                                           AND extract(hour FROM next_fire_at AT TIME ZONE 'Europe/Berlin') IN (2, 3) \
+                                      ELSE next_fire_at IS NULL END)",
+            )
+            .bind(since)
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.rollback().await?;
+            Ok::<_, Box<dyn Error>>(on)
+        }
+    };
+
+    assert!(enabled(&f).await?);
+    let paused = send(&owner, "POST", &format!("{jobs}/nightly:pause"), None, None).await?;
+    assert_eq!(paused.status, StatusCode::OK, "{}", paused.body);
+    assert_eq!(paused.body["paused"], true);
+    assert_eq!(paused.body["version"], 2);
+    assert_eq!(paused.etag.as_deref(), Some("\"2\""));
+    assert!(!enabled(&f).await?);
+    let twice = send(&owner, "POST", &format!("{jobs}/nightly:pause"), None, None).await?;
+    assert_eq!(twice.body["version"], 2);
+    // A change of a paused job keeps its new triggers off.
+    let changed = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/nightly"),
+        Some(json!({"definition": sql_job("x")["definition"]})),
+        Some("\"2\""),
+    )
+    .await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert!(!enabled(&f).await?);
+    // A manual run of a paused job still runs.
+    let ran = send(&owner, "POST", &format!("{jobs}/nightly:run"), None, None).await?;
+    assert_eq!(ran.status, StatusCode::ACCEPTED);
+    assert_eq!(ran.body["job_version"], 2);
+
+    let reader = app(&f, &f.other, &["read"])?;
+    let refused = send(
+        &reader,
+        "POST",
+        &format!("{jobs}/nightly:resume"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let refused = send(
+        &reader,
+        "POST",
+        &format!("{jobs}/nightly:pause"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let manager = app(&f, &f.other, &["read", "manage"])?;
+    let resumed = send(
+        &manager,
+        "POST",
+        &format!("{jobs}/nightly:resume"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.body);
+    assert_eq!(resumed.body["paused"], false);
+    assert_eq!(resumed.body["version"], 4);
+    assert!(enabled(&f).await?);
+    let stamped: bool = {
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        sqlx::query_scalar("SELECT resumed_at IS NOT NULL FROM jobs")
+            .fetch_one(&mut *tx)
+            .await?
+    };
+    assert!(stamped, "the resume starts the count of failed runs again");
+    let missing = send(&owner, "POST", &format!("{jobs}/nope:pause"), None, None).await?;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Ends `run` in `state` at `ended` (an SQL time), straight in the table.
+async fn end_run(f: &Fixture, run: &str, state: &str, ended: &str) -> Result<(), Box<dyn Error>> {
+    let run = run.parse::<RunId>()?.as_uuid();
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let text = format!("UPDATE runs SET state = $2, ended_at = {ended} WHERE id = $1");
+    sqlx::query(sqlx::AssertSqlSafe(text))
+        .bind(run)
+        .bind(state)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    for name in ["a", "b", "c", "d"] {
+        created(&owner, &jobs, sql_job(name)).await?;
+    }
+    let run = |job: &'static str| {
+        let (owner, jobs) = (owner.clone(), jobs.clone());
+        async move {
+            let ran = send(&owner, "POST", &format!("{jobs}/{job}:run"), None, None).await?;
+            if ran.status != StatusCode::ACCEPTED {
+                return Err(format!("{}: {}", ran.status, ran.body).into());
+            }
+            let id = ran.body["id"].as_str().ok_or("a run without an id")?;
+            Ok::<_, Box<dyn Error>>(id.to_owned())
+        }
+    };
+    // a: failed, then a run still in progress (still failing). b: failed, then succeeded. c: timed out. d: none.
+    let a1 = run("a").await?;
+    end_run(&f, &a1, "failed", "now() - interval '1 hour'").await?;
+    // A fire skipped while the next run is in progress does not clear the failure.
+    let skipped = run("a").await?;
+    end_run(&f, &skipped, "skipped", "now()").await?;
+    run("a").await?;
+    let b1 = run("b").await?;
+    end_run(&f, &b1, "failed", "now() - interval '2 hours'").await?;
+    let b2 = run("b").await?;
+    end_run(&f, &b2, "succeeded", "now() - interval '1 hour'").await?;
+    let c1 = run("c").await?;
+    end_run(&f, &c1, "timed_out", "now()").await?;
+    let failing = send(&owner, "GET", &format!("{jobs}?failing=true"), None, None).await?;
+    assert_eq!(names(&failing.body), vec!["c", "a"]);
+    let fine = send(&owner, "GET", &format!("{jobs}?failing=false"), None, None).await?;
+    assert_eq!(names(&fine.body), vec!["d", "b"]);
+    Ok(())
+}
+
+/// The URL of the fires from `from` to `to` days from now.
+fn fires_uri(f: &Fixture, from: i64, to: i64, more: &str) -> String {
+    // A Saturday's midnight (UTC) at least 60 days ahead, taken once: the counts do not depend on when the request is
+    // served, and never on the day the test runs.
+    static BASE: std::sync::OnceLock<jiff::Timestamp> = std::sync::OnceLock::new();
+    let base = *BASE.get_or_init(|| {
+        let days = jiff::Timestamp::now().as_second().div_euclid(86_400) + 60;
+        // The epoch's day 0 is a Thursday, so day 2 mod 7 is a Saturday.
+        let days = days + (2 - days).rem_euclid(7);
+        jiff::Timestamp::from_second(days * 86_400).unwrap_or(jiff::Timestamp::MAX)
+    });
+    let day = |n: i64| base + jiff::SignedDuration::from_hours(24 * n);
+    format!(
+        "/api/v1/w/{}/jobs/fires?from={}&to={}{more}",
+        f.ws,
+        day(from),
+        day(to)
+    )
+}
+
+#[tokio::test]
+async fn fires_are_listed_in_order_for_the_jobs_the_caller_reads() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let (owner, other) = (app(&f, &f.owner, &[])?, app(&f, &f.other, &[])?);
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let cron = |name: &str, expression: &str| {
+        let mut job = sql_job(name);
+        job["definition"]["triggers"] = json!([
+            {"kind": "cron", "expression": expression, "time_zone": "Asia/Kolkata", "overlap": "queue"}
+        ]);
+        job
+    };
+    let hourly = created(&owner, &jobs, cron("hourly", "0 * * * *")).await?;
+    let noon = created(&owner, &jobs, cron("noon", "0 12 * * *")).await?;
+    created(&other, &jobs, cron("theirs", "0 * * * *")).await?;
+
+    let uri = fires_uri(&f, 0, 2, "");
+    let all = walk(&owner, &uri, "fire_time").await?;
+    assert_eq!(all.len(), 48 + 2);
+    let page = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let first = &page.body["items"][0];
+    assert_eq!(first["job_id"], hourly["id"]);
+    assert_eq!(first["job_name"], "hourly");
+    assert_eq!(first["time_zone"], "Asia/Kolkata");
+    assert_eq!(first["overlap_policy"], "queue");
+    assert_eq!(
+        (&first["paused"], &first["dst"]),
+        (&json!(false), &json!("none"))
+    );
+    assert!(
+        first["trigger_id"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("trg_"))
+    );
+    assert!(
+        first["local_time"]
+            .as_str()
+            .is_some_and(|t| t.ends_with("+05:30"))
+    );
+    // A past `from` is moved to now.
+    let recent = format!(
+        "/api/v1/w/{}/jobs/fires?from={}&to={}",
+        f.ws,
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48)
+    );
+    let before = jiff::Timestamp::now();
+    let moved = send(&owner, "GET", &recent, None, None).await?;
+    let used: jiff::Timestamp = moved.body["from_used"]
+        .as_str()
+        .ok_or("from_used")?
+        .parse()?;
+    assert!(jiff::Timestamp::now().duration_since(used) < jiff::SignedDuration::from_mins(1));
+    // Not before the request was made: it was moved to now, not left in the past.
+    assert!(used.duration_since(before) > -jiff::SignedDuration::from_mins(1));
+    assert!(used.duration_since(before) < jiff::SignedDuration::from_mins(1));
+
+    // One job's, also while it is paused.
+    let noon_id = noon["id"].as_str().ok_or("id")?;
+    let paused = send(
+        &owner,
+        "POST",
+        &format!("{jobs}/{noon_id}:pause"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(paused.status, StatusCode::OK);
+    let uri = fires_uri(&f, 0, 2, &format!("&job={noon_id}"));
+    let one = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(one.body["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(one.body["items"][0]["paused"], true);
+    // Someone else's job is absent, not an error; with READ on the workspace every job's fires are there.
+    let hidden = send(&other, "GET", &uri, None, None).await?;
+    assert_eq!(hidden.body["items"], json!([]));
+    let reader = app(&f, &f.other, &["read"])?;
+    let uri = fires_uri(&f, 0, 1, "");
+    let seen = send(&reader, "GET", &uri, None, None).await?;
+    assert_eq!(
+        seen.body["items"].as_array().map(Vec::len),
+        Some(24 + 1 + 24)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_fires_query_is_refused_and_the_preview_needs_no_job() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let long = send(&owner, "GET", &fires_uri(&f, 0, 32, ""), None, None).await?;
+    assert_eq!(long.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        long.body["error"]["class"], "KRISHIV_JOB_FIRES_RANGE_INVALID",
+        "{}",
+        long.body
+    );
+    let base = format!("/api/v1/w/{}/jobs/fires", f.ws);
+    for query in [
+        "",
+        "?from=today&to=2027-01-01T00:00:00Z",
+        "?from=2027-01-01T00:00:00Z&to=tomorrow",
+    ] {
+        let bad = send(&owner, "GET", &format!("{base}{query}"), None, None).await?;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    for more in ["&job=noon", "&page_token=00"] {
+        let bad = send(&owner, "GET", &fires_uri(&f, 0, 1, more), None, None).await?;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{more}");
+    }
+
+    let uri =
+        format!("{base}/preview?expression=0%202%20*%20*%20*&time_zone=Europe/Berlin&count=3");
+    let next = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(next.status, StatusCode::OK, "{}", next.body);
+    assert_eq!(next.body["items"].as_array().map(Vec::len), Some(3));
+    let uri = format!("{base}/preview?expression=61%20*%20*%20*%20*&time_zone=UTC");
+    let bad = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.body["error"]["details"][0]["field"], "expression");
+
+    // Neither the path's own word nor an id is a job's name.
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    for name in ["Fires", "job_00000000000000000000000000"] {
+        let named = send(&owner, "POST", &jobs, Some(sql_job(name)), None).await?;
+        assert_eq!(named.status, StatusCode::BAD_REQUEST, "{name}");
+        assert_eq!(named.body["error"]["details"][0]["field"], "name");
+    }
+    Ok(())
+}
+
+/// Every query parameter but the paging pair, as `openapi.json` will name it once the routes are served.
+#[test]
+fn the_documents_name_every_query_parameter() -> Result<(), Box<dyn Error>> {
+    let table = RouteTable::new(krishiv_platform_jobs::entries()).map_err(|p| format!("{p:?}"))?;
+    let text = document_text(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    let document: Value = serde_json::from_str(&text)?;
+    let mut found = Vec::new();
+    for (path, operations) in document["paths"].as_object().ok_or("paths")? {
+        for (method, operation) in operations.as_object().ok_or("operations")? {
+            for p in operation["parameters"].as_array().into_iter().flatten() {
+                let name = p["name"].as_str().unwrap_or_default();
+                if p["in"] == "query" && !name.starts_with("page_") {
+                    let path = path.trim_start_matches("/api/v1/w/{ws}");
+                    let kind = p["schema"]["type"].as_str().unwrap_or_default();
+                    let need = if p["required"] == true { "!" } else { "" };
+                    found.push(format!("{method} {path} {name}{need} {kind}"));
+                }
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "delete /jobs/{job} cancel_runs boolean",
+            "get /jobs failing boolean",
+            "get /jobs owner string",
+            "get /jobs/fires from! string",
+            "get /jobs/fires job string",
+            "get /jobs/fires to! string",
+            "get /jobs/fires/preview count integer",
+            "get /jobs/fires/preview expression! string",
+            "get /jobs/fires/preview time_zone! string",
+            "get /runs job string",
+            "get /runs state string",
+            "get /runs trigger string",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_shows_its_last_ten_runs_and_its_principals_names() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Asha Rao', 'asha rao', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(f.org)
+    .bind(f.owner.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let job = created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, sql_job("b")).await?;
+    assert_eq!(job["recent_runs"], json!([]));
+    assert_eq!(job["owner"]["name"], "Asha Rao");
+    assert_eq!(job["run_as"]["name"], "Asha Rao");
+
+    let mut runs = Vec::new();
+    for _ in 0..11 {
+        runs.push(new_run(&owner, &jobs).await?);
+    }
+    end_run(&f, &runs[10], "failed", "now()").await?;
+    runs.reverse();
+    let list = send(&owner, "GET", &jobs, None, None).await?;
+    assert_eq!(names(&list.body), ["b", "nightly"]);
+    assert_eq!(list.body["items"][0]["recent_runs"], json!([]));
+    let strip = &list.body["items"][1]["recent_runs"];
+    let ids: Vec<_> = strip
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| &r["id"])
+        .collect();
+    assert_eq!(ids, runs[..10].iter().collect::<Vec<_>>(), "{strip}");
+    assert_eq!(strip[0]["state"], "failed");
+    assert_eq!(strip[1]["state"], "queued");
+
+    let run = send(
+        &owner,
+        "GET",
+        &format!("/api/v1/w/{}/runs/{}", f.ws, runs[1]),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(strip[1]["queued_at"], run.body["queued_at"]);
+    assert_eq!(run.body["actor"]["name"], "Asha Rao");
+    let versions = send(
+        &owner,
+        "GET",
+        &format!("{jobs}/nightly/versions"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(versions.body["items"][0]["created_by"]["name"], "Asha Rao");
+    // A principal with no row has no name.
+    let other = app(&f, &f.other, &[])?;
+    let theirs = created(&other, &jobs, sql_job("theirs")).await?;
+    assert_eq!(theirs["owner"].get("name"), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeat_is_the_cached_answer_first_and_the_run_it_made_after()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let clock = Arc::new(ManualClock::at(jiff::Timestamp::now()));
+    let keys = Idempotency::new(f.db.store.clone(), clock);
+    let owner = app_with(&f, &f.owner, &[], Some(keys))?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let uri = format!("{jobs}/nightly:run");
+    let headers = [("idempotency-key", "cached-1")];
+    let body = json!({"parameters": {"day": "2026-12-01"}});
+    let first = send_with(&owner, "POST", &uri, Some(body.clone()), &headers).await?;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+    // The cache compares the whole request, so leaving a value out is refused while it holds the answer.
+    let without = send_with(&owner, "POST", &uri, None, &headers).await?;
+    assert_eq!(
+        without.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        without.body
+    );
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let removed = sqlx::query("DELETE FROM idempotency_keys")
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    assert_eq!(removed, 1, "the answer was stored");
+    let later = send_with(&owner, "POST", &uri, None, &headers).await?;
+    assert_eq!(later.status, StatusCode::ACCEPTED, "{}", later.body);
+    assert_eq!(later.body["id"], first.body["id"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_a_path_or_a_cursor_cannot_carry_is_refused() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    for name in [".", ".."] {
+        let refused = send(&owner, "POST", &jobs, Some(sql_job(name)), None).await?;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{name}: {}",
+            refused.body
+        );
+    }
+    created(&owner, &jobs, sql_job("nightly.v2")).await?;
+    let ran = send(
+        &owner,
+        "POST",
+        &format!("{jobs}/nightly.v2:run"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(ran.status, StatusCode::ACCEPTED, "{}", ran.body);
+    let run = ran.body["id"].as_str().ok_or("a run without an id")?;
+    let token = encode(
+        vec![json!(0), json!("\u{0}"), json!(1)],
+        "",
+        jiff::Timestamp::now(),
+    );
+    let tasks = format!(
+        "/api/v1/w/{}/runs/{run}/tasks?page_token={}",
+        f.ws,
+        serde_json::to_value(token)?.as_str().ok_or("a token")?
+    );
+    let refused = send(&owner, "GET", &tasks, None, None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    Ok(())
+}
+
+/// The audit records of the fixture's workspace, oldest first: the action, the principal, the object, the changes and
+/// the details.
+async fn records(f: &Fixture) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut conn = f.db.connect_admin().await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('action', action, 'outcome', outcome, 'principal', principal_id, \
+                'object', jsonb_build_array(object_kind, object_id, object_name), 'changes', changes, \
+                'details', details, 'support', support_id)::text \
+         FROM audit_records WHERE workspace_id = $1 ORDER BY at, insert_order",
+    )
+    .bind(f.workspace)
+    .fetch_all(&mut conn)
+    .await?;
+    rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+}
+
+#[tokio::test]
+async fn every_change_leaves_one_record_and_a_call_that_changes_nothing_leaves_none()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app_owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let job = created(&app_owner, &jobs, sql_job("nightly")).await?;
+    let id = job["id"].as_str().ok_or("no id")?.to_owned();
+    let uri = format!("{jobs}/{id}");
+    let tag = |a: &Answer| a.etag.clone().ok_or("no etag");
+    let expect = |a: &Answer, status: StatusCode| assert_eq!(a.status, status, "{}", a.body);
+
+    // A change of the name and the definition; an empty change; a reader's refused change.
+    let read = send(&app_owner, "GET", &uri, None, None).await?;
+    let change = json!({"name": "daily", "definition": sql_job("x")["definition"]});
+    let changed = send(&app_owner, "PATCH", &uri, Some(change), Some(&tag(&read)?)).await?;
+    expect(&changed, StatusCode::OK);
+    let current = tag(&changed)?;
+    let empty = send(&app_owner, "PATCH", &uri, Some(json!({})), Some(&current)).await?;
+    expect(&empty, StatusCode::OK);
+    let same = json!({"name": "daily"});
+    let same = send(&app_owner, "PATCH", &uri, Some(same), Some(&current)).await?;
+    expect(&same, StatusCode::OK);
+    assert_eq!(tag(&same)?, current);
+    let reader = app(&f, &f.other, &["read"])?;
+    let refused = json!({"name": "mine"});
+    let refused = send(&reader, "PATCH", &uri, Some(refused), Some(&current)).await?;
+    expect(&refused, StatusCode::FORBIDDEN);
+
+    // Each of these twice: the second changes nothing.
+    for verb in ["pause", "resume"] {
+        for _ in 0..2 {
+            let answer = send(&app_owner, "POST", &format!("{uri}:{verb}"), None, None).await?;
+            expect(&answer, StatusCode::OK);
+        }
+    }
+    let first = run_now(&app_owner, &uri).await?;
+    let cancel = format!("/api/v1/w/{}/runs/{first}:cancel", f.ws);
+    for _ in 0..2 {
+        let answer = send(&app_owner, "POST", &cancel, None, None).await?;
+        expect(&answer, StatusCode::OK);
+    }
+
+    // A delete that cancels a run makes a record of each, tied by the support id.
+    let second = run_now(&app_owner, &uri).await?;
+    let last = tag(&send(&app_owner, "GET", &uri, None, None).await?)?;
+    let delete = format!("{uri}?cancel_runs=true");
+    let deleted = send(&app_owner, "DELETE", &delete, None, Some(&last)).await?;
+    expect(&deleted, StatusCode::NO_CONTENT);
+
+    let (denied, found): (Vec<Value>, Vec<Value>) = records(&f)
+        .await?
+        .into_iter()
+        .partition(|r| r["outcome"] == "denied");
+    let reader_id = PersonId::from_uuid(f.other.principal_id).to_string();
+    let refusals: Vec<Value> = denied
+        .iter()
+        .map(|r| json!([r["action"], r["principal"]]))
+        .collect();
+    assert_eq!(
+        refusals,
+        vec![json!(["job.update", reader_id])],
+        "{denied:?}"
+    );
+    let principal = PersonId::from_uuid(f.owner.principal_id).to_string();
+    for r in &found {
+        assert_eq!(r["outcome"], "allowed", "{r}");
+        assert_eq!(r["principal"], principal.as_str(), "{r}");
+        assert!(r["support"].is_string(), "{r}");
+    }
+    let what: Vec<Value> = found
+        .iter()
+        .map(|r| json!([r["action"], r["object"], r["changes"], r["details"]]))
+        .collect();
+    let on_job = |name: &str| json!(["job", id, name]);
+    let on_run = |run: &str| json!(["run", run, null]);
+    let renamed = json!([{"field": "name", "before": "nightly", "after": "daily"}]);
+    assert_eq!(
+        what,
+        vec![
+            json!(["job.create", on_job("nightly"), null, {"definition_version": "1"}]),
+            json!(["job.update", on_job("daily"), renamed, {"definition_version": "2"}]),
+            json!(["job.pause", on_job("daily"), null, null]),
+            json!(["job.resume", on_job("daily"), null, null]),
+            json!(["job.run", on_job("daily"), null, {"run_id": first, "trigger": "manual"}]),
+            json!(["run.cancel", on_run(&first), null, {"job_id": id}]),
+            json!(["job.run", on_job("daily"), null, {"run_id": second, "trigger": "manual"}]),
+            json!(["run.cancel", on_run(&second), null, {"job_id": id, "reason": "job.delete"}]),
+            json!(["job.delete", on_job("daily"), null, null]),
+        ]
+    );
+    let support = |i: usize| found.get(i).map(|r| r["support"].clone());
+    assert_eq!(support(7), support(8));
+    assert_ne!(support(6), support(7));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_take_over_of_a_job_is_in_its_record() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let writer = app(&f, &f.other, &["read", "write"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    let me = PersonId::from_uuid(f.owner.principal_id).to_string();
+    let them = PersonId::from_uuid(f.other.principal_id).to_string();
+    let change = json!({"run_as": them});
+    let taken = send(
+        &writer,
+        "PATCH",
+        &format!("{jobs}/nightly"),
+        Some(change),
+        None,
+    )
+    .await?;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    let found = records(&f).await?;
+    let last = found.last().ok_or("no record")?;
+    assert_eq!(last["action"], "job.update");
+    assert_eq!(last["principal"], them.as_str());
+    assert_eq!(
+        last["changes"],
+        json!([{"field": "run_as", "before": me, "after": them}])
+    );
+    Ok(())
+}
+
+/// A refusal of this module's handlers is recorded by the access check: which job or run, why, and nothing of the body.
+#[tokio::test]
+async fn a_refused_change_leaves_a_denied_record_that_names_its_object()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let reader = app(&f, &f.other, &["read"])?;
+    let writer = app(&f, &f.other, &["read", "write", "run"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let job = created(&owner, &jobs, sql_job("nightly")).await?;
+    let id = job["id"].as_str().ok_or("no id")?.to_owned();
+    let run = new_run(&owner, &jobs).await?;
+    let before = records(&f).await?.len();
+
+    let mut definition = sql_job("x")["definition"].clone();
+    definition["tasks"][0]["statements"] = json!(["SELECT 'not for the record'"]);
+    let cancel = format!("/api/v1/w/{}/runs/{run}:cancel", f.ws);
+    for (app, method, uri, body) in [
+        (
+            &writer,
+            "PATCH",
+            format!("{jobs}/{id}"),
+            Some(json!({"definition": definition.clone()})),
+        ),
+        (
+            &writer,
+            "PATCH",
+            format!("{jobs}/Nightly"),
+            Some(json!({"definition": definition})),
+        ),
+        (&reader, "POST", cancel, None),
+    ] {
+        let r = send(app, method, &uri, body, None).await?;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}: {}", r.body);
+    }
+
+    let denied = records(&f).await?.split_off(before);
+    let told: Vec<Value> = denied
+        .iter()
+        .map(|r| json!([r["action"], r["outcome"], r["object"]]))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            json!(["job.update", "denied", ["job", id, "nightly"]]),
+            json!(["job.update", "denied", ["job", id, "nightly"]]),
+            json!(["run.cancel", "denied", ["run", run, null]]),
+        ]
+    );
+    assert!(!json!(denied).to_string().contains("not for the record"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_is_looked_up_by_its_normalised_key_and_a_nul_names_no_job()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    // Stored decomposed (`e` and a combining acute), asked for precomposed.
+    let made = created(&app, &jobs, sql_job("Resume\u{301}")).await?;
+    let found = send(&app, "GET", &format!("{jobs}/resum%C3%A9"), None, None).await?;
+    assert_eq!(found.body["id"], made["id"], "{}", found.body);
+    let taken = send(&app, "POST", &jobs, Some(sql_job("RESUM\u{c9}")), None).await?;
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+    for (method, path, body) in [
+        ("GET", "a%00", None),
+        ("PATCH", "a%00", Some(json!({"name": "b"}))),
+        ("DELETE", "a%00", None),
+        ("GET", "a%00/runs", None),
+    ] {
+        let answer = send(&app, method, &format!("{jobs}/{path}"), body, Some("\"1\"")).await?;
+        assert_eq!(
+            answer.status,
+            StatusCode::NOT_FOUND,
+            "{method} {path}: {}",
+            answer.body
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_is_an_owned_object_that_can_be_given_to_another_owner() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs, sql_job("nightly")).await?;
+    let (from, to) = (f.owner.principal_id, f.other.principal_id);
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let held = owned::owned(&mut tx, OWNED_KINDS, f.org, f.workspace, from).await?;
+    let moved = owned::reassign(&mut tx, OWNED_KINDS, f.org, f.workspace, from, to).await?;
+    assert_eq!(held, moved);
+    assert_eq!(
+        moved
+            .iter()
+            .map(|o| (&*o.kind, &*o.name))
+            .collect::<Vec<_>>(),
+        [("job", "nightly")]
+    );
+    let kept: (Uuid, Uuid, i64) =
+        sqlx::query_as("SELECT owner_principal, run_as_principal, version FROM jobs")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert_eq!(kept, (to, from, 2), "the run-as identity stays");
+    Ok(())
+}

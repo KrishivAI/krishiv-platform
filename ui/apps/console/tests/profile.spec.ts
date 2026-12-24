@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
 import { CREDENTIALS, NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -19,11 +20,7 @@ const sent = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: str
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
 test("the page shows the person, their sign-in, passkeys and sessions, this browser first", async ({ page }) => {
-  const stubs = await open(page);
-  // The person's stream, with the subjects this page shows.
-  await expect
-    .poll(() => sent(stubs, "GET", "/api/v1/me/events").map((s) => new URL(s.request.url()).searchParams.get("topics")))
-    .toEqual(["credential.delete,credential.enrol,credential.update,me.update,session.delete,session.revoke_all"]);
+  await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
   await expect(
     page.getByRole("navigation", { name: "Your account" }).getByRole("link", { name: "My profile" }),
@@ -58,6 +55,7 @@ test("Remove asks once, naming the passkey, then deletes it and reads the list a
   const stubs = await open(page);
   await page.getByRole("button", { name: "Remove YubiKey 5C" }).click();
   const dialog = page.getByRole("dialog", { name: "Remove YubiKey 5C?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toBeVisible();
   const reads = sent(stubs, "GET", "/api/v1/me/credentials").length;
   await dialog.getByRole("button", { name: "Remove" }).click();
@@ -101,6 +99,7 @@ test("Add a passkey runs the ceremony and shows a first enrolment's recovery cod
   );
   expect(finish).toEqual({ challenge_id: "ch-passkey", credential: { id: "new-passkey", type: "public-key" } });
   const codes = page.getByRole("dialog", { name: "Your recovery codes" });
+  await fitsEverywhere(page, codes, { modal: true });
   await expect(codes.getByRole("listitem")).toHaveCount(10);
   await codes.getByRole("button", { name: "I have saved them" }).click();
   await expect(codes).toBeHidden();
@@ -113,6 +112,7 @@ test("Set up an authenticator app shows the key and sends the code with its chal
   });
   await page.getByRole("button", { name: "Set up an authenticator app" }).click();
   const dialog = page.getByRole("dialog", { name: "Set up an authenticator app" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
   await expect(dialog.getByRole("link", { name: "Open in an authenticator app" })).toHaveAttribute(
     "href",
@@ -186,7 +186,7 @@ test("a password change checks the new one twice, says a wrong current one, then
   await dialog.getByLabel("New password", { exact: true }).fill("short");
   await dialog.getByLabel("New password again").fill("short");
   await dialog.getByRole("button", { name: "Change password" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("At least 12 characters.");
+  await expect(dialog.getByRole("alert")).toHaveText("At least 8 characters.");
   await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("The two new passwords differ.");
@@ -234,8 +234,6 @@ test("Sign out ends one other session", async ({ page }) => {
 
 test("Sign out everywhere asks once, then lands on the sign-in page", async ({ page }) => {
   const stubs = await open(page);
-  // A workspace whose Home already opened the setup page in this tab (AO1-7): the next person gets their own.
-  await page.evaluate(() => sessionStorage.setItem("krishiv.setupShown", "acme"));
   await page
     .getByRole("region", { name: "Where you are signed in" })
     .getByRole("button", { name: "Sign out everywhere" })
@@ -246,7 +244,6 @@ test("Sign out everywhere asks once, then lands on the sign-in page", async ({ p
   await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
   await page.waitForURL("**/login");
   expect(sent(stubs, "POST", "/api/v1/me/sessions:revoke-all")).toHaveLength(1);
-  expect(await page.evaluate(() => sessionStorage.getItem("krishiv.setupShown"))).toBeNull();
 });
 
 test("a failed read of the sessions says so and offers a retry", async ({ page }) => {

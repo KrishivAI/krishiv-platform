@@ -20,14 +20,16 @@
 //! created compute stays `stopped` until the executor is mounted, and a `:start` or `:restart` answers `202` with
 //! an operation that stays `running` until then (Fable b3a6c1fb3 nit).
 
+use std::collections::HashSet;
+
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
 };
-use krishiv_platform_computes::local;
 use krishiv_platform_computes::settings::{IdleMaxTooShort, IdleRange, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
@@ -77,21 +79,25 @@ impl SetupCompute for SetupComputes {
 }
 
 /// The install's rules for a create and an edit: the shipped size list, idle up to [`IDLE_MAX_SECONDS`]
-/// with the shipped per-profile defaults, any engine setting of the right grammar, the `local` backend, and
-/// [`SPARK_VERSION`].
+/// with the shipped per-profile defaults, any engine setting of the right grammar, the one `backend` this install
+/// runs, the bounds of `admission` (the settings file's compute limits), and [`SPARK_VERSION`].
 ///
 /// # Errors
 /// [`IdleMaxTooShort`] were [`IDLE_MAX_SECONDS`] below the one-minute floor (it is not; the config reader that
 /// replaces the constant refuses such a maximum the same way).
-pub(crate) fn install_rules() -> Result<ComputeRules, IdleMaxTooShort> {
+pub(crate) fn install_rules(
+    backend: &str,
+    admission: Admission,
+) -> Result<ComputeRules, IdleMaxTooShort> {
     Ok(ComputeRules {
         sizes: SizeList::open_default(),
         idle: IdleRange::up_to(IDLE_MAX_SECONDS)?,
         idle_defaults: WorkspaceDefaults::default(),
         engines: None,
-        backends: vec![local::KIND.to_owned()],
+        backends: vec![backend.to_owned()],
         spark_version: SPARK_VERSION.to_owned(),
         label: krishiv_platform_tenancy::label::new_label,
+        admission,
     })
 }
 
@@ -279,6 +285,18 @@ impl ComputeAccess for RoleComputes {
         })
     }
 
+    fn agents<'a>(
+        &'a self,
+        org_id: Uuid,
+        principals: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashSet<Uuid>, ApiError>> {
+        Box::pin(async move {
+            read_agents(&self.store, org_id, principals)
+                .await
+                .map_err(|e| failure(&e))
+        })
+    }
+
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
         Box::pin(async move {
             let operations = read_operations(&self.store, caller.org_id)
@@ -310,6 +328,27 @@ async fn read_principal(
             .map_err(StoreError::Database)?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// Which of `principals` are agents of the organization.
+async fn read_agents(
+    store: &Store,
+    org_id: Uuid,
+    principals: &[Uuid],
+) -> Result<HashSet<Uuid>, StoreError> {
+    if principals.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut tx = store.organization(org_id).await?;
+    let agents: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM agents WHERE org_id = $1 AND id = ANY($2)")
+            .bind(org_id)
+            .bind(principals)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(agents.into_iter().collect())
 }
 
 /// Whether the organization is the operations organization.

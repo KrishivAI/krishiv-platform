@@ -103,14 +103,34 @@ pub struct IpRange {
     pub prefix: u8,
 }
 
+/// One host of an [`Egress::Allowlist`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AllowedHost {
+    /// Its exact name.
+    pub name: String,
+    /// The one port it is reached on, over TLS only. Without one: HTTP on 80 and HTTPS on 443.
+    pub port: Option<u16>,
+}
+
+impl AllowedHost {
+    /// A host on the ports of the web.
+    #[must_use]
+    pub fn web(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            port: None,
+        }
+    }
+}
+
 /// What a sandbox may reach outside its [in-cell endpoints](InCellEndpoint).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Egress {
     /// Nothing at all, in-cell endpoints included.
     DenyAll,
-    /// These hosts, by exact name, over HTTP and HTTPS. An empty list is allowed: only the in-cell endpoints are
+    /// These hosts. An empty list is allowed: only the in-cell endpoints are
     /// left.
-    Allowlist(BTreeSet<String>),
+    Allowlist(BTreeSet<AllowedHost>),
     /// Every address but these ranges, over HTTP and HTTPS.
     OpenMinus(Vec<IpRange>),
 }
@@ -246,6 +266,9 @@ pub enum SpecProblem {
     /// A host that is not a plain lower-case name.
     #[error("`{0}` is not a host name")]
     Host(String),
+    /// An allowed host with port 0.
+    #[error("the host `{0}` has no port")]
+    HostPort(String),
     /// A range whose prefix is too long or whose address has bits after it.
     #[error("{0}/{1} is not a range of addresses")]
     Range(IpAddr, u8),
@@ -350,8 +373,11 @@ impl SandboxSpec {
             }
             Egress::DenyAll => {}
             Egress::Allowlist(hosts) => {
-                if let Some(bad) = hosts.iter().find(|h| !is_host_name(h)) {
-                    return Err(SpecProblem::Host(bad.clone()));
+                if let Some(bad) = hosts.iter().find(|h| !is_host_name(&h.name)) {
+                    return Err(SpecProblem::Host(bad.name.clone()));
+                }
+                if let Some(bad) = hosts.iter().find(|h| h.port == Some(0)) {
+                    return Err(SpecProblem::HostPort(bad.name.clone()));
                 }
             }
             Egress::OpenMinus(ranges) if ranges.is_empty() => return Err(SpecProblem::OpenToAll),
@@ -454,7 +480,10 @@ impl SandboxSpec {
             Egress::DenyAll => h.tag(0),
             Egress::Allowlist(hosts) => {
                 h.tag(1);
-                h.list(hosts, |h, host| h.text(host));
+                h.list(hosts, |h, host| {
+                    h.text(&host.name);
+                    h.option(host.port.as_ref(), |h, port| h.number((*port).into()));
+                });
             }
             Egress::OpenMinus(ranges) => {
                 h.tag(2);
@@ -523,8 +552,9 @@ fn is_host_name(name: &str) -> bool {
     let last = name.rsplit('.').next().unwrap_or_default();
     name.len() <= 253
         && name.split('.').all(label_ok)
-        // `10.0.0.1` has the form of a name; a resolver would take it as an address.
+        // `10.0.0.1` and `127.0.0.0x1` have the form of a name; a resolver would take them as addresses.
         && !last.bytes().all(|b| b.is_ascii_digit())
+        && !last.starts_with("0x")
 }
 
 /// SHA-256 over values that cannot run into each other: every text has its length before it, every list its count,
@@ -795,6 +825,9 @@ mod tests {
             "pypi.org.",
             "pypi.org:443",
             "10.0.0.1",
+            "2130706433",
+            "0x7f000001",
+            "127.0.0.0x1",
             "::1",
             "-a.org",
             "a-.org",
@@ -806,8 +839,20 @@ mod tests {
             &long,
         ] {
             let mut spec = session();
-            spec.egress = Egress::Allowlist([bad.to_owned()].into());
+            spec.egress = Egress::Allowlist([AllowedHost::web(bad)].into());
             assert_eq!(spec.validate(), Err(SpecProblem::Host(bad.into())));
+        }
+        for (port, checked) in [
+            (Some(8443), Ok(())),
+            (Some(0), Err(SpecProblem::HostPort("git.org".into()))),
+        ] {
+            let mut spec = session();
+            let host = AllowedHost {
+                port,
+                ..AllowedHost::web("git.org")
+            };
+            spec.egress = Egress::Allowlist([host].into());
+            assert_eq!(spec.validate(), checked);
         }
         for (good, prefix) in [
             ("0.0.0.0", 0),
@@ -914,6 +959,14 @@ mod tests {
             ("deny all", |s| s.egress = Egress::DenyAll),
             ("no hosts", |s| {
                 s.egress = Egress::Allowlist(BTreeSet::new())
+            }),
+            ("a host", |s| {
+                s.egress = Egress::Allowlist([AllowedHost::web("git.org")].into());
+            }),
+            ("a host's port", |s| {
+                let mut host = AllowedHost::web("git.org");
+                host.port = Some(443);
+                s.egress = Egress::Allowlist([host].into());
             }),
             ("ranges", |s| s.egress = Egress::OpenMinus(Vec::new())),
             ("range prefix", |s| {

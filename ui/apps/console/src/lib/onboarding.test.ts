@@ -8,8 +8,7 @@ import {
   knownSteps,
   mcpAddress,
   type Onboarding,
-  type Operation,
-  sampleInstallState,
+  shellSafe,
   type StepName,
   wantsSetupPage,
 } from "./onboarding";
@@ -38,6 +37,7 @@ describe("onboarding rules", () => {
     expect(wantsSetupPage(state(2, true))).toBe(false);
     expect(wantsSetupPage(state(5))).toBe(false);
     expect(wantsSetupPage(undefined)).toBe(false);
+    expect(wantsSetupPage({ ...state(0), steps: [] })).toBe(false);
   });
 
   it("marks the first step not done as current", () => {
@@ -57,24 +57,35 @@ describe("onboarding rules", () => {
     expect(codex?.text).toBe(`codex mcp add krishiv --url ${address}\ncodex mcp login krishiv`);
     expect(JSON.parse(cursor?.text ?? "")).toEqual({ mcpServers: { krishiv: { url: address } } });
   });
+
+  it("gives no shell command for an address a shell would not take as one word", () => {
+    expect(shellSafe(mcpAddress("https://k.example.com:8470", "a b"))).toBe(true);
+    for (const name of ["a'b", "a(b)", "a*", "a!b", "$(id)", "a;b", "a&b"]) {
+      const address = mcpAddress("https://k.example.com", name);
+      const agents = agentCommands(address).map((c) => c.agent);
+      // What encodeURIComponent escapes is safe; what it leaves raw is not.
+      expect(agents, name).toEqual(/[!'()*]/.test(address) ? ["cursor"] : ["claude", "codex", "cursor"]);
+    }
+    expect(agentCommands(mcpAddress("http://[::1]:8470", "default")).map((c) => c.agent)).toEqual(["cursor"]);
+  });
 });
 
 describe("takeSetupRedirect", () => {
-  it("is true once per workspace in a tab", () => {
+  it("is true once per workspace", () => {
     expect(takeSetupRedirect("once-a")).toBe(true);
     expect(takeSetupRedirect("once-a")).toBe(false);
     expect(takeSetupRedirect("once-b")).toBe(true);
     expect(takeSetupRedirect("once-a")).toBe(false);
   });
 
-  describe("with session storage off", () => {
+  describe("with storage off", () => {
     afterEach(() => vi.unstubAllGlobals());
 
     it("still answers true only once per page load, so Home does not loop back", () => {
       const off = () => {
         throw new DOMException("storage off", "SecurityError");
       };
-      vi.stubGlobal("sessionStorage", { getItem: off, setItem: off, removeItem: off });
+      vi.stubGlobal("localStorage", { getItem: off, setItem: off, removeItem: off });
       expect(takeSetupRedirect("off-a")).toBe(true);
       expect(takeSetupRedirect("off-a")).toBe(false);
       expect(takeSetupRedirect("off-a")).toBe(false);
@@ -99,27 +110,5 @@ describe("knownSteps", () => {
     expect(finished(withUnknown(5))).toBe(true);
     expect(currentStep(withUnknown(5))).toBeUndefined();
     expect(wantsSetupPage(withUnknown(5))).toBe(false);
-  });
-});
-
-describe("sampleInstallState", () => {
-  const op = (state: string) => ({ id: "op_1", state }) as Operation;
-  const started = { isPending: false, error: null, data: op("running") };
-
-  it("follows the install's operation", () => {
-    const at = (state: string) => sampleInstallState(started, { isError: false, data: op(state) });
-    expect(sampleInstallState(started, { isError: false })).toBe("installing");
-    expect([at("running"), at("succeeded"), at("failed"), at("cancelled")]).toEqual([
-      "installing",
-      "installed",
-      "failed",
-      "failed",
-    ]);
-  });
-
-  it("is unknown, not failed, when the operation cannot be read; an end read before stays the end", () => {
-    expect(sampleInstallState(started, { isError: true })).toBe("unknown");
-    expect(sampleInstallState(started, { isError: true, data: op("running") })).toBe("unknown");
-    expect(sampleInstallState(started, { isError: true, data: op("failed") })).toBe("failed");
   });
 });

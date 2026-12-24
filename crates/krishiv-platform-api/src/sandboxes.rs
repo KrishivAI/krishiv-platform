@@ -7,7 +7,7 @@
 //! A caller asks for a sandbox, [keeps](SandboxService::keep) it while it wants it, and stops it. Nothing a caller
 //! does or fails to do leaves a sandbox behind: one that is not kept ends with its lease.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -37,10 +37,66 @@ pub enum SandboxOwner {
     ServicePrincipal(ServicePrincipalId),
 }
 
+/// Which sandbox: its id and the workspace it is in. A caller has all three, and the store sees a workspace's rows only
+/// when it is told the workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SandboxKey {
+    /// The organization.
+    pub org: OrgId,
+    /// The workspace.
+    pub workspace: WorkspaceId,
+    /// The sandbox.
+    pub id: SandboxId,
+}
+
+/// One attempt of a run's task.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TaskAttempt {
+    /// The job.
+    pub job: JobId,
+    /// The run.
+    pub run: RunId,
+    /// The task's key in the job.
+    pub task: String,
+    /// The repair pass, 0 for the run itself. Attempts count from 1 again in each pass.
+    pub repair_pass: u32,
+    /// The attempt in the pass, from 1.
+    pub attempt: u32,
+}
+
+/// A host outside the cell and the one port it is reached on, over TLS.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceHost {
+    /// Its exact name.
+    pub name: String,
+    /// The port.
+    pub port: u16,
+}
+
+/// An interface of the run's compute, reached through the router's port for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ComputeRoute {
+    /// Spark Connect.
+    SparkConnect,
+    /// Flight SQL.
+    FlightSql,
+}
+
+impl ComputeRoute {
+    /// The name of its in-cell endpoint.
+    #[must_use]
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::SparkConnect => "connect",
+            Self::FlightSql => "flight-sql",
+        }
+    }
+}
+
 /// The object a sandbox was made for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RequestedBy {
-    /// A notebook.
+    /// A notebook's session, by the session's id.
     Notebook(Uuid),
     /// One attempt of a run's task.
     Run {
@@ -55,6 +111,37 @@ pub enum RequestedBy {
         /// The attempt in the pass, from 1.
         attempt: u32,
     },
+    /// One operation on a Git working copy. It reaches its repository's host and no other, and has no compute.
+    GitOperation {
+        /// The working copy.
+        copy: Uuid,
+        /// The operation.
+        operation: Uuid,
+        /// The repository's host. A person chose it: the egress proxy decides whether the address is a safe one.
+        host: String,
+        /// The port it is reached on, over TLS.
+        port: u16,
+    },
+    /// One attempt of a task that reads a source outside the cell. It reaches the source's hosts and nothing else:
+    /// no compute, no endpoint of the cell, and no token of the platform is ever put into it.
+    Ingest {
+        /// The attempt.
+        attempt: TaskAttempt,
+        /// The hosts of the connector's manifest, at most [`MAX_SOURCE_HOSTS`]. The workspace's network has to allow
+        /// every one.
+        hosts: BTreeSet<SourceHost>,
+    },
+    /// One attempt of a task that sends its work to its compute, as dbt and a pipeline's Python graph do. Inside the
+    /// cell it reaches the routes it names and nothing else.
+    Route {
+        /// The attempt.
+        attempt: TaskAttempt,
+        /// The interfaces of the compute it uses, at least one.
+        routes: BTreeSet<ComputeRoute>,
+        /// Whether it may also reach the package hosts an admin has listed, as far as the workspace's network allows
+        /// them. Without it, or with none listed, it reaches nothing outside the cell.
+        packages: bool,
+    },
 }
 
 /// The most a request's secret files may hold, names and contents together. They all go in one frame of the control
@@ -64,6 +151,9 @@ pub const MAX_SECRET_FILES: usize = 128 * 1024;
 /// How many secret files one request may have. Each has JSON of its own around it, which [`MAX_SECRET_FILES`] does not
 /// count; with both limits the files always fit one frame.
 pub const MAX_SECRET_FILE_COUNT: usize = 64;
+
+/// How many hosts one ingest may name. They are kept with the sandbox and go to the egress proxy.
+pub const MAX_SOURCE_HOSTS: usize = 64;
 
 /// A request for a sandbox.
 #[derive(Debug, Clone)]
@@ -76,8 +166,9 @@ pub struct CreateSandbox {
     pub workspace: WorkspaceId,
     /// Whose rights its code has.
     pub owner: SandboxOwner,
-    /// The compute its workspace token is good at, and no other. [`SandboxService::set_compute`] changes it.
-    pub compute: ComputeId,
+    /// The compute its workspace token is good at, and no other. [`SandboxService::set_compute`] changes it. A
+    /// notebook, a run and a route must have one; a Git operation and an ingest must not, and get no workspace token.
+    pub compute: Option<ComputeId>,
     /// What it is for.
     pub requested_by: RequestedBy,
     /// Its profile, which fixes its network and its limits: a caller cannot name either.
@@ -98,6 +189,18 @@ pub struct CreateSandbox {
     pub secret_files: BTreeMap<FileName, Secret>,
     /// A task's timeout. The profile's hard limit caps it.
     pub deadline: Option<Duration>,
+}
+
+impl CreateSandbox {
+    /// The key of the sandbox it asks for.
+    #[must_use]
+    pub const fn key(&self) -> SandboxKey {
+        SandboxKey {
+            org: self.org,
+            workspace: self.workspace,
+            id: self.id,
+        }
+    }
 }
 
 /// Where a sandbox is.
@@ -187,7 +290,9 @@ pub trait SandboxService: Send + Sync + 'static {
     ///
     /// **A repeat is safe.** The caller chooses the id and stores it before it calls. When the answer is lost it
     /// calls again with the same request, or asks with [`get`](Self::get): an id that exists answers the sandbox as
-    /// it is now and starts nothing. So one attempt of a task never runs in two sandboxes.
+    /// it is now and starts nothing. So one attempt of a task never runs in two sandboxes. Only the owner, the
+    /// workspace and the [`RequestedBy`] are compared: a repeat that differs in its size, deadline or compute gets the
+    /// first sandbox as it is.
     ///
     /// **A lost start fails.** The secrets are only in the process that took the request. When it ends before they
     /// are delivered, nothing can finish the start, and a repeat with the same id does not: the sandbox ends as
@@ -203,13 +308,13 @@ pub trait SandboxService: Send + Sync + 'static {
     ///
     /// # Errors
     /// `not_found`, and `not_ready` for one that is ending or has ended.
-    fn keep(&self, org: OrgId, id: SandboxId) -> SandboxFuture<'_, ()>;
+    fn keep(&self, key: SandboxKey) -> SandboxFuture<'_, ()>;
 
     /// The sandbox as it is now.
     ///
     /// # Errors
     /// `not_found`.
-    fn get(&self, org: OrgId, id: SandboxId) -> SandboxFuture<'_, SandboxView>;
+    fn get(&self, key: SandboxKey) -> SandboxFuture<'_, SandboxView>;
 
     /// The sandbox's code works with another compute from now on: the token it holds is replaced by one for
     /// `compute`, and the owner's right to use a compute is asked for this one. The caller has checked that the owner
@@ -217,13 +322,13 @@ pub trait SandboxService: Send + Sync + 'static {
     ///
     /// # Errors
     /// `not_found`, and `not_ready` for one that is ending or has ended.
-    fn set_compute(&self, org: OrgId, id: SandboxId, compute: ComputeId) -> SandboxFuture<'_, ()>;
+    fn set_compute(&self, key: SandboxKey, compute: ComputeId) -> SandboxFuture<'_, ()>;
 
     /// End the sandbox. `Ok` means the end is on its way; stopping one that has ended changes nothing.
     ///
     /// # Errors
     /// `not_found`.
-    fn stop(&self, org: OrgId, id: SandboxId, reason: StopReason) -> SandboxFuture<'_, ()>;
+    fn stop(&self, key: SandboxKey, reason: StopReason) -> SandboxFuture<'_, ()>;
 }
 
 impl fmt::Debug for dyn SandboxService {
@@ -244,13 +349,13 @@ mod tests {
         fn create(&self, _: CreateSandbox) -> SandboxFuture<'_, SandboxView> {
             Box::pin(async { Err(ApiError::new(ErrorCode::InvalidRequest, "no")) })
         }
-        fn keep(&self, _: OrgId, _: SandboxId) -> SandboxFuture<'_, ()> {
+        fn keep(&self, _: SandboxKey) -> SandboxFuture<'_, ()> {
             Box::pin(async { Ok(()) })
         }
-        fn get(&self, _: OrgId, id: SandboxId) -> SandboxFuture<'_, SandboxView> {
+        fn get(&self, key: SandboxKey) -> SandboxFuture<'_, SandboxView> {
             Box::pin(async move {
                 Ok(SandboxView {
-                    id,
+                    id: key.id,
                     state: SandboxState::Requested,
                     endpoint: None,
                     end: None,
@@ -260,11 +365,11 @@ mod tests {
                 })
             })
         }
-        fn set_compute(&self, _: OrgId, _: SandboxId, _: ComputeId) -> SandboxFuture<'_, ()> {
+        fn set_compute(&self, _: SandboxKey, _: ComputeId) -> SandboxFuture<'_, ()> {
             Box::pin(async { Ok(()) })
         }
 
-        fn stop(&self, _: OrgId, _: SandboxId, _: StopReason) -> SandboxFuture<'_, ()> {
+        fn stop(&self, _: SandboxKey, _: StopReason) -> SandboxFuture<'_, ()> {
             Box::pin(async { Ok(()) })
         }
     }
@@ -278,7 +383,7 @@ mod tests {
             org: OrgId::from_uuid(Uuid::nil()),
             workspace: WorkspaceId::from_uuid(Uuid::nil()),
             owner: SandboxOwner::Person(PersonId::from_uuid(Uuid::nil())),
-            compute: ComputeId::from_uuid(Uuid::nil()),
+            compute: Some(ComputeId::from_uuid(Uuid::nil())),
             requested_by: RequestedBy::Run {
                 job: JobId::from_uuid(Uuid::nil()),
                 run: RunId::from_uuid(Uuid::nil()),
@@ -300,12 +405,9 @@ mod tests {
             deadline: Some(Duration::from_secs(60)),
         };
         assert!(!format!("{request:?}").contains("hunter2"));
+        let key = request.key();
         assert!(manager.create(request).await.is_err());
-        let (org, id) = (
-            OrgId::from_uuid(Uuid::nil()),
-            SandboxId::from_uuid(Uuid::nil()),
-        );
-        let view = manager.get(org, id).await.map_err(|e| format!("{e:?}"))?;
+        let view = manager.get(key).await.map_err(|e| format!("{e:?}"))?;
         assert!(!view.state.is_final());
         Ok(())
     }

@@ -1,0 +1,73 @@
+{
+  "backfill": "[Báçkfîll ··]",
+  "backfillAction": {
+    "one": "[Štárt {count} rüñ ·····]",
+    "other": "[Štárt {count} rüñš ······]"
+  },
+  "backfillAppends": "[Théšé táškš ádd röwš wîth ÎÑŠÉRT ÎÑTÖ: {tasks}. Å dáý thát álréádý ráñ gétš îtš röwš twîçé. ···································]",
+  "backfillAtOnce": "[Rüñš át thé šámé tîmé ·······]",
+  "backfillAtOnceRange": "[Éñtér á whölé ñümbér fröm 1 tö {max}. ·············]",
+  "backfillBar": "[Rüñš thát áré övér ······]",
+  "backfillBehind": "[Šçhédüléd rüñš gö fîršt. ········]",
+  "backfillBody": "[Rüñš thé jöb öñçé för éáçh pášt höür, dáý ör wéék îñ á ráñgé öf dátéš. ··························]",
+  "backfillCreating": "[Îtš rüñš áré béîñg çréátéd. ·········]",
+  "backfillDatesMissing": "[Éñtér thé fîršt áñd thé lášt dáý. ············]",
+  "backfillDatesOrder": "[Thé lášt dáý îš béföré thé fîršt dáý. ·············]",
+  "backfillEvery": "[Öñé rüñ för ···]",
+  "backfillFailed": "[Thé báçkfîll dîd ñöt štárt ·········]",
+  "backfillFinished": "[Fîñîšhéd. ··]",
+  "backfillFrom": "[Fîršt dáý ··]",
+  "backfillNoEstimate": "[Ñö tîmé éštîmáté ýét: ñö rüñ öf thîš jöb háš šüççéédéd. ····················]",
+  "backfillNothing": "[Ñöthîñg tö rüñ îñ thîš ráñgé. ··········]",
+  "backfillOffSchedule": {
+    "one": "[{count} štép îñ thîš ráñgé háš ñö šçhédüléd rüñ. ··················]",
+    "other": "[{count} štépš îñ thîš ráñgé hávé ñö šçhédüléd rüñ. ··················]"
+  },
+  "backfillOnlyBackfills": "[Thé šçhédülé îš töö fréqüéñt tö mátçh îtš rüñš héré, šö öñlý rüñš öf éárlîér báçkfîllš çöüñt áš šüççéédéd. ·········································]",
+  "backfillOver": "[{done} öf {total} rüñš áré övér ···········]",
+  "backfillRange": "[Báçkfîll {from} tö {to} ········]",
+  "backfillRows": "[Fáîléd áñd rüññîñg fîršt. {n} öf {total}. ···············]",
+  "backfillRuns": {
+    "one": "[{count} rüñ. ···]",
+    "other": "[{count} rüñš. ····]"
+  },
+  "backfillRunsLabel": "[Rüñš öf thé báçkfîll {from} tö {to} ············]",
+  "backfillSkip": {
+    "one": "[Škîp {count} thát álréádý šüççéédéd ············]",
+    "other": "[Škîp {count} thát álréádý šüççéédéd ············]"
+  },
+  "backfillStop": "[Štöp qüéüéd rüñš ·····]",
+  "backfillStopFailed": "[Thé báçkfîll dîd ñöt štöp ········]",
+  "backfillStopKeeps": {
+    "one": "[Štöppîñg çáñçélš thé qüéüéd rüñš áñd létš thé {count} rüññîñg rüñ fîñîšh. ····························]",
+    "other": "[Štöppîñg çáñçélš thé qüéüéd rüñš áñd létš thé {count} rüññîñg rüñš fîñîšh. ····························]"
+  },
+  "backfillStopped": "[Štöppéd. ··]",
+  "backfillStopping": {
+    "one": "[Štöppîñg: {count} rüññîñg rüñ fîñîšhéš. ··············]",
+    "other": "[Štöppîñg: {count} rüññîñg rüñš fîñîšh. ··············]"
+  },
+  "backfillTitle": "[Báçkfîll {job} ····]",
+  "backfillTo": "[Lášt dáý ··]",
+  "backfillZone": "[Böth dáýš áré îñçlüdéd. Dáýš áré çöüñtéd îñ {zone}. ···················]",
+  "colDay": "[Dáý ·]",
+  "everyDay": "[Évérý dáý ··]",
+  "everyHour": "[Évérý höür ··]",
+  "everyWeek": "[Évérý wéék ··]",
+  "leftHours": {
+    "one": "[Åböüt {count} höür léft. ········]",
+    "other": "[Åböüt {count} höürš léft. ········]"
+  },
+  "leftMinutes": {
+    "one": "[Åböüt {count} mîñüté léft. ·········]",
+    "other": "[Åböüt {count} mîñütéš léft. ·········]"
+  },
+  "takesHours": {
+    "one": "[Tákéš áböüt {count} höür. ········]",
+    "other": "[Tákéš áböüt {count} höürš. ·········]"
+  },
+  "takesMinutes": {
+    "one": "[Tákéš áböüt {count} mîñüté. ·········]",
+    "other": "[Tákéš áböüt {count} mîñütéš. ··········]"
+  }
+}

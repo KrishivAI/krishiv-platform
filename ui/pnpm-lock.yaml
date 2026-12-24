@@ -185,9 +185,6 @@ importers:
 
   apps/console:
     dependencies:
-      '@codemirror/autocomplete':
-        specifier: 6.20.4
-        version: 6.20.4
       '@codemirror/commands':
         specifier: 6.11.2
         version: 6.11.2
@@ -197,9 +194,6 @@ importers:
       '@codemirror/language':
         specifier: 6.13.1
         version: 6.13.1
-      '@codemirror/lint':
-        specifier: 6.9.8
-        version: 6.9.8
       '@codemirror/state':
         specifier: 6.7.6
         version: 6.7.6
@@ -320,9 +314,6 @@ packages:
 
   '@codemirror/language@6.13.1':
     resolution: {integrity: sha512-zfvU2r3TyylQLMj/te+5CnQ0rSqZi8B1oTCBbQkagcLW4Xc6imab6qN+pEJhsuNOLaJqiRyBXp9UhWA1DhVvDw==}
-
-  '@codemirror/lint@6.9.8':
-    resolution: {integrity: sha512-qNvtcE73xUto/D1RvtgSRI4A1Hg8ekxlvtZpjHpdpisLBnhyu82EUEJMEgaxkjuQCA8vqnrylENWKOsEDCOHcw==}
 
   '@codemirror/state@6.7.6':
     resolution: {integrity: sha512-kAz+AncRtKuIknedxT1bq4XwXv4UowhbkHU1myPrtVb/jZtImWuV5BXzv5vK6i3kYACsdiZiQKFQQ5Mq7elW8w==}
@@ -1739,12 +1730,6 @@ snapshots:
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
       style-mod: 4.1.5(patch_hash=9880bae8301e7b43e89caaac3865b3619f46229d31bb4b7b507fdfe894e9c464)
-
-  '@codemirror/lint@6.9.8':
-    dependencies:
-      '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.3
-      crelt: 1.0.7
 
   '@codemirror/state@6.7.6':
     dependencies:

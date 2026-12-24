@@ -36,7 +36,11 @@ The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on the fi
 git clone https://github.com/KrishivAI/krishiv-platform && cd krishiv-platform
 git config core.hooksPath .githooks          # once per clone: the commit and push hooks
 cargo build --workspace
+cargo xtask doctor                           # what is missing on this machine, with the fix for each
 ```
+
+Maintainers also name their private-terms list, a file outside the repository, once per clone:
+`git config krishiv.privateTermsFile <path>`. The push hook then refuses a push whose commits hold a term of it.
 
 The tests use [`cargo-nextest`](https://nexte.st) and a real PostgreSQL 16 with the pgTAP extension; without one they
 fail rather than skip. A throwaway container is enough (the tests create their own databases and roles, so the URL
@@ -54,10 +58,23 @@ cargo nextest run --workspace --all-features --locked --profile ci
 
 If port 5432 is taken, publish another port and use it in the URL.
 
+The OIDC sign-in tests also need a Keycloak, and fail without one. To leave them out, add
+`-E 'not test(keycloak)'` to the command above. To run them:
+
+```text
+docker run --rm -d --name krishiv-platform-keycloak -p 127.0.0.1:8080:8080 -e KC_HOSTNAME=https://keycloak.test \
+  -e KC_HTTP_ENABLED=true -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=dev \
+  quay.io/keycloak/keycloak:26.4 start-dev
+export KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:8080
+export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
+```
+
 CI on a pull request leaves out the slow database and compute test binaries, among them the store's slowest three
 tenant-isolation and row-security ones, `tenancy`, `catalog_check` and `records_denials` (`.github/workflows/ci.yml`,
 step `tests`); they run after the merge and nightly. It also skips the console's Playwright run (policy, page gates,
 screenshots): when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready.
+That run loads every page at every screen size we support, from 360 to 5120 px wide, light and dark; put its result in
+the pull request ([`ui/README.md`](ui/README.md), "Screen sizes").
 When you change `crates/krishiv-platform-store` (migrations, policies) or add or change
 a table, run them before you mark the pull request ready:
 
@@ -74,8 +91,9 @@ Builds read the checked-in query data in `.sqlx/`. After you change a `query!`, 
 .github/scripts/sync-main.sh            # or: sync-main.sh <remote>/main
 ```
 
-It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock` and the others), writes them again
-and commits the merge with your sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
+It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock`, the schemas of the console and
+the TypeScript SDK and the others), writes them again (the schemas need `pnpm`) and commits the merge with your
+sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
 it and run the script again. Never resolve a generated file by hand.
 Main's `Cargo.lock` replaces yours: if your branch had bumped a dependency in the lock file only, run
 `cargo update -p <crate>` again.
@@ -142,12 +160,16 @@ yourself.
 
 ## Pull requests
 
-- One change per pull request, under 10,000 counted changed lines (test code at half weight; lock files and generated
-  files are not counted). Smaller is reviewed faster.
+- One change per pull request. CI prints its size (counted changed lines: test code at half weight; lock files and
+  generated files are not counted) and nothing fails on it, but a smaller change is reviewed faster.
 - Open the pull request as a draft while you work: on a draft CI runs only the fast checks (fmt, lints, secrets,
   private terms, PR policy) and its `gates-ready` stays red; the whole gate runs when you mark it ready for review
   and on every push after that.
 - Tests come with the change, and docs are updated in the same pull request.
+- A new migration (`crates/krishiv-platform-store/migrations/`) has a version later than the newest on `main`, a version no
+  other migration has, and starts with `SET lock_timeout = '5s';` (a `-- no-transaction` file for `CREATE INDEX
+  CONCURRENTLY` is the exception). `cargo xtask migrations --base origin/main` checks it; a migration already on `main`
+  never changes (`frozen-migrations`).
 - A change under `crates/` or `ui/` adds a changelog fragment ([`changelog.d/`](changelog.d/README.md)); do not edit
   `CHANGELOG.md`.
 - Fill in the pull request template: what and why, and the commands you ran with their results.

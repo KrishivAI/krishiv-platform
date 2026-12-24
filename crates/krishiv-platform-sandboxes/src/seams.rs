@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! What the manager needs of other parts, as traits: the agent in a sandbox, the files of its identity, and the
+//! settings of its workspace. The parts come with later changes, and the tests have their own.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use krishiv_platform_api::sandboxes::RequestedBy;
+use krishiv_platform_sandbox_backend::{AllowedHost, Endpoint, Image};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{OrgId, WorkspaceId};
+use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
+
+use crate::network::WorkspaceNetwork;
+use crate::row::Row;
+use crate::store::SessionLimits;
+
+/// The future of a call through a seam.
+pub type SeamFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
+
+/// Why an agent did not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AgentError {
+    /// It does not take the credential.
+    #[error("the agent does not take the credential")]
+    NotAllowed,
+    /// It is not reached, or it answers with something else than what was asked. The text has no secret.
+    #[error("the agent does not answer: {0}")]
+    Unavailable(String),
+}
+
+/// Opens control channels.
+pub trait Agents: Send + Sync + 'static {
+    /// Connects to the agent at `channel` and shows it `credential`. One try; the manager repeats it.
+    fn connect<'a>(
+        &'a self,
+        channel: &'a Endpoint,
+        credential: Credential,
+    ) -> SeamFuture<'a, Box<dyn Agent>, AgentError>;
+}
+
+/// An open control channel.
+pub trait Agent: Send {
+    /// Puts and removes files of the identity directory. The first one lets the sandbox's code start.
+    fn put_identity(&mut self, files: PutIdentity) -> SeamFuture<'_, (), AgentError>;
+    /// Sets the hard limit the agent itself enforces.
+    fn set_deadline(&mut self, at: Timestamp) -> SeamFuture<'_, (), AgentError>;
+    /// How the sandbox's code is.
+    fn status(&mut self) -> SeamFuture<'_, Status, AgentError>;
+    /// Ends the code, the hard way after `grace`, and answers how it ended.
+    fn stop(&mut self, grace: Duration) -> SeamFuture<'_, Status, AgentError>;
+}
+
+/// Why there are no identity files.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum IdentityError {
+    /// The owner has no right to this sandbox any more. The sandbox ends.
+    #[error("the owner's access has ended")]
+    Refused,
+    /// Not decided; ask again. The files a sandbox has are good until they expire. The text has no secret.
+    #[error("no identity files now: {0}")]
+    Unavailable(String),
+}
+
+/// The files that say who a sandbox is. Debug shows their names only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityFiles {
+    /// The files to write. Only names of [`FileName::PLATFORM`].
+    pub files: BTreeMap<FileName, Sensitive>,
+    /// The files to delete, because the sandbox has no right to them now.
+    pub remove: Vec<FileName>,
+    /// When to make new ones: well before these expire.
+    pub renew_at: Timestamp,
+}
+
+/// Makes identity files.
+pub trait Identities: Send + Sync + 'static {
+    /// The files of `sandbox` for now. The owner's access is checked here, every time.
+    ///
+    /// An ingest gets `trust.pem` and an `endpoints.json` with an empty list at most. The manager gives it no files at
+    /// all when there is another one among them. It looks at the names only, not into the files: that the list is
+    /// empty is for the maker to keep, and for its tests to cover.
+    fn files<'a>(
+        &'a self,
+        sandbox: &'a Row,
+        now: Timestamp,
+    ) -> SeamFuture<'a, IdentityFiles, IdentityError>;
+}
+
+/// What a workspace has set for its sandboxes.
+#[derive(Debug, Clone)]
+pub struct WorkspaceSettings {
+    /// Its network.
+    pub network: WorkspaceNetwork,
+    /// The package hosts an admin has listed for the tasks that install packages. Empty unless one has. What stores
+    /// them checks each name: one that is no host name fails every task that installs packages.
+    pub package_hosts: BTreeSet<AllowedHost>,
+    /// Its image. The backend's own without one.
+    pub image: Option<Image>,
+    /// How long a session may idle.
+    pub idle_limit: Option<Duration>,
+    /// How many sessions may live at once.
+    pub limits: SessionLimits,
+}
+
+/// The settings are not to be had now.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the workspace's settings are not available: {0}")]
+pub struct SettingsUnavailable(pub Cause);
+
+/// Reads the settings of workspaces.
+pub trait Settings: Send + Sync + 'static {
+    /// The settings a sandbox for `requested_by` starts with.
+    fn workspace<'a>(
+        &'a self,
+        org: OrgId,
+        workspace: WorkspaceId,
+        requested_by: &'a RequestedBy,
+    ) -> SeamFuture<'a, WorkspaceSettings, SettingsUnavailable>;
+}
+
+impl fmt::Debug for dyn Agents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Agents")
+    }
+}
+
+impl fmt::Debug for dyn Identities {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Identities")
+    }
+}
+
+impl fmt::Debug for dyn Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Settings")
+    }
+}

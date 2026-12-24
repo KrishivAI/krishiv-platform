@@ -24,6 +24,26 @@ test("a post carries the token and a repeat key", async () => {
   assert.equal(seen[0].url, "http://127.0.0.1:1/api/v1/org/workspaces");
 });
 
+test("slashes at the end of the base address are dropped, others stay", async () => {
+  for (const [baseUrl, want] of [
+    ["http://127.0.0.1:1", "http://127.0.0.1:1/api/v1/me"],
+    ["http://127.0.0.1:1///", "http://127.0.0.1:1/api/v1/me"],
+    ["http://127.0.0.1:1/a//b/", "http://127.0.0.1:1/a//b/api/v1/me"],
+  ]) {
+    let url;
+    const krishiv = createKrishivClient({
+      baseUrl,
+      token: "secret-token",
+      fetch: async (request) => {
+        url = request.url;
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    });
+    await krishiv.GET("/api/v1/me");
+    assert.equal(url, want);
+  }
+});
+
 test("an error status throws with its fields", async () => {
   const error = { error: { code: "rate_limited", message: "slow down", support_id: "s1" } };
   const answer = new Response(JSON.stringify(error), { status: 429, headers: { "Retry-After": "7" } });
@@ -38,4 +58,22 @@ test("a list is read to its last page", async () => {
   const items = [];
   for await (const item of paginate(async (token) => pages[token ?? "first"])) items.push(item);
   assert.deepEqual(items, [1, 2, 3]);
+});
+
+test("a deprecated operation is warned of once, on an error too", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  let status = 200;
+  const krishiv = createKrishivClient({
+    baseUrl: "http://127.0.0.1:1/",
+    token: "secret-token",
+    fetch: async () =>
+      new Response("{}", { status, headers: { Deprecation: "@1797552000", Sunset: "Fri, 31 Dec 2027 23:59:59 GMT" } }),
+  });
+  await krishiv.GET("/api/v1/me");
+  status = 410;
+  await assert.rejects(krishiv.GET("/api/v1/me"), ApiError);
+  assert.deepEqual(
+    warn.mock.calls.map((c) => c.arguments[0]),
+    ["krishiv: GET /api/v1/me is deprecated and stops working after Fri, 31 Dec 2027 23:59:59 GMT"],
+  );
 });

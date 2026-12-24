@@ -2,16 +2,23 @@
 // Copyright 2026 Krishiv AI
 //! The routes of the module and their bodies.
 //!
-//! **Draft:** [`ROUTES`] is the list the handlers will mount. They are not entries of the API frame's table yet,
-//! because `serve` refuses an entry with no handler.
+//! [`ROUTES`] is the list of the whole module. An entry joins the API frame's table together with its handler, because
+//! `serve` refuses an entry with no handler: the agents, their credentials, their admission to a workspace, their
+//! limits there and the workspace's agent settings are mounted by the identity crate (`agent_routes` and
+//! `agent_limits`); the rest is a **draft** until its handlers land.
+//! The context items' routes are served too: their handlers are in `krishiv-platform-catalog` (`context`), next to
+//! the tables the items name.
 
 use jiff::Timestamp;
 use krishiv_platform_types::{
-    AgentCredentialId, ComputeId, ContextItemId, PrincipalRef, ProposalId, ServicePrincipalId,
-    TableId,
+    AgentCredentialId, ComputeId, ContextItemId, PrincipalRef, ProposalId, Secret,
+    ServicePrincipalId, TableId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::PartialSchema as _;
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{AdditionalProperties, Schema};
 
 use crate::limits::{COUNT_MAX, Limits, LimitsError, in_range};
 use crate::proposal::{ProposalKind, ProposalState};
@@ -182,7 +189,7 @@ pub const ROUTES: &[Route] = &[
 ];
 
 /// Where an agent stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     /// It may sign in.
@@ -191,49 +198,84 @@ pub enum AgentState {
     Suspended,
 }
 
+/// What an agent's owner may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentOwnerKind {
+    /// A person (`usr_...`).
+    Person,
+    /// A team of people (`team_...`).
+    Team,
+}
+
+impl AgentOwnerKind {
+    /// The kind as the database keeps it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Team => "team",
+        }
+    }
+}
+
+/// The owner a request names: an agent owns nothing, so only a person or a team.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentOwner {
+    /// Its kind.
+    pub kind: AgentOwnerKind,
+    /// Its id, with the kind's prefix.
+    pub id: String,
+}
+
 /// `POST /org/agents`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAgent {
     /// Unique among the organization's live agents; fixed.
     pub name: String,
     /// A person or a team.
-    pub owner: PrincipalRef,
+    pub owner: AgentOwner,
     /// One line: what it is for.
     pub purpose: String,
     /// What runs it, as stated.
     #[serde(default)]
+    #[schema(nullable = false)]
     pub software: Option<String>,
 }
 
 /// `PATCH /org/agents/{agent}`, with `If-Match`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ChangeAgent {
     /// The new purpose.
+    #[schema(nullable = false)]
     pub purpose: Option<String>,
     /// The new software; an empty string clears it.
+    #[schema(nullable = false)]
     pub software: Option<String>,
 }
 
 /// `POST /org/agents/{agent}:transfer`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferAgent {
     /// The new owner.
-    pub owner: PrincipalRef,
+    pub owner: AgentOwner,
 }
 
 /// `POST /org/agents/{agent}:suspend`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SuspendAgent {
-    /// Why; on the agent's page and in the audit record.
+    /// Why; on the agent's page and in the audit record. One line of at most 500 characters.
+    #[schema(nullable = false)]
     pub reason: Option<String>,
 }
 
 /// An agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Agent {
     /// `sp_...`: an agent is a service principal of kind `agent`.
     pub id: ServicePrincipalId,
@@ -244,51 +286,67 @@ pub struct Agent {
     /// What it is for.
     pub purpose: String,
     /// What runs it, as its owner states it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub software: Option<String>,
     /// Where it stands.
     pub state: AgentState,
     /// Of a suspended agent: whose suspension it is. An organization admin's is ended by an organization admin only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub suspended_as: Option<Standing>,
+    /// Of a suspended agent: why, when a reason was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub suspension_reason: Option<String>,
     /// Of a suspended agent: when the last token it holds ends. Until then a compute may still take it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = String, format = DateTime, nullable = false)]
     pub tokens_end_at: Option<Timestamp>,
     /// When it was made.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
     /// For `If-Match`.
     pub version: i64,
 }
 
 /// `POST /org/agents/{agent}/credentials`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateCredential {
     /// When it ends; at most the organization's longest life, which is also the default.
     #[serde(default)]
+    #[schema(value_type = String, format = DateTime, nullable = false)]
     pub expires_at: Option<Timestamp>,
 }
 
 /// A credential, without its secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct AgentCredential {
     /// `agc_...`.
     pub id: AgentCredentialId,
     /// The client id the agent signs in with.
     pub client_id: String,
     /// When it was made.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
     /// When it ends.
+    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
     /// When it was last exchanged for a token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = String, format = DateTime, nullable = false)]
     pub last_used_at: Option<Timestamp>,
 }
 
 /// The answer to a new credential: the only place its secret is ever shown.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct NewCredential {
     /// The credential.
     #[serde(flatten)]
     pub credential: AgentCredential,
     /// The secret.
-    pub client_secret: String,
+    pub client_secret: Secret,
 }
 
 /// Without the secret, so it reaches no log.
@@ -301,18 +359,25 @@ impl std::fmt::Debug for NewCredential {
 }
 
 /// `POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AdmitAgent {
     /// The agent.
     pub agent: ServicePrincipalId,
 }
 
+/// [`Limits`] written out where a request holds them: answers hold them too, and a request keeps the closed list of
+/// their enum. A field's description would wrap them in an `allOf`, which the SDK generator refuses.
+fn request_limits() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+    <Limits as utoipa::PartialSchema>::schema()
+}
+
 /// `PUT /w/{ws}/agents/{agent}/limits`, the whole state, with `If-Match`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLimits {
     /// The agent's own numbers; an absent one is the workspace's default.
+    #[schema(schema_with = request_limits)]
     pub limits: Limits,
     /// The compute its tools use when a call names none.
     #[serde(default)]
@@ -323,21 +388,24 @@ pub struct AgentLimits {
 }
 
 /// `GET /w/{ws}/agents/{agent}/limits`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct AgentLimitsAnswer {
-    /// What was set for the agent.
-    #[serde(flatten)]
-    pub own: AgentLimits,
+    /// The agent's own numbers; a null one is the workspace's default.
+    pub limits: Limits,
+    /// The compute its tools use when a call names none; null: the workspace's.
+    pub default_compute: Option<ComputeId>,
+    /// Whether its `RUN` on a job lets the tools `trigger_run` and `cancel_run` use it.
+    pub allow_trigger_run: bool,
     /// What holds, with the defaults filled in.
     pub in_force: Limits,
     /// Computes that do not hold these limits yet. The agent cannot open a session on one of them.
     pub pending_computes: Vec<ComputeId>,
-    /// For `If-Match`.
+    /// For `If-Match`; 0 while nothing was set.
     pub version: i64,
 }
 
 /// Which data tools the platform MCP serves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum McpDataTools {
     /// All.
@@ -349,9 +417,29 @@ pub enum McpDataTools {
 }
 
 /// `PUT /w/{ws}/settings/agents`, the whole state, with `If-Match`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSettings {
+    /// Whether the workspace's MCP address answers at all.
+    pub mcp_enabled: bool,
+    /// Which data tools it serves.
+    pub mcp_data_tools: McpDataTools,
+    /// How long a proposal waits for a person.
+    pub approval_expiry_seconds: u64,
+    /// The compute of a call that names none.
+    pub default_mcp_compute: Option<ComputeId>,
+    /// The defaults of every agent of the workspace.
+    #[schema(schema_with = request_limits)]
+    pub defaults: Limits,
+    /// A person's tool calls a minute.
+    pub person_tool_calls_per_minute: Option<u64>,
+    /// A person's tool calls at once.
+    pub person_max_calls_at_once: Option<u64>,
+}
+
+/// `GET /w/{ws}/settings/agents`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct AgentSettingsAnswer {
     /// Whether the workspace's MCP address answers at all.
     pub mcp_enabled: bool,
     /// Which data tools it serves.
@@ -366,20 +454,27 @@ pub struct AgentSettings {
     pub person_tool_calls_per_minute: Option<u64>,
     /// A person's tool calls at once.
     pub person_max_calls_at_once: Option<u64>,
-}
-
-/// `GET /w/{ws}/settings/agents`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AgentSettingsAnswer {
-    /// The settings.
-    #[serde(flatten)]
-    pub settings: AgentSettings,
-    /// For `If-Match`.
+    /// For `If-Match`; 0 while nothing was set.
     pub version: i64,
 }
 
 /// The longest [`AgentSettings::approval_expiry_seconds`]: 30 days.
 pub const APPROVAL_EXPIRY_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+impl Default for AgentSettings {
+    /// The settings of a workspace that set none.
+    fn default() -> Self {
+        Self {
+            mcp_enabled: true,
+            mcp_data_tools: McpDataTools::On,
+            approval_expiry_seconds: 24 * 60 * 60,
+            default_mcp_compute: None,
+            defaults: Limits::default(),
+            person_tool_calls_per_minute: None,
+            person_max_calls_at_once: None,
+        }
+    }
+}
 
 impl AgentSettings {
     /// Checks every number.
@@ -438,7 +533,7 @@ pub enum FileProposal {
 }
 
 /// A proposal as a list shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Proposal {
     /// `prp_...`.
     pub id: ProposalId,
@@ -460,8 +555,10 @@ pub struct Proposal {
     /// Where it stands.
     pub state: ProposalState,
     /// When it was filed.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
     /// When it stops waiting.
+    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
     /// Who decided.
     pub decided_by: Option<PrincipalRef>,
@@ -470,7 +567,7 @@ pub struct Proposal {
 }
 
 /// `GET /w/{ws}/proposals/{proposal}`: with everything the person decides on.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct ProposalDetail {
     /// The proposal.
     #[serde(flatten)]
@@ -480,7 +577,7 @@ pub struct ProposalDetail {
 }
 
 /// What a proposal would do. Never summarized: a page that cannot show it offers no "accept".
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "held", rename_all = "snake_case")]
 pub enum ProposalPayload {
     /// The operation's arguments, as they will be sent.
@@ -500,7 +597,7 @@ pub enum ProposalPayload {
 }
 
 /// What a context item holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum ContextDocument {
     /// A business term.
@@ -560,12 +657,13 @@ impl ContextDocument {
 }
 
 /// `POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WriteContextItem {
     /// Unique among the workspace's items of its kind.
     pub name: String,
     /// What it holds.
+    #[schema(schema_with = written_document)]
     pub document: ContextDocument,
     /// Where it comes from: a document, a dashboard, a person.
     pub source: String,
@@ -577,8 +675,23 @@ pub struct WriteContextItem {
     pub published: bool,
 }
 
+/// The document as a request writes it: [`ContextDocument`]'s own schema in place, each kind refusing a field it does
+/// not know. Not a reference to the component: an answer's `kind` is open to later kinds, a request's is not.
+fn written_document() -> RefOr<Schema> {
+    let mut schema = ContextDocument::schema();
+    if let RefOr::T(Schema::OneOf(kinds)) = &mut schema {
+        for kind in &mut kinds.items {
+            if let RefOr::T(Schema::Object(fields)) = kind {
+                fields.additional_properties =
+                    Some(Box::new(AdditionalProperties::FreeForm(false)));
+            }
+        }
+    }
+    schema
+}
+
 /// Columns of one table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColumnsOf {
     /// The table.
@@ -588,7 +701,7 @@ pub struct ColumnsOf {
 }
 
 /// One item of the workspace's context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct ContextItem {
     /// `ctx_...`.
     pub id: ContextItemId,

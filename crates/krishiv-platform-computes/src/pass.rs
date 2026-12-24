@@ -8,12 +8,15 @@
 //! lost its claim (a fence refused) writes nothing more and stops; the holder that took the compute over plans
 //! again from what is stored.
 
+mod beside;
+
 use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
 use crate::backend::{
@@ -23,17 +26,22 @@ use crate::backend::{
 use crate::billing::{self, BillReason, StartRoute};
 use crate::claims::{
     self, ComputeClaim, ComputeKey, ComputeRow, Fenced, FirstInterval, IdleMark, KILL_REFUSED,
-    LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER,
+    LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER, Turn,
 };
-use crate::compute_state::StopReason;
+use crate::compute_state::{DesiredState, StopReason};
+use crate::customer_code::ActAsPath;
 use crate::local::users::UserRange;
 use crate::member::{
     ComputeEffect, IntervalEffect, MemberEvent, MemberState, StateReason, Transition, transition,
 };
-use crate::operations::{self, OperationEnd};
-use crate::reconcile::{self, Action, Policy};
+use crate::operations::{self, OperationEnd, OperationKind};
+use crate::reconcile::{self, Action, Plan, Policy};
 use crate::refusal::{RefusalCauses, start_refusal};
+use crate::resource_groups::MemberGroups;
+use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
+
+mod groups;
 
 /// How long the pass waits for a member's activity answer before it reads the poll as failed: under a pass timer
 /// ([`crate::claims::TIMER`]), so a loaded engine delays its compute's pass by at most this much. The same bound
@@ -52,6 +60,15 @@ pub trait Specs: Send + Sync {
         member: &MemberRow,
     ) -> impl Future<Output = Result<MemberSpec, BackendError>> + Send;
 
+    /// The act-as path ([`ActAsPath`]) of a member whose object the pass is about to create: written to its row with
+    /// the object's reference and kept for the member's life, so a member whose object exists keeps the path its
+    /// engine was started with. It comes from this `platformd`'s configuration alone (its engine and wiring), never
+    /// from anything a member sends. The default, [`ActAsPath::MemberToken`], is the path of every engine without
+    /// the signed act-as assertion.
+    fn act_as_path(&self) -> ActAsPath {
+        ActAsPath::MemberToken
+    }
+
     /// The start-refusal causes that live outside the compute row (the admin run state, the organisation's
     /// certificate). The pass sets `deleted` and `stop_reason` itself.
     ///
@@ -63,11 +80,12 @@ pub trait Specs: Send + Sync {
         key: &ComputeKey,
     ) -> impl Future<Output = Result<RefusalCauses, StoreError>> + Send;
 
-    /// The running member's activity for the idle stop: asked on each observation of a member that takes new
-    /// sessions on a compute with an idle timeout, so every loop timer ([`TIMER`]), finer than CS4's 30 s. Until
-    /// the engine's idle signal (E-k) lands, `ListQueries` on the member: busy while a query runs or waits or a
-    /// reattachable operation still holds results. An error leaves the idle window as it is, and the pass that made
-    /// it takes no idle stop. The pass bounds the call by [`ACTIVITY_BOUND`] (a later answer is an error) and
+    /// The running member's activity for the idle stop: asked on each observation of a member that takes
+    /// new sessions on a compute with an idle timeout, so every loop timer ([`TIMER`]), finer than CS4's 30 s.
+    /// Until the engine's idle signal (E-k) lands, `ListQueries` on the member: busy while a query runs or waits. The
+    /// engine does not list a finished query whose result is still to be fetched, so such a result keeps the member
+    /// only for the idle window after the query's end. An error leaves the idle window as it is, and the pass that
+    /// made it takes no idle stop. The pass bounds the call by [`ACTIVITY_BOUND`] (a later answer is an error) and
     /// renews its lease while it waits.
     fn activity(
         &self,
@@ -106,12 +124,69 @@ pub trait Specs: Send + Sync {
         compute: &ComputeRow,
         member: &MemberRow,
     ) -> impl Future<Output = Result<TrustMaterial, BackendError>> + Send;
+
+    /// The resource-group document a `running` member of this compute must hold now (T8 RT2-c,
+    /// [`crate::resource_groups`]): the compute's limits in force and the agents' groups. `None` when the compute's
+    /// backend takes no document ([`crate::resource_groups::writes_groups`]). Asked on every pass of a running member
+    /// with an object, so it reads the store and nothing else; bounded by [`ACTIVITY_BOUND`]. An error leaves the
+    /// member as it is until the next pass.
+    fn resource_groups(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> impl Future<Output = Result<Option<MemberGroups>, BackendError>> + Send {
+        let _ = (key, compute, member);
+        std::future::ready(Ok(None))
+    }
+
+    /// Writes `document` to the member: reads the document it holds with its etag and replaces it, unless the member
+    /// already holds the same content ([`crate::resource_groups::in_force`]). Asked only when the document's version
+    /// is not the member's stored one; bounded by [`ACTIVITY_BOUND`]; an error is tried again on the next pass.
+    fn apply_groups(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+        document: &serde_json::Value,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send {
+        let _ = (key, compute, member, document);
+        std::future::ready(Err(BackendError::NotSupported {
+            backend: "this platform's",
+            operation: "resource groups",
+        }))
+    }
+
+    /// The engine version a member started now would run: the compute's channel and pin, resolved. Asked only when
+    /// the router is on ([`crate::reconcile::Policy::router_on`]), to find a serving member that runs another
+    /// version; `None` (the default) leaves the version out of that decision, so only the size makes a member stale.
+    fn wanted_engine_version(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+    ) -> impl Future<Output = Option<String>> + Send {
+        let _ = (key, compute);
+        async { None }
+    }
+
+    /// The platform's test of a member started beside the serving one, before the switch: the member answers a
+    /// query. An error keeps the switch from happening and the member is stopped
+    /// ([`crate::replace::Probe::Failed`]). Bounded by [`ACTIVITY_BOUND`]. The default passes.
+    fn probe(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send {
+        let _ = (key, compute, member);
+        async { Ok(()) }
+    }
 }
 
 /// A running member's activity (reading CS4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
-    /// A query runs or waits, or a result is still to be fetched.
+    /// A query runs or waits, or (once the engine reports it, E-k) a result is still to be fetched.
     Busy,
     /// Nothing runs. An open session that does nothing does not count, but one opened later than the window's
     /// start starts it again.
@@ -144,6 +219,9 @@ enum Step {
     /// Go on, but this pass's activity poll of a member that takes new sessions did not answer idle (busy, an
     /// error or no answer within [`ACTIVITY_BOUND`]): the pass takes no idle stop (Fable 7f9a3e3 finding 1).
     NotIdle,
+    /// Go on: the start waits in the queue, so its member was not inserted. The pass that frees its slot makes the
+    /// compute due.
+    Queued,
     /// The claim is lost: stop.
     Lost,
 }
@@ -187,19 +265,33 @@ pub struct Executor<'a, B, S, C> {
     /// Told each member that failed, once its failure is written, and each start that will be tried again: `platformd`
     /// logs it.
     pub on_failure: fn(&MemberFailure<'_>),
+    /// Counts how long starts waited for their slot.
+    pub metrics: &'a Metrics,
 }
 
-/// The `bill_reason` of a member's first interval, from's rules in [`billing`]: the pass's starts are not
-/// replacements yet (the replace path, passes `true`). The compute's stop that the start ended is passed as
-/// `None` until the start path records it on the claim row.
-fn first_bill_reason(cause: StartCause) -> &'static str {
-    BillReason::first(billing::start_kind(cause, None), false).as_str()
+/// The `bill_reason` of a member's first interval, from's rules in [`billing`]. A member that is ready and does not
+/// take sessions is a replace's new member (every other start is inserted taking them): its time up to the switch is
+/// an overlap. The compute's stop that the start ended is passed as `None` until the start path records it on the
+/// claim row.
+fn first_bill_reason(cause: StartCause, replacement: bool) -> BillReason {
+    BillReason::first(billing::start_kind(cause, None), replacement)
 }
 
 /// The text of a `local_users_exhausted` end, naming the setting and its range.
 fn users_message(range: &UserRange, why: &str) -> String {
     let (first, last) = range.names();
     format!("compute.local_users ({first} to {last}): {why}")
+}
+
+/// When the pass of `plan` runs again: at the time the plan has without its insert when that one is `queued`, and at
+/// once when a step found the compute changed (`due_now`), whichever step came last.
+fn next_pass(plan: &Plan, queued: bool, due_now: bool, now: Timestamp) -> Timestamp {
+    let planned = if queued {
+        plan.queued_due
+    } else {
+        plan.next_due
+    };
+    if due_now { planned.min(now) } else { planned }
 }
 
 fn after(at: Timestamp, by: SignedDuration) -> Timestamp {
@@ -304,10 +396,17 @@ where
         let Some(mut f) = self.fence(&claim).await? else {
             return Ok(Outcome::Lost(key));
         };
-        let Some(snap) = f.snapshot(now).await? else {
+        let Some(mut snap) = f.snapshot(now).await? else {
             f.finish(after(now, TIMER)).await?;
             return Ok(Outcome::Gone(key));
         };
+        if self.policy.router_on {
+            let ask = self.specs.wanted_engine_version(&key, &snap.compute);
+            snap.wanted_engine = tokio::time::timeout(ACTIVITY_BOUND, ask)
+                .await
+                .ok()
+                .flatten();
+        }
         let plan = reconcile::plan(&snap, now, &self.policy);
         // In the transaction that read the snapshot: the claim row is held, so no start path wrote since.
         for a in &plan.actions {
@@ -315,8 +414,22 @@ where
                 f.clear_asked(*cause).await?;
             }
         }
+        // An entry with no start behind it any more (the compute was stopped or deleted while it waited): a restore
+        // has no deadline, so nothing else would end it.
+        let freed = snap.start_turn.is_some()
+            && !snap.starts()
+            && !snap.waits()
+            && !plan.keeps_slot
+            && f.release_slot().await?;
         f.commit().await?;
-        let mut next_due = plan.next_due;
+        if freed {
+            self.wake_next(&key).await?;
+        }
+        // A pass that died between the admission and this write left it.
+        if snap.compute.desired == DesiredState::Running {
+            self.admitted(&key, &snap).await;
+        }
+        let (mut queued, mut due_now) = (false, false);
         // A draining member's step goes last, so a start asked during the drain is inserted first.
         let draining = |a: &&Action| match a {
             Action::Stop { drain, .. } => *drain,
@@ -336,15 +449,23 @@ where
             match self.act(&claim, &snap, *a).await? {
                 Step::Next => {}
                 Step::NotIdle => idle_confirmed = false,
-                Step::DueNow => next_due = next_due.min(now),
+                Step::Queued => queued = true,
+                Step::DueNow => due_now = true,
                 Step::Lost => return Ok(Outcome::Lost(key)),
             }
         }
         let Some(f) = self.fence(&claim).await? else {
             return Ok(Outcome::Lost(key));
         };
-        f.finish(next_due).await?;
+        f.finish(next_pass(&plan, queued, due_now, now)).await?;
         Ok(Outcome::Done(key))
+    }
+
+    /// Makes the computes due whose turn in the start queue has come, after the commit that gave a slot back (a claim
+    /// row may not be locked under the admission row). One transaction each, so two passes that free slots at once
+    /// and pick the same computes hold one claim row at a time. One lost on the way is found by the timer.
+    async fn wake_next(&self, own: &ComputeKey) -> Result<(), StoreError> {
+        crate::start::wake_next(self.store, (self.clock)(), Some(own)).await
     }
 
     async fn fence(&self, claim: &ComputeClaim) -> Result<Option<Fenced>, StoreError> {
@@ -384,6 +505,7 @@ where
             // Run in the snapshot's transaction.
             Action::ClearAsked(_) => Ok(Step::Next),
             Action::Insert { cause } => self.insert(claim, snap, cause).await,
+            Action::TakeSlot { cause } => self.take_slot(claim, cause).await,
             Action::CrashLoop => {
                 let message = format!(
                     "stopped after {} crash restarts within {} minutes",
@@ -406,6 +528,15 @@ where
                 self.crash_loop(claim, snap, &message).await
             }
             Action::IdleStop => self.idle_stop(claim, snap).await,
+            Action::StartBeside => self.start_beside(claim, snap).await,
+            Action::Test { new, old } => match (member(new), member(old)) {
+                (Some(new), Some(old)) => self.test_and_switch(claim, snap, new, old).await,
+                _ => Ok(Step::Next),
+            },
+            Action::ResumeOld(id) => match member(id) {
+                Some(m) => self.resume_old(claim, snap, m).await,
+                None => Ok(Step::Next),
+            },
             Action::Launch(id) => match member(id) {
                 Some(m) => self.launch(claim, snap, m).await,
                 None => Ok(Step::Next),
@@ -420,6 +551,10 @@ where
             },
             Action::RenewTrust(id) => match member(id) {
                 Some(m) => self.renew_trust(claim, snap, m).await,
+                None => Ok(Step::Next),
+            },
+            Action::ApplyGroups(id) => match member(id) {
+                Some(m) => self.apply_groups(claim, snap, m).await,
                 None => Ok(Step::Next),
             },
             Action::TimeOut(id) => match member(id) {
@@ -446,6 +581,7 @@ where
             Action::EndOperation { operation, end } => {
                 let outcome = match end {
                     OperationEnd::Succeeded => OpOutcome::Succeeded(None),
+                    OperationEnd::QueueTimeout => EndedAs::Timeout.outcome(),
                     OperationEnd::Cancelled => OpOutcome::Cancelled,
                     OperationEnd::Failed { member: id } => {
                         OpOutcome::Failed(operations::start_failed(
@@ -453,22 +589,80 @@ where
                         ))
                     }
                 };
-                let fence = operations::EndFence {
-                    holder: claim.holder,
-                    epoch: claim.epoch,
-                    generation: snap.compute.generation,
-                };
-                Ok(
-                    match operations::end(self.store, &claim.key, fence, operation, &outcome)
-                        .await?
-                    {
-                        operations::EndAnswer::Ended => Step::Next,
-                        operations::EndAnswer::Moved => Step::DueNow,
-                        operations::EndAnswer::Lost => Step::Lost,
-                    },
-                )
+                self.end_operation(claim, snap, operation, &outcome).await
             }
         }
+    }
+
+    async fn end_operation(
+        &self,
+        claim: &ComputeClaim,
+        snap: &Snapshot,
+        operation: Uuid,
+        outcome: &OpOutcome,
+    ) -> Result<Step, StoreError> {
+        let fence = operations::EndFence {
+            holder: claim.holder,
+            epoch: claim.epoch,
+            generation: snap.compute.generation,
+            queued: snap.waits(),
+        };
+        Ok(
+            match operations::end(self.store, &claim.key, fence, operation, outcome).await? {
+                operations::EndAnswer::Ended => Step::Next,
+                operations::EndAnswer::Moved => Step::DueNow,
+                operations::EndAnswer::Lost => Step::Lost,
+            },
+        )
+    }
+
+    /// The asked start's `turn` of the queue is over with no slot (K2.2): its `:start` ends, then the start is void.
+    /// In this order, so a pass that dies in between is repeated; a request that revived the entry meanwhile ended the
+    /// operation itself and keeps its own turn ([`crate::start::start_in`]), and one that attached keeps the entry
+    /// ([`Fenced::end_turn`]).
+    async fn turn_over(
+        &self,
+        claim: &ComputeClaim,
+        snap: &Snapshot,
+        why: EndedAs,
+        turn: i64,
+    ) -> Result<Step, StoreError> {
+        if let Some(op) = snap.operation
+            && op.kind == Some(OperationKind::Start)
+        {
+            match self
+                .end_operation(claim, snap, op.id, &why.outcome())
+                .await?
+            {
+                Step::Lost => return Ok(Step::Lost),
+                // A new ask, or this pass ended it at its own deadline: the next pass plans again.
+                Step::DueNow => return Ok(Step::DueNow),
+                _ => {}
+            }
+        }
+        let Some(mut f) = self.fence(claim).await? else {
+            return Ok(Step::Lost);
+        };
+        let now = (self.clock)();
+        let ended = f.end_turn(why, turn, now).await?;
+        // Revived meanwhile, it may have got its slot in this transaction.
+        let waited = if ended { None } else { f.waited(now).await? };
+        f.commit().await?;
+        self.count_wait(waited);
+        Ok(if ended { Step::Next } else { Step::DueNow })
+    }
+
+    /// Asks the slot of the member that replaces a running one. With it the next pass, due at once, stops the old one.
+    async fn take_slot(&self, claim: &ComputeClaim, cause: StartCause) -> Result<Step, StoreError> {
+        let Some(mut f) = self.fence(claim).await? else {
+            return Ok(Step::Lost);
+        };
+        let now = (self.clock)();
+        let admitted = f.take_slot(cause, now).await?;
+        let waited = if admitted { f.waited(now).await? } else { None };
+        f.commit().await?;
+        self.count_wait(waited);
+        Ok(if admitted { Step::DueNow } else { Step::Queued })
     }
 
     async fn insert(
@@ -482,6 +676,21 @@ where
         };
         let id = Uuid::now_v7();
         let now = (self.clock)();
+        let turn = if snap.waits() {
+            f.admit_asked(now).await?
+        } else if f.take_slot(cause, now).await? {
+            Turn::Admitted
+        } else {
+            Turn::Waits
+        };
+        if turn != Turn::Admitted {
+            f.commit().await?;
+            return match turn {
+                Turn::Over(why, turn) => self.turn_over(claim, snap, why, turn).await,
+                Turn::Moved => Ok(Step::DueNow),
+                Turn::Admitted | Turn::Waits => Ok(Step::Queued),
+            };
+        }
         f.insert_member(
             &NewMember {
                 id,
@@ -501,8 +710,29 @@ where
             now,
         )
         .await?;
+        let waited = f.waited(now).await?;
         f.commit().await?;
+        self.count_wait(waited);
+        self.admitted(&claim.key, snap).await;
         Ok(Step::Next)
+    }
+
+    /// Counts the wait of a start that got its slot, once the transaction that gave it is committed.
+    fn count_wait(&self, waited: Option<(&'static str, Duration)>) {
+        if let Some((class, waited)) = waited {
+            self.metrics.start_admitted(class, waited);
+        }
+    }
+
+    /// The operation of a start that waited says so no longer ([`operations::admitted`]). It is a text only, so a failure
+    /// is logged and does not hold up the start; the next pass writes it again.
+    async fn admitted(&self, key: &ComputeKey, snap: &Snapshot) {
+        if let Some(op) = snap.operation
+            && op.queued
+            && let Err(e) = operations::admitted(self.store, key, op.id).await
+        {
+            tracing::warn!(cause = %krishiv_platform_api::store_cause(&e), "the progress of an admitted start");
+        }
     }
 
     /// The `CrashLoop` event's text after [`Policy::user_waits`] timed-out waits: the range and the users of the
@@ -559,7 +789,9 @@ where
 
     /// The idle stop: the compute is stopped with `IdleStop` (wakeable), written against the snapshot's
     /// generation, so any change to the compute since the read (a person's stop, an edit of its idle timeout) wins
-    /// and the stop is not written; the next pass drains its members. No start can be asked in between that this
+    /// and the stop is not written; the next pass drains its members. Auto's value leaves the generation alone, so
+    /// the timeout in effect is read again in the fence and the members are checked against that one: a raise by
+    /// Auto since the snapshot keeps a compute running that the snapshot's shorter timeout would have stopped. No start can be asked in between that this
     /// would override: a start is asked only when no member takes new sessions (`crate::start`), and an idle stop
     /// is planned only while one does.
     ///
@@ -568,12 +800,16 @@ where
     /// older than the timeout (a poll of this pass that answered busy, a later session or a crash wins; Fable
     /// 7f9a3e3 finding 1). The pass's loop also leaves the stop out when a poll of this pass did not answer idle.
     async fn idle_stop(&self, claim: &ComputeClaim, snap: &Snapshot) -> Result<Step, StoreError> {
-        let Some(timeout) = snap.compute.idle_timeout else {
+        if snap.compute.idle_timeout.is_none() {
             return Ok(Step::Next);
-        };
+        }
         let causes = self.specs.refusal_causes(&claim.key).await?;
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);
+        };
+        let Some(timeout) = f.idle_timeout().await? else {
+            f.commit().await?;
+            return Ok(Step::Next);
         };
         if !f.all_idle(timeout, (self.clock)()).await? {
             f.commit().await?;
@@ -583,7 +819,7 @@ where
             .stop_compute(&mut f, snap, StopReason::IdleStop, causes)
             .await?;
         if step == Step::Next {
-            let after = snap.compute.idle_timeout.map_or(0, |t| t.as_secs());
+            let after = timeout.as_secs();
             f.event(
                 &snap.compute.name,
                 None,
@@ -623,6 +859,12 @@ where
         snap: &Snapshot,
         m: &MemberRow,
     ) -> Result<Step, StoreError> {
+        // The path is chosen when the object is made; one already made keeps the stored path it was made with.
+        let chosen = m.backend_ref.is_none().then(|| MemberRow {
+            act_as_path: self.specs.act_as_path(),
+            ..m.clone()
+        });
+        let m = chosen.as_ref().unwrap_or(m);
         let spec = self.specs.member_spec(&claim.key, &snap.compute, m);
         let Some(spec) = self.guarded(claim, spec).await? else {
             return Ok(Step::Lost);
@@ -1360,6 +1602,23 @@ where
         let step = self
             .apply(&mut f, snap, m, event, observed, message, causes)
             .await?;
+        // The start is over, whichever way: last, since the admission row is one for the whole install.
+        let over = m.state.is_starting()
+            && transition(m.state, event).is_ok_and(|t| t.changed && !t.to.is_starting());
+        if over
+            && let Some(started) = m.started_at
+            && let Ok(t) = transition(m.state, event)
+        {
+            let now = (self.clock)();
+            let ready = observed.and_then(|o| o.ready_at).unwrap_or(now);
+            // A start the backend accepted and did not finish in time is as slow as they come.
+            let timed_out = t.reason == Some(StateReason::StartTimeout);
+            if timed_out || t.to == MemberState::Running {
+                let slow = timed_out || ready.duration_since(started) > self.policy.start_target;
+                f.sample_start(slow, started, now).await?;
+            }
+        }
+        let freed = over && f.release_slot().await?;
         f.commit().await?;
         if let Ok(t) = transition(m.state, event)
             && t.changed
@@ -1372,6 +1631,9 @@ where
                 reason: t.reason.map_or("", StateReason::as_str),
                 message,
             });
+        }
+        if freed {
+            self.wake_next(&claim.key).await?;
         }
         Ok(step)
     }
@@ -1412,12 +1674,13 @@ where
         match t.interval {
             IntervalEffect::None => {}
             IntervalEffect::Open => {
+                let reason = first_bill_reason(row.start_cause, !row.accepts_new);
                 f.open_interval(&OpenInterval {
                     member: &row,
                     compute_name: &snap.compute.name,
                     started_at: row.ready_at.unwrap_or(now),
-                    billable: true,
-                    bill_reason: first_bill_reason(row.start_cause),
+                    billable: reason.billable(),
+                    bill_reason: reason.as_str(),
                     first: Some(FirstInterval {
                         start_kind: billing::start_kind(row.start_cause, None).as_str(),
                         start_path: StartRoute::Cold.as_str(),
@@ -1440,6 +1703,21 @@ where
                     (None, _) => "stopped",
                 };
                 f.close_interval(m.id, ended.max(start), word).await?;
+            }
+        }
+        if event == MemberEvent::ResumeServing {
+            // The switch left the old member's drain on a `replace_overlap` row, which is not billed. It serves
+            // again: that row ends now and a billable one opens, as the member's first did.
+            if f.close_interval(m.id, now, "Resumed").await? {
+                f.open_interval(&OpenInterval {
+                    member: &row,
+                    compute_name: &snap.compute.name,
+                    started_at: now,
+                    billable: true,
+                    bill_reason: "normal",
+                    first: None,
+                })
+                .await?;
             }
         }
         if let Some(ComputeEffect::StopCompute(reason)) = t.compute {
@@ -1516,10 +1794,21 @@ mod tests {
 
     #[test]
     fn a_first_interval_is_billed_by_the_billing_rules() {
-        assert_eq!(first_bill_reason(StartCause::CrashRestart), "crash_restart");
+        assert_eq!(
+            first_bill_reason(StartCause::CrashRestart, false).as_str(),
+            "crash_restart"
+        );
         for cause in StartCause::ALL {
             if cause != StartCause::CrashRestart {
-                assert_eq!(first_bill_reason(cause), "normal", "{cause}");
+                assert_eq!(
+                    first_bill_reason(cause, false).as_str(),
+                    "normal",
+                    "{cause}"
+                );
+                // Beside a serving member: the time up to the switch is an overlap, not billed.
+                let beside = first_bill_reason(cause, true);
+                assert_eq!(beside.as_str(), "replace_overlap", "{cause}");
+                assert!(!beside.billable());
             }
         }
     }
@@ -1557,6 +1846,7 @@ mod tests {
             address: None,
             engine_version: None,
             backend_ref: None,
+            act_as_path: ActAsPath::MemberToken,
             client_endpoints: crate::backend::ClientEndpoints::default(),
             started_at: Some(Timestamp::UNIX_EPOCH),
             ready_at: Some(Timestamp::UNIX_EPOCH),
@@ -1564,6 +1854,7 @@ mod tests {
             idle_since: None,
             token_minted_at: None,
             trust_version: None,
+            groups_version: None,
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,
@@ -1616,5 +1907,20 @@ mod tests {
             event_word(MemberEvent::StartFailed, MemberState::Failed),
             "MemberFailed"
         );
+    }
+
+    #[test]
+    fn a_queued_insert_lifts_only_its_own_second_and_a_changed_compute_is_due_at_once() {
+        let at =
+            |s: i64| Timestamp::from_second(1_800_000_000 + s).unwrap_or(Timestamp::UNIX_EPOCH);
+        let plan = Plan {
+            actions: Vec::new(),
+            next_due: at(1),
+            queued_due: at(10),
+            keeps_slot: false,
+        };
+        assert_eq!(next_pass(&plan, false, false, at(0)), at(1));
+        assert_eq!(next_pass(&plan, true, false, at(0)), at(10));
+        assert_eq!(next_pass(&plan, true, true, at(0)), at(0));
     }
 }

@@ -15,6 +15,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -90,10 +91,14 @@ fn app_as(caller: Option<Caller>) -> Result<(RouteTable, Router), Box<dyn Error>
 /// from, so an entry added to the table cannot be left unmounted in one of them.
 fn mount_frame(router: ApiRouter<()>) -> Result<ApiRouter<()>, Box<dyn Error>> {
     let router = mount_operations(
-        router.mount_version()?.mount_audit_actions()?,
+        router
+            .mount_version()?
+            .mount_audit_actions()?
+            .mount_product_events()?,
         &Operations::new(lazy_store()),
     )?;
     let router = mount_home(router, &Home::new(lazy_store()))?;
+    let router = mount_health(router, &Health::new(lazy_store()))?;
     Ok(mount_usage(
         router,
         &Usage::new(
@@ -159,6 +164,23 @@ fn assert_frame(status: StatusCode, headers: &axum::http::HeaderMap, body: &Valu
         assert!(body["error"]["code"].is_string(), "{what}: {body}");
         assert_eq!(body["error"]["support_id"].as_str(), id, "{what}");
     }
+}
+
+/// The system health is `platformd`'s alone (self-hosted): the frame's table does not hold it, so a router built
+/// from the frame answers `404` to it, also to a signed-in caller.
+#[tokio::test]
+async fn the_system_health_is_not_in_the_frame() -> TestResult {
+    let caller = Caller {
+        org_id: Uuid::from_u128(3),
+        principal_id: Uuid::from_u128(4),
+    };
+    let (table, app) = app_as(Some(caller))?;
+    let path = krishiv_platform_api::system_health::GET_SYSTEM_HEALTH.path;
+    assert!(table.entries().iter().all(|e| e.path != path));
+    let (status, headers, body) = call(&app, Method::Get, path).await?;
+    assert_frame(status, &headers, &body, path);
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -252,7 +274,7 @@ fn app_logging() -> Result<(Router, Lines), Box<dyn Error>> {
 
 #[tokio::test]
 async fn every_error_answer_is_logged_with_its_support_id() -> TestResult {
-    let (app, lines) = app_logging()?;
+    let (app, logged) = app_logging()?;
     // A route miss (no cause behind it) and a cookie write from a foreign origin (refused by the frame).
     let miss = Request::get("/api/v1/no/such/route")
         .header("x-request-id", "caller-1")
@@ -308,7 +330,7 @@ async fn every_error_answer_is_logged_with_its_support_id() -> TestResult {
         .uri("/api/v1/no/such/route")
         .body(Body::empty())?;
     let _ = app.clone().oneshot(long_method).await?;
-    let lines = lines.lock().map(|l| l.clone()).unwrap_or_default();
+    let lines = logged.lock().map(|l| l.clone()).unwrap_or_default();
     assert_eq!(lines.len(), 6, "{lines:?}");
     assert_eq!(lines[5].method.as_deref(), Some("other"), "{lines:?}");
     assert_eq!(lines[3].route.as_deref(), Some(action.path), "{lines:?}");
@@ -319,10 +341,25 @@ async fn every_error_answer_is_logged_with_its_support_id() -> TestResult {
     assert_eq!(Some(lines[0].support_id.clone()), miss_id);
     assert_eq!((lines[0].status, lines[0].code), (404, "not_found"));
     assert_eq!(lines[0].method.as_deref(), Some("GET"));
-    assert_eq!(lines[0].route, None);
+    // No route matched: the path with every segment after the scope a `*`.
+    assert_eq!(lines[0].route.as_deref(), Some("/api/v1/*/*/*"));
     assert_eq!(lines[0].request_id.as_deref(), Some("caller-1"));
     assert_eq!(Some(lines[1].support_id.clone()), refused_id);
     assert_eq!(lines[1].status, 403);
     assert_eq!(lines[1].method.as_deref(), Some("POST"));
+    // `operations` is no scope of this router, so it is not logged either.
+    assert_eq!(lines[1].route.as_deref(), Some("/api/v1/*"));
+    // A scope of the router is kept; a device user code where a scope stands is not.
+    for path in ["/api/v1/w/wdjbmjht/nothing", "/api/v1/wdjb-mjht"] {
+        let (status, _, _) = call(&app, Method::Get, path).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let lines = logged.lock().map(|l| l.clone()).unwrap_or_default();
+    assert_eq!(
+        lines[6].route.as_deref(),
+        Some("/api/v1/w/*/*"),
+        "{lines:?}"
+    );
+    assert_eq!(lines[7].route.as_deref(), Some("/api/v1/*"), "{lines:?}");
     Ok(())
 }

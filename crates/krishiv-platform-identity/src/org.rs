@@ -14,6 +14,7 @@ use crate::common::{
     CreatedToken, NewToken, ORG_ADMIN, PrincipalRef, SERVICE_PRINCIPAL_MANAGE, Setting,
     SettingValue, TEAM_MANAGE, Token,
 };
+use crate::trust_rule::{CreatedTrustRule, NewTrustRule, TrustRule};
 
 /// A person's state (`principals.state`). There is no suspended state: a suspended person is `deactivated`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -162,11 +163,12 @@ pub struct Team {
     pub created_at: String,
 }
 
-/// The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).
+/// The body that makes or renames a team or a service principal (a merge patch for a rename).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Named {
     /// The name.
+    #[schema(schema_with = crate::field_schema::resource_name)]
     pub name: String,
 }
 
@@ -397,7 +399,8 @@ entry!(
     /// `POST /api/v1/org/people/{person}:reactivate`.
     PERSON_REACTIVATE, Post, "/api/v1/org/people/{person}:reactivate", Audit::Action("person.reactivate"),
     doc("reactivate_person", "Makes a deactivated person active again; one who never accepted their invitation is `pending` again \
-         (reinvite them).", None,
+         (reinvite them). An organization admin with no credential that `sign_in.methods` accepts is \
+         `409 admins_would_lose_access`.", None,
         &[Answer::json(200, "The person.", schema::<Person>)])
 );
 entry!(
@@ -561,6 +564,34 @@ entry!(
     Audit::Action("token.delete"),
     doc("delete_service_token", "Ends a service token.", None, DELETED)
 );
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `GET /api/v1/org/service-principals/{service_principal}/trust-rules`.
+    TRUST_RULES, Get, "/api/v1/org/service-principals/{service_principal}/trust-rules", Audit::ReadNotRecorded,
+    doc("list_trust_rules",
+        "A service principal's trust rules, oldest first, with who made them and when an exchange last used them.",
+        None, &[Answer::json(200, "One page.", page_of::<TrustRule>)]),
+    lists BY_AGE
+);
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `POST /api/v1/org/service-principals/{service_principal}/trust-rules`.
+    TRUST_RULE_CREATE, Post, "/api/v1/org/service-principals/{service_principal}/trust-rules",
+    Audit::Action("trust_rule.create"),
+    doc("create_trust_rule",
+        "Makes a trust rule: what a GitHub Actions, GitLab CI or Kubernetes token must show to be exchanged for a \
+         token of this service principal. A console session only; another issuer than github.com's or \
+         gitlab.com's, a Kubernetes rule and a rule without an end need an organization admin. At most 20 per \
+         service principal.",
+        Some(schema::<NewTrustRule>), &[Answer::json(201, "The rule.", schema::<CreatedTrustRule>)])
+);
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `DELETE /api/v1/org/service-principals/{service_principal}/trust-rules/{rule}`.
+    TRUST_RULE_DELETE, Delete, "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}",
+    Audit::Action("trust_rule.delete"),
+    doc("delete_trust_rule", "Deletes a trust rule and the tokens it issued.", None, DELETED)
+);
 
 entry!(
     /// `GET /api/v1/org/oidc-providers`.
@@ -612,7 +643,8 @@ entry!(
     versioned
 );
 entry!(
-    /// `PUT /api/v1/org/settings/{key}`.
+    /// `PUT /api/v1/org/settings/{key}`. `cost_tags` must never be on its list of keys: that list is checked and
+    /// recorded by `PUT /api/v1/org/cost-tags`.
     SETTING_PUT, Put, "/api/v1/org/settings/{key}", Audit::Action("org_setting.set"),
     doc("set_org_setting",
         "Sets one organization setting; a `sign_in.methods` that leaves an admin no way in is `409`.",
@@ -621,7 +653,7 @@ entry!(
 );
 
 /// The organization admin's entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 36] {
+pub(crate) fn entries() -> [&'static RouteEntry; 39] {
     [
         &PEOPLE,
         &PERSON_ADD,
@@ -651,6 +683,9 @@ pub(crate) fn entries() -> [&'static RouteEntry; 36] {
         &SERVICE_TOKENS,
         &SERVICE_TOKEN_CREATE,
         &SERVICE_TOKEN_DELETE,
+        &TRUST_RULES,
+        &TRUST_RULE_CREATE,
+        &TRUST_RULE_DELETE,
         &OIDC_PROVIDERS,
         &OIDC_PROVIDER_CREATE,
         &OIDC_PROVIDER,

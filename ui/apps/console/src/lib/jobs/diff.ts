@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The changed parts of a job's definition (Compare runs): what a field's name says, its value as lines, the line diff.
+// The changed parts of a definition between two versions: what a field's name says, its value as lines, the line diff.
 
 /** A changed field of the definition: a task (whole or one field), a parameter's default, or a field of the job. */
 export type Field =

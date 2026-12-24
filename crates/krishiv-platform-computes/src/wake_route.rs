@@ -12,13 +12,16 @@
 //! path's cause `Wake` ([`crate::start::start_in`]) and writes the `compute.start` record (actor `router`, the
 //! source address, the router id): `202 starting`. A refused start rolls back to a savepoint and writes its failed
 //! record beside the wake's row: `409 starts_refused` with the gate's error class. A call that fails anywhere
-//! commits nothing, so the router's retry is not a second wake.
+//! commits nothing, so the router's retry is not a second wake. The answer is `202 queued` instead while the start waits
+//! in the queue of starts ([`crate::start_queue`]).
 //!
-//! Answers are **idempotent per compute for 30 s** ([`IDEMPOTENT_FOR`], [`WakeApi::window`]) over all copies of
-//! `platformd`: a `started` `compute_wakes` row of the compute younger than the window means this call is that wake
-//! when `start_in` again makes the start (it leaves the cause): no new row, no second record. A refused call is
+//! Answers are **idempotent per compute for 30 s** ([`IDEMPOTENT_FOR`], [`WakeApi::window`]) **and as long as an earlier
+//! wake's place in the queue of starts lives** ([`start_queue::woken`]: it waits, is parked or holds a slot) over all
+//! copies of `platformd`: a `started` `compute_wakes` row of the compute younger than the window, or such a place, means
+//! this call is that wake when `start_in` again makes the start (it leaves the cause): no new row, no second record. A refused call is
 //! never that wake: it is counted with its own row and failed record. Each copy also keeps the compute's last `202`
-//! or per-compute `429` in memory as the fast path, so ten connections held for one name ask Postgres once.
+//! or per-compute `429` in memory as the fast path, so ten connections held for one name take the claim row's lock once;
+//! a remembered start only reads where it stands.
 //!
 //! Guard 2 at the manager: a call that would start counts as a wake in `compute_wakes`, over all copies; past
 //! [`WAKES_PER_COMPUTE`] in [`COMPUTE_WAKE_WINDOW`] or [`WAKES_PER_SOURCE`] from one source address in
@@ -48,17 +51,25 @@ use krishiv_platform_api::{
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::records::audit::{self, AuditRecord, Outcome, RecordTable};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::admission::Admission;
 use crate::claims::{self, ComputeKey};
+use crate::quota::{KRISHIV_COMPUTE_QUOTA_EXCEEDED, Over};
 use crate::refusal::GateRefusal;
-use crate::start::{AskError, AskedStart, Outside, start_in};
+use crate::start::{AskError, Asked, AskedStart, Outside, start_in, wake_displaced};
+use crate::start_queue::{self, Full};
 
 /// The suffix Flight SQL adds to the compute's label (reading RO1).
 pub const FLIGHT_SQL_SUFFIX: &str = "-f";
+
+/// The suffix the statement API over HTTPS adds to the compute's label (HQ14-1): browsers reach it by a name of
+/// its own, the engine serves it on the Spark Connect listener.
+pub const STATEMENTS_SUFFIX: &str = "-http";
 
 /// `POST /internal/v1/computes/{compute}:wake`.
 pub static WAKE: RouteEntry = RouteEntry::internal(
@@ -132,7 +143,8 @@ pub struct WakeRequest {
 /// The `202` body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Woken {
-    /// Always `starting`: the router holds until its table shows the compute running.
+    /// `queued` while the start waits in the queue of starts, else `starting`. The router holds for both until its
+    /// table shows the compute running.
     pub state: &'static str,
 }
 
@@ -140,10 +152,18 @@ pub struct Woken {
 type Last = Option<(Instant, Answer)>;
 
 /// What a call answered; a `202` or a per-compute `429` is repeated from memory inside [`IDEMPOTENT_FOR`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
-    Starting,
+    /// A start was made, or one made before stands.
+    Starting {
+        /// It waits in the queue of starts ([`crate::start_queue`]).
+        queued: bool,
+    },
     Refused(GateRefusal),
+    /// The queue of starts is full: the install's state, so no wake is counted and nothing is remembered.
+    Full(Full),
+    /// The organization's vCPU quota is reached; counted and recorded as a refusal of the gate is.
+    Quota(Over),
     /// Guard 2: too many wakes of the compute from all sources (repeated to every source for up to the window).
     Limited,
     /// Guard 2: too many wakes from this source (never repeated to another).
@@ -159,6 +179,10 @@ pub struct WakeApi {
     pub access: Arc<dyn WakeAccess>,
     /// How long an answer repeats: [`IDEMPOTENT_FOR`]; shorter in tests.
     pub window: Duration,
+    /// The install's bounds and waits of the queue of starts.
+    pub admission: Admission,
+    /// Counts the starts the full queue refused: the registry that `GET /metrics` answers from.
+    pub metrics: Arc<Metrics>,
     /// Per compute, its last `202` or per-compute `429`; the async lock makes concurrent calls for one compute wait for the first.
     recent: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<Last>>>>>,
 }
@@ -175,11 +199,18 @@ impl std::fmt::Debug for WakeApi {
 impl WakeApi {
     /// The route's state.
     #[must_use]
-    pub fn new(store: Store, access: Arc<dyn WakeAccess>) -> Self {
+    pub fn new(
+        store: Store,
+        access: Arc<dyn WakeAccess>,
+        admission: Admission,
+        metrics: Arc<Metrics>,
+    ) -> Self {
         Self {
             store,
             access,
             window: IDEMPOTENT_FOR,
+            admission,
+            metrics,
             recent: Arc::default(),
         }
     }
@@ -191,7 +222,8 @@ impl WakeApi {
             *id == compute_id
                 || Arc::strong_count(slot) > 1
                 || slot.try_lock().map_or(true, |last| {
-                    last.is_some_and(|(at, _)| now.duration_since(at) < self.window)
+                    last.as_ref()
+                        .is_some_and(|(at, _)| now.duration_since(*at) < self.window)
                 })
         });
         Arc::clone(recent.entry(compute_id).or_default())
@@ -318,29 +350,77 @@ async fn wake(
     let now = Instant::now();
     let slot = api.slot(compute_id, now);
     let mut last = slot.lock().await;
-    let answer = match *last {
-        Some((at, answer)) if now.duration_since(at) < api.window => answer,
-        _ => {
+    let remembered = last
+        .as_ref()
+        .filter(|(at, _)| now.duration_since(*at) < api.window)
+        .map(|(_, answer)| answer.clone());
+    // A start is repeated only while it stands: one that lost its place in the queue meanwhile is asked again.
+    let remembered = match remembered {
+        Some(Answer::Starting { .. }) => stands(&api.store, &key).await?,
+        other => other,
+    };
+    let answer = match remembered {
+        Some(answer) => answer,
+        None => {
             // Read before anything is counted: a failure here spends no wake.
             let outside = api.access.outside(&key).await.map_err(HttpError)?;
             let answer = wake_once(&api, &key, &found.name, &request, source, &outside).await?;
             // Only a start is remembered: a refusal runs the gate again on the next call, so a cause lifted since
             // is seen at once; a source's own limit is not another source's answer.
-            if matches!(answer, Answer::Starting | Answer::Limited) {
-                *last = Some((Instant::now(), answer));
+            if matches!(answer, Answer::Starting { .. } | Answer::Limited) {
+                *last = Some((Instant::now(), answer.clone()));
             }
             answer
         }
     };
     drop(last);
     match answer {
-        Answer::Starting => Ok((StatusCode::ACCEPTED, ApiJson(Woken { state: "starting" }))),
+        Answer::Starting { queued } => {
+            let state = if queued { "queued" } else { "starting" };
+            Ok((StatusCode::ACCEPTED, ApiJson(Woken { state })))
+        }
         Answer::Refused(refusal) => Err(refused(refusal)),
+        Answer::Quota(over) => Err(HttpError(over.error())),
+        Answer::Full(full) => {
+            full.count(&api.metrics, AskedStart::Wake.class());
+            Err(HttpError(full.error()))
+        }
         Answer::Limited | Answer::SourceLimited => Err(HttpError(ApiError::new(
             ErrorCode::RateLimited,
             "The compute was woken too often; start it through the API.",
         ))),
     }
+}
+
+/// The answer of a start asked before, as it stands now: the compute should run, or its place in the queue of starts is
+/// alive and its cause still asked (a person's stop takes the cause at once, the entry goes with the next pass). `None`
+/// when neither holds.
+async fn stands(store: &Store, key: &ComputeKey) -> Result<Option<Answer>, HttpError> {
+    let mut tx = store
+        .workspace(key.org_id, key.workspace_id)
+        .await
+        .map_err(internal)?;
+    let row = sqlx::query!(
+        "SELECT desired_state = 'running' AND deleted_at IS NULL AS \"running!\", \
+             EXISTS (SELECT 1 FROM compute_claims c \
+                     WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 \
+                       AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"asked!\" \
+         FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let (running, asked) = row.map_or((false, false), |r| (r.running, r.asked));
+    let queued = !running
+        && asked
+        && start_queue::waits(&mut tx, key.compute_id)
+            .await
+            .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok((running || queued).then_some(Answer::Starting { queued }))
 }
 
 /// A window in seconds, as Postgres's `make_interval` takes them.
@@ -349,7 +429,7 @@ fn secs(window: Duration) -> f64 {
 }
 
 /// One wake in one transaction: the claim row lock, then (in order) the repeat of a started wake inside the
-/// window (a start only: a refused repeat goes on to be counted), guard 2's counts, the start in a savepoint, its record and the wake's row (`started` says which). A
+/// window or with a place in the queue (a start only: a refused repeat goes on to be counted), guard 2's counts, the start in a savepoint, its record and the wake's row (`started` says which). A
 /// refused start still counts its row and writes its failed record; anything that fails commits nothing.
 async fn wake_once(
     api: &WakeApi,
@@ -399,17 +479,23 @@ async fn wake_once(
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
-    if counts.recent > 0 {
-        // The same started wake, asked again through another copy: a start answers it with no row and no record.
-        // A refusal is not that wake: it takes guard 2's counters and its own failed record below, as every
-        // other refused call does.
+    let same = counts.recent > 0
+        || start_queue::woken(&mut tx, key.compute_id)
+            .await
+            .map_err(internal)?;
+    if same {
+        // The same started wake, asked again through another copy or after the router's hold: a start answers it
+        // with no row and no record. A refusal is not that wake: it takes guard 2's counters and its own failed
+        // record below, as every other refused call does.
         savepoint(&mut tx, "SAVEPOINT wake_repeat").await?;
-        match start_in(&mut tx, key, AskedStart::Wake, outside).await {
-            Ok(_) => {
+        match start_in(&mut tx, key, AskedStart::Wake, outside, &api.admission).await {
+            Ok(asked) => {
                 tx.commit().await.map_err(internal)?;
-                return Ok(Answer::Starting);
+                wake_displaced(&api.store, key, asked).await;
+                return Ok(started(asked));
             }
-            Err(AskError::Refused(_)) => {
+            Err(AskError::Full(full)) => return Ok(Answer::Full(full)),
+            Err(AskError::Refused(_) | AskError::Quota(_)) => {
                 savepoint(&mut tx, "ROLLBACK TO SAVEPOINT wake_repeat").await?;
             }
             Err(AskError::NotFound) => return Err(not_found()),
@@ -445,12 +531,14 @@ async fn wake_once(
         record
     };
     savepoint(&mut tx, "SAVEPOINT wake_start").await?;
-    let answer = match start_in(&mut tx, key, AskedStart::Wake, outside).await {
-        Ok(_) => {
+    let mut made = None;
+    let answer = match start_in(&mut tx, key, AskedStart::Wake, outside, &api.admission).await {
+        Ok(asked) => {
+            made = Some(asked);
             audit::write_record(&mut tx, &record(Outcome::Allowed))
                 .await
                 .map_err(internal)?;
-            Answer::Starting
+            started(asked)
         }
         Err(AskError::Refused(refusal)) => {
             // The gate's refusal still counts as a wake: undo the start's writes only.
@@ -465,6 +553,20 @@ async fn wake_once(
             .map_err(internal)?;
             Answer::Refused(refusal)
         }
+        Err(AskError::Quota(over)) => {
+            savepoint(&mut tx, "ROLLBACK TO SAVEPOINT wake_start").await?;
+            audit::write_record(
+                &mut tx,
+                &record(Outcome::Failed {
+                    reason_class: KRISHIV_COMPUTE_QUOTA_EXCEEDED,
+                }),
+            )
+            .await
+            .map_err(internal)?;
+            Answer::Quota(over)
+        }
+        // Nothing is committed: not a wake guard 2 counts, and no record either (`Audit` has the request's).
+        Err(AskError::Full(full)) => return Ok(Answer::Full(full)),
         Err(AskError::NotFound) => return Err(not_found()),
         Err(AskError::Store(e)) => return Err(internal(e)),
         Err(AskError::NotRunning) => return Err(stopped()),
@@ -478,13 +580,23 @@ async fn wake_once(
         Uuid::now_v7(),
         key.compute_id,
         addr,
-        answer == Answer::Starting,
+        matches!(answer, Answer::Starting { .. }),
     )
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    if let Some(asked) = made {
+        wake_displaced(&api.store, key, asked).await;
+    }
     Ok(answer)
+}
+
+/// The answer of a start just asked: a stopped compute's waits in the queue of starts first.
+const fn started(asked: Asked) -> Answer {
+    Answer::Starting {
+        queued: matches!(asked, Asked::Queued { .. }),
+    }
 }
 
 async fn savepoint(tx: &mut TenantTx, statement: &'static str) -> Result<(), HttpError> {
@@ -570,8 +682,8 @@ impl Work for WakeHousekeeping {
 }
 
 /// Whether `name` (a DNS name, as the client sent it) names the compute whose label is `compute_label` under
-/// `parent_label`: its first label is the compute's (Spark Connect) or the compute's with [`FLIGHT_SQL_SUFFIX`]
-/// (Flight SQL), and its second is `parent_label` (`<compute>.<workspace>.<region>.<domain>`; the
+/// `parent_label`: its first label is the compute's (Spark Connect), the compute's with [`FLIGHT_SQL_SUFFIX`]
+/// (Flight SQL) or the compute's with [`STATEMENTS_SUFFIX`] (the statement API), and its second is `parent_label` (`<compute>.<workspace>.<region>.<domain>`; the
 /// organization's host label in the cloud, `<compute>.<organization>.<cell domain>`). Labels compare without
 /// case; a trailing dot is allowed; an empty label never matches. The rest is the router's to match: it found
 /// the compute by it.
@@ -585,15 +697,18 @@ pub fn name_names(name: &str, compute_label: &str, parent_label: &str) -> bool {
     let (Some(first), Some(second), Some(_)) = (labels.next(), labels.next(), labels.next()) else {
         return false;
     };
-    let compute = first.eq_ignore_ascii_case(compute_label)
-        || first
+    let with = |wanted: &str| {
+        first
             .len()
-            .checked_sub(FLIGHT_SQL_SUFFIX.len())
+            .checked_sub(wanted.len())
             .and_then(|at| first.split_at_checked(at))
             .is_some_and(|(label, suffix)| {
-                label.eq_ignore_ascii_case(compute_label)
-                    && suffix.eq_ignore_ascii_case(FLIGHT_SQL_SUFFIX)
-            });
+                label.eq_ignore_ascii_case(compute_label) && suffix.eq_ignore_ascii_case(wanted)
+            })
+    };
+    let compute = first.eq_ignore_ascii_case(compute_label)
+        || with(FLIGHT_SQL_SUFFIX)
+        || with(STATEMENTS_SUFFIX);
     compute && second.eq_ignore_ascii_case(parent_label)
 }
 
@@ -620,6 +735,8 @@ mod tests {
             W
         ));
         assert!(name_names(&format!("{C}-F.{W}.eu-1.example.com"), C, W));
+        assert!(name_names(&format!("{C}-http.{W}.eu-1.example.com"), C, W));
+        assert!(name_names(&format!("{C}-HTTP.{W}.eu-1.example.com."), C, W));
     }
 
     #[test]
@@ -629,6 +746,22 @@ mod tests {
         assert!(!name_names(&format!("{C}.{other}.eu-1.example.com"), C, W));
         assert!(!name_names(&format!("{C}-g.{W}.eu-1.example.com"), C, W));
         assert!(!name_names(&format!("{C}-f-f.{W}.eu-1.example.com"), C, W));
+        assert!(!name_names(
+            &format!("{C}-http-http.{W}.eu-1.example.com"),
+            C,
+            W
+        ));
+        assert!(!name_names(
+            &format!("{C}-f-http.{W}.eu-1.example.com"),
+            C,
+            W
+        ));
+        assert!(!name_names(
+            &format!("{C}-http-f.{W}.eu-1.example.com"),
+            C,
+            W
+        ));
+        assert!(!name_names(&format!("{C}-htt.{W}.eu-1.example.com"), C, W));
         assert!(!name_names(&format!("{C}.{W}"), C, W));
         assert!(!name_names(&format!("x{C}.{W}.eu-1"), C, W));
         assert!(!name_names("", C, W));

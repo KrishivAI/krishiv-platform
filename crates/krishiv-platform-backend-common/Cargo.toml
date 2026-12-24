@@ -1,0 +1,21 @@
+[package]
+name = "krishiv-platform-backend-common"
+description = "What the backends that run programs on this machine share: delegated cgroups, small file steps, process facts (layer 1; no store)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = { workspace = true }
+krishiv-platform-logring = { workspace = true }
+rustix = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+uuid = { workspace = true }

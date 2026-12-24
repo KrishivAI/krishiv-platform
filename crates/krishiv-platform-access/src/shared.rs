@@ -39,6 +39,7 @@ use crate::grant_read::{principal_refs, teams_of};
 use crate::grant_routes::{GrantRoutes, Listed, ObjectPath, problem, signed_in, workspace_of};
 use crate::grants::{self, Shared, SharedPage};
 use crate::read::decide_many;
+use crate::write::time_text;
 
 /// Candidates read a round, whatever the page size (`api.md` section 1a, Fable delta c0850ffd9 finding 4 (a)).
 pub const ROUND: i64 = 250;
@@ -65,8 +66,19 @@ struct SharedQuery {
     page_token: Option<PageToken>,
 }
 
-/// A candidate row: `(id, object_type, object_id, verb, kind, grantee_id, granted_by, granted_at)`.
-type Candidate = (Uuid, String, String, String, String, Uuid, Uuid, String);
+/// A candidate row: `(id, object_type, object_id, verb, kind, grantee_id, granted_by, granted_at,
+/// expires_at)`, the end in microseconds since the epoch.
+type Candidate = (
+    Uuid,
+    String,
+    String,
+    String,
+    String,
+    Uuid,
+    Uuid,
+    String,
+    Option<i64>,
+);
 
 /// The key a token resumes after: `(granted_at, id)`.
 type After = (String, Uuid);
@@ -154,7 +166,9 @@ impl GrantRoutes {
             let mut round = round;
             let more = round.len() > ROUND_ROWS;
             round.truncate(ROUND_ROWS);
-            let visible = self.visible(caller, workspace, &round).await?;
+            let objects: Vec<(&str, &str)> =
+                round.iter().map(|r| (r.1.as_str(), r.2.as_str())).collect();
+            let visible = self.visible(caller, workspace, &objects).await?;
             for (row, listed) in round.into_iter().zip(visible) {
                 after = Some((row.7.clone(), row.0));
                 if let Some(listed) = listed {
@@ -181,7 +195,7 @@ impl GrantRoutes {
         tx.commit().await.map_err(|e| failure(&e))?;
 
         let mut items = Vec::with_capacity(kept.len());
-        for ((id, _, _, verb, verb_kind, grantee, granted_by, granted_at), listed) in kept {
+        for ((id, _, _, verb, verb_kind, grantee, granted_by, granted_at, ends), listed) in kept {
             let (Some(grantee), Some(granted_by)) =
                 (refs.get(&grantee).cloned(), refs.get(&granted_by).cloned())
             else {
@@ -203,6 +217,7 @@ impl GrantRoutes {
                 grantee,
                 granted_by,
                 granted_at,
+                expires_at: ends.map(time_text).transpose().map_err(|e| failure(&e))?,
             });
         }
         let next_page_token = if full {
@@ -227,25 +242,26 @@ impl GrantRoutes {
         Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
 
-    /// The listed object of each of `round`'s rows the caller can see, `None` for the rest (module doc).
-    async fn visible(
+    /// The listed object of each `(kind word, id)` of `objects` the caller can see, `None` for the rest (module
+    /// doc): one `listed` read per kind and one batch decision of `USE`. Also the tag assignment list's filter.
+    pub(crate) async fn visible(
         &self,
         caller: Caller,
         workspace: Uuid,
-        round: &[Candidate],
+        objects: &[(&str, &str)],
     ) -> Result<Vec<Option<Listed>>, ApiError> {
         let mut by_kind: HashMap<Kind, Vec<usize>> = HashMap::new();
-        for (at, row) in round.iter().enumerate() {
-            if let Some(kind) = Kind::from_word(&row.1) {
+        for (at, (kind, _)) in objects.iter().enumerate() {
+            if let Some(kind) = Kind::from_word(kind) {
                 by_kind.entry(kind).or_default().push(at);
             }
         }
-        let mut listed: Vec<Option<Listed>> = vec![None; round.len()];
+        let mut listed: Vec<Option<Listed>> = vec![None; objects.len()];
         for (kind, at) in by_kind {
             let Some(resolver) = self.resolver(kind) else {
                 continue;
             };
-            let ids: Vec<String> = at.iter().map(|&i| round[i].2.clone()).collect();
+            let ids: Vec<String> = at.iter().map(|&i| objects[i].1.to_owned()).collect();
             let read = read_listed(resolver.as_ref(), self, caller.org_id, workspace, &ids).await?;
             for (i, one) in at.into_iter().zip(read) {
                 listed[i] = one.filter(|l| {
@@ -316,14 +332,16 @@ async fn candidates(
     let sql = match direction {
         Direction::WithMe => {
             "SELECT id, object_type, object_id, verb, kind, grantee_id, granted_by, \
-             to_char(granted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM grants \
+             to_char(granted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+             (extract(epoch FROM expires_at) * 1000000)::bigint FROM grants \
              WHERE workspace_id = $1 AND grantee_id = ANY($2) AND ($3::text IS NULL OR object_type = $3) \
              AND ($4::timestamptz IS NULL OR (granted_at, id) > ($4::timestamptz, $5::uuid)) \
              ORDER BY granted_at, id LIMIT $6"
         }
         Direction::ByMe => {
             "SELECT id, object_type, object_id, verb, kind, grantee_id, granted_by, \
-             to_char(granted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM grants \
+             to_char(granted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+             (extract(epoch FROM expires_at) * 1000000)::bigint FROM grants \
              WHERE workspace_id = $1 AND granted_by = ANY($2) AND ($3::text IS NULL OR object_type = $3) \
              AND ($4::timestamptz IS NULL OR (granted_at, id) > ($4::timestamptz, $5::uuid)) \
              ORDER BY granted_at, id LIMIT $6"

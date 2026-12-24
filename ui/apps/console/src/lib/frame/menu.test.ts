@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
+import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -8,13 +9,13 @@ import {
   currentEntry,
   NEW_MENU,
   NEW_PAGES,
-  ORG_MENU,
-  streamOf,
+  keyRootOf,
   WORKSPACE_MENU,
   WORKSPACE_PAGES,
   withPages,
   workspaceBase,
 } from "./menu";
+import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
@@ -53,18 +54,50 @@ describe("entries without a page in this build", () => {
       WORKSPACE_PAGES,
       (e) => e.id,
     ).map((e) => e.id);
-    expect(shown).toEqual(["home", "sql", "jobs", "computes", "queries", "access", "settings"]);
+    expect(shown).toEqual([
+      "home",
+      "catalog",
+      "sql",
+      "dashboards",
+      "alerts",
+      "computes",
+      "queries",
+      "monitoring",
+      "access",
+      "approvals",
+      "audit",
+      "usage",
+      "settings",
+    ]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
-    expect(created).toEqual(["/sql", "/jobs/new", "/computes/new"]);
+    expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
+      "/sql",
+      "/computes/new",
+      "/catalog/__connect",
+    ]);
+    // Its page exists; the entry waits until the server loads a file into a table.
+    expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
   });
 
-  it("are exactly the ones whose route is missing", () => {
-    for (const e of WORKSPACE_MENU)
-      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(e.path === "" || pages.has(e.path.slice(1)));
+  // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
+  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
+  const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
+
+  it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
+    for (const e of WORKSPACE_MENU) {
+      const page = e.path === "" || pages.has(e.path.slice(1));
+      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
+    }
+    expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
+    expect(NEW_PAGES.has("job")).toBe(false);
   });
 });
 
 describe("the organization menu", () => {
+  it("every entry of the Admin menu has a text of its own", () => {
+    for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
+  });
+
   it("marks the entry a path is under, and none at the organization root", () => {
     expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
@@ -77,8 +110,8 @@ describe("the organization menu", () => {
 
 describe("the stream of an area", () => {
   it("is the workspace's, the organization's or the person's, each under its own key root", () => {
-    expect(streamOf({ kind: "workspace", ws: "me" })).toEqual({ path: "/api/v1/w/me/events", keyRoot: ["w", "me"] });
-    expect(streamOf({ kind: "org" })).toEqual({ path: "/api/v1/org/events", keyRoot: ["org"] });
-    expect(streamOf({ kind: "me" })).toEqual({ path: "/api/v1/me/events", keyRoot: ["me"] });
+    expect(keyRootOf({ kind: "workspace", ws: "me" })).toEqual(["w", "me"]);
+    expect(keyRootOf({ kind: "org", menu: ORG_MENU, label: orgLabel })).toEqual(["org"]);
+    expect(keyRootOf({ kind: "me" })).toEqual(["me"]);
   });
 });

@@ -5,8 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+mod doctor;
 mod files;
 mod generated;
+mod idempotency;
 mod install_bundle;
 mod layering;
 mod licensing;
@@ -19,6 +21,7 @@ mod policy_cmd;
 mod release;
 mod release_cmd;
 mod release_digests;
+mod release_uat;
 mod release_workflow;
 mod review_carry;
 mod sdks;
@@ -27,11 +30,12 @@ mod source_hash;
 mod test_scope;
 
 const USAGE: &str = "usage: cargo xtask <layering | workspace-lints | file-size | licence-headers | closed-guard | \
-                     log-calls | metrics-reference [--check] | sdks [--check] | precheck | generated | compat [--check] | \
+                     log-calls | metrics-reference [--check] | sdks [--check] | idempotency [--check] | \
+                     precheck | doctor | generated | compat [--check] | \
                      release-check [VERSION] | \
                      changelog-fold --version V --date YYYY-MM-DD --out FILE | workflow-lint | deny-ignores | \
                      pr-size --base REF | changes --base REF | changelog --base REF | \
-                     frozen-migrations --base REF | \
+                     frozen-migrations --base REF | migrations --base REF | \
                      cla --pr FILE --commits FILE --signed FILE --allow FILE | \
                      security-review --paths FILE --changed FILE --head SHA --evidence FILE [--repo DIR --base REV] | \
                      install-bundle --release FILE --out DIR | \
@@ -48,6 +52,7 @@ fn main() -> ExitCode {
         return code;
     }
     let result = match cmd.as_str() {
+        "doctor" => doctor::command(&root, rest),
         "generated" => generated::generated(&root, rest),
         "compat" => release_cmd::compat(&root, rest),
         "release-check" => release_cmd::release_check(&root, rest),
@@ -57,6 +62,7 @@ fn main() -> ExitCode {
         "changes" => metadata(&root).and_then(|md| policy_cmd::changes(&root, rest, &md)),
         "changelog" => policy_cmd::changelog(&root, rest),
         "frozen-migrations" => policy_cmd::frozen_migrations(&root, rest),
+        "migrations" => policy_cmd::migrations(&root, rest),
         "cla" => policy_cmd::cla(rest),
         "security-review" => policy_cmd::security_review(rest),
         "deny-ignores" => policy_cmd::deny_ignores(&root),
@@ -69,6 +75,7 @@ fn main() -> ExitCode {
         "log-calls" => logging::log_calls(&root),
         "metrics-reference" => metrics_reference::command(&root, rest),
         "sdks" => sdks::command(&root, rest),
+        "idempotency" => idempotency::command(&root, rest),
         "precheck" => metadata(&root)
             .and_then(|md| run_layering(&root, &md).and_then(|()| lints::check(&root, &md)))
             .and_then(|()| policy_cmd::deny_ignores(&root))

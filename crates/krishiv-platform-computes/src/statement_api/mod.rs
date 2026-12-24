@@ -4,26 +4,27 @@
 //! Removed with [`crate::statements`] when a branch of the statement API lands.
 //!
 //! **What a call does:** the authentication layer has put the [`Caller`] in the request (none is `401`), and the
-//! router's access check has decided `USE` on the path's workspace (every route, `WORKSPACE_USE`); the run route
-//! resolves the compute by name, asks [`StatementAccess::run`] for `RUN` on it (hidden means absent: `404`; denied
-//! `403`), commits the row `pending` ([`crate::statements::insert`]; a repeat finds it), then runs the start gate,
-//! whose refusal ends a row that names no member with the refusal's class and a fixed text, so a repeat answers it
-//! (a row with a member may have run and is answered as it is; and a repeat past the window's edge, one submit's
-//! bound before its end, asks no gate and submits nothing). Then it hands the submit to a task of its own, which
-//! submits at once to a serving member or waits for the start (polling [`crate::statements::waiting_for_start`], no
-//! write a poll) and ends the row `KRISHIV_STATEMENT_NOT_RUN` before the resubmit window closes
-//! ([`crate::statements::not_run`]). The task outlives the request, so the console's `wait_timeout: 0` answers the
-//! id at once; it keeps the text in memory only, so a replica that dies before the submit leaves a row with no
-//! member, which the housekeeping ends `NOT_RUN`. The other routes read only the caller's own rows (another
-//! person's id is `404`).
+//! router's access check has decided `USE` on the path's workspace (every route, `WORKSPACE_USE`); the run
+//! route resolves the compute by name, asks [`StatementAccess::run`] for `RUN` on it (hidden means absent: `404`;
+//! denied `403`), commits the row `pending` ([`crate::statements::insert`]; a repeat finds it), then runs the start
+//! gate, whose refusal ends a row that names no member with the refusal's class and a fixed text, so a
+//! repeat answers it (a row with a member may have run and is answered as it is; and a repeat past the window's
+//! edge, one submit's bound before its end, asks no gate and submits nothing). Then it hands the submit to a task
+//! of its own, which submits at once to a serving
+//! member or waits for the start (polling [`crate::statements::waiting_for_start`], no write a poll) and ends the
+//! row `KRISHIV_STATEMENT_NOT_RUN`, or with the start queue's class, before the resubmit window closes ([`crate::statements::not_run`]). The task
+//! outlives the request, so the console's `wait_timeout: 0` answers the id at once; it keeps the text in memory
+//! only, so a replica that dies before the submit leaves a row with no member, which the housekeeping ends
+//! `NOT_RUN`. The other routes read only the caller's own rows (another person's id is `404`).
 //!
 //! **`Idempotency-Key`:** the frame's middleware reserves it (a second request while the first runs is `409`); the
 //! route never commits it there, so the middleware frees it after the answer and a repeat reaches the route, where
-//! the row is the key's record (and submit again with the same ids inside the window; another request `422
-//! idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
+//! the row is the key's record (and submit again with the same ids inside the window, unless its session may write:
+//! **a statement that may have been sent in a writing session is never sent again**, only followed; another request
+//! `422 idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
 //!
 //! **No rows are kept**: a page goes from the engine to the answer; the row keeps the cursor. The engine's
-//! message is answered, never stored ([`EngineFailure::message`]); one of a submit the engine refused is held in
+//! message is answered, never stored (`EngineFailure::message`); one of a submit the engine refused is held in
 //! this process's memory for some minutes, because the engine keeps nothing of it and the console's run does not
 //! wait.
 //!
@@ -35,12 +36,19 @@
 //! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
 mod connect;
+mod cursor;
+mod definite;
 mod engine;
 mod housekeeping;
+mod mcp;
+mod params;
 mod read;
 mod refusals;
 mod rows;
 mod run;
+mod session_mode;
+mod starts;
+mod task_sessions;
 mod wire;
 
 use std::sync::Arc;
@@ -51,39 +59,46 @@ use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
+    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryKind, QueryParam,
+    RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId, WorkspaceId};
 use serde_json::Value;
 use uuid::Uuid;
 
-pub use connect::{
-    ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, KEEP_EVERY,
-    PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY, READ_ONLY_MESSAGE,
-    READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, TlsSource,
-};
+pub use connect::{ConnectEngine, KEEP_EVERY, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, TlsSource};
 pub use engine::{
-    CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
-    PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine, Submission,
-    Submitted, Target,
+    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL,
+    Page, PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine,
+    StatementSigner, Submission, Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
+pub use mcp::{McpRefused, McpRows, McpStatement, run_read_only};
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub use rows::convert_all;
 pub use rows::{ResultTypes, STORED_TYPES_MAX};
+pub use session_mode::{
+    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
+    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
+    STATEMENT_GROUPS, WRITE_GROUPS, groups,
+};
+pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
+pub use task_sessions::{ConnectSessions, RUN_AS_NOT_ALLOWED, TASK_COMPUTE_GONE};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,
 };
 
+use crate::admission::Admission;
 use crate::start::Outside;
 use crate::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, ROW_TOO_LARGE, Statement, StatementState,
@@ -112,7 +127,10 @@ pub const MAX_PAGE_TOKEN: usize = 1024;
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunDecision {
     /// The caller holds `RUN` on the compute.
-    Allowed,
+    Allowed {
+        /// The caller's statements may write, under its own grants: a workspace operator or admin, never an agent.
+        may_write: bool,
+    },
     /// The caller does not see the compute (or its workspace): answered as absent.
     Hidden,
     /// The caller sees the compute but lacks `RUN`: the checker's chain.
@@ -132,7 +150,7 @@ pub trait StatementAccess: Send + Sync {
     /// The caller's `RUN` on the compute. A [`RunDecision::Denied`] answer has been recorded (the `compute.run`
     /// `denied` audit record, with what `recorder` holds of the request); when it cannot
     /// be, the answer is an `unavailable` error. A [`RunDecision::Hidden`] one has not: the route's access check
-    /// records it.
+    /// records it, and a caller with no route records it with [`Self::record_hidden`].
     fn run<'a>(
         &'a self,
         caller: &'a Caller,
@@ -140,6 +158,16 @@ pub trait StatementAccess: Send + Sync {
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
+    /// Records the refusal of a [`RunDecision::Hidden`] answer that no route's access check records, as a `denied`
+    /// one is; when it cannot be, the answer is an `unavailable` error.
+    fn record_hidden<'a>(
+        &'a self,
+        caller: &'a Caller,
+        recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>>;
 
     /// The start gate's outside causes for the caller's organization: the admin run state, the
     /// certificate, the operations workspace.
@@ -163,6 +191,10 @@ pub struct StatementApi {
     pub row_poll: Duration,
     /// The messages of the statements the engine refused; shared by the clones.
     refusals: Arc<refusals::Refusals>,
+    /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
+    pub admission: Admission,
+    /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
+    pub metrics: Arc<Metrics>,
 }
 
 impl std::fmt::Debug for StatementApi {
@@ -193,6 +225,8 @@ impl StatementApi {
             start_poll: START_POLL,
             row_poll: ROW_POLL,
             refusals: Arc::default(),
+            admission: Admission::default(),
+            metrics: Arc::default(),
         }
     }
 }
@@ -245,6 +279,16 @@ pub static STATE: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 4)
+.query(&[QueryParam {
+    name: "wait_timeout",
+    description: "How long to wait for a running statement to end, in seconds.",
+    required: false,
+    kind: QueryKind::Integer {
+        minimum: 0,
+        maximum: MAX_WAIT_SECONDS,
+        default: 0,
+    },
+}])
 .doc(Doc {
     operation_id: "get_statement",
     summary: "The statement's state; waits up to `wait_timeout` seconds for a running one to end (temporary: the statements API replaces it).",
@@ -262,6 +306,10 @@ pub static RESULT: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 3)
+.query(&[QueryParam::optional(
+    "page_token",
+    "The previous page's `next_page_token`; none for the first page.",
+)])
 .doc(Doc {
     operation_id: "get_statement_result",
     summary: "One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it).",
@@ -389,6 +437,7 @@ fn fixed_message(class: &str, error: Option<&Value>) -> String {
             "{READ_ONLY_MESSAGE} If the request had a `catalog` or a `schema`, that may be the cause. \
              {READ_ONLY_POSITION_MESSAGE}"
         ),
+        NOT_BY_NAME => NOT_BY_NAME_MESSAGE.to_owned(),
         ENGINE_NOT_READ_ONLY => ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
         MEMBER_LOST => "The compute member that ran the statement is gone.".to_owned(),
         ROW_TOO_LARGE => {
@@ -469,13 +518,16 @@ mod tests {
     fn a_stored_read_only_refusal_names_both_causes() {
         assert_eq!(
             fixed_message(READ_ONLY, None),
-            "In this release a statement only reads, and it reads tables by name. Reading a file path, writing, \
-             creating or dropping objects, SET and temporary views are refused. Each statement runs in a session of \
-             its own, so a setting or a temporary view would not last to the next statement. If the request had a \
+            "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
+             or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
+             the workspace, and a compute whose engine takes writes: restart a compute that was started before the \
+             last upgrade. Each statement runs in a session of its own, so a setting or a temporary view would not \
+             last to the next statement. If the request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );
         let kept = serde_json::json!({ "message": "kept" });
         assert_eq!(fixed_message(READ_ONLY, Some(&kept)), "kept");
+        assert_eq!(fixed_message(NOT_BY_NAME, None), NOT_BY_NAME_MESSAGE);
     }
 }

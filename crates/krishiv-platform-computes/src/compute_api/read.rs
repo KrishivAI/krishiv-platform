@@ -23,14 +23,16 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::wire::{
-    Compute, ComputeList, Endpoints, EndpointsNote, LastFailure, Privilege, StatementsCapability,
-    StatementsUnavailable, TlsRoot,
+    Compute, ComputeList, Effective, Endpoints, EndpointsNote, LastFailure, LimitEnforcement,
+    Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 use super::{ComputeApi, caller, internal, invalid};
+use crate::auto::Auto;
 use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
 use crate::home::{REGISTERED_FRESH_SECONDS, page_state, page_word, parsed};
 use crate::member::MemberState;
-use crate::settings::Limits;
+use crate::settings::{Limits, Profile};
+use crate::statement_token::capability;
 
 /// Every word `state` takes, the filter's closed list.
 pub(super) const STATE_WORDS: [&str; 9] = [
@@ -60,6 +62,12 @@ pub(super) struct Row {
     pub(super) spark_version: String,
     pub(super) idle_timeout: Option<i32>,
     pub(super) limits: String,
+    /// `computes.limits_confirmed`: the limits an admin named since 0.1 (`Limits::confirmed_by`).
+    pub(super) limits_confirmed: String,
+    pub(super) mode: String,
+    pub(super) auto_bounds: serde_json::Value,
+    pub(super) pinned: Vec<String>,
+    pub(super) auto_values: serde_json::Value,
     pub(super) owner_principal: Uuid,
     pub(super) url: Option<String>,
     pub(super) flight_sql_url: Option<String>,
@@ -68,6 +76,7 @@ pub(super) struct Row {
     pub(super) trust_stale: bool,
     pub(super) fresh: bool,
     pub(super) health_reason: Option<String>,
+    /// `running` too while the start of a stopped compute waits for its turn: it was asked to run.
     pub(super) desired_state: String,
     pub(super) stop_reason: Option<String>,
     pub(super) start_refusal: Option<String>,
@@ -82,6 +91,7 @@ struct Member {
     accepts_new: bool,
     engine_version: Option<String>,
     client_endpoints: Option<String>,
+    groups_version: Option<String>,
     ready_us: Option<i64>,
     idle_us: Option<i64>,
 }
@@ -104,6 +114,7 @@ async fn members(
     let live = sqlx::query_as!(
         Member,
         "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, \
+                groups_version, \
                 (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
                 (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us \
          FROM compute_members \
@@ -200,7 +211,8 @@ fn member_endpoints(
     };
     //  "TLS in both forms": the member's own leaf under the install authority for `local` and `docker`; the
     // other backends' roots are defined with them.
-    let tls_root = matches!(backend, "local" | "docker").then_some(TlsRoot::Platform);
+    let tls_root =
+        matches!(backend, "local" | "docker" | "kubernetes").then_some(TlsRoot::Platform);
     Ok((
         Endpoints {
             spark_connect,
@@ -231,13 +243,41 @@ fn wire(
 ) -> Result<Compute, HttpError> {
     let limits = Limits::from_json(&serde_json::from_str(&row.limits).map_err(internal)?)
         .map_err(internal)?;
-    let idle_timeout = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
+    let auto = Auto::from_columns(&row.mode, &row.auto_bounds, &row.pinned, &row.auto_values)
+        .map_err(internal)?;
+    let own_idle = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
+    let idle_timeout = auto.idle_timeout(own_idle);
+    let confirmed =
+        Limits::from_json(&serde_json::from_str(&row.limits_confirmed).map_err(internal)?)
+            .map_err(internal)?;
+    let in_force = auto.limits(limits.confirmed_by(&confirmed));
+    let in_effect = auto.limits(limits);
+    let profile = Profile::parse(&row.profile).map_err(internal)?;
+    let held = live.iter().all(|m| {
+        m.state != "running"
+            || crate::resource_groups::holds_limits(
+                m.groups_version.as_deref(),
+                profile,
+                in_force,
+                m.engine_version.as_deref(),
+            )
+    });
     let mut compute = Compute {
         id: ComputeId::from_uuid(row.id).to_string(),
         name: row.name,
         kind: row.kind,
         size: row.size,
         profile: row.profile,
+        enforcement: LimitEnforcement::of(
+            &in_effect,
+            &in_force,
+            &row.backend,
+            held,
+            !live.is_empty()
+                && live
+                    .iter()
+                    .all(|m| crate::resource_groups::takes_time_limit(m.engine_version.as_deref())),
+        ),
         backend: row.backend,
         workload: row.workload,
         state: String::new(),
@@ -255,8 +295,15 @@ fn wire(
         engine_setting: row.engine_setting,
         engine_version: None,
         spark_version: row.spark_version,
-        idle_timeout,
+        idle_timeout: own_idle,
         limits: limits.into(),
+        mode: auto.mode.into(),
+        auto: auto.bounds.into(),
+        pinned: auto.pinned.iter().copied().map(Into::into).collect(),
+        effective: Effective {
+            idle_timeout,
+            concurrency: in_effect.concurrency,
+        },
         running_queries: None,
         queued_queries: None,
         running_since: None,
@@ -285,7 +332,7 @@ fn wire(
             tls_root: Some(TlsRoot::Admin),
             statements: None,
         });
-        compute.statements = StatementsCapability::unavailable(StatementsUnavailable::Registered);
+        compute.statements = capability(&compute.kind, &compute.backend, false);
         return Ok(compute);
     }
     let parse = |e: StoreError| internal(e);
@@ -342,14 +389,9 @@ fn wire(
                 member_endpoints(m.client_endpoints.as_deref(), &compute.backend)?;
             compute.endpoints = Some(endpoints);
             compute.endpoints_note = note;
-            // No member reports a statement surface yet; the capability is read from its answer when one does.
-            compute.statements =
-                StatementsCapability::unavailable(StatementsUnavailable::EngineHasNoStatements);
         }
     }
-    if compute.kind == "job" {
-        compute.statements = StatementsCapability::unavailable(StatementsUnavailable::JobCompute);
-    }
+    compute.statements = capability(&compute.kind, &compute.backend, serving.is_some());
     Ok(compute)
 }
 
@@ -419,7 +461,7 @@ async fn answer(
     Ok(items)
 }
 
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, NO_STORE);
@@ -428,7 +470,7 @@ fn no_store(mut response: Response) -> Response {
 
 /// The list's query (`usable=1` is the console picker's form of the same list: it lists only the computes the
 /// caller may `USE` already).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ListQuery {
     page_size: Option<u32>,
@@ -454,8 +496,7 @@ pub(super) fn workspace(text: &str) -> Result<Uuid, HttpError> {
         .map_err(|e| invalid(e.to_string()))
 }
 
-/// `GET /api/v1/w/{ws}/computes`: by `name` (byte order), then `id`; hidden computes and those of another
-/// `state` are skipped, so candidates come in keyset batches until the page and one item after it are found.
+/// `GET /api/v1/w/{ws}/computes`: every compute the caller sees.
 pub(super) async fn list(
     State(api): State<ComputeApi>,
     caught: Option<Extension<Caller>>,
@@ -476,13 +517,85 @@ pub(super) async fn list(
     {
         return Err(field("state", "is not a compute state"));
     }
+    let filters = page::filters_of(raw.as_deref());
+    let found = page_of(
+        &api,
+        &caller,
+        workspace_id,
+        &query,
+        &filters,
+        Privilege::Use,
+    )
+    .await?;
+    Ok(no_store(ApiJson(found).into_response()))
+}
+
+/// The filter text of [`ComputeApi::runnable`]'s page tokens: no query of the route has it, so a token of one
+/// list is refused by the other.
+const RUNNABLE: &str = "runnable=1";
+
+impl ComputeApi {
+    /// One page of the workspace's computes on which the caller holds `RUN`, in the order of `GET /computes`.
+    ///
+    /// # Errors
+    /// `invalid_request` for a page size out of range or a page token of another list; a store failure is
+    /// `internal`.
+    pub async fn runnable(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        page_size: Option<u32>,
+        page_token: Option<PageToken>,
+    ) -> Result<ComputeList, ApiError> {
+        let query = ListQuery {
+            page_size,
+            page_token,
+            ..ListQuery::default()
+        };
+        page_of(self, caller, workspace_id, &query, RUNNABLE, Privilege::Run)
+            .await
+            .map_err(|e| e.0)
+    }
+
+    /// One compute of the workspace by id or name, when the caller holds `RUN` on it.
+    ///
+    /// # Errors
+    /// `not_found` when it is absent, hidden, or visible without `RUN`; a store failure is `internal`.
+    pub async fn runnable_named(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        named: &str,
+    ) -> Result<Compute, ApiError> {
+        let id = named.parse::<ComputeId>().ok().map(|id| id.as_uuid());
+        let (_, compute) = found(self, caller, workspace_id, named, id)
+            .await
+            .map_err(|e| e.0)?;
+        if compute.privileges.contains(&Privilege::Run) {
+            Ok(compute)
+        } else {
+            Err(ApiError::not_found())
+        }
+    }
+}
+
+/// One page of the computes on which the caller holds `need`, by `name` (byte order), then `id`. The others and
+/// those of another `state` are skipped, so candidates come in keyset batches until the page and one item after
+/// it are found.
+async fn page_of(
+    api: &ComputeApi,
+    caller: &Caller,
+    workspace_id: Uuid,
+    query: &ListQuery,
+    filters: &str,
+    need: Privilege,
+) -> Result<ComputeList, HttpError> {
     let size = usize::try_from(PageSize::new(query.page_size).map_err(HttpError)?.get())
         .unwrap_or(usize::MAX);
-    let filters = page::filters_of(raw.as_deref());
     let now = Timestamp::now();
     let (mut after_name, mut after_id) = match &query.page_token {
         Some(token) => {
-            let key = page::decode(token, &filters, now).map_err(HttpError)?;
+            let key = page::decode(token, filters, now).map_err(HttpError)?;
             let text = |at: usize| key.get(at).and_then(Value::as_str).map(str::to_owned);
             let id = text(1)
                 .and_then(|t| t.parse::<ComputeId>().ok())
@@ -508,10 +621,14 @@ pub(super) async fn list(
         let rows = sqlx::query_as!(
             Row,
             "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                    limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
+                    limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                     trusts_install_root, trust_stale, \
                     coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", \
-                    health_reason, desired_state, stop_reason, start_refusal, generation, \
+                    health_reason, stop_reason, start_refusal, generation, \
+                    CASE WHEN EXISTS (SELECT 1 FROM compute_claims q \
+                        WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id \
+                          AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) \
+                        THEN 'running' ELSE desired_state END AS \"desired_state!\", \
                     (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" \
              FROM computes \
              WHERE org_id = $1 \
@@ -537,7 +654,7 @@ pub(super) async fn list(
         let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
         let rights = api
             .access
-            .privileges_of(&caller, workspace_id, &ids)
+            .privileges_of(caller, workspace_id, &ids)
             .await
             .map_err(HttpError)?;
         if rights.len() != rows.len() {
@@ -547,8 +664,9 @@ pub(super) async fn list(
             .into_iter()
             .zip(rights)
             .filter_map(|(row, r)| seen(r).map(|r| (row, r)))
+            .filter(|(_, r)| r.contains(&need))
             .collect();
-        for compute in answer(&api, &caller, visible, &read, &mut owners).await? {
+        for compute in answer(api, caller, visible, &read, &mut owners).await? {
             if query.state.as_deref().is_some_and(|s| s != compute.state) {
                 continue;
             }
@@ -564,17 +682,14 @@ pub(super) async fn list(
         }
     }
     let next_page_token = items.last().filter(|_| more).map(|last| {
-        page::encode(vec![json!(last.name), json!(last.id)], &filters, now)
+        page::encode(vec![json!(last.name), json!(last.id)], filters, now)
             .as_str()
             .to_owned()
     });
-    Ok(no_store(
-        ApiJson(ComputeList {
-            items,
-            next_page_token,
-        })
-        .into_response(),
-    ))
+    Ok(ComputeList {
+        items,
+        next_page_token,
+    })
 }
 
 /// `GET /api/v1/w/{ws}/computes/{compute}`: by the name's key; hidden or deleted is `404`.
@@ -599,6 +714,20 @@ pub(super) async fn one(
     name: &str,
     id: Option<Uuid>,
 ) -> Result<Response, HttpError> {
+    let (generation, compute) = found(api, caller, workspace_id, name, id).await?;
+    Ok(no_store(
+        (ETag(generation), ApiJson(compute)).into_response(),
+    ))
+}
+
+/// The compute [`one`] answers, and its generation.
+pub(super) async fn found(
+    api: &ComputeApi,
+    caller: &Caller,
+    workspace_id: Uuid,
+    name: &str,
+    id: Option<Uuid>,
+) -> Result<(u64, Compute), HttpError> {
     let name_key = api.access.name_key(name);
     let mut tx = api
         .store
@@ -608,10 +737,14 @@ pub(super) async fn one(
     let row = sqlx::query_as!(
         Row,
         "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
+                limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                 trusts_install_root, trust_stale, \
                 coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", \
-                health_reason, desired_state, stop_reason, start_refusal, generation, \
+                health_reason, stop_reason, start_refusal, generation, \
+                CASE WHEN EXISTS (SELECT 1 FROM compute_claims q \
+                    WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id \
+                      AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) \
+                    THEN 'running' ELSE desired_state END AS \"desired_state!\", \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" \
          FROM computes \
          WHERE org_id = $1 \
@@ -635,7 +768,5 @@ pub(super) async fn one(
     let generation = u64::try_from(row.generation).map_err(internal)?;
     let mut items = answer(api, caller, vec![(row, rights)], &read, &mut HashMap::new()).await?;
     let compute = items.pop().ok_or_else(not_found)?;
-    Ok(no_store(
-        (ETag(generation), ApiJson(compute)).into_response(),
-    ))
+    Ok((generation, compute))
 }

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The event file of a member with a user, until engine need CM-E3 ("The event file"): the engine writes its
+//! The event file of a member, until engine need CM-E3 ("The event file"): the engine writes its
 //! JSON-lines events into **its own directory**, `<member dir>/events/ev.NNNNNN.jsonl`
 //! (`krishiv.events.file.path` = `<member dir>/events/ev`, `maxBytes` [`MAX_BYTES`], `maxFiles` [`MAX_FILES`], so
-//! the engine bounds it), and `platformd` never opens it: the collector reads it through the helper's **`read`**
+//! the engine bounds it). A member without a user has its event file in its data directory, which `platformd`
+//! reads itself and posts before `delete` removes it ([`DrainEvents`]). A member with a user has it in its own
+//! directory, and `platformd` never opens it: the collector reads it through the helper's **`read`**
 //! ([`super::launch`]), run as the member's user, which is this module.
 //!
 //! - `krishiv-launch read --uid <uid> --dir <events dir>` lists the segments, one `<number> <bytes>` line each,
@@ -20,6 +22,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{CStr, OsStr};
+use std::future::Future;
 use std::io::{self, Read as _, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt as _;
@@ -28,6 +31,20 @@ use std::path::Path;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
+use crate::backend::MemberId;
+
+/// What `delete` asks before a member's directory goes, so the records still in its event file are posted: only
+/// for a member without a user, whose file is in that directory (`platformd` runs the collector).
+pub trait DrainEvents: std::fmt::Debug + Send + Sync {
+    /// Posts what `member`'s event file in `dir` still holds, as its last batch. `Err` when it could not yet: the
+    /// member stays and `delete` answers `Unavailable` with the reason, so it is asked again.
+    fn drain<'a>(
+        &'a self,
+        member: MemberId,
+        dir: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+}
+
 /// The event file's directory under the member's directory.
 pub const DIR: &str = "events";
 
@@ -35,10 +52,10 @@ pub const DIR: &str = "events";
 /// `JsonLinesSink::segment_path`).
 pub const STEM: &str = "ev";
 
-/// `krishiv.events.file.maxBytes` of a member with a user.
+/// A member's `krishiv.events.file.maxBytes`.
 pub const MAX_BYTES: u64 = 16 << 20;
 
-/// `krishiv.events.file.maxFiles` of a member with a user.
+/// A member's `krishiv.events.file.maxFiles`.
 pub const MAX_FILES: u64 = 2;
 
 /// The most segments a listing names *(mine: the engine keeps [`MAX_FILES`]; a few more cover a rotation seen

@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_regclass($1) IS NOT NULL AS \"kept!\",\n                  $2::text::date > (now() AT TIME ZONE 'UTC')::date AS \"ahead!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kept!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "ahead!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "ccf9c57d87aa0a5480b7d3fccfd3a8f1d749a7b42926b8d2c39646a052096b59"
+}

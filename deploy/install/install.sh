@@ -259,7 +259,7 @@ sha256_of() {
 }
 missing=
 need() { missing=${missing:+$missing | }$1; }
-form_ports() { if [ "$form" = compose ]; then echo 8470 8471; else echo 8470 8471 8472; fi; }
+form_ports() { if [ "$form" = compose ]; then echo 8470 8471 8473; else echo 8470 8471 8472; fi; }
 check_ports() {
   for p in $(form_ports); do
     if port_in_use "$p"; then need "port $p in use"; fi
@@ -466,13 +466,22 @@ else
     put_secret object_store "{\"access_key_id\":\"krishiv\",\"secret_access_key\":\"$mp\"}"
     unset pg mp
     say 'secrets: written (folder mode 0700, not printed)'
-    cat >"$dir/krishiv" <<'KRISHIV_HOST_CLI_EOF'
+    mkdir -p "$dir/bin"
+    chmod 700 "$dir/bin"
+    cat >"$dir/bin/krishiv-host" <<'KRISHIV_HOST_CLI_EOF'
 @@HOST_CLI@@
 KRISHIV_HOST_CLI_EOF
+    chmod 700 "$dir/bin/krishiv-host"
+    # The pointer a 0.1 installation's person knows; removed one release on. Removed first: writing through an
+    # old link would overwrite its target.
+    rm -f "$dir/krishiv"
+    # shellcheck disable=SC2016 # the pointer expands $0 and $@ when it runs, not here
+    printf '#!/bin/sh\nexec "$(dirname "$0")/bin/krishiv-host" "$@"\n' >"$dir/krishiv"
     chmod 700 "$dir/krishiv"
   else
     mkdir -p "$dir/bin"
     mv -f "$dl/bin/platformd" "$dir/bin/platformd"
+    ln -sf platformd "$dir/bin/krishiv-host"
     ln -sf bin/platformd "$dir/krishiv"
   fi
   say "cli: $dir/krishiv"

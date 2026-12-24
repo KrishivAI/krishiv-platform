@@ -59,24 +59,32 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "add_person",
     "add_totp_begin",
     "add_totp_finish",
+    "create_agent_credential",
     "create_compute_token",
     "create_my_token",
     "create_service_token",
     "create_statement_token",
     "create_ticket",
+    "decide_client_consent",
     "regenerate_my_recovery_codes",
     "reinvite_person",
     "reset_person_credentials",
 ];
 
-/// The `operationId`s of the authenticated `POST` routes whose request body carries a secret (a password, or a
-/// one-time code: six digits are guessed from their SHA-256 at once): the frame never keys them, so no fast hash of
-/// the body is stored (see the module documentation).
-pub const REQUEST_NOT_HASHED: &[&str] = &["add_totp_finish", "change_my_password"];
+/// The `operationId`s of the authenticated `POST` routes whose request body carries a secret (a password, a
+/// catalog secret's value, or a one-time code: six digits are guessed from their SHA-256 at once): the frame never
+/// keys them, so no fast hash of the body is stored (see the module documentation).
+pub const REQUEST_NOT_HASHED: &[&str] = &[
+    "add_totp_finish",
+    "change_my_password",
+    "create_secret",
+    "rotate_secret",
+];
 
 /// The `operationId`s of the `Public` `POST` routes whose answer carries a secret: the frame never keys them, as no
 /// `Public` entry is keyed (see the module documentation).
-pub const PUBLIC_SECRET_ANSWERS: &[&str] = &["issue_cli_token", "start_device_sign_in"];
+pub const PUBLIC_SECRET_ANSWERS: &[&str] =
+    &["issue_cli_token", "issue_mcp_token", "start_device_sign_in"];
 
 /// What the request presented, as the authentication layer found it: the routes that make or remove a credential
 /// refuse a token (see the module documentation).
@@ -174,6 +182,22 @@ pub enum TokenKind {
     Service,
     /// The CLI's token, from the device or the browser flow.
     Cli,
+    /// A service principal's short-lived token, made by the token-exchange grant from a trust rule.
+    Exchange,
+}
+
+impl TokenKind {
+    /// Every kind.
+    pub const ALL: [Self; 4] = [Self::Personal, Self::Service, Self::Cli, Self::Exchange];
+
+    /// Whether a token of this kind acts as a service principal rather than a person.
+    #[must_use]
+    pub const fn is_service(self) -> bool {
+        match self {
+            Self::Service | Self::Exchange => true,
+            Self::Personal | Self::Cli => false,
+        }
+    }
 }
 
 /// What a token may do: a cap on its holder's grants, never wider.

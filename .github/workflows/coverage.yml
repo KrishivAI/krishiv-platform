@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # The full coverage run of main: every test of the workspace, the slow database
-# and compute binaries included, under cargo-llvm-cov and nextest, with this run's own Postgres and MinIO (the
+# and compute binaries included, under cargo-llvm-cov and nextest, with this run's own Postgres, MinIO and Keycloak (the
 # `test-services` action `ci.yml`'s `rust` job also uses). It reports; it fails no pull request. The lcov file and a
 # per-file summary are artifacts, and the lcov file goes to Codecov (informational, `codecov.yml`).
 # Its own workflow, not a job of nightly.yml: nightly.yml calls ci.yml, whose jobs do not collect coverage, and an
@@ -66,18 +66,20 @@ jobs:
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
       - name: docker backend's test image
         timeout-minutes: 10
-        run: docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+        run: |
+          docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+          docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
       # `--ci` profile: a test over 60 seconds fails, as in the gate (instrumented code is slower: a test that fails
       # only here is reported by the failure issue, not loosened).
       - name: tests
         run: >-
           cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'not binary_id(krishiv-platform-computes::local)'
+          -E 'not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))'
       - name: cgroup-form tests
         run: >-
           .github/scripts/with-test-cgroup.sh
           cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'binary_id(krishiv-platform-computes::local)'
+          -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
       # What the report leaves out, each with its reason: tests and test support (they are not the product), the
       # xtask (repository tooling, run by its own tests), generated protobuf code and the example and bench folders.
       - name: Report
@@ -109,6 +111,9 @@ jobs:
       - name: remove the MinIO container
         if: always()
         run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+      - name: remove the Keycloak container
+        if: always()
+        run: if [ -n "${KEYCLOAK_CONTAINER:-}" ]; then docker rm -f "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true; fi
 
   # Codecov and the failure issue, on a hosted runner: it downloads the lcov file and runs no code of the workspace.
   report:

@@ -36,6 +36,7 @@
 use krishiv_platform_api::IfMatch;
 use krishiv_platform_store::owned::{self, OwnedKind};
 use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_types::names::{ResourceNameError, resource_name_key};
 use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -44,6 +45,9 @@ use crate::org::{Named, ServicePrincipal};
 use crate::principal_state::{
     self, Change, GRANTS_DELETE, set_workspace, workspace_setting, workspaces, workspaces_by_state,
 };
+
+/// The unique index that refuses a second service principal of one fold.
+const NAME_INDEX: &str = "principals_service_name";
 
 /// Why a change was not made; nothing was written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -61,13 +65,16 @@ pub enum Refused {
     /// `owned` (last) names live objects it owns of a registered kind.
     #[error("the service principal still holds {0:?}")]
     InUse(Vec<&'static str>),
-    /// A field is not valid (`400`): the field's name and the problem.
-    #[error("{field}: {problem}")]
-    Invalid {
-        /// The field.
-        field: &'static str,
-        /// What is wrong.
-        problem: String,
+    /// Another service principal has the name's fold (`409`); the name as asked.
+    #[error("a service principal named {0:?} exists")]
+    NameTaken(String),
+    /// The name is not one a resource takes (`400`): the name as asked and why.
+    #[error("{name:?}: {why}")]
+    Name {
+        /// The name as asked.
+        name: String,
+        /// The rule it breaks.
+        why: ResourceNameError,
     },
 }
 
@@ -143,6 +150,36 @@ pub async fn get(
     Ok(row.map(service_principal))
 }
 
+/// Whether another service principal than `except` has the fold `key`.
+async fn name_taken(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    key: &str,
+    except: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM principals WHERE org_id = $1 AND kind = 'service' AND name_key = $2 \
+         AND id IS DISTINCT FROM $3)",
+    )
+    .bind(org_id)
+    .bind(key)
+    .bind(except)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// A unique violation on [`NAME_INDEX`] (a create or rename that raced another) as [`Refused::NameTaken`].
+fn raced(error: sqlx::Error, name: &str) -> Result<Result<ServicePrincipal, Refused>, sqlx::Error> {
+    if error
+        .as_database_error()
+        .is_some_and(|d| d.constraint() == Some(NAME_INDEX))
+    {
+        Ok(Err(Refused::NameTaken(name.to_owned())))
+    } else {
+        Err(error)
+    }
+}
+
 /// Makes a service principal, active.
 ///
 /// # Errors
@@ -152,32 +189,39 @@ pub async fn create(
     org_id: Uuid,
     new: &Named,
 ) -> Result<Result<ServicePrincipal, Refused>, sqlx::Error> {
-    let name = match crate::setup::valid_name("name", &new.name) {
-        Ok(name) => name,
-        Err(problem) => {
-            return Ok(Err(Refused::Invalid {
-                field: "name",
-                problem,
+    let name = &new.name;
+    let key = match resource_name_key(name) {
+        Ok(key) => key,
+        Err(why) => {
+            return Ok(Err(Refused::Name {
+                name: name.clone(),
+                why,
             }));
         }
     };
+    if name_taken(conn, org_id, &key, None).await? {
+        return Ok(Err(Refused::NameTaken(name.clone())));
+    }
     let id = ServicePrincipalId::from_uuid(Uuid::new_v4());
-    let row: Row = sqlx::query_as(concat!(
+    let made: Result<Row, sqlx::Error> = sqlx::query_as(concat!(
         "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'service', $3, $4) RETURNING ",
         columns!(),
         ""
     ))
     .bind(org_id)
     .bind(id.as_uuid())
-    .bind(&name)
-    .bind(krishiv_platform_types::names::name_key(&name))
+    .bind(name)
+    .bind(&key)
     .fetch_one(&mut *conn)
-    .await?;
-    Ok(Ok(service_principal(row)))
+    .await;
+    match made {
+        Ok(row) => Ok(Ok(service_principal(row))),
+        Err(e) => raced(e, name),
+    }
 }
 
-/// Renames a service principal (a merge patch of [`Named`]); the same name keeps the version. The second value is
-/// whether a row was written.
+/// Renames a service principal (a merge patch of [`Named`]); the same name keeps the version, also a name older than the
+/// naming rules. The second value is whether a row was written.
 ///
 /// # Errors
 /// A database refusal.
@@ -188,23 +232,27 @@ pub async fn rename(
     if_match: &IfMatch,
     patch: &Named,
 ) -> Result<Result<(ServicePrincipal, bool), Refused>, sqlx::Error> {
-    let name = match crate::setup::valid_name("name", &patch.name) {
-        Ok(name) => name,
-        Err(problem) => {
-            return Ok(Err(Refused::Invalid {
-                field: "name",
-                problem,
-            }));
-        }
-    };
+    let name = &patch.name;
     let current = match locked(conn, org_id, id, Some(if_match), Lock::NoKey).await? {
         Ok(current) => current,
         Err(refused) => return Ok(Err(refused)),
     };
-    if current.name == name {
+    if current.name == *name {
         return Ok(Ok((current, false)));
     }
-    let row: Row = sqlx::query_as(concat!(
+    let key = match resource_name_key(name) {
+        Ok(key) => key,
+        Err(why) => {
+            return Ok(Err(Refused::Name {
+                name: name.clone(),
+                why,
+            }));
+        }
+    };
+    if name_taken(conn, org_id, &key, Some(id.as_uuid())).await? {
+        return Ok(Err(Refused::NameTaken(name.clone())));
+    }
+    let changed: Result<Row, sqlx::Error> = sqlx::query_as(concat!(
         "UPDATE principals SET name = $3, name_key = $4, version = version + 1 \
          WHERE org_id = $1 AND id = $2 RETURNING ",
         columns!(),
@@ -212,11 +260,14 @@ pub async fn rename(
     ))
     .bind(org_id)
     .bind(id.as_uuid())
-    .bind(&name)
-    .bind(krishiv_platform_types::names::name_key(&name))
+    .bind(name)
+    .bind(&key)
     .fetch_one(&mut *conn)
-    .await?;
-    Ok(Ok((service_principal(row), true)))
+    .await;
+    Ok(match changed {
+        Ok(row) => Ok((service_principal(row), true)),
+        Err(e) => raced(e, name)?.map(|sp| (sp, true)),
+    })
 }
 
 /// Deactivates a service principal and deletes its API tokens and MCP token ids (see the module doc). An already
@@ -255,7 +306,8 @@ pub async fn deactivate(
     Ok(Ok((sp, true)))
 }
 
-/// Makes a deactivated service principal active again; its deleted tokens stay deleted. An active one is answered
+/// Makes a deactivated service principal active again and records when (`reactivated_at`); its deleted tokens stay
+/// deleted, its trust rules are in force again. An active one is answered
 /// as it is; the second value is whether a row was written. `actor` is who did it, for the event.
 ///
 /// # Errors
@@ -274,6 +326,12 @@ pub async fn reactivate(
         return Ok(Ok((current, false)));
     }
     let sp = set_state(conn, org_id, id, "active").await?;
+    // A subject token issued before this is never exchanged: a token stolen before the deactivation stays out.
+    sqlx::query("UPDATE principals SET reactivated_at = now() WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(id.as_uuid())
+        .execute(&mut **conn)
+        .await?;
     principal_state::announce(conn, org_id, id.as_uuid(), actor, Change::Reactivated).await?;
     Ok(Ok((sp, true)))
 }
@@ -310,7 +368,7 @@ const HOLDINGS_WORKSPACE: &[(&str, &str)] = &[
     ),
 ];
 
-/// Deletes a service principal at the `If-Match` version, with its API tokens, MCP token ids and the organization
+/// Deletes a service principal at the `If-Match` version, with its API tokens, trust rules, MCP token ids and the organization
 /// grants on it. One that still holds grants, role bindings or memberships, or owns a live object of `kinds`, is
 /// [`Refused::InUse`] and nothing is written. The answer is the row as
 /// it was, for the handler's record. `actor` is who did it, for the `principal.state_changed` event.
@@ -356,11 +414,17 @@ pub async fn delete(
     if !held.is_empty() {
         return Ok(Err(Refused::InUse(held)));
     }
-    sqlx::query("DELETE FROM api_tokens WHERE org_id = $1 AND principal_id = $2")
-        .bind(org_id)
-        .bind(id.as_uuid())
-        .execute(&mut **conn)
-        .await?;
+    // Its trust rules go with it, and their exchange tokens with them (`ON DELETE CASCADE`).
+    for statement in [
+        "DELETE FROM api_tokens WHERE org_id = $1 AND principal_id = $2",
+        "DELETE FROM trust_rules WHERE org_id = $1 AND principal_id = $2",
+    ] {
+        sqlx::query(statement)
+            .bind(org_id)
+            .bind(id.as_uuid())
+            .execute(&mut **conn)
+            .await?;
+    }
     sqlx::query(
         "DELETE FROM org_grants WHERE org_id = $1 \
          AND object_type = 'service_principal' AND object_id = $2::text",

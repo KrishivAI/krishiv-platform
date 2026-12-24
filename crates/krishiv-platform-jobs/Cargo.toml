@@ -1,0 +1,36 @@
+[package]
+name = "krishiv-platform-jobs"
+description = "The jobs module: job definitions, runs and task attempts, the scheduler with leases."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { workspace = true }
+jiff = { workspace = true, features = ["serde", "tzdb-bundle-always"] }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
+krishiv-platform-types = { workspace = true }
+rustix = { workspace = true, features = ["time"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "time"] }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v7"] }
+
+[dev-dependencies]
+krishiv-platform-testkit = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+tower = { workspace = true, features = ["util"] }

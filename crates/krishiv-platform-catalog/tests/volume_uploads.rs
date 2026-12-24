@@ -6,22 +6,32 @@
 //! lost completion, an abort.
 
 use std::error::Error;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::commit_read::{CommitError, Target};
+use krishiv_platform_catalog::volumes::files;
 use krishiv_platform_catalog::volumes::handles::{self, HandleError};
+use krishiv_platform_catalog::volumes::moves::{Move, Moving, move_open};
 use krishiv_platform_catalog::volumes::staging::{self, StagingSwept};
+use krishiv_platform_catalog::volumes::upload_sweep::{PERIOD, TASK, UploadSweep};
 use krishiv_platform_catalog::volumes::uploads::{
     self, Asker, MAX_PLAN_PARTS, MIN_PART_BYTES, Plan, PlanError, Start, Started, Swept,
     UPLOAD_LIFETIME, UploadError, Uploader,
 };
+use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry,
-    ObjectStat, PartSpec, PartUrl, Prefix, StorageBackend, StorageError, UploadedPart, checksum,
+    ObjectStat, PartSpec, PartUrl, Prefix, StorageBackend, StorageError, StoredPart, UploadedPart,
+    checksum,
 };
 use krishiv_platform_ext_tests::http::put_to;
 use krishiv_platform_ext_tests::minio::Minio;
+use krishiv_platform_store::clock::{Clock as _, SystemClock};
+use krishiv_platform_store::queue;
+use krishiv_platform_testkit::ManualClock;
 use krishiv_platform_types::{PersonId, PlatformId, PrincipalKind, VolumeId};
 use sqlx::Row;
 use uuid::Uuid;
@@ -333,6 +343,53 @@ async fn an_expired_handle_takes_no_part_and_no_completion_but_aborts() -> TestR
 }
 
 #[tokio::test]
+async fn a_resume_names_the_parts_held_and_ends_with_the_upload() -> TestResult {
+    let (vol, folder) = setup().await?;
+    let first = vec![b'a'; 5 << 20];
+    let started = vol
+        .start_with(&folder.backend, "raw/a.bin", &[&first, b"tail"])
+        .await?;
+    let at = vol.at(&started);
+    let resume = async |asker: Asker<'static>| {
+        uploads::resume(&vol.db.store, &folder.backend, &at, &asker).await
+    };
+    let one = vol.part(&folder, &started, 1, &first).await?;
+    // Part 2 is missing, and a folder has no URL to send it to.
+    assert!(matches!(
+        resume(vol.asker()).await,
+        Err(UploadError::Storage(StorageError::Unsupported { .. }))
+    ));
+    let two = vol.part(&folder, &started, 2, b"tail").await?;
+    let open = resume(vol.asker()).await?;
+    assert_eq!(open.path, "raw/a.bin");
+    assert_eq!(open.expires_at_micros, started.handle.expires_at_micros);
+    assert_eq!(open.parts, [spec(1, &first), spec(2, b"tail")]);
+    assert_eq!(open.stored, [(1, one.etag.clone()), (2, two.etag.clone())]);
+    assert!(open.missing.is_empty());
+
+    let other = Asker {
+        principal_id: Uuid::new_v4(),
+        ..vol.asker()
+    };
+    assert!(matches!(
+        resume(other).await,
+        Err(UploadError::Handle(HandleError::Absent))
+    ));
+
+    // The store completed the upload and the answer was lost: nothing is left to send.
+    let (request, key) = request(&vol, &started)?;
+    folder
+        .backend
+        .complete_upload(&request, &key, &started.upload_id, &[one, two])
+        .await?;
+    assert!(matches!(
+        resume(vol.asker()).await,
+        Err(UploadError::Handle(HandleError::Ended))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn another_principal_finds_no_upload() -> TestResult {
     let (vol, folder) = setup().await?;
     let started = vol.start(&folder.backend, "a.bin").await?;
@@ -544,6 +601,142 @@ async fn the_sweep_counts_no_abort_another_call_overtook() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn the_sweep_s_loop_aborts_a_day_old_upload_once_a_period() -> TestResult {
+    let (vol, folder) = setup().await?;
+    let stale = vol.start(&folder.backend, "old.bin").await?;
+    let fresh = vol.start(&folder.backend, "new.bin").await?;
+    vol.expire(stale.handle.id).await?;
+    let clock = Arc::new(ManualClock::at(Timestamp::now()));
+    let backend = Arc::new(FolderBackend::new(&folder.root));
+    let store = vol.db.store.clone();
+    let sweep = UploadSweep::new(store, clock.clone(), backend, Uuid::new_v4());
+    sweep.start().await?;
+
+    let pass = sweep.pass().await?;
+    assert_eq!((pass.standby, pass.lost, pass.aborted), (false, false, 1));
+    assert!(pass.unswept.is_empty(), "{pass:?}");
+    assert_eq!(vol.state(stale.handle.id).await?, "void");
+    assert_eq!(vol.state(fresh.handle.id).await?, "open");
+
+    // Nothing more until the period has passed.
+    vol.expire(fresh.handle.id).await?;
+    assert!(sweep.pass().await?.standby);
+    assert_eq!(vol.state(fresh.handle.id).await?, "open");
+    clock.advance(PERIOD);
+    assert_eq!(sweep.pass().await?.aborted, 1);
+    assert_eq!(vol.state(fresh.handle.id).await?, "void");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_upload_the_store_will_not_abort_stays_for_the_next_pass() -> TestResult {
+    let (vol, folder) = setup().await?;
+    let stale = vol.start(&folder.backend, "a.bin").await?;
+    vol.expire(stale.handle.id).await?;
+    let clock = Arc::new(ManualClock::at(Timestamp::now()));
+    let refusing = Arc::new(Refuses { folder: &folder });
+    let store = vol.db.store.clone();
+    let sweep = UploadSweep::new(store.clone(), clock.clone(), refusing, Uuid::new_v4());
+    sweep.start().await?;
+    let pass = sweep.pass().await?;
+    assert_eq!((pass.lost, pass.aborted), (false, 0));
+    let [left] = pass.unswept.as_slice() else {
+        return Err(format!("one workspace is left: {pass:?}").into());
+    };
+    assert_eq!((left.org_id, left.workspace_id), (vol.org, vol.ws));
+    assert!(left.failed == 1 && left.error.is_none(), "{left:?}");
+    assert_eq!(vol.state(stale.handle.id).await?, "open");
+
+    clock.advance(PERIOD);
+    let working = Arc::new(FolderBackend::new(&folder.root));
+    let next = UploadSweep::new(store, clock, working, Uuid::new_v4());
+    assert_eq!(next.pass().await?.aborted, 1);
+    assert_eq!(vol.state(stale.handle.id).await?, "void");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sweep_that_lost_its_lease_stops() -> TestResult {
+    let (vol, folder) = setup().await?;
+    let stale = vol.start(&folder.backend, "a.bin").await?;
+    vol.expire(stale.handle.id).await?;
+    let taken = Arc::new(TakenOver {
+        folder: &folder,
+        vol: &vol,
+    });
+    let store = vol.db.store.clone();
+    let lease = SignedDuration::from_millis(60);
+    let sweep = UploadSweep::new(store, Arc::new(SystemClock), taken, Uuid::new_v4())
+        .with_timing(lease, Duration::from_millis(20));
+    sweep.start().await?;
+    // The abort never answers: only the lost lease ends the pass.
+    let pass = tokio::time::timeout(Duration::from_secs(30), sweep.pass()).await??;
+    assert!(pass.lost && pass.aborted == 0, "{pass:?}");
+    assert_eq!(vol.state(stale.handle.id).await?, "open");
+    Ok(())
+}
+
+/// A folder store that refuses every abort.
+struct Refuses<'a> {
+    folder: &'a Folder,
+}
+
+/// A file that moved to an upload's path took it: the upload gets no more URLs, and its abort still works.
+#[tokio::test]
+async fn an_upload_whose_path_was_taken_has_ended() -> TestResult {
+    let (vol, folder) = setup().await?;
+    let moving = vol.start(&folder.backend, "raw/b.bin").await?;
+    let parts = [vol.part(&folder, &moving, 1, b"abc").await?];
+    uploads::complete(
+        &vol.db.store,
+        &folder.backend,
+        &vol.at(&moving),
+        &vol.asker(),
+        &parts,
+    )
+    .await?;
+    let started = vol
+        .start_with(&folder.backend, "raw/a.bin", &[b"tail"])
+        .await?;
+    let at = vol.at(&started);
+
+    // The other file moves to the path of the upload that has not ended.
+    let (from, to) = (FilePath::new("raw/b.bin")?, FilePath::new("raw/a.bin")?);
+    let mut tx = vol.db.store.workspace(vol.org, vol.ws).await?;
+    let file = files::find(&mut tx, vol.volume, &from)
+        .await?
+        .ok_or("no file")?;
+    drop(tx);
+    let change = Move {
+        volume_id: vol.volume,
+        what: Moving::File {
+            from,
+            to,
+            if_version: file.version_token,
+        },
+        principal_id: vol.person,
+    };
+    let backend = Arc::new(folder.backend.clone());
+    let (tx, moved) = move_open(&vol.db.store, vol.org, vol.ws, &backend, &change).await?;
+    tx.commit().await?;
+    assert_eq!(moved.file_id, Some(moving.handle.file_id));
+
+    let resumed = uploads::resume(&vol.db.store, &folder.backend, &at, &vol.asker()).await;
+    assert!(
+        matches!(resumed, Err(UploadError::Handle(HandleError::Ended))),
+        "{resumed:?}"
+    );
+    uploads::abort(&vol.db.store, &folder.backend, &at, &vol.asker()).await?;
+    Ok(())
+}
+
+/// A folder store whose `abort_upload` gives the sweep's lease to another worker, then never answers.
+struct TakenOver<'a> {
+    folder: &'a Folder,
+    vol: &'a Vol,
+}
+
 /// A folder store whose `abort_upload` first lets a `:complete` commit the upload.
 struct CommitsFirst<'a> {
     folder: &'a Folder,
@@ -600,6 +793,46 @@ impl Race for EndsFirst<'_> {
     }
 }
 
+impl Race for Refuses<'_> {
+    fn folder(&self) -> &Folder {
+        self.folder
+    }
+    async fn race(&self) -> Result<(), Box<dyn Error>> {
+        Err("refused".into())
+    }
+}
+
+impl Race for TakenOver<'_> {
+    fn folder(&self) -> &Folder {
+        self.folder
+    }
+    async fn race(&self) -> Result<(), Box<dyn Error>> {
+        let lease = SignedDuration::from_hours(1);
+        // The claim skips a locked row, and the sweep's renewals lock it briefly (the first one as the pass starts):
+        // like a worker's next tick, try again until the lapsed lease is taken.
+        let mut tries = 0;
+        let tx = loop {
+            let mut tx = self.vol.db.store.cross_organization().await?;
+            let later = SystemClock.now() + SignedDuration::from_hours(1);
+            let names = [TASK.to_owned()];
+            let claim = queue::claim(&mut tx, &names, Uuid::new_v4(), later, lease);
+            if claim.await?.is_some() {
+                break tx;
+            }
+            tx.rollback().await?;
+            tries += 1;
+            if tries == 400 {
+                return Err("the lapsed lease is never free".into());
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        // The row stays locked past a renewal: the renewal waits for this transaction, which must still be polled.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx.commit().await?;
+        std::future::pending().await
+    }
+}
+
 macro_rules! racing_backend {
     ($ty:ident) => {
         impl StorageBackend for $ty<'_> {
@@ -620,6 +853,19 @@ macro_rules! racing_backend {
             }
             async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
                 self.folder().backend.sha256(key, max).await
+            }
+
+            async fn read_range(
+                &self,
+                key: &Prefix,
+                etag: &str,
+                offset: u64,
+                len: u64,
+            ) -> Result<Vec<u8>, StorageError> {
+                self.folder()
+                    .backend
+                    .read_range(key, etag, offset, len)
+                    .await
             }
             async fn put_new(
                 &self,
@@ -668,6 +914,17 @@ macro_rules! racing_backend {
                     .put_part(request, key, upload_id, part, body)
                     .await
             }
+            async fn list_parts(
+                &self,
+                request: &KeyRequest,
+                key: &Prefix,
+                upload_id: &str,
+            ) -> Result<Vec<StoredPart>, StorageError> {
+                self.folder()
+                    .backend
+                    .list_parts(request, key, upload_id)
+                    .await
+            }
             async fn complete_upload(
                 &self,
                 request: &KeyRequest,
@@ -704,6 +961,8 @@ macro_rules! racing_backend {
 
 racing_backend!(CommitsFirst);
 racing_backend!(EndsFirst);
+racing_backend!(Refuses);
+racing_backend!(TakenOver);
 
 fn ext(e: krishiv_platform_ext_tests::Error) -> Box<dyn Error> {
     e

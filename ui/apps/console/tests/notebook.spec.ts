@@ -3,9 +3,9 @@
 // Notebook page: the notebook opens from the relay with an `edit`
 // ticket and no cookie; SQL, Python and Markdown cells show; Jupyter's command keys add, change and delete cells;
 // an edit is saved within 5 s with the version read as `If-Match`, code only; a stale version stops the saving with
-// "Reload"; someone else editing opens it read-only with their name; a SQL cell runs on the notebook session's
-// Connect session and shows its rows. Piece 4: Versions lists the kept versions, opens one read-only and restores it
-// over the head's token.
+// "Reload"; someone else editing opens it read-only with their name; a SQL cell runs as a statement of its own, shows
+// its rows and stores them with a `run` ticket; a stored result shows at the next open, a running one is followed.
+// Piece 4: Versions lists the kept versions, opens one read-only and restores it over the head's token.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
@@ -19,6 +19,7 @@ import {
   stubApi,
   type Overrides,
 } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 type Json = Record<string, unknown>;
 const FILE = NB_FILE;
@@ -38,7 +39,12 @@ type Relay = {
 
 async function open(
   page: Page,
-  opts: { ticket?: { status: number; json: Json }; overrides?: Overrides; refuseSave?: Json } = {},
+  opts: {
+    ticket?: { status: number; json: Json };
+    overrides?: Overrides;
+    refuseSave?: Json;
+    before?: () => Promise<unknown>;
+  } = {},
 ): Promise<Relay> {
   const relay: Relay = {
     reads: [],
@@ -145,6 +151,7 @@ async function open(
       });
     },
   );
+  await opts.before?.();
   await page.goto(`/w/acme/notebooks/${FILE}`);
   await stubs.settled();
   await expect(page.getByRole("heading", { level: 1, name: "late devices" })).toBeVisible();
@@ -219,7 +226,7 @@ test("command keys add, change and delete cells as in Jupyter", async ({ page })
   await expect(cells(page).nth(1)).toBeFocused();
 });
 
-test("a SQL cell runs on the notebook session's Connect session and shows its rows", async ({ page }) => {
+test("a SQL cell runs as a statement of its own and shows its rows", async ({ page }) => {
   const relay = await open(page);
   await page.getByRole("textbox", { name: "Cell 2 text" }).click();
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -235,8 +242,209 @@ test("a SQL cell runs on the notebook session's Connect session and shows its ro
     "/w/acme/queries/q_7f3a91",
   );
   expect(relay.statements).toEqual([
-    { text: "SELECT device_id FROM samples.fleet.devices", compute: "default", session_id: "cs-7f3a", wait_timeout: 0 },
+    { text: "SELECT device_id FROM samples.fleet.devices", compute: "default", wait_timeout: 0 },
   ]);
+});
+
+/** The relay's store of SQL cells' outputs: what the page wrote, and the objects an open reads. */
+function outputStore(page: Page, objects: Json[] = []) {
+  const writes: { cell: string | null; auth?: string; cookie?: string; match?: string; body: Json }[] = [];
+  const store = {
+    writes,
+    objects,
+    route: () =>
+      page.route(
+        (url) => url.pathname === `/k/notebooks/${FILE}/outputs`,
+        async (route: Route) => {
+          const req = route.request();
+          if (req.method() !== "PUT") return route.fulfill({ json: { cells: store.objects } });
+          const h = await req.allHeaders();
+          writes.push({
+            cell: new URL(req.url()).searchParams.get("cell"),
+            auth: h["authorization"],
+            cookie: h["cookie"],
+            match: h["if-match"] ?? h["if-none-match"],
+            body: JSON.parse(req.postData() ?? "{}") as Json,
+          });
+          return route.fulfill({ json: { object_version: `o${writes.length}` } });
+        },
+      ),
+  };
+  return store;
+}
+const SQL_CELL = { cell_id: "q1", execution: "st-0", state: "done", object_version: "o0", source_hash: "other" };
+
+test("a SQL cell's result is stored with a run ticket, when it starts and when it ends", async ({ page }) => {
+  const store = outputStore(page);
+  const relay = await open(page, { before: store.route });
+  await runCellN(page, 1);
+  await expect(page.getByText("Done in 1.4 s")).toBeVisible();
+  await expect.poll(() => store.writes.length).toBe(2);
+  const [start, end] = store.writes;
+  expect(start).toMatchObject({
+    cell: "q1",
+    match: "*",
+    body: { execution: "st-1", state: "running", outputs: [] },
+  });
+  expect(end).toMatchObject({ match: '"o1"', body: { execution: "st-1", state: "done" } });
+  expect(JSON.stringify(end!.body)).toContain("dev-04417");
+  expect(relay.tickets.map((t) => t.right)).toEqual(["edit", "run", "run"]);
+  expect(relay.tickets.every((t) => !("kernel_id" in t))).toBe(true);
+  for (const w of store.writes) expect(w).toMatchObject({ auth: expect.stringMatching(/^Bearer nbt-/) });
+  for (const w of store.writes) expect(w.cookie).toBeUndefined();
+});
+
+test("a stored SQL result shows at the open, from an earlier version; a running one is followed and stored", async ({
+  page,
+}) => {
+  const table = {
+    output_type: "display_data",
+    data: {
+      "application/vnd.dataresource+json": {
+        schema: { fields: [{ name: "n", type: "BIGINT" }] },
+        data: [["7"], ["8"]],
+      },
+    },
+    metadata: {},
+  };
+  const store = outputStore(page, [{ ...SQL_CELL, outputs: [table] }]);
+  const relay = await open(page, { before: store.route });
+  const out = page.getByRole("region", { name: "Result of cell 2" });
+  await expect(out.getByRole("row").nth(1)).toHaveText("7");
+  await expect(cells(page).nth(1)).toContainText("Showing the first 2 rows");
+  await expect(cells(page).nth(1)).toContainText("earlier version");
+  expect(relay.statements).toEqual([]);
+
+  store.objects = [{ ...SQL_CELL, state: "running", outputs: [] }];
+  await page.reload();
+  await expect(out.getByRole("row").nth(1)).toHaveText("dev-04417");
+  await expect.poll(() => store.writes.length).toBe(1);
+  expect(store.writes[0]).toMatchObject({ match: '"o0"', body: { execution: "st-0", state: "done" } });
+  expect(relay.statements).toEqual([]);
+});
+
+/** A stored table of `columns` columns, as the relay gives it. */
+function storedTable(columns: number): Json {
+  const names = Array.from({ length: columns }, (_, i) => `reading_${i + 1}`);
+  return {
+    output_type: "display_data",
+    data: {
+      "application/vnd.dataresource+json": {
+        schema: { fields: names.map((name) => ({ name, type: "BIGINT" })) },
+        data: [names.map(() => "90071992547409931"), names.map(() => null)],
+      },
+    },
+    metadata: {},
+  };
+}
+
+test("a SQL cell's output fits every screen size, light and dark", async ({ page }) => {
+  test.slow();
+  const store = outputStore(page, [{ ...SQL_CELL, outputs: [storedTable(1)] }]);
+  await open(page, { before: store.route });
+  const out = cells(page).nth(1).locator(".nb-out");
+  await expect(out).toContainText("earlier version");
+  await expect(out).toContainText("Showing the first 2 rows");
+  await fitsEverywhere(page, out);
+
+  // A failure whose message holds a name too long for a phone.
+  const evalue = `The table ${"samples.fleet.".repeat(6)}device_readings_by_hour_and_region cannot be found.`;
+  store.objects = [
+    { ...SQL_CELL, state: "error", outputs: [{ output_type: "error", ename: "X", evalue, traceback: [] }] },
+  ];
+  await page.reload();
+  await expect(out).toContainText("cannot be found");
+  await fitsEverywhere(page, out);
+});
+
+test("a wide result scrolls in its own box, not the page", async ({ page }) => {
+  const store = outputStore(page, [{ ...SQL_CELL, outputs: [storedTable(40)] }]);
+  await open(page, { before: store.route });
+  const grid = page.getByRole("region", { name: "Result of cell 2" });
+  for (const [width, height] of [
+    [360, 780],
+    [1440, 900],
+    [5120, 1440],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(grid).toBeVisible();
+    const at = await grid.evaluate((el) => ({
+      page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      right: el.getBoundingClientRect().right,
+      inside: el.scrollWidth > el.clientWidth,
+    }));
+    expect(at.page, `${width}`).toBe(0);
+    expect(at.right, `${width}`).toBeLessThanOrEqual(width);
+    expect(at.inside, `${width}`).toBe(true);
+  }
+});
+
+test("a SQL cell runs without a notebook session, and says when its result could not be stored", async ({ page }) => {
+  const relay = await open(page, { overrides: { [`POST ${SESSIONS}`]: { status: 503, json: {} } } });
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}/outputs`,
+    (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 503, json: {} }) : route.fallback()),
+  );
+  await runCellN(page, 1);
+  await expect(page.getByRole("region", { name: "Result of cell 2" }).getByRole("row")).toHaveCount(3);
+  await expect(cells(page).nth(1)).toContainText("This result could not be stored.");
+  expect(relay.statements).toHaveLength(1);
+});
+
+test("a followed run whose result is gone says so, and Clear takes a stored result away", async ({ page }) => {
+  const store = outputStore(page, [{ ...SQL_CELL, state: "running", outputs: [] }]);
+  await open(page, { before: store.route });
+  await page.route(
+    (url) => url.pathname.endsWith("/statements/st-0"),
+    (route) => route.fulfill({ status: 404, json: { error: { code: "not_found", message: "no such statement" } } }),
+  );
+  await page.reload();
+  const sql = cells(page).nth(1);
+  await expect(sql).toContainText("This run's result was not kept. Run the cell again to see it.");
+  expect(store.writes.every((w) => w.body.execution === "st-0")).toBe(true);
+
+  const cleared: (string | null)[] = [];
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}/outputs`,
+    (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      cleared.push(new URL(route.request().url()).searchParams.get("cell"));
+      return route.fulfill({ status: 204 });
+    },
+  );
+  await sql.getByRole("button", { name: "Clear this cell's output" }).click();
+  await expect(sql).not.toContainText("was not kept");
+  expect(cleared).toEqual(["q1"]);
+});
+
+test("a setting says it lasts for its cell only", async ({ page }) => {
+  await open(page);
+  const sql = cells(page).nth(1);
+  await sql.getByRole("textbox").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("USE samples.fleet");
+  await runCellN(page, 1);
+  await expect(sql).toContainText("Settings, USE and temporary views last for this cell only.");
+});
+
+test("a notebook session the server ended is opened again without a word", async ({ page }) => {
+  const relay = await open(page, {
+    refuseSave: { code: "KRISHIV_NOTEBOOK_CHANGED", class: "conflict", message: "changed" },
+    overrides: {
+      [`GET ${SESSIONS}/nbs_1`]: {
+        status: 410,
+        json: { error: { code: "gone", class: "KRISHIV_NOTEBOOK_SESSION_RESTARTED", message: "restarted" } },
+      },
+    },
+  });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await expect(page.getByRole("alert")).toContainText("This notebook changed", { timeout: 7_000 });
+  relay.refuseSave = undefined;
+  const opened = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === SESSIONS);
+  await page.getByRole("button", { name: "Reload" }).click();
+  await opened;
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("a stale version stops the saving until Reload", async ({ page }) => {
@@ -491,7 +699,7 @@ test("a refused move to another compute says so, and cells run where the session
       if (route.request().method() !== "PATCH") return route.fallback();
       moves.push(JSON.parse(route.request().postData() ?? "{}"));
       if (refuse) return route.fulfill({ status: 503, json: {} });
-      return route.fulfill({ json: { ...NOTEBOOK_SESSION, compute: "etl-m", connect_session_id: "cs-new" } });
+      return route.fulfill({ json: { ...NOTEBOOK_SESSION, compute: "etl-m" } });
     },
   );
   const toolbar = page.getByRole("toolbar");
@@ -501,7 +709,7 @@ test("a refused move to another compute says so, and cells run where the session
   await expect(alert).toContainText("It still runs on default.");
   await runCellN(page, 1);
   await expect.poll(() => relay.statements.length).toBe(1);
-  expect(relay.statements[0]).toMatchObject({ compute: "default", session_id: "cs-7f3a" });
+  expect(relay.statements[0]).toMatchObject({ compute: "default" });
   await expect(page.getByText("Done in 1.4 s")).toBeVisible();
 
   refuse = false;
@@ -510,7 +718,7 @@ test("a refused move to another compute says so, and cells run where the session
   await expect.poll(() => moves).toEqual([{ compute: "etl-m" }, { compute: "etl-m" }]);
   await runCellN(page, 1);
   await expect.poll(() => relay.statements.length).toBe(2);
-  expect(relay.statements[1]).toMatchObject({ compute: "etl-m", session_id: "cs-new" });
+  expect(relay.statements[1]).toMatchObject({ compute: "etl-m" });
 });
 
 test("closing the tab with unsaved edits asks first; with none it does not", async ({ page }) => {

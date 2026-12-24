@@ -7,7 +7,7 @@
 //! is never typed wrongly in silence. One shape is loose on purpose: an object with its own `properties` inside
 //! another schema is `dict[str, Any]`, because it has no name to give a class.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -22,8 +22,10 @@ const IGNORED: &[&str] = &[
     "example",
     "examples",
     "format",
+    "maxItems",
     "maxLength",
     "maximum",
+    "minItems",
     "minLength",
     "minimum",
     "not",
@@ -39,6 +41,7 @@ const TYPED: &[&str] = &[
     "enum",
     "items",
     "oneOf",
+    "prefixItems",
     "properties",
     "required",
     "type",
@@ -91,14 +94,27 @@ fn python(document: &Value) -> Result<String, String> {
     );
     // Classes first, a base before its child, then the aliases. Python evaluates both at once, so the references
     // in them are quoted.
-    let mut classes = BTreeMap::new();
+    let mut classes: BTreeMap<String, Class> = BTreeMap::new();
     let mut aliases = String::new();
     let mut names: Vec<&String> = schemas.keys().collect();
     names.sort_unstable();
     for name in names {
         let schema = object(&schemas[name], name)?;
         if let Some(parts) = object_parts(schema, name)? {
-            classes.insert(name.as_str(), typed_dict(name, schema, &parts)?);
+            add_class(&mut classes, name, typed_dict(name, schema, &parts)?)?;
+        } else if let Some(variants) = tagged_variants(schema, name)? {
+            let mut types = Vec::new();
+            for (class, variant) in variants {
+                if schemas.contains_key(&class) {
+                    return Err(format!(
+                        "{name}: its variant `{class}` is a schema's name too"
+                    ));
+                }
+                types.push(format!("\"{class}\""));
+                let dict = typed_dict(&class, variant, &[variant])?;
+                add_class(&mut classes, &class, dict)?;
+            }
+            let _ = write!(aliases, "\n{name}: TypeAlias = {}\n", union(types));
         } else {
             let ty = type_of(schema, name)?;
             let _ = write!(aliases, "\n{name}: TypeAlias = {ty}\n");
@@ -110,7 +126,8 @@ fn python(document: &Value) -> Result<String, String> {
     }
     out.push_str(&aliases);
     out.push_str("\n\n__all__ = [\n    \"OPERATIONS\",\n");
-    for name in schemas.keys().collect::<std::collections::BTreeSet<_>>() {
+    let exported: BTreeSet<&String> = schemas.keys().chain(classes.keys()).collect();
+    for name in exported {
         let _ = writeln!(out, "    \"{name}\",");
     }
     out.push_str("]\n");
@@ -137,11 +154,53 @@ struct Class {
     bases: Vec<String>,
 }
 
+fn add_class(
+    classes: &mut BTreeMap<String, Class>,
+    name: &str,
+    class: Class,
+) -> Result<(), String> {
+    match classes.insert(name.to_owned(), class) {
+        Some(_) => Err(format!("{name}: two classes of this name")),
+        None => Ok(()),
+    }
+}
+
+/// The name of a class and the schema it is made from.
+type NamedSchema<'a> = (String, &'a Map<String, Value>);
+
+/// The variants of a `oneOf` told apart by a `type` of one value, each with its class name (`Viz` and `bar_chart`
+/// give `VizBarChart`); `None` for any other schema.
+fn tagged_variants<'a>(
+    schema: &'a Map<String, Value>,
+    name: &str,
+) -> Result<Option<Vec<NamedSchema<'a>>>, String> {
+    let Some(choices) = schema.get("oneOf").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let mut variants = Vec::new();
+    for choice in choices {
+        let tag = choice
+            .pointer("/properties/type/enum")
+            .and_then(Value::as_array);
+        let Some([Value::String(tag)]) = tag.map(Vec::as_slice) else {
+            return Ok(None);
+        };
+        let mut class = name.to_owned();
+        for word in tag.split(|c: char| !c.is_ascii_alphanumeric()) {
+            let mut letters = word.chars();
+            class.extend(letters.next().map(|c| c.to_ascii_uppercase()));
+            class.push_str(letters.as_str());
+        }
+        variants.push((class, object(choice, name)?));
+    }
+    Ok(Some(variants))
+}
+
 /// Writes `name` after its bases, once. `open` holds the children that asked for it.
 fn write_class<'a>(
     out: &mut String,
     name: &'a str,
-    classes: &'a BTreeMap<&str, Class>,
+    classes: &'a BTreeMap<String, Class>,
     written: &mut Vec<&'a str>,
     open: &mut Vec<&'a str>,
 ) -> Result<(), String> {
@@ -311,9 +370,18 @@ fn simple(name: &str, schema: &Map<String, Value>, at: &str) -> Result<String, S
         "integer" => "int".to_owned(),
         "number" => "float".to_owned(),
         "null" => "None".to_owned(),
-        "array" => match schema.get("items") {
-            Some(items) => format!("list[{}]", type_of(object(items, at)?, at)?),
-            None => "list[Any]".to_owned(),
+        "array" => match (schema.get("prefixItems"), schema.get("items")) {
+            // A tuple: JSON decodes it to a list, so it is a list of any of its positions' types.
+            (Some(Value::Array(prefix)), None | Some(Value::Bool(false))) => {
+                let types = prefix
+                    .iter()
+                    .map(|p| type_of(object(p, at)?, at))
+                    .collect::<Result<Vec<_>, _>>()?;
+                format!("list[{}]", union(types))
+            }
+            (Some(_), _) => return Err(format!("{at}: `prefixItems` in a shape with no type")),
+            (None, Some(items)) => format!("list[{}]", type_of(object(items, at)?, at)?),
+            (None, None) => "list[Any]".to_owned(),
         },
         "object" => match schema.get("additionalProperties") {
             Some(values @ Value::Object(map)) if !map.is_empty() => {

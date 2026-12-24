@@ -16,6 +16,7 @@ import {
   sizeLine,
   STATES,
   stateView,
+  stoppedRun,
   takesSessions,
   type Compute,
   type ComputeSize,
@@ -87,11 +88,23 @@ describe("rights and the row's action (stop MANAGE)", () => {
     expect(rowAction(row({ state: "stopping", privileges: p }))).toBeNull();
     expect(rowAction(row({ state: "failed", privileges: p }))).toBe("start");
   });
-  it("a refusal other than stopped_by_user hides Start; Start lifts stopped_by_user", () => {
+  it("Start lifts stopped_by_user and crash_loop; any other refusal hides it", () => {
     const p = ["RUN"];
     expect(rowAction(row({ state: "stopped", privileges: p, start_refusal: "stopped_by_user" }))).toBe("start");
     expect(rowAction(row({ state: "stopped", privileges: p, start_refusal: "quota" }))).toBeNull();
-    expect(rowAction(row({ state: "failed", privileges: p, start_refusal: "crash_loop" }))).toBeNull();
+    expect(rowAction(row({ state: "failed", privileges: p, start_refusal: "crash_loop" }))).toBe("start");
+    expect(rowAction(row({ state: "failed", privileges: p, start_refusal: "certificate_unavailable" }))).toBeNull();
+    expect(rowAction(row({ state: "failed", privileges: ["USE"], start_refusal: "crash_loop" }))).toBeNull();
+  });
+  it("a run refused by a stopped compute names it only when Start helps", () => {
+    const failure = { class: "KRISHIV_COMPUTE_STOPPED" };
+    const crashed = row({ state: "failed", privileges: ["USE", "RUN"], start_refusal: "crash_loop" }) as Compute;
+    expect(stoppedRun(failure, crashed)).toBe(crashed);
+    expect(stoppedRun({ class: "UNRESOLVED_COLUMN" }, crashed)).toBeNull();
+    expect(stoppedRun(undefined, crashed)).toBeNull();
+    expect(stoppedRun(failure, null)).toBeNull();
+    expect(stoppedRun(failure, { ...crashed, privileges: ["USE"] })).toBeNull();
+    expect(stoppedRun(failure, { ...crashed, start_refusal: "quota" })).toBeNull();
   });
   it("a registered compute is not ours to stop", () => {
     expect(rowAction(row({ state: "running", privileges: ["MANAGE"], backend: "registered" }))).toBeNull();
@@ -159,17 +172,15 @@ describe("views are read only while a member takes sessions", () => {
 });
 
 describe("the detail's tabs", () => {
-  const all = ["overview", "sessions", "workload", "advisor", "events", "settings"];
-  it("shows Advisor with MANAGE only", () => {
-    expect(detailTabs({ privileges: ["USE", "RUN", "MANAGE"], backend: "docker" })).toEqual(all);
-    expect(detailTabs({ privileges: ["USE", "RUN"], backend: "docker" })).toEqual(all.filter((t) => t !== "advisor"));
+  const open = { sessions: true, workload: true, events: true, roots: true };
+  const docker = { backend: "docker" } as const;
+  it("are all there once the server answers their routes", () => {
+    expect(detailTabs(docker, open)).toEqual(["overview", "sessions", "workload", "events", "settings"]);
   });
-  it("gives a registered compute neither Workload nor Advisor", () => {
-    expect(detailTabs({ privileges: ["USE", "RUN", "MANAGE"], backend: "registered" })).toEqual([
-      "overview",
-      "sessions",
-      "events",
-      "settings",
-    ]);
+  it.each(["sessions", "workload", "events"] as const)("leave out %s while its route is not served", (part) => {
+    expect(detailTabs(docker, { ...open, [part]: false })).not.toContain(part);
+  });
+  it("give a registered compute no Workload", () => {
+    expect(detailTabs({ backend: "registered" }, open)).toEqual(["overview", "sessions", "events", "settings"]);
   });
 });

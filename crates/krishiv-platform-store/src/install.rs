@@ -18,11 +18,21 @@ pub const DEFAULT_LABEL: &str = "local";
 /// the same key. Read by [`crate::Store::oidc_state_key`].
 pub const OIDC_STATE_KEY: &str = "oidc.state_key";
 
-/// 32 random bytes in unpadded base64url, the candidate [`OIDC_STATE_KEY`] when none is stored.
-fn fresh_state_key() -> Result<String, StoreError> {
+/// The `install_settings` key of the key that marks `platformd`'s own copies of a volume's files, in
+/// [`OIDC_STATE_KEY`]'s form: drawn by the first start that finds none and never changed, so a
+/// copy whose answer was lost is known again after a restart. Read by [`volume_copy_key`].
+pub const VOLUME_COPY_KEY: &str = "volumes.copy_key";
+
+/// The `install_settings` key of the key product analytics hashes a principal and a session with
+/// (HMAC-SHA256), in [`OIDC_STATE_KEY`]'s form: drawn by the first start that finds none and never changed, so
+/// one actor keeps one hash across restarts and replicas. Read by [`analytics_actor_key`].
+pub const ANALYTICS_ACTOR_KEY: &str = "analytics.actor_key";
+
+/// 32 random bytes in unpadded base64url, the candidate for a key none is stored of.
+fn fresh_key() -> Result<String, StoreError> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes)
-        .map_err(|e| StoreError::Schema(format!("no randomness for the OIDC state key: {e}")))?;
+        .map_err(|e| StoreError::Schema(format!("no randomness for a key of the install: {e}")))?;
     use base64::Engine as _;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
@@ -90,12 +100,44 @@ pub async fn init_identity(
     })?;
     let region = keep(tx, "region", region, DEFAULT_LABEL).await?;
     let cell = keep(tx, "cell", cell, DEFAULT_LABEL).await?;
-    keep(tx, OIDC_STATE_KEY, None, &fresh_state_key()?).await?;
+    keep(tx, OIDC_STATE_KEY, None, &fresh_key()?).await?;
     Ok(InstallIdentity {
         org_id,
         region,
         cell,
     })
+}
+
+/// The key of [`VOLUME_COPY_KEY`], drawn when the install has none. Two first starts at once get the same one.
+///
+/// # Errors
+/// The database; [`StoreError::Schema`] for a stored value that is not 32 bytes of unpadded base64url.
+pub async fn volume_copy_key(tx: &mut CrossOrgTx) -> Result<[u8; 32], StoreError> {
+    let stored = keep(tx, VOLUME_COPY_KEY, None, &fresh_key()?).await?;
+    decode_key(VOLUME_COPY_KEY, &stored)
+}
+
+/// The key of [`ANALYTICS_ACTOR_KEY`], drawn when the install has none. Two first starts at once get the same one.
+///
+/// # Errors
+/// The database; [`StoreError::Schema`] for a stored value that is not 32 bytes of unpadded base64url.
+pub async fn analytics_actor_key(tx: &mut CrossOrgTx) -> Result<[u8; 32], StoreError> {
+    let stored = keep(tx, ANALYTICS_ACTOR_KEY, None, &fresh_key()?).await?;
+    decode_key(ANALYTICS_ACTOR_KEY, &stored)
+}
+
+/// A stored key's bytes; the error names the setting, never its value.
+pub(crate) fn decode_key(name: &str, value: &str) -> Result<[u8; 32], StoreError> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(value.as_bytes())
+        .ok()
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .ok_or_else(|| {
+            StoreError::Schema(format!(
+                "install_settings {name} is not 32 bytes of base64url"
+            ))
+        })
 }
 
 /// Inserts `given` (or `default`) under `key` when no row is there, and returns the stored value; refuses a given

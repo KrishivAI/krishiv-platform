@@ -14,6 +14,7 @@
 //! krishiv.catalog.<c>.auth             = token
 //! krishiv.catalog.<c>.token            = file:<member-token>
 //! krishiv.catalog.<c>.option.actAsUser = true
+//! krishiv.catalog.<c>.option.write     = true
 //! krishiv.catalog.<c>.storage          = allowed-prefixes
 //! krishiv.catalog.<c>.allowInsecure    = true          (only for an http:// root on a loopback address)
 //! krishiv.io.local.allowedRoots        = <the workspace's managed folder>
@@ -27,10 +28,13 @@
 //!   statement on the token's member, else `KRISHIV_CATALOG_PRINCIPAL_REQUIRED`. The file's path is the stand-in
 //!   [`MEMBER_TOKEN_PATH`], which the backend replaces with the member's own token file, as it does `<client-ca>`. No
 //!   token is ever written into the settings.
+//! - **Writing** (`option.write`): without it the engine takes every table of the catalog as read-only. It gives
+//!   nobody a right: a session that only reads refuses a write, so does the engine role of every statement today,
+//!   and `platformd` checks the statement's principal at each commit.
 //! - **Storage.** In key mode `none` `loadTable` vends no key: the engine reads the managed folder with its own
 //!   I/O (`allowed-prefixes`), confined to the workspace's folder `<root>o/<org>/w/<ws>/` by
 //!   `krishiv.io.local.allowedRoots` (engine `ServerLocations`: whole path components, links resolved). The local
-//!   backend reads that folder in place; the docker backend mounts it at the same absolute path.
+//!   backend reads that folder in place; the docker backend does not mount it, so its members read no managed table.
 //! - **No `${name}` in a statement's text.** The engine would replace it with that setting's value, this file's
 //!   folders and addresses among them; a statement cannot set a variable (its session only reads), so nothing is lost.
 //! - **Which catalogs.** The engine's declared catalogs are fixed at start (server mode), so the list is the
@@ -40,6 +44,31 @@
 //!   `vended`) is left out and named in [`CatalogSettings::skipped`]; another engine client reaches it by its
 //!   warehouse. A workspace name holding a stand-in (`<member-token>`, `<client-ca>`, `<compute-internal-url>`) is
 //!   refused, since the backend would replace it inside the warehouse value.
+//! - **The statement path** ([`CatalogAuth::Statement`], design C-6). On a member whose stored act-as path is
+//!   `statement` the member token names nobody: each catalog trades the statement's signed act-as assertion for a
+//!   statement token at the listener's token route, and the engine verifies that assertion first:
+//!
+//!   ```text
+//!   krishiv.catalog.<c>.auth                    = delegated      (in place of auth, token and option.actAsUser)
+//!   krishiv.catalog.<c>.delegation              = exchange
+//!   krishiv.catalog.<c>.audience                = krishiv:internal:compute
+//!   krishiv.catalog.<c>.tokenEndpoint           = <listener>/internal/compute/v1/statement/token
+//!   krishiv.catalog.<c>.actorToken              = none
+//!   krishiv.auth.impersonation.signedAssertion  = true
+//!   krishiv.auth.impersonation.assertion.issuer = <listener>          (the `iss` platformd signs)
+//!   krishiv.auth.impersonation.assertion.audience = krishiv:member:<member id>
+//!   krishiv.auth.impersonation.assertion.jwksUri  = <listener>/internal/compute/v1/statement/keys
+//!   krishiv.auth.impersonation.assertion.algorithms = ES256
+//!   krishiv.auth.impersonation.assertion.maxLifetime = 24h
+//!   krishiv.auth.impersonation.assertion.allowInsecureIssuer = true   (only for an http:// listener on loopback)
+//!   krishiv.catalog.delegation.maxExchangesPerMinute         = 100000
+//!   krishiv.catalog.delegation.maxDistinctExchangesPerMinute = 100000
+//!   ```
+//!
+//!   Each statement is its own claim set (its id is the token's scope), so the engine's per-person limits (60
+//!   exchanges and 20 distinct sets a minute) would fail a person's 21st statement in a minute: they are raised far
+//!   above any admitted statement rate, and the token route keeps limits of its own. Only an engine built with
+//!   `oidc` takes these keys; the compute loop chooses this path only for such an engine.
 //! - **Engine version.** `token = file:` read per request and `option.actAsUser` need an engine with engine PR #1239;
 //!   an older engine refuses the unknown option and does not start, so whoever wires these settings into the
 //!   compute loop checks the engine's version or revision first.
@@ -47,6 +76,8 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::{Component, Path};
+
+use uuid::Uuid;
 
 /// The stand-in, in an engine setting's value, for the path of the member's token file, which only the backend
 /// knows (as `<client-ca>` is for the member's client trust anchor): the backend crate's, which the backends replace.
@@ -61,6 +92,39 @@ pub const SAMPLES_CATALOG: &str = "samples";
 /// Catalog names the engine reserves.
 const RESERVED: &[&str] = &["spark_catalog", "system", "delegation", "vended"];
 
+/// The audience of every compute-internal token (`krishiv-platform-http`'s `COMPUTE_INTERNAL_AUDIENCE`; platformd's
+/// tests hold the two equal).
+pub const COMPUTE_INTERNAL_AUDIENCE: &str = "krishiv:internal:compute";
+
+/// The statement routes' root on the compute-internal listener (platformd's `STATEMENT_ROOT`; its tests hold the two
+/// equal).
+pub const STATEMENT_ROOT: &str = "/internal/compute/v1/statement";
+
+/// The audience of the act-as assertions for member `member` (`krishiv-platform-identity`'s `member_audience`;
+/// platformd's tests hold the two equal).
+#[must_use]
+pub fn member_audience(member: Uuid) -> String {
+    format!("krishiv:member:{member}")
+}
+
+/// The engine's per-person exchange limits on the statement path (see the module docs).
+const EXCHANGES_PER_MINUTE: &str = "100000";
+
+/// How a member's catalog calls name the person they act for: the member's stored act-as path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogAuth<'a> {
+    /// The member's own token, naming the statement's principal in `x-krishiv-act-as-user`.
+    MemberToken,
+    /// A statement token per statement, exchanged from the assertion `platformd` signs.
+    Statement {
+        /// The compute-internal listener's root as a member reaches it (`http://127.0.0.1:port`): the assertions'
+        /// issuer, under which the token and key routes sit.
+        listener_root: &'a str,
+        /// The member: the assertions' audience.
+        member: Uuid,
+    },
+}
+
 /// What [`catalog_settings`] is built from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogInputs<'a> {
@@ -73,6 +137,8 @@ pub struct CatalogInputs<'a> {
     pub catalogs: &'a [String],
     /// The workspace's managed folder, `<root>o/<org>/w/<ws>/`, an absolute local path.
     pub managed_folder: &'a Path,
+    /// The member's act-as path.
+    pub auth: CatalogAuth<'a>,
 }
 
 /// The settings, sorted by key, and the catalogs left out.
@@ -135,6 +201,44 @@ pub fn catalog_settings(
             "false".to_owned(),
         ),
     ];
+    let statement = match inputs.auth {
+        CatalogAuth::MemberToken => None,
+        CatalogAuth::Statement {
+            listener_root,
+            member,
+        } => {
+            let insecure = check_root(listener_root)?;
+            let root = listener_root.trim_end_matches('/');
+            // Only the origin: the issuer is compared with `iss` as written.
+            if root.matches('/').count() != 2 {
+                return Err(CatalogSettingsError::Root);
+            }
+            let assertion = |field: &str| format!("krishiv.auth.impersonation.assertion.{field}");
+            settings.extend([
+                (
+                    "krishiv.auth.impersonation.signedAssertion".to_owned(),
+                    "true".to_owned(),
+                ),
+                (assertion("issuer"), root.to_owned()),
+                (assertion("audience"), member_audience(member)),
+                (assertion("jwksUri"), format!("{root}{STATEMENT_ROOT}/keys")),
+                (assertion("algorithms"), "ES256".to_owned()),
+                (assertion("maxLifetime"), "24h".to_owned()),
+                (
+                    "krishiv.catalog.delegation.maxExchangesPerMinute".to_owned(),
+                    EXCHANGES_PER_MINUTE.to_owned(),
+                ),
+                (
+                    "krishiv.catalog.delegation.maxDistinctExchangesPerMinute".to_owned(),
+                    EXCHANGES_PER_MINUTE.to_owned(),
+                ),
+            ]);
+            if insecure {
+                settings.push((assertion("allowInsecureIssuer"), "true".to_owned()));
+            }
+            Some((format!("{root}{STATEMENT_ROOT}/token"), insecure))
+        }
+    };
     let mut skipped = Vec::new();
     for (engine_name, name) in names {
         if !declarable(&engine_name) {
@@ -146,12 +250,25 @@ pub fn catalog_settings(
             (key("type"), "iceberg-rest".to_owned()),
             (key("uri"), inputs.iceberg_root.to_owned()),
             (key("warehouse"), format!("{ws}/{name}")),
-            (key("auth"), "token".to_owned()),
-            (key("token"), format!("file:{MEMBER_TOKEN_PATH}")),
-            (key("option.actAsUser"), "true".to_owned()),
+            (key("option.write"), "true".to_owned()),
             (key("storage"), "allowed-prefixes".to_owned()),
         ]);
-        if insecure {
+        match &statement {
+            None => settings.extend([
+                (key("auth"), "token".to_owned()),
+                (key("token"), format!("file:{MEMBER_TOKEN_PATH}")),
+                (key("option.actAsUser"), "true".to_owned()),
+            ]),
+            Some((endpoint, _)) => settings.extend([
+                (key("auth"), "delegated".to_owned()),
+                (key("delegation"), "exchange".to_owned()),
+                (key("audience"), COMPUTE_INTERNAL_AUDIENCE.to_owned()),
+                (key("tokenEndpoint"), endpoint.clone()),
+                (key("actorToken"), "none".to_owned()),
+            ]),
+        }
+        // One flag for the catalog's URLs: the Iceberg root and, on the statement path, the token endpoint.
+        if insecure || statement.as_ref().is_some_and(|(_, insecure)| *insecure) {
             settings.push((key("allowInsecure"), "true".to_owned()));
         }
     }
@@ -247,6 +364,7 @@ mod tests {
             workspace_name: "acme",
             catalogs,
             managed_folder: folder,
+            auth: CatalogAuth::MemberToken,
         }
     }
 
@@ -286,6 +404,7 @@ mod tests {
             assert_eq!(get(&s, &k("auth")), Some("token"));
             assert_eq!(get(&s, &k("token")), Some("file:<member-token>"));
             assert_eq!(get(&s, &k("option.actAsUser")), Some("true"));
+            assert_eq!(get(&s, &k("option.write")), Some("true"));
             assert_eq!(get(&s, &k("storage")), Some("allowed-prefixes"));
             assert_eq!(get(&s, &k("allowInsecure")), None, "https needs none");
         }
@@ -407,5 +526,117 @@ mod tests {
                 "{ws:?}"
             );
         }
+    }
+
+    const MEMBER: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001);
+
+    fn statement<'a>(
+        listener: &'a str,
+        catalogs: &'a [String],
+        folder: &'a Path,
+    ) -> CatalogInputs<'a> {
+        let mut i = inputs(
+            "http://127.0.0.1:7001/internal/compute/v1/iceberg/",
+            catalogs,
+            folder,
+        );
+        i.auth = CatalogAuth::Statement {
+            listener_root: listener,
+            member: MEMBER,
+        };
+        i
+    }
+
+    #[test]
+    fn a_statement_member_exchanges_the_assertion_and_sends_no_member_token()
+    -> Result<(), CatalogSettingsError> {
+        let folder = PathBuf::from("/lake/o/a/w/b");
+        let catalogs = vec!["acme".to_owned()];
+        let s = catalog_settings(&statement("http://127.0.0.1:7001", &catalogs, &folder))?;
+        let mut sorted = s.settings.clone();
+        sorted.sort();
+        assert_eq!(s.settings, sorted, "sorted by key");
+        for c in ["acme", "samples"] {
+            let k = |f: &str| format!("krishiv.catalog.{c}.{f}");
+            assert_eq!(get(&s, &k("type")), Some("iceberg-rest"));
+            assert_eq!(get(&s, &k("auth")), Some("delegated"));
+            assert_eq!(get(&s, &k("delegation")), Some("exchange"));
+            assert_eq!(get(&s, &k("audience")), Some("krishiv:internal:compute"));
+            assert_eq!(
+                get(&s, &k("tokenEndpoint")),
+                Some("http://127.0.0.1:7001/internal/compute/v1/statement/token")
+            );
+            assert_eq!(get(&s, &k("actorToken")), Some("none"));
+            assert_eq!(get(&s, &k("allowInsecure")), Some("true"));
+            assert_eq!(get(&s, &k("option.write")), Some("true"));
+            assert_eq!(get(&s, &k("token")), None, "no member token");
+            assert_eq!(get(&s, &k("option.actAsUser")), None, "no act-as header");
+        }
+        assert!(
+            !s.settings
+                .iter()
+                .any(|(_, v)| v.contains(MEMBER_TOKEN_PATH)),
+            "the member token is in no setting"
+        );
+        let a = |f: &str| format!("krishiv.auth.impersonation.assertion.{f}");
+        assert_eq!(
+            get(&s, "krishiv.auth.impersonation.signedAssertion"),
+            Some("true")
+        );
+        assert_eq!(get(&s, &a("issuer")), Some("http://127.0.0.1:7001"));
+        assert_eq!(
+            get(&s, &a("audience")),
+            Some("krishiv:member:01900000-0000-7000-8000-000000000001")
+        );
+        assert_eq!(
+            get(&s, &a("jwksUri")),
+            Some("http://127.0.0.1:7001/internal/compute/v1/statement/keys")
+        );
+        assert_eq!(get(&s, &a("algorithms")), Some("ES256"));
+        assert_eq!(get(&s, &a("maxLifetime")), Some("24h"));
+        assert_eq!(get(&s, &a("allowInsecureIssuer")), Some("true"));
+        for limit in ["maxExchangesPerMinute", "maxDistinctExchangesPerMinute"] {
+            let v = get(&s, &format!("krishiv.catalog.delegation.{limit}"))
+                .and_then(|v| v.parse::<u32>().ok());
+            assert!(v.is_some_and(|v| v >= 10_000), "{limit} raised: {v:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_statement_listener_is_an_origin_and_plain_http_only_on_loopback()
+    -> Result<(), CatalogSettingsError> {
+        let folder = PathBuf::from("/lake/o/a/w/b");
+        // A trailing slash is dropped: the issuer is compared as written with the `iss` platformd signs.
+        let s = catalog_settings(&statement("https://platform.example/", &[], &folder))?;
+        assert_eq!(
+            get(&s, "krishiv.auth.impersonation.assertion.issuer"),
+            Some("https://platform.example")
+        );
+        assert_eq!(
+            get(
+                &s,
+                "krishiv.auth.impersonation.assertion.allowInsecureIssuer"
+            ),
+            None
+        );
+        // The Iceberg root of these inputs is loopback http, so the catalog still takes plain http for it.
+        assert_eq!(
+            get(&s, "krishiv.catalog.samples.allowInsecure"),
+            Some("true")
+        );
+        for listener in [
+            "http://10.0.0.5:7001",
+            "http://127.0.0.1:7001/internal",
+            "https://u:p@platform.example",
+            "not a url",
+        ] {
+            assert_eq!(
+                catalog_settings(&statement(listener, &[], &folder)),
+                Err(CatalogSettingsError::Root),
+                "{listener}"
+            );
+        }
+        Ok(())
     }
 }

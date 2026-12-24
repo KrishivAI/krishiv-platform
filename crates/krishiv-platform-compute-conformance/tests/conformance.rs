@@ -411,6 +411,7 @@ fn spec() -> MemberSpec {
         org_id: Uuid::from_u128(1),
         workspace_id: Uuid::from_u128(2),
         compute_id: Uuid::from_u128(3),
+        owner_id: Uuid::from_u128(9),
         size: MemberSize {
             name: "small".into(),
             cpu_millis: 2000,
@@ -420,6 +421,7 @@ fn spec() -> MemberSpec {
         engine: EngineArtifact::Binary("/usr/bin/krishiv".into()),
         spark_version: "4.1".into(),
         engine_config: vec![],
+        resource_groups: None,
         environment_ref: None,
         run_as: None,
         trust: TrustMaterial {

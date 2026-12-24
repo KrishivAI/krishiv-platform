@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT insert_order FROM lineage_events WHERE position IS NULL AND day >= to_timestamp($2::bigint / 1000000.0) AND day < to_timestamp($3::bigint / 1000000.0) ORDER BY insert_order LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "insert_order",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "insert_order"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2512c1b3089b7839b3145f9d5113481f70936bc81b59d492888ff328b8d8e02b"
+}

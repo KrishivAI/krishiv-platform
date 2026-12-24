@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `grant_write` (ID1-6) against a real database: the adds and removes, the two versions, the records and
-//! events of a change, nothing for a call that changes nothing, the `If-Match` compare, rule 8's grant-time
-//! half over every verb and kind, and two writers of one object.
+//! `grant_write` (ID1-6) against a real database: the adds and
+//! removes, the two versions, the records and events of a change, nothing for a call that changes nothing, the
+//! `If-Match` compare, adds and removes on a securable in the trash, rule 8's grant-time half over every verb and kind, and two writers of one object.
 
 use std::error::Error;
 use std::time::Duration;
 
 use krishiv_platform_access::decision::{Kind, Verb, never_an_agents};
-use krishiv_platform_access::write::{Entry, GrantWrite, WriteError, Written, grant_write};
+use krishiv_platform_access::purge::purge_grants;
+use krishiv_platform_access::write::{
+    Add, Entry, GrantOutcome, GrantWrite, WriteError, Written, grant_write,
+};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{AuditRecord, Outcome, RecordTable};
 use krishiv_platform_testkit::TestDb;
@@ -77,7 +80,7 @@ fn call<'a>(
     w: &World,
     kind: Kind,
     object_id: &'a str,
-    adds: &'a [Entry],
+    adds: &'a [Add],
     removes: &'a [Entry],
 ) -> GrantWrite<'a> {
     GrantWrite {
@@ -99,15 +102,30 @@ fn call<'a>(
     }
 }
 
+/// Adds that say nothing about the end.
+fn adds<const N: usize>(entries: [Entry; N]) -> [Add; N] {
+    entries.map(Add::from)
+}
+
 async fn tx(w: &World) -> Result<TenantTx, Box<dyn Error>> {
     Ok(w.db.store.workspace(w.org, w.ws).await?)
 }
 
 async fn write(w: &World, call: &GrantWrite<'_>) -> Result<Written, Box<dyn Error>> {
     let mut tx = tx(w).await?;
-    let written = grant_write(&mut tx, call).await?;
+    let written = written(&mut tx, call).await?;
     tx.commit().await?;
     Ok(written)
+}
+
+/// The call's result in the caller's transaction; a stale one is an error.
+async fn written(tx: &mut TenantTx, call: &GrantWrite<'_>) -> Result<Written, Box<dyn Error>> {
+    match grant_write(tx, call).await? {
+        GrantOutcome::Written(written) => Ok(written),
+        GrantOutcome::Stale { expected, current } => {
+            Err(format!("stale: sent {expected}, is {current}").into())
+        }
+    }
 }
 
 /// Counts of what the object's writes left: grant rows, its version, the permission version, records by action,
@@ -161,7 +179,17 @@ async fn a_change_raises_both_versions_and_writes_records_and_events() -> TestRe
         verb: Verb::Write,
         grantee: w.person,
     };
-    let made = write(&w, &call(&w, Kind::Table, "t1", &[read, write_, read], &[])).await?;
+    let made = write(
+        &w,
+        &call(
+            &w,
+            Kind::Table,
+            "t1",
+            &[read.into(), write_.into(), read.into()],
+            &[],
+        ),
+    )
+    .await?;
     assert!(made.changed);
     assert_eq!((made.version, made.permission_version), (1, Some(1)));
     assert_eq!(made.added, vec![read, write_]);
@@ -183,7 +211,7 @@ async fn a_change_raises_both_versions_and_writes_records_and_events() -> TestRe
         verb: Verb::Manage,
         grantee: w.person,
     };
-    let same = write(&w, &call(&w, Kind::Table, "t1", &[read], &[manage])).await?;
+    let same = write(&w, &call(&w, Kind::Table, "t1", &[read.into()], &[manage])).await?;
     assert!(!same.changed);
     assert_eq!((same.version, same.permission_version), (1, None));
     assert_eq!(left(&w, "t1").await?.creates, 2);
@@ -207,7 +235,7 @@ async fn a_change_raises_both_versions_and_writes_records_and_events() -> TestRe
     );
 
     // The permission version is the workspace's: another object's change raises it again.
-    let other = write(&w, &call(&w, Kind::Job, "j1", &[read], &[])).await?;
+    let other = write(&w, &call(&w, Kind::Job, "j1", &[read.into()], &[])).await?;
     assert_eq!((other.version, other.permission_version), (1, Some(3)));
     Ok(())
 }
@@ -219,7 +247,7 @@ async fn the_records_and_events_name_the_row() -> TestResult {
         verb: Verb::Create(Kind::Table),
         grantee: w.person,
     };
-    write(&w, &call(&w, Kind::Schema, "s1", &[create], &[])).await?;
+    write(&w, &call(&w, Kind::Schema, "s1", &[create.into()], &[])).await?;
     write(&w, &call(&w, Kind::Schema, "s1", &[], &[create])).await?;
     let mut tx = tx(&w).await?;
     let records: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
@@ -295,7 +323,7 @@ async fn if_match_compares_after_the_lock() -> TestResult {
         verb: Verb::Read,
         grantee: w.person,
     };
-    write(&w, &call(&w, Kind::Table, "t2", &[read], &[])).await?;
+    write(&w, &call(&w, Kind::Table, "t2", &[read.into()], &[])).await?;
     let removes = [read];
     let mut stale = call(&w, Kind::Table, "t2", &[], &removes);
     stale.if_match = Some(0);
@@ -304,7 +332,7 @@ async fn if_match_compares_after_the_lock() -> TestResult {
     assert!(
         matches!(
             refused,
-            Err(WriteError::Stale {
+            Ok(GrantOutcome::Stale {
                 expected: 0,
                 current: 1
             })
@@ -318,6 +346,338 @@ async fn if_match_compares_after_the_lock() -> TestResult {
     Ok(())
 }
 
+/// A catalog, a schema in it and a view in that, live.
+async fn securables(w: &World) -> Result<[(Kind, Uuid, &'static str); 3], Box<dyn Error>> {
+    let mut tx = tx(w).await?;
+    let (catalog, schema, view) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'c', 'c', 'managed', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(catalog)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(catalog)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $3, $4, 'view', 'relation', 'v', 'v', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(view)
+    .bind(schema)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok([
+        (
+            Kind::View,
+            view,
+            "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+        (
+            Kind::Schema,
+            schema,
+            "UPDATE schemas SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+        (
+            Kind::Catalog,
+            catalog,
+            "UPDATE catalogs SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+    ])
+}
+
+/// `catalog.md` section 10: on a securable in the trash an add is refused, alone or with a remove, and writes
+/// nothing; a remove is taken, with its record and event, so the `UNDROP` does not give the access back.
+#[tokio::test]
+async fn in_the_trash_an_add_is_refused_and_a_remove_is_taken() -> TestResult {
+    let w = world().await?;
+    let (manage, usage) = (
+        Entry {
+            verb: Verb::Manage,
+            grantee: w.person,
+        },
+        Entry {
+            verb: Verb::Use,
+            grantee: w.person,
+        },
+    );
+    for (kind, id, drop) in securables(&w).await? {
+        let id_text = id.to_string();
+        assert!(
+            write(&w, &call(&w, kind, &id_text, &adds([manage]), &[]))
+                .await?
+                .changed
+        );
+        let mut dropping = tx(&w).await?;
+        let dropped = sqlx::query(drop).bind(id).execute(&mut *dropping).await?;
+        assert_eq!(dropped.rows_affected(), 1);
+        dropping.commit().await?;
+        let before = left(&w, &id_text).await?;
+
+        for removes in [&[][..], &[manage][..]] {
+            let mut tx = tx(&w).await?;
+            let refused =
+                grant_write(&mut tx, &call(&w, kind, &id_text, &adds([usage]), removes)).await;
+            assert!(
+                matches!(&refused, Err(WriteError::InTrash { kind: k, object_id }) if *k == kind && *object_id == id_text),
+                "{refused:?}"
+            );
+            tx.commit().await?;
+            assert_eq!(left(&w, &id_text).await?, before, "{kind:?}");
+        }
+
+        let written = write(&w, &call(&w, kind, &id_text, &[], &[manage])).await?;
+        assert_eq!(written.removed, [manage], "{kind:?}");
+        let after = left(&w, &id_text).await?;
+        assert_eq!((after.rows, after.version), (0, Some(2)), "{kind:?}");
+        assert_eq!(
+            (after.deletes, after.revoked),
+            (before.deletes + 1, before.revoked + 1),
+            "{kind:?}"
+        );
+    }
+    Ok(())
+}
+
+/// On a securable whose row is gone (purged, or deleted at the drop) an add and a remove are both refused and write
+/// nothing, so no `grant_versions` row is left behind a purge.
+#[tokio::test]
+async fn on_a_securable_without_a_row_nothing_is_written() -> TestResult {
+    let w = world().await?;
+    let id_text = Uuid::new_v4().to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let add = adds(read);
+    let before = left(&w, &id_text).await?;
+    assert_eq!(before.version, None);
+    for kind in [Kind::View, Kind::Schema, Kind::Catalog] {
+        for (adds, removes) in [(&add[..], &[][..]), (&[][..], &read[..])] {
+            let mut tx = tx(&w).await?;
+            let refused = grant_write(&mut tx, &call(&w, kind, &id_text, adds, removes)).await;
+            assert!(
+                matches!(&refused, Err(WriteError::Gone { kind: k, object_id }) if *k == kind && *object_id == id_text),
+                "{refused:?}"
+            );
+            tx.commit().await?;
+            assert_eq!(left(&w, &id_text).await?, before, "{kind:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A drop waits for an add that has passed the trash check, so no grant lands on a row already in the trash; it
+/// waits for a remove too, so a purge passes over the row while its `grant_versions` row is being written.
+#[tokio::test]
+async fn a_drop_waits_for_a_write_under_way() -> TestResult {
+    let w = world().await?;
+    let [(kind, id, drop), ..] = securables(&w).await?;
+    let id_text = id.to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let add = adds(read);
+    for (adds, removes) in [(&add[..], &[][..]), (&[][..], &read[..])] {
+        let mut writing = tx(&w).await?;
+        written(&mut writing, &call(&w, kind, &id_text, adds, removes)).await?;
+        let mut dropping = tx(&w).await?;
+        sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+            .execute(&mut *dropping)
+            .await?;
+        let blocked = sqlx::query(drop).bind(id).execute(&mut *dropping).await;
+        let code = match &blocked {
+            Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+            _ => None,
+        };
+        assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+        dropping.rollback().await?;
+        writing.commit().await?;
+    }
+    Ok(())
+}
+
+/// A tag resolved before its row changed: a value taken away since refuses an add on it and lets a removal through, a
+/// change of the tag waits for a grant under way, and a tag deleted since refuses both.
+#[tokio::test]
+async fn a_grant_on_a_tag_changed_since_it_was_resolved_is_refused() -> TestResult {
+    let w = world().await?;
+    let tag = Uuid::new_v4();
+    let mut making = tx(&w).await?;
+    sqlx::query(
+        "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, allowed_values, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'pii', 'pii', '{email,phone}', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(tag)
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    let whole = tag.to_string();
+    let phone = format!("{tag}=phone");
+    let email = format!("{tag}=email");
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let add = adds(read);
+    let is_gone = |r: &Result<GrantOutcome, WriteError>| {
+        matches!(
+            r,
+            Err(WriteError::Gone {
+                kind: Kind::Tag,
+                ..
+            })
+        )
+    };
+
+    let mut writing = tx(&w).await?;
+    written(&mut writing, &call(&w, Kind::Tag, &phone, &add, &[])).await?;
+    let mut changing = tx(&w).await?;
+    sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+        .execute(&mut *changing)
+        .await?;
+    let blocked = sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE")
+        .bind(tag)
+        .execute(&mut *changing)
+        .await;
+    let code = match &blocked {
+        Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+    changing.rollback().await?;
+    writing.commit().await?;
+
+    let mut changing = tx(&w).await?;
+    sqlx::query("UPDATE tags SET allowed_values = '{email}' WHERE id = $1")
+        .bind(tag)
+        .execute(&mut *changing)
+        .await?;
+    changing.commit().await?;
+    let mut late = tx(&w).await?;
+    let refused = grant_write(&mut late, &call(&w, Kind::Tag, &phone, &add, &[])).await;
+    assert!(is_gone(&refused), "{refused:?}");
+    late.rollback().await?;
+    let mut late = tx(&w).await?;
+    written(&mut late, &call(&w, Kind::Tag, &phone, &[], &read)).await?;
+    written(&mut late, &call(&w, Kind::Tag, &email, &add, &[])).await?;
+    written(&mut late, &call(&w, Kind::Tag, &whole, &add, &[])).await?;
+    late.commit().await?;
+    assert_eq!(left(&w, &phone).await?.rows, 0);
+
+    let mut deleting = tx(&w).await?;
+    sqlx::query("DELETE FROM tags WHERE id = $1")
+        .bind(tag)
+        .execute(&mut *deleting)
+        .await?;
+    deleting.commit().await?;
+    for object in [&whole, &email] {
+        for (adds, removes) in [(&add[..], &[][..]), (&[][..], &read[..])] {
+            let mut late = tx(&w).await?;
+            let refused = grant_write(&mut late, &call(&w, Kind::Tag, object, adds, removes)).await;
+            assert!(is_gone(&refused), "{object}: {refused:?}");
+            late.rollback().await?;
+        }
+    }
+    Ok(())
+}
+
+/// A secret's drop deletes its row and its grants at once: it waits for a grant under way, and one that comes after it
+/// is refused, so no `grants` row is left on a secret that is gone.
+#[tokio::test]
+async fn a_secrets_drop_waits_for_a_grant_and_then_refuses_it() -> TestResult {
+    let w = world().await?;
+    let [_, (_, schema, _), _] = securables(&w).await?;
+    let secret = Uuid::new_v4();
+    let mut making = tx(&w).await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $3, $4, 'secret', 'secret', 'k', 'k', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(secret)
+    .bind(schema)
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    let id_text = secret.to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let add = adds(read);
+
+    let mut writing = tx(&w).await?;
+    written(&mut writing, &call(&w, Kind::Secret, &id_text, &add, &[])).await?;
+    let mut dropping = tx(&w).await?;
+    sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+        .execute(&mut *dropping)
+        .await?;
+    let blocked = sqlx::query("SELECT id FROM objects WHERE id = $1 FOR UPDATE")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await;
+    let code = match &blocked {
+        Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+    dropping.rollback().await?;
+    writing.commit().await?;
+
+    let mut dropping = tx(&w).await?;
+    sqlx::query("SELECT id FROM objects WHERE id = $1 FOR UPDATE")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await?;
+    purge_grants(&mut dropping, w.org, w.ws, secret).await?;
+    sqlx::query("DELETE FROM objects WHERE id = $1")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await?;
+    dropping.commit().await?;
+    let mut late = tx(&w).await?;
+    let refused = grant_write(&mut late, &call(&w, Kind::Secret, &id_text, &add, &[])).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(WriteError::Gone {
+                kind: Kind::Secret,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    late.commit().await?;
+    let after = left(&w, &id_text).await?;
+    assert_eq!((after.rows, after.version), (0, None));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_bad_call_writes_nothing() -> TestResult {
     let w = world().await?;
@@ -326,7 +686,11 @@ async fn a_bad_call_writes_nothing() -> TestResult {
         grantee: w.person,
     };
     let mut tx = tx(&w).await?;
-    let both = grant_write(&mut tx, &call(&w, Kind::Table, "t3", &[read], &[read])).await;
+    let both = grant_write(
+        &mut tx,
+        &call(&w, Kind::Table, "t3", &[read.into()], &[read]),
+    )
+    .await;
     assert!(
         matches!(both, Err(WriteError::Both(e)) if e == read),
         "{both:?}"
@@ -396,10 +760,10 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
     let mut refused = 0;
     for kind in Kind::ALL {
         for verb in verbs().into_iter().filter(|v| never_an_agents(*v, kind)) {
-            let agent = [Entry {
+            let agent = adds([Entry {
                 verb,
                 grantee: w.agent,
-            }];
+            }]);
             let got = grant_write(&mut grants, &call(&w, kind, "x", &agent, &[])).await;
             refused += 1;
             assert!(
@@ -412,12 +776,12 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
     assert_eq!(refused, 2 * Kind::ALL.len() + 1);
     // An allowed verb of an agent is granted: READ on a table, USE on the secret.
     for (verb, kind) in [(Verb::Read, Kind::Table), (Verb::Use, Kind::Secret)] {
-        let agent = [Entry {
+        let agent = adds([Entry {
             verb,
             grantee: w.agent,
-        }];
+        }]);
         assert!(
-            grant_write(&mut grants, &call(&w, kind, "x", &agent, &[]))
+            written(&mut grants, &call(&w, kind, "x", &agent, &[]))
                 .await?
                 .changed,
             "{verb:?} on {kind:?}"
@@ -425,30 +789,30 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
     }
     // A person is refused no verb, rule 8's ones included (READ on the secret too).
     for verb in verbs() {
-        let person = [Entry {
+        let person = adds([Entry {
             verb,
             grantee: w.person,
-        }];
+        }]);
         assert!(
-            grant_write(&mut grants, &call(&w, Kind::Table, "x", &person, &[]))
+            written(&mut grants, &call(&w, Kind::Table, "x", &person, &[]))
                 .await?
                 .changed,
             "{verb:?}"
         );
     }
-    let secret_read = [Entry {
+    let secret_read = adds([Entry {
         verb: Verb::Read,
         grantee: w.person,
-    }];
+    }]);
     assert!(
-        grant_write(&mut grants, &call(&w, Kind::Secret, "x", &secret_read, &[]))
+        written(&mut grants, &call(&w, Kind::Secret, "x", &secret_read, &[]))
             .await?
             .changed
     );
     grants.rollback().await?;
 
     // A refusal among allowed adds refuses the whole call; removing an agent's row is always allowed.
-    let mixed = [
+    let mixed = adds([
         Entry {
             verb: Verb::Read,
             grantee: w.person,
@@ -457,7 +821,7 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
             verb: Verb::Manage,
             grantee: w.agent,
         },
-    ];
+    ]);
     let mut tx = tx(&w).await?;
     assert!(
         grant_write(&mut tx, &call(&w, Kind::Table, "t4", &mixed, &[]))
@@ -469,7 +833,7 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
         grantee: w.agent,
     }];
     assert!(
-        !grant_write(&mut tx, &call(&w, Kind::Table, "t4", &[], &remove))
+        !written(&mut tx, &call(&w, Kind::Table, "t4", &[], &remove))
             .await?
             .changed
     );
@@ -483,13 +847,13 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
 #[tokio::test]
 async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResult {
     let w = world().await?;
-    let read = [Entry {
+    let read = adds([Entry {
         verb: Verb::Read,
         grantee: w.person,
-    }];
+    }]);
     let mut first = tx(&w).await?;
     assert!(
-        grant_write(&mut first, &call(&w, Kind::Table, "t5", &read, &[]))
+        written(&mut first, &call(&w, Kind::Table, "t5", &read, &[]))
             .await?
             .changed
     );
@@ -497,10 +861,10 @@ async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResul
     let store = w.db.store.clone();
     let (org, ws, admin, person) = (w.org, w.ws, w.admin, w.person);
     let second = tokio::spawn(async move {
-        let read = [Entry {
+        let read = adds([Entry {
             verb: Verb::Read,
             grantee: person,
-        }];
+        }]);
         let mut tx = store.workspace(org, ws).await?;
         let call = GrantWrite {
             workspace: ws,
@@ -519,7 +883,9 @@ async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResul
             ),
             actor: ACTOR,
         };
-        let written = grant_write(&mut tx, &call).await?;
+        let GrantOutcome::Written(written) = grant_write(&mut tx, &call).await? else {
+            return Err("stale without an If-Match".into());
+        };
         tx.commit().await?;
         Ok::<_, Box<dyn Error + Send + Sync>>(written)
     });

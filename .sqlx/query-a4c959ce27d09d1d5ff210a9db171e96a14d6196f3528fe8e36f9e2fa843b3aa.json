@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET start_cause = 'resize' WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND start_cause IS DISTINCT FROM 'restart'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a4c959ce27d09d1d5ff210a9db171e96a14d6196f3528fe8e36f9e2fa843b3aa"
+}

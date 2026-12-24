@@ -11,11 +11,12 @@ use std::time::Duration;
 use krishiv_platform_computes::statement_api::{
     CONSOLE_PAGE, NoAnswer, StatementEngine, Submission, Target,
 };
+use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use platformd::install_authority::InstallAuthority;
-use platformd::program_engine::{NO_ENGINE, NO_READ, ProgramEngine};
+use platformd::program_engine::{Assertions, NO_ENGINE, NO_READ, ProgramEngine};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -28,7 +29,9 @@ fn target() -> Target {
         principal: Uuid::new_v4(),
         session_id: Uuid::new_v4(),
         operation_id: Uuid::new_v4(),
+        mode: krishiv_platform_engine_client::SessionMode::Read,
         engine_handle: None,
+        act_as: None,
     }
 }
 
@@ -66,11 +69,13 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
         base.join("authority"),
         Arc::new(Metrics::new()),
     ));
+    // Signing act-as assertions: with no signer loaded, its calls carry none.
     let engine = ProgramEngine::with(
         Some(Arc::clone(&authority)),
         Duration::from_secs(1),
         Duration::ZERO,
-    );
+    )
+    .signing(Assertions::new(SignerSlot::default()));
     // The same authority with a long retry: its read before `init` is not repeated after it.
     let waiting = ProgramEngine::with(
         Some(Arc::clone(&authority)),
@@ -97,6 +102,7 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
         text: "SELECT 1".to_owned(),
         catalog: None,
         schema: None,
+        parameters: Default::default(),
     };
     let submitted = engine.submit(&submission).await;
     assert!(
@@ -118,6 +124,15 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
     assert!(page.is_err_and(|e| e != no_engine()));
     engine.release(&target).await;
     drop(engine);
+    // One that signs nothing is built as well.
+    let plain = ProgramEngine::with(
+        Some(Arc::clone(&authority)),
+        Duration::from_secs(1),
+        Duration::ZERO,
+    );
+    let cancel = plain.cancel(&target).await;
+    assert!(cancel.is_err_and(|e| e != no_engine()));
+    assert!(format!("{plain:?}").contains("built: true"));
 
     // Another directory than the recorded authority's: the read fails, every call says so (the log has the
     // cause), the calls before the next read too.

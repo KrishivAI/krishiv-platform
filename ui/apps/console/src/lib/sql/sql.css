@@ -143,16 +143,16 @@
   font-size: 13px;
   flex-wrap: wrap;
 }
-.sqlx-done {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-right: 8px;
-}
 .sqlx-ok .k-badge,
 .sqlx-progress .k-badge {
   flex: none;
+}
+.sqlx-progress .sqlx-why {
+  display: block;
+  padding-top: 0;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .sqlx-progress progress {
   display: block;
@@ -210,21 +210,9 @@
   }
 }
 
-/* UI8: the estimate past the read threshold asks once, in place of the results. */
-.sqlx-ask {
-  margin: 16px;
-  padding: 16px;
-  max-width: 56ch;
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-md);
-  background: var(--warn-bg);
-}
-.sqlx-ask p {
-  margin: 0;
-}
-.sqlx-ask .sqlx-ask-t {
+/* A question above the editor: a save that is stuck, a file someone else changed. */
+.sqlx-conflict .sqlx-ask-t {
   font-weight: 600;
-  margin-bottom: 8px;
 }
 .sqlx-ask-a {
   display: flex;

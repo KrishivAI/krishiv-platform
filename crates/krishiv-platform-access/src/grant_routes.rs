@@ -28,7 +28,8 @@
 //!
 //! **The body** ([`GrantChange`]): `verbs` are the wire words (`USE`, `READ`, `WRITE`, `RUN`, `RUN CODE`,
 //! `CREATE`, `MANAGE`); `kind` is required with `CREATE` and refused without it; each verb must be one the object's
-//! kind takes ([`grantable`]); `grantee` is a person, team or service principal id of the organization.
+//! kind takes ([`grantable`]), and a new `CREATE` one of a kind created there ([`created_in`]);
+//! `grantee` is a person, team or service principal id of the organization.
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
@@ -61,15 +62,18 @@ use uuid::Uuid;
 
 use crate::check::{stand_in, workspace_node};
 use crate::decide::failure;
-use crate::decision::{Kind, Node, Outcome, Verb};
+use crate::decision::{Kind, Node, Outcome, Role, Verb};
 use crate::grant_read::{Named, Viewer, object_grants, teams_of};
 use crate::grants::{self, GrantChange};
-use crate::read::{decide_many, decide_many_in, lock_permissions, lock_principal};
-use crate::write::{self, Entry, GrantWrite, WriteError};
+use crate::read::{decide_many, decide_many_in, lock_permissions, lock_principal, read_in};
+use crate::write::{self, Add, End, Entry, GrantOutcome, GrantWrite, WriteError};
 
 /// The class of `400` when an add would give an agent `MANAGE`, `WRITE` or a secret's `READ`
 /// (its error table).
 pub const AGENT_GRANT_NOT_ALLOWED: &str = "KRISHIV_AGENT_GRANT_NOT_ALLOWED";
+
+/// The class of `400` when an add would give `MANAGE` an end: its holder could grant themself a right without one.
+pub const GRANT_EXPIRY_ON_MANAGE: &str = "KRISHIV_GRANT_EXPIRY_ON_MANAGE";
 
 /// The future an [`ObjectPath`] answers with: the object's path, or `None` when there is no such object.
 pub type PathFuture<'a> =
@@ -90,6 +94,29 @@ pub trait ObjectPath: Send + Sync + 'static {
         id: &'a str,
     ) -> PathFuture<'a>;
 
+    /// The object `id` as [`ObjectPath::path`] answers it, and one in its module's trash too: `DELETE …/grants`
+    /// reads its object here, because a grant on an object in the trash can still be revoked (`catalog.md`
+    /// section 10). One read either way, so a live, a dropped and an absent object cost the same. A kind without a
+    /// trash keeps this default.
+    ///
+    /// # Errors
+    /// The store read's.
+    fn removable<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        id: &'a str,
+    ) -> RemovableFuture<'a> {
+        Box::pin(async move {
+            let path = self.path(store, org, workspace, id).await?;
+            Ok(path.map(|path| Removable {
+                path,
+                dropped: None,
+            }))
+        })
+    }
+
     /// The path and name of each of `ids` (node ids of this kind in `workspace` of `org`, as `grants.object_id`
     /// holds them, not wire ids), in `ids`' order:
     /// `None` for one that is not an object. `GET …/shared` reads a round's candidates of a kind through one call,
@@ -105,6 +132,26 @@ pub trait ObjectPath: Send + Sync + 'static {
         ids: &'a [String],
     ) -> ListedFuture<'a>;
 }
+
+/// An object a grant can be removed from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removable {
+    /// The path, `path[0]` the workspace, as [`ObjectPath::path`] answers it.
+    pub path: Vec<Named>,
+    /// Set for an object in the trash.
+    pub dropped: Option<Dropped>,
+}
+
+/// The drop of an object in the trash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dropped {
+    /// Who dropped it, when that is known.
+    pub by: Option<Uuid>,
+}
+
+/// The future an [`ObjectPath::removable`] answers with.
+pub type RemovableFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Option<Removable>, StoreError>> + Send + 'a>>;
 
 /// An object as a list names it: its path from the workspace down and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,6 +300,26 @@ impl GrantRoutes {
             }))
     }
 
+    /// As [`Self::resolve`], an object in the trash included ([`ObjectPath::removable`]).
+    async fn resolve_removable(
+        &self,
+        org: Uuid,
+        workspace: Uuid,
+        object: &str,
+    ) -> Result<Option<Removable>, ApiError> {
+        let (kind, id) = parse_object(object)?;
+        let resolver = self.objects.get(&kind).ok_or_else(ApiError::not_found)?;
+        Ok(resolver
+            .removable(&self.store, org, workspace, id)
+            .await
+            .map_err(|e| failure(&e))?
+            .filter(|r| {
+                r.path
+                    .first()
+                    .is_some_and(|n| n.node == workspace_node(workspace))
+            }))
+    }
+
     /// The nodes a decision on `object` takes: its path's, or for an absent one ([`Self::resolve`]'s `None`)
     /// [`stand_in`]'s, so an absent object costs a decision of its own as a hidden one does (section 8, "response
     /// time does not tell the two apart").
@@ -293,8 +360,9 @@ impl GrantRoutes {
     ///
     /// The locks are taken *before* the decision, so any workspace member, manager or not, holds the workspace's
     /// permission row lock for the length of its request. That is on purpose: a caller refused `MANAGE` does the
-    /// same work as one allowed, and a hidden object the same as an absent one (hidden means absent). Do not move
-    /// the locks after the decision.
+    /// same work as one allowed, and a hidden object the same as an absent one (hidden means absent). Only a
+    /// `DELETE` on a securable in the trash reads the grants once more ([`Self::manage_dropped_in`]). Do not move the
+    /// locks after the decision.
     pub(crate) async fn manage_in(
         tx: &mut TenantTx,
         caller: Caller,
@@ -307,10 +375,54 @@ impl GrantRoutes {
         lock_principal(tx, caller.principal_id)
             .await
             .map_err(|e| failure(&e))?;
+        Self::manage_unlocked_in(tx, caller, workspace, nodes).await
+    }
+
+    /// The decision of [`Self::manage_in`] without its locks: only for a route that writes nothing on it.
+    pub(crate) async fn manage_unlocked_in(
+        tx: &mut TenantTx,
+        caller: Caller,
+        workspace: Uuid,
+        nodes: &[Node],
+    ) -> Result<Outcome, ApiError> {
         let decided = decide_many_in(tx, workspace, caller.principal_id, Verb::Manage, &[nodes])
             .await
             .map_err(|e| failure(&e))?;
         Ok(decided.first().map_or(Outcome::Hidden, |d| d.outcome))
+    }
+
+    /// Whether the caller may remove a grant from the object in the trash at the end of `nodes`, after the locks of
+    /// [`Self::manage_in`] in `tx`: [`Outcome::Allowed`] for a caller who sees it there (`catalog.md` section 10:
+    /// an admin of the workspace, its owner unless that is an agent, which manages nothing (rule 8), or the one who dropped it and still manages it), else
+    /// [`Outcome::Hidden`], never a refusal that would tell the object is in the trash. The organization admin role
+    /// alone is no workspace admin here, as at the trash's own routes.
+    async fn manage_dropped_in(
+        tx: &mut TenantTx,
+        caller: Caller,
+        workspace: Uuid,
+        nodes: &[Node],
+        dropped: Dropped,
+    ) -> Result<Outcome, ApiError> {
+        let mut read = read_in(tx, workspace, caller.principal_id, &[nodes])
+            .await
+            .map_err(|e| failure(&e))?;
+        read.subject.org_admin = false;
+        let root = [workspace_node(workspace)];
+        let on = |path: &[Node], verb| read.decide(workspace, path, verb).outcome;
+        if !matches!(on(&root, Verb::Use), Outcome::Allowed | Outcome::Denied) {
+            return Ok(Outcome::Hidden);
+        }
+        let admin = read.subject.roles.iter().any(|(r, _)| *r == Role::Admin)
+            && on(&root, Verb::Manage) == Outcome::Allowed;
+        let owner =
+            !read.subject.agent && nodes.last().and_then(|n| n.owner) == Some(caller.principal_id);
+        let dropper =
+            dropped.by == Some(caller.principal_id) && on(nodes, Verb::Manage) == Outcome::Allowed;
+        Ok(if admin || owner || dropper {
+            Outcome::Allowed
+        } else {
+            Outcome::Hidden
+        })
     }
 
     pub(crate) async fn begin(
@@ -381,14 +493,38 @@ impl GrantRoutes {
         body: GrantChange,
         entry: &'static RouteEntry,
     ) -> Result<Response, ApiError> {
+        let add = std::ptr::eq(entry, &grants::GRANT_ADD);
         let workspace = workspace_of(ws)?;
-        let (kind, _) = parse_object(&body.object)?;
-        let verbs = verbs_of(kind, &body)?;
+        let (kind, id) = parse_object(&body.object)?;
+        let verbs = verbs_of(kind, &body, add)?;
+        if kind == Kind::Tag
+            && id.contains('=')
+            && let Some(i) = verbs.iter().position(|v| *v != Verb::Read)
+        {
+            return Err(ApiError::invalid_fields(
+                "The verbs are not ones this object takes.",
+                vec![problem(
+                    &format!("verbs[{i}]"),
+                    "one value of a tag takes READ only",
+                )],
+            ));
+        }
+        let end = end_of(add, &body)?;
         let grantee = grantee_of(&body.grantee, "grantee")?;
-        let found = self.resolve(caller.org_id, workspace, &body.object).await?;
+        let (found, dropped) = if add {
+            let found = self.resolve(caller.org_id, workspace, &body.object).await?;
+            (found, None)
+        } else {
+            self.resolve_removable(caller.org_id, workspace, &body.object)
+                .await?
+                .map_or((None, None), |r| (Some(r.path), r.dropped))
+        };
         let nodes = Self::nodes(workspace, &body.object, found.as_deref());
         let mut tx = self.begin(caller, workspace).await?;
-        let decided = Self::manage_in(&mut tx, caller, workspace, &nodes).await?;
+        let mut decided = Self::manage_in(&mut tx, caller, workspace, &nodes).await?;
+        if let Some(dropped) = dropped {
+            decided = Self::manage_dropped_in(&mut tx, caller, workspace, &nodes, dropped).await?;
+        }
         let Some(object) = found.as_deref().and_then(<[Named]>::last) else {
             return Err(ApiError::not_found());
         };
@@ -427,6 +563,7 @@ impl GrantRoutes {
             verbs: &verbs,
             grantee,
             grantee_wire: &body.grantee,
+            end,
         };
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
         let made = self.write_change(attempt.tx(), &call).await;
@@ -475,11 +612,14 @@ impl GrantRoutes {
             .iter()
             .map(|&verb| Entry { verb, grantee })
             .collect();
-        let none: &[Entry] = &[];
-        let (adds, removes) = if add {
-            (entries.as_slice(), none)
+        let (adds, removes): (Vec<Add>, Vec<Entry>) = if add {
+            let adds = entries.into_iter().map(|entry| Add {
+                entry,
+                end: call.end,
+            });
+            (adds.collect(), Vec::new())
         } else {
-            (none, entries.as_slice())
+            (Vec::new(), entries)
         };
         let principal = principal_party(tx, call.caller.principal_id).await?;
         let mut record = AuditRecord::new(
@@ -496,15 +636,15 @@ impl GrantRoutes {
         call.recorder.fill(&mut record);
         let actor =
             serde_json::json!({ "principal_id": call.caller.principal_id.to_string() }).to_string();
-        write::grant_write(
+        let written = write::grant_write(
             tx,
             &GrantWrite {
                 workspace: call.workspace,
                 kind: call.kind,
                 object_id: &call.object.node.id,
                 object_wire: &call.object.wire,
-                adds,
-                removes,
+                adds: &adds,
+                removes: &removes,
                 granted_by: call.caller.principal_id,
                 if_match: None,
                 record,
@@ -523,11 +663,25 @@ impl GrantRoutes {
                 vec![problem("grantee", "no such principal")],
             ),
             WriteError::Both(_) => unkeyed("a row is both added and removed"),
-            WriteError::Stale { .. } => {
-                unkeyed("the object's grants version changed during the write")
-            }
+            WriteError::EndOnManage(_) => ApiError::invalid_fields(
+                "A MANAGE grant has no end.",
+                vec![problem("expires_at", "not with MANAGE")],
+            )
+            .with_class(GRANT_EXPIRY_ON_MANAGE, None)
+            .with_hint("Grant the verbs the work needs, with an end, and leave MANAGE out."),
+            WriteError::PastEnd(_) => ApiError::invalid_fields(
+                BAD_END,
+                vec![problem("expires_at", "is not in the future")],
+            ),
+            WriteError::InTrash { .. } | WriteError::Gone { .. } => ApiError::not_found(),
             WriteError::Store(e) => failure(&e),
         })?;
+        // Only a call with an `If-Match` is stale, and this one has none.
+        if let GrantOutcome::Stale { .. } = written {
+            return Err(unkeyed(
+                "the object's grants version changed during the write",
+            ));
+        }
         if !add {
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
@@ -668,6 +822,8 @@ struct Change<'a> {
     grantee: Uuid,
     /// The grantee as the body names it.
     grantee_wire: &'a str,
+    /// The end the body gives the rows; a removal has none.
+    end: End,
 }
 
 /// What a refused write's record names.
@@ -774,19 +930,70 @@ pub(crate) async fn grantee_in(tx: &mut TenantTx, id: &str, field: &str) -> Resu
 }
 
 /// Whether an object of `kind` takes a grant of `verb` *(mine)*: the verbs that flow to it ([`Kind::takes`],
-/// access model section 4a, and `MANAGE`), `RUN CODE` on the workspace only, and `CREATE` on the containers
-/// (workspace, catalog, schema).
+/// access model section 4a, and `MANAGE`), `RUN CODE` on the workspace only, `CREATE` on the containers (workspace,
+/// catalog, schema), and `READ` on a tag, which reads what carries the tag and nothing of the tag itself.
 #[must_use]
 pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     match verb {
         Verb::RunCode => matches!(kind, Kind::Workspace),
         Verb::Create(_) => matches!(kind, Kind::Workspace | Kind::Catalog | Kind::Schema),
+        Verb::Read => matches!(kind, Kind::Tag) || kind.takes(verb),
         _ => kind.takes(verb),
     }
 }
 
-/// The body's verbs as the decision names them (module doc).
-fn verbs_of(kind: Kind, body: &GrantChange) -> Result<Vec<Verb>, ApiError> {
+/// Whether `CREATE <created>` on an object of `kind` gives a right: each kind is created in the one container it lies
+/// in (access model section 4a), and the right does not flow to the containers below.
+#[must_use]
+pub const fn created_in(created: Kind, kind: Kind) -> bool {
+    match created {
+        Kind::Schema => matches!(kind, Kind::Catalog),
+        Kind::Table
+        | Kind::View
+        | Kind::MetricView
+        | Kind::MaterializedView
+        | Kind::StreamingTable
+        | Kind::Volume
+        | Kind::Function
+        | Kind::Secret => matches!(kind, Kind::Schema),
+        Kind::Catalog
+        | Kind::Connection
+        | Kind::StorageCredential
+        | Kind::Compute
+        | Kind::Job
+        | Kind::Pipeline
+        | Kind::Deployment
+        | Kind::Alert
+        | Kind::App
+        | Kind::Project
+        | Kind::Branch
+        | Kind::Tag => matches!(kind, Kind::Workspace),
+        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing.
+        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace => false,
+    }
+}
+
+/// The end the body asks for (`expires_at`): an add's only, an RFC 3339 time with an offset. Whether it is in the
+/// future is the database's clock's answer ([`WriteError::PastEnd`]).
+fn end_of(add: bool, body: &GrantChange) -> Result<End, ApiError> {
+    let bad = |what: &str| ApiError::invalid_fields(BAD_END, vec![problem("expires_at", what)]);
+    match &body.expires_at {
+        None => Ok(End::Keep),
+        Some(_) if !add => Err(bad("only when a grant is added")),
+        Some(None) => Ok(End::Never),
+        Some(Some(at)) => at
+            .parse::<Timestamp>()
+            .map(End::At)
+            .map_err(|_| bad("is not an RFC 3339 time with an offset")),
+    }
+}
+
+/// The message of `400` on `expires_at`.
+const BAD_END: &str = "The end is not one this grant takes.";
+
+/// The body's verbs as the decision names them (module doc). A new grant of `CREATE` must be one that gives a right
+/// ([`created_in`]); a removal takes every kind a container took before that rule, so no old row is kept for ever.
+fn verbs_of(kind: Kind, body: &GrantChange, add: bool) -> Result<Vec<Verb>, ApiError> {
     let bad = |field: &str, what: &str| {
         Err(ApiError::invalid_fields(
             "The verbs are not ones this object takes.",
@@ -819,6 +1026,12 @@ fn verbs_of(kind: Kind, body: &GrantChange) -> Result<Vec<Verb>, ApiError> {
         };
         if !grantable(kind, verb) {
             return bad(&field, "not a verb this object's kind takes");
+        }
+        if let Verb::Create(created) = verb
+            && add
+            && !created_in(created, kind)
+        {
+            return bad("kind", "not created in an object of this kind");
         }
         verbs.push(verb);
     }

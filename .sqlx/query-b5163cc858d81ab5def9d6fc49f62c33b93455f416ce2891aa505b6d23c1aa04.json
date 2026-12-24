@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(bool_or(m.state = 'running' AND m.accepts_new AND m.size = c.size), false) AS \"running!\", count(*) > 0 AS \"live!\", EXISTS (SELECT 1 FROM compute_claims w WHERE w.org_id = $1 AND w.workspace_id = $2 AND w.compute_id = $3 AND w.start_cause = 'restart') AS \"restarting!\" FROM compute_members m JOIN computes c ON c.org_id = m.org_id AND c.workspace_id = m.workspace_id AND c.id = m.compute_id WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.compute_id = $3 AND m.state NOT IN ('stopped', 'failed')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "running!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "restarting!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b5163cc858d81ab5def9d6fc49f62c33b93455f416ce2891aa505b6d23c1aa04"
+}

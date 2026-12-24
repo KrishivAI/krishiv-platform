@@ -97,7 +97,7 @@ where
         .mount(&me::DEVICE_DENY, deny)
 }
 
-fn device_failure(error: DeviceError) -> HttpError {
+pub(crate) fn device_failure(error: DeviceError) -> HttpError {
     match error {
         DeviceError::Store(e) => store_failure(&krishiv_platform_store::StoreError::Database(e)),
         DeviceError::Credential(crate::credential::CredentialError::Store(e)) => {
@@ -131,7 +131,7 @@ fn refused_cause(refused: &Refused) -> &'static str {
     }
 }
 
-fn not_ready() -> HttpError {
+pub(crate) fn not_ready() -> HttpError {
     HttpError(ApiError::new(
         ErrorCode::NotReady,
         "This install is not set up yet.",
@@ -139,11 +139,11 @@ fn not_ready() -> HttpError {
 }
 
 /// A `400` of RFC 8628 section 3.5 (or RFC 6749 section 5.2) with its class.
-fn grant_error(class: &'static str, message: &str) -> HttpError {
+pub(crate) fn grant_error(class: &'static str, message: &str) -> HttpError {
     HttpError(ApiError::new(ErrorCode::InvalidRequest, message).with_class(class, None))
 }
 
-fn field(name: &str, problem: &str, message: &str) -> HttpError {
+pub(crate) fn field(name: &str, problem: &str, message: &str) -> HttpError {
     HttpError(ApiError::invalid_fields(
         message,
         vec![FieldProblem {
@@ -155,7 +155,7 @@ fn field(name: &str, problem: &str, message: &str) -> HttpError {
 
 /// The record of a public route's change, with no principal (`session.device_start`) or with the person it acts
 /// as (`token.issue`).
-fn public_record<'a>(
+pub(crate) fn public_record<'a>(
     entry: &'static RouteEntry,
     from: &'a From,
     support: Option<&'a str>,
@@ -248,8 +248,14 @@ async fn issue(
     ApiJson(body): ApiJson<TokenRequest>,
 ) -> Result<Response, HttpError> {
     let from = From::of(&headers, peer);
-    if let Err(refused) = api.limits().peer(auth::TOKEN.path, from.address) {
-        return Ok(refused.into_response());
+    let counted = match api.limits().peer(auth::TOKEN.path, from.address) {
+        Ok(counted) => counted,
+        Err(refused) => return Ok(refused.into_response()),
+    };
+    if body.grant_type == GrantType::TokenExchange {
+        let support = support.map(|Extension(id)| id.to_string());
+        return crate::token_exchange::exchange(&api, support.as_deref(), &from, counted, &body)
+            .await;
     }
     if body.grant_type == GrantType::AuthorizationCode {
         return Err(grant_error(
@@ -293,7 +299,7 @@ async fn issue(
     // ended, unknown or used code and a malformed body stay counted (section 6); the CLI stops at the first
     // terminal answer.
     if matches!(polled, Poll::Issued { .. } | Poll::Pending) {
-        api.limits().peer_refund(auth::TOKEN.path, from.address);
+        api.limits().peer_refund(counted);
     }
     let refusal = match polled {
         Poll::Issued {
@@ -332,6 +338,8 @@ async fn issue(
                 access_token: made.text,
                 token_type: "Bearer".to_owned(),
                 expires_in,
+                issued_token_type: None,
+                scope: None,
             })
             .into_response());
         }

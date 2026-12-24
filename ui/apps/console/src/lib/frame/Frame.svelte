@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The frame of every signed-in page (UI6): top bar with the switcher,
-     search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px; the
-     stale line while the stream is down. In a workspace the menu and "+ New" come from the capability report
-     (an entry is absent without the right) and search looks in the workspace; in the organization area the menu is
-     the organization's for an organization administrator and the person's own (profile, tokens) for anyone else;
-     under `/me` it is the person's own. Outside a workspace there is no "+ New" and the palette has commands only.
+     search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px. In a
+     workspace the menu and "+ New" come from the capability report (an entry is absent without the right); under
+     `/me` the menu is the person's own and there is no "+ New". The palette goes to pages and runs commands. The Admin area (`/org`, organization administrators
+     only: its layout answers anyone else) gives its own `head` (`AdminHead.svelte`) instead: "Admin · {organization}" and the way back to
+     the workspace in place of the switcher, and no search, palette, compute picker or "+ New".
      The trial line comes with the cloud edition; the compute picker (workspace only) is UI1-7's (UI-D,
      `#lib/computes/ComputePicker.svelte`). -->
 <script lang="ts">
@@ -15,39 +15,35 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
-  import type { Live } from "#lib/api/live.svelte.ts";
+  import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
   import { consolePath, openPath } from "#lib/nav.ts";
-  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import { menuLabel, newLabel } from "./labels";
   import {
     allowed,
     type Area,
-    type Command,
     currentEntry,
     ME_MENU,
     type MenuEntry,
     NEW_MENU,
     NEW_PAGES,
-    ORG_MENU,
     WORKSPACE_MENU,
     WORKSPACE_PAGES,
     withPages,
     workspaceBase,
   } from "./menu";
-  import Palette from "./Palette.svelte";
 
-  let { area, live, children }: { area: Area; live: Live; children: Snippet } = $props();
+  let { area, head, children }: { area: Area; head?: Snippet; children: Snippet } = $props();
 
   const client = useQueryClient();
   const me = createQuery(meQuery);
@@ -61,9 +57,23 @@
 
   let navOpen = $state(false);
   let paletteOpen = $state(false);
-  afterNavigate(() => (navOpen = false));
+  let paletteSeen = $state(false);
+  let paletteFailed = $state(false);
+  const palette = () =>
+    import("./Palette.svelte").catch((error: unknown) => {
+      paletteFailed = true;
+      throw error;
+    });
+  $effect(() => {
+    if (paletteOpen) paletteSeen = true;
+  });
+  afterNavigate(() => {
+    navOpen = false;
+    // Its message is about the page it was asked for on; the next page is whole.
+    if (paletteFailed) paletteSeen = paletteOpen = paletteFailed = false;
+  });
 
-  // The menu's entries and the path they are under; an organization page waits for `/me` before it shows any.
+  // The menu's entries and the path they are under.
   const nav = $derived.by((): { root: string; entries: readonly MenuEntry[] } => {
     if (ws !== undefined)
       return {
@@ -74,12 +84,10 @@
           (e) => e.id,
         ),
       };
-    if (area.kind === "org" && me.data?.organization_admin) return { root: "/org", entries: ORG_MENU };
-    if (area.kind === "org" && !me.data) return { root: "/org", entries: [] };
+    if (area.kind === "org") return { root: "/org", entries: area.menu };
     return { root: "/me", entries: ME_MENU };
   });
   const base = $derived(consolePath(nav.root));
-  const menu = $derived(nav.entries);
   const creatable = $derived(
     ws === undefined
       ? []
@@ -89,8 +97,9 @@
           (e) => e.create,
         ),
   );
+  const label = $derived(area.kind === "org" ? area.label : menuLabel);
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
-  const areaName = $derived(ws ?? (area.kind === "org" ? m.areaOrganization() : m.areaMe()));
+  const areaName = $derived(ws ?? (head ? m.areaOrganization() : m.areaMe()));
   const theme = $derived(asTheme(me.data?.theme));
   const initials = $derived(
     (me.data?.name ?? "")
@@ -139,7 +148,6 @@
       }
     }
     client.clear();
-    forgetSetupRedirects();
     location.assign(consolePath("/login"));
   }
 
@@ -154,32 +162,14 @@
     }
   }
 
-  const commands = $derived<Command[]>([
-    ...menu.map((e) => ({
-      id: `go:${e.id}`,
-      label: m.paletteGo({ page: menuLabel(e.id) }),
-      run: () => void openPath(base + e.path, goto),
-    })),
-    ...creatable.map((e) => ({
-      id: `new:${e.create}`,
-      label: newLabel(e.create),
-      run: () => void openPath(base + e.path, goto),
-    })),
-    ...THEMES.map((t) => ({
-      id: `theme:${t}`,
-      label: m.paletteTheme({ theme: themeLabel(t) }),
-      run: () => setTheme(t),
-    })),
-    { id: "sign-out", label: m.signOut(), run: () => signOut(false) },
-  ]);
-
   function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && navOpen) navOpen = false;
+    if (head) return; // The Admin area: no palette there.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       paletteOpen = true;
       return;
     }
-    if (e.key === "Escape" && navOpen) navOpen = false;
     const t = e.target as HTMLElement | null;
     const typing = t?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
     if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -190,6 +180,12 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
+
+{#snippet adminLink(close: () => void)}
+  {#if me.data?.organization_admin}
+    <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
+  {/if}
+{/snippet}
 
 <a class="k-skip" href="#main">{m.skipToContent()}</a>
 <div class="k-app" data-nav={navOpen ? "open" : undefined}>
@@ -210,40 +206,38 @@
           d="M298 432L425 305L688 568L671 585H451Z"
         />
       </svg>
-      <Dropdown
-        label={m.switcherLabel({ ws: areaName })}
-        buttonClass={ws === undefined ? "k-switch k-switch--area" : "k-switch"}
-        align="start"
-      >
-        {#snippet button()}<span class="lbl">{areaName}</span><Icon name="cd" small />{/snippet}
-        {#snippet items(close)}
-          <div class="lbl">{m.switchWorkspaces()}</div>
-          {#each workspaces.data?.items ?? [] as w (w.id)}
-            <a
-              role="menuitemradio"
-              aria-checked={w.name === ws}
-              href={consolePath(`/w/${encodeURIComponent(w.name)}`)}
-              onclick={close}
-            >
-              {w.name}
-            </a>
-          {/each}
-          <hr />
-          <a role="menuitemradio" aria-checked={area.kind === "org"} href={consolePath("/org")} onclick={close}>
-            {m.switchOrganization()}
-          </a>
-        {/snippet}
-      </Dropdown>
+      {#if head}
+        {@render head()}
+      {:else}
+        <Dropdown
+          label={m.switcherLabel({ ws: areaName })}
+          buttonClass={ws === undefined ? "k-switch k-switch--area" : "k-switch"}
+          align="start"
+        >
+          {#snippet button()}<span class="lbl">{areaName}</span><Icon name="cd" small />{/snippet}
+          {#snippet items(close)}
+            <div class="lbl">{m.switchWorkspaces()}</div>
+            {#each workspaces.data?.items ?? [] as w (w.id)}
+              <a
+                role="menuitemradio"
+                aria-checked={w.name === ws}
+                href={consolePath(`/w/${encodeURIComponent(w.name)}`)}
+                onclick={close}
+              >
+                {w.name}
+              </a>
+            {/each}
+            {#if me.data?.organization_admin}<hr />{/if}
+            {@render adminLink(close)}
+          {/snippet}
+        </Dropdown>
+      {/if}
     </div>
-    <button
-      class="k-search"
-      aria-label={ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder()}
-      onclick={() => (paletteOpen = true)}
-    >
-      <Icon name="search" small /><span class="ph">
-        {ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder()}
-      </span><kbd>/</kbd>
-    </button>
+    {#if !head}
+      <button class="k-search" aria-label={m.commandsPlaceholder()} onclick={() => (paletteOpen = true)}>
+        <Icon name="search" small /><span class="ph">{m.commandsPlaceholder()}</span><kbd>/</kbd>
+      </button>
+    {/if}
     <span class="spacer"></span>
     {#if ws !== undefined}<ComputePicker {ws} />{/if}
     {#if creatable.length}
@@ -262,7 +256,20 @@
         <div class="lbl">
           {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
         </div>
-        <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {#if ONBOARDING_SERVED && ws !== undefined}
+          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {/if}
+        {#if !head}
+          <button
+            role="menuitem"
+            onclick={() => {
+              close();
+              paletteOpen = true;
+            }}
+          >
+            {m.commandsPlaceholder()}
+          </button>
+        {/if}
       {/snippet}
     </Dropdown>
     <Dropdown label={m.theme()}>
@@ -288,22 +295,20 @@
         {#if me.data}<div class="lbl">{me.data.email}</div>{/if}
         <a role="menuitem" href={consolePath("/me")} onclick={close}>{m.myProfile()}</a>
         <a role="menuitem" href={consolePath("/me/tokens")} onclick={close}>{m.myTokens()}</a>
+        {@render adminLink(close)}
         <hr />
         <button role="menuitem" onclick={() => signOut(false)}>{m.signOut()}</button>
         <button role="menuitem" class="danger" onclick={() => signOut(true)}>{m.signOutEverywhere()}</button>
       {/snippet}
     </Dropdown>
   </header>
-  {#if live.state === "reconnecting" || live.state === "polling"}
-    <div class="k-strip k-stale" role="status">{live.state === "polling" ? st.polling() : st.reconnecting()}</div>
-  {/if}
   <nav class="k-nav" id="k-nav" aria-label={ws === undefined ? areaName : m.navLabel()}>
     <ul>
-      {#each menu as e, i (e.id)}
-        {#if i > 0 && e.group !== menu[i - 1]?.group}<li class="sep" aria-hidden="true"></li>{/if}
+      {#each nav.entries as e, i (e.id)}
+        {#if i > 0 && e.group !== nav.entries[i - 1]?.group}<li class="sep" aria-hidden="true"></li>{/if}
         <li>
-          <a href={base + e.path} aria-current={current === e.id ? "page" : undefined} aria-label={menuLabel(e.id)}>
-            <Icon name={e.icon} /><span class="t">{menuLabel(e.id)}</span>
+          <a href={base + e.path} aria-current={current === e.id ? "page" : undefined} aria-label={label(e.id)}>
+            <Icon name={e.icon} /><span class="t">{label(e.id)}</span>
           </a>
         </li>
       {/each}
@@ -321,7 +326,30 @@
         </div>
       </div>
     {/if}
+    {#if !head && paletteSeen}
+      <!-- Loaded when first opened, so the frame does not carry it; in the page, where its failure to load is read. -->
+      <div class={{ "k-page": paletteFailed }}>
+        <Lazy load={palette}>
+          {#snippet children(Palette)}
+            <Palette
+              menu={nav.entries}
+              {creatable}
+              {label}
+              {newLabel}
+              {themeLabel}
+              {setTheme}
+              {signOut}
+              {base}
+              {ws}
+              me={me.data?.id}
+              {client}
+              go={(path) => void openPath(path, goto)}
+              bind:open={paletteOpen}
+            />
+          {/snippet}
+        </Lazy>
+      </div>
+    {/if}
     {@render children()}
   </main>
 </div>
-<Palette {ws} {commands} bind:open={paletteOpen} />

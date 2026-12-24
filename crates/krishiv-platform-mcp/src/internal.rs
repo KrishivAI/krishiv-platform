@@ -21,6 +21,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Extension;
 use axum::extract::State;
@@ -36,6 +37,8 @@ use tokio::sync::oneshot;
 use crate::errors::{
     NO_COMPUTE, TOKEN_NOT_LIVE, invalid_argument, new_support_id, secret_in_argument,
 };
+use crate::proposals::McpProposals;
+use crate::reads::McpReads;
 use crate::secret::find_secret;
 use crate::statement::{StatementRequest, StatementText};
 
@@ -59,7 +62,7 @@ const BODY_LIMIT: usize = 256 * 1024;
 
 /// The callers: the role in the data plane (ARCH-CHANGE-1, the container `--all-in-one` starts) and the role of
 /// `platformd` itself (`--only platform-mcp`).
-const CALLERS: &[CallerKind] = &[
+pub(crate) const CALLERS: &[CallerKind] = &[
     CallerKind::Program {
         program: Program::Dataplane,
         role: Some(MCP_ROLE),
@@ -76,6 +79,10 @@ static ANSWERS: &[Answer] = &[Answer::json(
     schema::<StatementText>,
 )];
 
+/// The route's deadline: past the frame's 30 seconds, because a statement that runs into [`DEFAULT_MAX_SECONDS`]
+/// still answers the rows it has.
+const STATEMENT_DEADLINE: Duration = Duration::from_secs(45);
+
 /// `POST /internal/v1/mcp/statements`.
 pub static STATEMENTS: RouteEntry = RouteEntry::internal(
     Method::Post,
@@ -88,6 +95,7 @@ pub static STATEMENTS: RouteEntry = RouteEntry::internal(
     Audit::Action(AUDIT_ACTION),
 )
 .body_limit(BODY_LIMIT)
+.deadline(STATEMENT_DEADLINE)
 .phase(1)
 .doc(Doc {
     operation_id: "mcp_run_statement",
@@ -99,7 +107,11 @@ pub static STATEMENTS: RouteEntry = RouteEntry::internal(
 /// The entries of this module, for `platformd`'s table.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&STATEMENTS]
+    vec![
+        &STATEMENTS,
+        &crate::reads::READS,
+        &crate::proposals::PROPOSALS,
+    ]
 }
 
 /// A future the backends return.
@@ -174,6 +186,8 @@ pub struct StatementRows {
     pub rows: Vec<Vec<Option<String>>>,
     /// More rows followed the last one given.
     pub more: bool,
+    /// The read stopped because the rows reached `max_bytes`: `rows` is what came before.
+    pub bytes_cut: bool,
     /// `max_seconds` ended while rows were still coming: `rows` is what came before.
     pub timed_out: bool,
 }
@@ -185,6 +199,7 @@ impl fmt::Debug for StatementRows {
             .field("columns", &self.columns.len())
             .field("rows", &self.rows.len())
             .field("more", &self.more)
+            .field("bytes_cut", &self.bytes_cut)
             .field("timed_out", &self.timed_out)
             .finish()
     }
@@ -200,17 +215,19 @@ pub trait StatementComputes: Send + Sync + 'static {
     /// principal may not see.
     fn resolve<'a>(&'a self, request: &'a StatementRequest) -> BackendFuture<'a, ComputeRef>;
 
-    /// `Ok` when `principal` holds `RUN` on `compute`.
+    /// `Ok` when `request.principal` holds `RUN` on `compute`, which [`StatementComputes::resolve`] gave for the
+    /// same request.
     ///
     /// # Errors
-    /// `403 permission_denied` with its chain.
+    /// `403 permission_denied` with its chain, which goes into the statement's audit record; `404 not_found` for a
+    /// compute the principal may not see.
     fn may_run<'a>(
         &'a self,
-        principal: &'a PrincipalRef,
+        request: &'a StatementRequest,
         compute: &'a ComputeRef,
     ) -> BackendFuture<'a, ()>;
 
-    /// Runs `sql` on `compute` in ON-E1's read-only Flight SQL session as `request.principal`, within `caps`:
+    /// Runs `sql` on `compute` in ON-E1's read-only Spark Connect session as `request.principal`, within `caps`:
     /// at most `caps.max_rows` rows, stopping at `caps.max_seconds`.
     ///
     /// # Errors
@@ -235,7 +252,7 @@ pub enum StatementOutcome {
     Failed,
     /// A policy, a grant or the read-only session refused it.
     Refused,
-    /// The role went away before the end.
+    /// The role went away before the end, or the statement's time was up before its first rows.
     Cancelled,
 }
 
@@ -260,6 +277,8 @@ pub struct StatementRecord {
     pub outcome: StatementOutcome,
     /// Why it did not succeed: the answer's error class, else its code (`refused` and `failed` only).
     pub reason_class: Option<String>,
+    /// The chain of the access decision that refused it (`refused` for a missing grant only).
+    pub chain: Option<serde_json::Value>,
 }
 
 /// The records module's audit write.
@@ -278,7 +297,9 @@ pub type LostWriteLog = Arc<dyn Fn(&ErrorLine) + Send + Sync>;
 /// The route's state: the three backends.
 #[derive(Clone)]
 pub struct StatementBackends {
-    tokens: Arc<dyn McpTokenRows>,
+    pub(crate) tokens: Arc<dyn McpTokenRows>,
+    pub(crate) reads: Option<Arc<dyn McpReads>>,
+    pub(crate) proposals: Option<Arc<dyn McpProposals>>,
     computes: Arc<dyn StatementComputes>,
     audit: Arc<dyn StatementAudit>,
     lost_writes: LostWriteLog,
@@ -300,10 +321,27 @@ impl StatementBackends {
     ) -> Self {
         Self {
             tokens,
+            reads: None,
+            proposals: None,
             computes,
             audit,
             lost_writes: frame_lost_write_log(),
         }
+    }
+
+    /// Answers the read tools with `reads`. Without it [`READS`](crate::reads::READS) answers `not_found`.
+    #[must_use]
+    pub fn with_reads(mut self, reads: Arc<dyn McpReads>) -> Self {
+        self.reads = Some(reads);
+        self
+    }
+
+    /// Files `propose_change` calls with `proposals`. Without it [`PROPOSALS`](crate::proposals::PROPOSALS) answers
+    /// `not_found`.
+    #[must_use]
+    pub fn with_proposals(mut self, proposals: Arc<dyn McpProposals>) -> Self {
+        self.proposals = Some(proposals);
+        self
     }
 
     /// Logs a lost record write with `log` instead of the frame's log.
@@ -338,7 +376,7 @@ pub fn no_compute() -> ApiError {
 /// the connection: `cancelled`; a backend panicked: `failed`).
 ///
 /// Each write runs in its own task, so a drop of the handler's future while the store is slow cannot stop it: the
-/// statement ran.1a and owe one record for every end. A write's error that no answer carries any more goes to the
+/// statement ran, and each end owes one record. A write's error that no answer carries any more goes to the
 /// [`LostWriteLog`].
 struct Pending {
     audit: Arc<dyn StatementAudit>,
@@ -361,6 +399,7 @@ impl Pending {
                 query_id: None,
                 outcome: StatementOutcome::Cancelled,
                 reason_class: None,
+                chain: None,
             }),
         }
     }
@@ -376,6 +415,7 @@ impl Pending {
         outcome: StatementOutcome,
         query_id: Option<String>,
         reason_class: Option<String>,
+        chain: Option<serde_json::Value>,
     ) -> Result<(), ApiError> {
         let Some(mut record) = self.record.take() else {
             return Ok(());
@@ -383,6 +423,7 @@ impl Pending {
         record.outcome = outcome;
         record.query_id = query_id;
         record.reason_class = reason_class;
+        record.chain = chain;
         let not_written = |cause: &'static str| {
             ApiError::new(
                 ErrorCode::Internal,
@@ -515,6 +556,14 @@ fn outcome_of(error: &ApiError) -> StatementOutcome {
     }
 }
 
+/// The chain of a `permission_denied`: only its answer's form holds it.
+fn chain_of(error: &ApiError) -> Option<serde_json::Value> {
+    if error.code() != ErrorCode::PermissionDenied {
+        return None;
+    }
+    error.clone().into_envelope(new_support_id()).error.chain
+}
+
 /// The handler of [`STATEMENTS`]; mount it with [`StatementBackends`] as its state.
 pub async fn run_statement(
     State(backends): State<StatementBackends>,
@@ -556,11 +605,9 @@ async fn answer(
     }
     let mut pending = Pending::new(backends, request);
     match statement(backends, request, caps, &mut pending).await {
-        Ok((text, query_id)) => {
+        Ok((text, query_id, outcome)) => {
             // Rows without their record are not given: the record is the onboarding step and the audit trail.
-            pending
-                .end(StatementOutcome::Succeeded, Some(query_id), None)
-                .await?;
+            pending.end(outcome, Some(query_id), None, None).await?;
             Ok(text)
         }
         Err(error) => {
@@ -568,7 +615,11 @@ async fn answer(
             let reason = error
                 .class()
                 .map_or_else(|| error.code().as_str().to_owned(), str::to_owned);
-            match pending.end(outcome_of(&error), None, Some(reason)).await {
+            let chain = chain_of(&error);
+            match pending
+                .end(outcome_of(&error), None, Some(reason), chain)
+                .await
+            {
                 Ok(()) => Err(error),
                 Err(write) => Err(with_lost_write(error, &write)),
             }
@@ -591,19 +642,23 @@ async fn statement(
     request: &StatementRequest,
     caps: StatementCaps,
     pending: &mut Pending,
-) -> Result<(StatementText, String), ApiError> {
+) -> Result<(StatementText, String, StatementOutcome), ApiError> {
     if let Some(kind) = find_secret(&request.sql) {
         return Err(secret_in_argument("sql", kind, None));
     }
     let compute = backends.computes.resolve(request).await?;
     pending.compute(&compute);
-    backends
-        .computes
-        .may_run(&request.principal, &compute)
-        .await?;
+    backends.computes.may_run(request, &compute).await?;
     let rows = backends.computes.run(request, &compute, caps).await?;
     let text = render(&rows, caps);
-    Ok((StatementText { text }, rows.query_id))
+    // No column is known when the time was up before the engine's first answer: nothing came back, so this is not
+    // a query that ran (the onboarding counts those).
+    let outcome = if rows.timed_out && rows.columns.is_empty() {
+        StatementOutcome::Cancelled
+    } else {
+        StatementOutcome::Succeeded
+    };
+    Ok((StatementText { text }, rows.query_id, outcome))
 }
 
 /// The text of `rows`: a header line, then one line a row, cells split by ` | `; `NULL` for a SQL null; a cell
@@ -638,8 +693,8 @@ pub fn render(rows: &StatementRows, caps: StatementCaps) -> String {
         table.push('\n');
     }
     let mut given = 0usize;
-    let mut bytes_cut = no_room && !rows.rows.is_empty();
-    // The cap holds whatever the runner gave: a Flight SQL stream answers in whole batches.
+    let mut bytes_cut = rows.bytes_cut || (no_room && !rows.rows.is_empty());
+    // The cap holds whatever the runner gave: a Spark Connect answer comes in whole batches.
     let max_rows = usize::try_from(caps.max_rows).unwrap_or(usize::MAX);
     let more = rows.more || rows.rows.len() > max_rows;
     for row in rows.rows.iter().take(max_rows).filter(|_| !no_room) {
@@ -789,9 +844,10 @@ mod tests {
                 query_id: None,
                 outcome: StatementOutcome::Cancelled,
                 reason_class: None,
+                chain: None,
             }),
         };
-        let mut ended = Box::pin(pending.end(StatementOutcome::Succeeded, None, None));
+        let mut ended = Box::pin(pending.end(StatementOutcome::Succeeded, None, None, None));
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let std::task::Poll::Ready(answer) = ended.as_mut().poll(&mut cx) else {
             unreachable!("ending without a runtime does not wait");
@@ -822,6 +878,7 @@ mod tests {
                 .map(|r| r.iter().map(|c| c.map(str::to_owned)).collect())
                 .collect(),
             more: false,
+            bytes_cut: false,
             timed_out: false,
         }
     }

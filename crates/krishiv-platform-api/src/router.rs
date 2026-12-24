@@ -22,21 +22,24 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::handler::Handler;
 use axum::http::uri::PathAndQuery;
-use axum::http::{HeaderName, HeaderValue, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, Route, on};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use krishiv_platform_types::{AUDIT_ACTIONS, ApiError, AuditAction};
 use serde::Serialize;
 
 use crate::access::{AccessCheck, Gate, gate, stage};
 use crate::denials::Denials;
+use crate::emit::{self, BeaconBatch, Events, PRODUCT_EVENTS, Sender};
 use crate::extract::ApiJson;
 use crate::idempotency::{Idempotency, idempotency};
 use crate::internal::{Check, InternalAuth, check};
 use crate::openapi::{Answer, Doc, schema};
 use crate::respond::{
-    BODY_LIMIT, FrameConfig, Framed, HttpError, ProtocolErrors, ProtocolRoot, RouteSlot, frame,
-    frame_protocols, mark_protocol,
+    BODY_LIMIT, FrameConfig, Framed, HttpError, KnownSegments, ProtocolErrors, ProtocolRoot,
+    RouteSlot, frame, frame_protocols, mark_protocol,
 };
 use crate::route::{
     Audit, Credential, Listener, Method, PathShape, RouteEntry, RouteTable, Stability,
@@ -84,7 +87,8 @@ pub static AUDIT_ACTION_LIST: RouteEntry = RouteEntry::new(
 
 /// The frame's own entries, which every public table includes: [`VERSION`], [`AUDIT_ACTION_LIST`], the operations
 /// resource ([`crate::operation_routes::operation_entries`], mounted by [`crate::operation_routes::mount_operations`]),
-/// the workspace's home ([`crate::home::home_entries`], mounted by [`crate::home::mount_home`]) and the workspace's
+/// the workspace's home ([`crate::home::home_entries`], mounted by [`crate::home::mount_home`]), the workspace's
+/// health ([`crate::health::health_entries`], mounted by [`crate::health::mount_health`]) and the workspace's
 /// usage ([`crate::usage::usage_entries`], mounted by [`crate::usage::mount_usage`]; `platformd` serve mounts it
 /// with the role check answering its admin question).
 /// The public document of the whole platform is generated from the table `platformd` assembles; until it
@@ -94,7 +98,9 @@ pub fn frame_entries() -> Vec<&'static RouteEntry> {
     let mut entries = vec![&VERSION, &AUDIT_ACTION_LIST];
     entries.extend(crate::operation_routes::operation_entries());
     entries.extend(crate::home::home_entries());
+    entries.extend(crate::health::health_entries());
     entries.extend(crate::usage::usage_entries());
+    entries.push(&PRODUCT_EVENTS);
     entries
 }
 
@@ -212,6 +218,8 @@ pub struct ApiRouter<S> {
     keys_after_mount: bool,
     /// The protocol routers inside the frame, by root ([`ApiRouter::protocol`]).
     protocols: Vec<Protocol>,
+    /// The product events of the public entries ([`ApiRouter::events`]).
+    events: Option<Arc<Events>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
@@ -231,6 +239,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             denials: None,
             keys_after_mount: false,
             protocols: Vec::new(),
+            events: None,
         }
     }
 
@@ -347,6 +356,27 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         self
     }
 
+    /// Records the product events of every public entry mounted after this call ([`crate::emit`]).
+    #[must_use]
+    pub fn events(mut self, events: Option<Arc<Events>>) -> Self {
+        self.events = events;
+        self
+    }
+
+    /// Mounts [`PRODUCT_EVENTS`]; call [`ApiRouter::events`] first.
+    ///
+    /// # Errors
+    /// What [`ApiRouter::mount`] refuses.
+    pub fn mount_product_events(self) -> Result<Self, MountError> {
+        let events = self.events.clone();
+        self.mount(
+            &PRODUCT_EVENTS,
+            move |extensions: axum::http::Extensions, ApiJson(batch): ApiJson<BeaconBatch>| {
+                emit::take(events.clone(), Sender::of(&extensions), batch)
+            },
+        )
+    }
+
     /// Mounts `handler` for `entry`.
     ///
     /// # Errors
@@ -423,6 +453,26 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                 check,
             ));
         }
+        // Outside every check, so a refused call of a signed-in caller is counted; the events route is not.
+        if entry.listener == Listener::Public
+            && !std::ptr::eq(entry, &PRODUCT_EVENTS)
+            && let Some(events) = &self.events
+        {
+            single = single.route_layer(axum::middleware::from_fn_with_state(
+                (entry, Arc::clone(events)),
+                emit::observe,
+            ));
+        }
+        // Outermost, so a refusal of the checks above says it too.
+        let deprecation = deprecation_headers(entry);
+        if !deprecation.is_empty() {
+            single = single.route_layer(axum::middleware::map_response(
+                move |mut response: Response| {
+                    response.headers_mut().extend(deprecation.clone());
+                    std::future::ready(response)
+                },
+            ));
+        }
         let methods = match self.routes.remove(&path) {
             Some(methods) => methods.merge(single),
             None => single,
@@ -459,7 +509,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     ///
     /// # Errors
     /// [`MountError::Unmounted`] when an entry of this listener has no handler; [`MountError::KeysAfterMount`].
-    pub fn finish(self, state: S, config: FrameConfig) -> Result<Router, MountError> {
+    pub fn finish(self, state: S, mut config: FrameConfig) -> Result<Router, MountError> {
         let unmounted: Vec<String> = self
             .table
             .on(self.listener)
@@ -472,6 +522,13 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         if self.keys_after_mount {
             return Err(MountError::KeysAfterMount);
         }
+        // An unmatched request's logged route keeps only this router's own first segments and scopes.
+        config.known_segments = KnownSegments::from_paths(
+            self.routes
+                .keys()
+                .map(String::as_str)
+                .chain(self.protocols.iter().map(|p| p.root)),
+        );
         let mut routes = Router::new();
         for (path, methods) in self.routes {
             // The mark is checked both ways: an inner form answers only a request `split_action` rewrote, so a
@@ -497,7 +554,17 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             .map_request(split_action)
             .service(routes);
         let mut inner = Router::new();
-        let mut roots = Vec::with_capacity(self.protocols.len());
+        // A route with its own error body or deadline is a root of one path.
+        let mut roots: Vec<ProtocolRoot> = self
+            .mounted
+            .iter()
+            .filter(|entry| entry.errors.is_some() || entry.deadline.is_some())
+            .map(|entry| ProtocolRoot {
+                root: entry.path,
+                errors: entry.errors.map(|own| own.write),
+                deadline: entry.deadline,
+            })
+            .collect();
         for protocol in self.protocols {
             // A path under the root that the protocol router does not route falls through to the fallback's
             // `404`, which the frame writes in the protocol's body. A routed request tells the frame its template
@@ -519,7 +586,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             );
             roots.push(ProtocolRoot {
                 root: protocol.root,
-                errors: protocol.errors,
+                errors: Some(protocol.errors),
                 deadline: protocol.deadline,
             });
         }
@@ -545,6 +612,35 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             frame_protocols,
         )))
     }
+}
+
+/// A router of another protocol with absolute paths (the MCP endpoint's), in a frame of its own: it is merged beside
+/// the API's router, so a path it does not route stays that router's. `roots` are the literal path prefixes whose
+/// errors are written by `errors`, each with its request deadline (`None`: the frame's).
+pub fn protocol_app(
+    router: Router,
+    roots: &[(&'static str, Option<Duration>)],
+    errors: ProtocolErrors,
+    config: FrameConfig,
+) -> Router {
+    let protocols: Vec<ProtocolRoot> = roots
+        .iter()
+        .map(|&(root, deadline)| ProtocolRoot {
+            root,
+            errors: Some(errors),
+            deadline,
+        })
+        .collect();
+    router
+        .route_layer(axum::middleware::from_fn(record_protocol_route))
+        .layer(axum::middleware::map_response(mark_protocol))
+        .layer(axum::middleware::from_fn_with_state(
+            Framed {
+                config,
+                protocols: protocols.into(),
+            },
+            frame_protocols,
+        ))
 }
 
 /// A layer of the router (inside the frame): tells the request's [`RouteSlot`] which route template matched, in
@@ -583,6 +679,31 @@ async fn mark_preview(mut response: Response) -> Response {
         .headers_mut()
         .insert(STABILITY, HeaderValue::from_static("preview"));
     response
+}
+
+/// The `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) headers of a deprecated entry; empty for any other.
+/// The sunset is the last second of its day, UTC. The route table has already refused a day that is no date.
+fn deprecation_headers(entry: &RouteEntry) -> HeaderMap {
+    let at = |day: &str, hour, minute, second| {
+        day.parse::<Date>()
+            .ok()?
+            .at(hour, minute, second, 0)
+            .to_zoned(TimeZone::UTC)
+            .ok()
+    };
+    let mut headers = HeaderMap::new();
+    if let Some(on) = entry.deprecated_on.and_then(|day| at(day, 0, 0, 0))
+        && let Ok(value) = HeaderValue::try_from(format!("@{}", on.timestamp().as_second()))
+    {
+        headers.insert("deprecation", value);
+    }
+    if let Some(sunset) = entry.sunset_at.and_then(|day| at(day, 23, 59, 59))
+        && let Ok(value) =
+            HeaderValue::try_from(sunset.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
+    {
+        headers.insert("sunset", value);
+    }
+    headers
 }
 
 /// The path the router sees for an entry: an action's `{prefix}:{verb}` becomes `{prefix}/-/{verb}`.
@@ -805,7 +926,55 @@ mod tests {
     use axum::body::Body;
     use axum::extract::Request;
 
-    use super::{REFUSED_PATH, split_action};
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+    use axum::routing::{get, post};
+    use krishiv_platform_types::{ApiError, SupportId};
+    use tower::ServiceExt as _;
+
+    use super::{FrameConfig, REFUSED_PATH, Response, Router, protocol_app, split_action};
+
+    fn plain(error: &ApiError, _support_id: SupportId) -> Response {
+        (
+            StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            "plain",
+        )
+            .into_response()
+    }
+
+    #[tokio::test]
+    async fn a_merged_protocol_keeps_its_answers_and_leaves_other_paths_alone() {
+        let refused = || async {
+            (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer realm=\"x\"")],
+                "no token",
+            )
+        };
+        let app = Router::new()
+            .route("/other", get(|| async { "other" }))
+            .merge(protocol_app(
+                Router::new().route("/w/{workspace}/mcp", post(refused)),
+                &[("/w", None)],
+                plain,
+                FrameConfig::default(),
+            ));
+        let call = |method: &str, path: &str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap_or_default();
+            app.clone().oneshot(request)
+        };
+        let Ok(answer) = call("POST", "/w/default/mcp").await;
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        assert!(answer.headers().contains_key(header::WWW_AUTHENTICATE));
+        let Ok(answer) = call("GET", "/other").await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let Ok(answer) = call("GET", "/w/default/files").await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    }
 
     fn routed(path: &str) -> String {
         let request = Request::builder()

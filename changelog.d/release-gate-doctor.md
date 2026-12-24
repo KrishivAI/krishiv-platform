@@ -1,0 +1,2 @@
+- Fixed: the TypeScript SDK removes the slashes at the end of `baseUrl` in linear time.
+- Internal: `cargo xtask release-check` fails until `release/uat.toml` holds a result for every manual test journey of the release, and `cargo xtask doctor` checks a development machine and names the fix for each problem.

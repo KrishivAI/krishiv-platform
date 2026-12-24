@@ -10,7 +10,11 @@
 //!   the row; an end over a running row inserts the history row, an end over an ended one (the platform's, or a
 //!   lower-`seq` engine end) replaces it (`query_history_rewrite`, the engine's columns win);
 //! - **refused by the rule**: a `Submitted` fills the live columns still unseen and, when the row is ended, the
-//!   history row's still-null ones; any other record changes nothing (counted as stale).
+//!   history row's still-null ones. A `Started` over a row that the platform ended before any start was read gives the
+//!   live and the history row their start. Any other record is counted as stale.
+//!
+//! A live row without a member (the platform wrote it before the submit) gets this one from the first record that
+//! finds it, a stale one too; a query never leaves the member it has. A `Progress` sets no member.
 //!
 //! The history row's statement text, times and "who" columns come from the live row inside `query_history_end`.
 //! `Progress` writes nothing (the usage fold is O9b's).
@@ -30,6 +34,13 @@
 //! retried, so the `rejected` counter is the signal of a housekeeping outage. An end with a state `query_history` does
 //! not hold (counted `unknown_state`) leaves the live row as it was, `running` until the sweep ends it as the
 //! platform's.
+//!
+//! **How far the file was read** (CO-1): `ingest_positions.read_through`
+//! takes the batch's, forward only, and never past the database's clock: a collector whose clock is ahead would
+//! otherwise make time nobody has read count as idle for good. A batch that names a loss writes an `ingest_gaps` row
+//! from the `read_through` before it; the first record ingest takes after the loss closes it, in this batch or a later
+//! one. A loss sent again changes nothing. One loss can have two rows (an empty batch names it, then its first line
+//! comes in a later segment): the same record closes both.
 //!
 //! **`query.state`** (the note's item 2): each record that changes the live row's state raises
 //! `query_live.state_seq` by one under the row's lock and appends one event in the same transaction
@@ -53,7 +64,7 @@ use serde_json::{Map, Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::ingest::{IngestCounts, Refusal, Window, prepare};
+use crate::ingest::{Accepted, IngestCounts, Prepared, Refusal, Window, prepare};
 use crate::queries::STATEMENT_SOURCE;
 
 /// The `ingest_positions.stream` of the engine's event file.
@@ -79,7 +90,8 @@ pub struct Written {
     pub counts: IngestCounts,
     /// Records that changed a live or history row.
     pub applied: u64,
-    /// Records the seq or ended rule refused, a replayed `Submitted` and `Progress`: nothing changed.
+    /// Records the seq or ended rule refused, a replayed `Submitted` and `Progress`: state, times and history stay as they
+    /// were. One that finds a live row without a member still sets it.
     pub stale: u64,
     /// A fill or a replace that found no history row, or a record for a key whose live row housekeeping deleted
     /// (`records_late_total`).
@@ -131,7 +143,9 @@ pub async fn ingest(
     let mut tx = store.cross_organization().await?;
     hold(&mut tx, member).await?;
     let stored = stored_position(&mut tx, member).await?;
-    let prepared = match prepare(batch, stored, &member.compute_id, window) {
+    let (position, read_before) =
+        stored.map_or((None, None), |s| (Some(s.position), s.read_through));
+    let prepared = match prepare(batch, position, &member.compute_id, window) {
         Ok(p) => p,
         Err(refusal) => {
             tx.rollback().await?;
@@ -164,7 +178,13 @@ pub async fn ingest(
             Err(e) => return Err(e),
         }
     }
-    put_position(&mut tx, member, prepared.position, prepared.final_batch).await?;
+    put_position(&mut tx, member, &prepared).await?;
+    if let Some(generation) = prepared.lost_before {
+        open_gap(&mut tx, member, generation, read_before).await?;
+    }
+    if let Some(first) = prepared.records.first() {
+        close_gaps(&mut tx, member, first).await?;
+    }
     if written.events > 0 {
         // One wake-up for the batch's `query.state` events.
         outbox::wake_relay(&mut tx).await?;
@@ -216,13 +236,21 @@ async fn hold(tx: &mut CrossOrgTx, member: &Member) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// The member's `ingest_positions` row before the batch.
+#[derive(Debug)]
+struct Stored {
+    position: Position,
+    /// `read_through` as text.
+    read_through: Option<String>,
+}
+
 /// The member's stored position, its row locked to the end of the transaction; `None` before its first batch.
 async fn stored_position(
     tx: &mut CrossOrgTx,
     member: &Member,
-) -> Result<Option<Position>, IngestError> {
-    let stored: Option<Value> = sqlx::query_scalar(
-        "SELECT position FROM ingest_positions WHERE org_id = $1 AND compute_id = $2 AND member_id = $3 \
+) -> Result<Option<Stored>, IngestError> {
+    let stored: Option<(Value, Option<String>)> = sqlx::query_as(
+        "SELECT position, read_through::text FROM ingest_positions WHERE org_id = $1 AND compute_id = $2 AND member_id = $3 \
          AND stream = $4 FOR UPDATE",
     )
     .bind(member.org_id)
@@ -232,34 +260,93 @@ async fn stored_position(
     .fetch_optional(&mut **tx)
     .await?;
     stored
-        .map(serde_json::from_value)
+        .map(|(position, read_through)| {
+            Ok(Stored {
+                position: serde_json::from_value(position).map_err(IngestError::Position)?,
+                read_through,
+            })
+        })
         .transpose()
-        .map_err(IngestError::Position)
 }
 
-/// Writes the member's position; the final batch sets `final_at` once (a replayed final batch keeps the first).
+/// Writes the member's position and how far its file was read; the final batch sets `final_at` once (a replayed
+/// final batch keeps the first). `GREATEST` passes over a null, so a batch without a `read_through` keeps the stored
+/// one.
 async fn put_position(
     tx: &mut CrossOrgTx,
     member: &Member,
-    position: Position,
-    final_batch: bool,
+    prepared: &Prepared,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position, final_at) \
-         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END) \
+        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position, final_at, read_through) \
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END, \
+         CASE WHEN $7::bigint IS NOT NULL THEN 'epoch'::timestamptz \
+         + least($7, (extract(epoch FROM now()) * 1000000)::bigint) * interval '1 microsecond' END) \
          ON CONFLICT (org_id, compute_id, member_id, stream) DO UPDATE \
          SET position = excluded.position, updated_at = now(), \
+         read_through = greatest(ingest_positions.read_through, excluded.read_through), \
          final_at = CASE WHEN $6 THEN coalesce(ingest_positions.final_at, now()) ELSE ingest_positions.final_at END",
     )
     .bind(member.org_id)
     .bind(&member.compute_id)
     .bind(&member.member_id)
     .bind(EVENTS_STREAM)
-    .bind(json!({"generation": position.generation, "line": position.line}))
-    .bind(final_batch)
+    .bind(json!({"generation": prepared.position.generation, "line": prepared.position.line}))
+    .bind(prepared.final_batch)
+    .bind(prepared.read_through.map(|t| t.max(0)))
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
+/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before.
+async fn open_gap(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    generation: u64,
+    read_before: Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation, lost_from) \
+         VALUES ($1, $2, $3, $4, $5, $6::timestamptz) ON CONFLICT DO NOTHING",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(segment(generation))
+    .bind(read_before)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Ends the member's open stretches at the time of `first`, the batch's first record.
+async fn close_gaps(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    first: &Accepted,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ingest_gaps SET lost_to = 'epoch'::timestamptz + $6::bigint * interval '1 millisecond' \
+         WHERE org_id = $1 AND compute_id = $2 AND member_id = $3 AND stream = $4 AND generation <= $5 \
+         AND lost_to IS NULL",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(segment(first.at.generation))
+    .bind(first.event.emitted_at_ms.max(0))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// A segment's number as the table holds it.
+fn segment(generation: u64) -> i64 {
+    i64::try_from(generation).unwrap_or(i64::MAX)
 }
 
 /// The live row's columns the role reads.
@@ -275,6 +362,12 @@ pub(crate) struct Live {
     pub(crate) submitted_seen: bool,
     /// The last `query.state` event's `seq` (0 before the first).
     pub(crate) state_seq: i64,
+    /// Whether the platform ended it (`ended_by`).
+    pub(crate) platform_ended: bool,
+    /// Whether the query's start is known (`started_at`).
+    pub(crate) started: bool,
+    /// Whether the query's member is known: a row the platform wrote before the submit has none.
+    pub(crate) member: bool,
 }
 
 /// What one record does to its query's rows.
@@ -294,7 +387,13 @@ pub(crate) enum Step {
         /// The live row's `ended_at` when it is ended.
         ended_at: Option<String>,
     },
-    /// Nothing changes.
+    /// A `Started` of a query that the platform ended and whose start is missing: fill it, here and in the history
+    /// row, so the query has the time it ran.
+    Start {
+        /// The live row's `ended_at`.
+        ended_at: String,
+    },
+    /// Nothing changes, except the member of a row that had none.
     Stale,
 }
 
@@ -327,6 +426,13 @@ pub(crate) fn decide(live: Option<&Live>, new_state: &str, seq: i64, submitted: 
             ended_at: live.ended_at.clone().filter(|_| ended),
         };
     }
+    if new_state == "running"
+        && live.platform_ended
+        && !live.started
+        && let Some(ended_at) = live.ended_at.clone()
+    {
+        return Step::Start { ended_at };
+    }
     Step::Stale
 }
 
@@ -342,6 +448,18 @@ pub(crate) fn history_state(body: &Body) -> Option<&'static str> {
         Body::Cancelled { .. } => Some("cancelled"),
         _ => None,
     }
+}
+
+/// When the run began, from the engine's end record; `None` for a query that never ran. The engine sets `queued_ns`
+/// when a query starts (0 if it did not wait). Without it the record's window begins at the submission.
+fn run_start(body: &Body) -> Option<String> {
+    let (Body::Finished { usage, .. } | Body::Cancelled { usage, .. }) = body else {
+        return None;
+    };
+    usage.queued_ns?;
+    Some(usage.window_start_ms)
+        .filter(|ms| *ms > 0)
+        .and_then(at)
 }
 
 /// The event's time as RFC 3339 text for a `timestamptz`; `None` outside jiff's range.
@@ -385,8 +503,9 @@ async fn apply(
         scrub_str(&event.query.query_id),
     );
     let live = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT state, seq, ended_at::text AS ended_at, submitted_seen, state_seq FROM query_live WHERE {KEY} \
-         FOR UPDATE"
+        "SELECT state, seq, ended_at::text AS ended_at, submitted_seen, state_seq, \
+         ended_by IS NOT DISTINCT FROM 'platform' AS platform_ended, started_at IS NOT NULL AS started, \
+         member_id IS NOT NULL AS member FROM query_live WHERE {KEY} FOR UPDATE"
     )))
     .bind(member.org_id)
     .bind(member.workspace_id)
@@ -402,6 +521,9 @@ async fn apply(
             ended_at: r.try_get("ended_at")?,
             submitted_seen: r.try_get("submitted_seen")?,
             state_seq: r.try_get("state_seq")?,
+            platform_ended: r.try_get("platform_ended")?,
+            started: r.try_get("started")?,
+            member: r.try_get("member")?,
         })
     })
     .transpose()?;
@@ -413,9 +535,18 @@ async fn apply(
         }
         return Ok(());
     }
+    if live.as_ref().is_some_and(|l| !l.member) {
+        set_member(tx, member, event).await?;
+    }
     let submitted = matches!(event.body, Body::Submitted { .. });
     let step = decide(live.as_ref(), state, seq, submitted);
     let mut cols = live_columns(event, state, seq, emitted.as_deref());
+    // The end record's start, only where none was read: the history functions prefer what the end gives.
+    let start = run_start(&event.body).filter(|_| live.as_ref().is_none_or(|l| !l.started));
+    if let Some(start) = &start {
+        cols.push(("started_at", json!(start)));
+    }
+    let start = start.as_deref();
     let shown = event_state(&event.body, state);
     // The `query.state` this record sends, by the live row it leaves: the counter's next value.
     let mut changed = None;
@@ -434,7 +565,8 @@ async fn apply(
                 // An end with no live row: housekeeping may have deleted the row the platform ended, more than 8
                 // days before, and left the platform's history row (P3).
                 if let Some(old) = platform_end(tx, member, event, before).await? {
-                    let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+                    let row =
+                        history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
                     // `None`: the row went between the two calls (its day dropped); the end is inserted below.
                     if let Some(replaced) = rewrite(tx, member, event, &old, &row, true).await? {
                         written.late += 1;
@@ -470,7 +602,7 @@ async fn apply(
             };
             // The row stays ended; the engine's end and seq replace the platform's (or the lower engine end).
             update_live(tx, member, event, &cols).await?;
-            let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+            let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
             let replaced = rewrite(tx, member, event, old_ended_at, &row, true).await?;
             if replaced.is_none() {
                 // The old row is gone (its day dropped, or none was written): the engine's row is inserted from
@@ -490,11 +622,12 @@ async fn apply(
         Step::Fill { ref ended_at } => {
             let filled = fill_live(tx, member, event, &cols).await?;
             if filled && let Some(old) = ended_at {
-                let row: Map<String, Value> = cols
+                let mut row: Map<String, Value> = cols
                     .iter()
                     .filter(|(c, _)| SUBMITTED_COLUMNS.contains(c))
                     .map(|(c, v)| ((*c).to_owned(), v.clone()))
                     .collect();
+                row.insert("member_id".to_owned(), json!(member.member_id));
                 if rewrite(tx, member, event, old, &scrub(Value::Object(row)), false)
                     .await?
                     .is_none()
@@ -509,9 +642,27 @@ async fn apply(
             }
             return Ok(());
         }
+        Step::Start { ref ended_at } => {
+            // A time that no `timestamptz` holds fills nothing.
+            let Some(started) = emitted.as_deref() else {
+                written.stale += 1;
+                return Ok(());
+            };
+            // State, seq and end stay, so no event is sent.
+            update_live(tx, member, event, &vec![("started_at", json!(started))]).await?;
+            let row = scrub(json!({"started_at": started, "member_id": member.member_id}));
+            if rewrite(tx, member, event, ended_at, &row, false)
+                .await?
+                .is_none()
+            {
+                written.late += 1;
+            }
+            written.applied += 1;
+            return Ok(());
+        }
     }
     if let Some(h) = history {
-        let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+        let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
         history_end(tx, member, event, &row).await?;
     }
     if let Some(next) = changed {
@@ -529,6 +680,26 @@ fn event_state(body: &Body, live: &'static str) -> &'static str {
         Body::Finished { state, .. } if state == "denied" => "denied",
         _ => history_state(body).unwrap_or(live),
     }
+}
+
+/// Gives the live row the record's member where it has none; a query never leaves the member it has.
+async fn set_member(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live SET member_id = $6, updated_at = now() WHERE {KEY} AND member_id IS NULL"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&member.member_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Raises the live row's `state_seq` by one (the row is locked by this transaction) and answers it.
@@ -745,7 +916,8 @@ async fn statement_source(
 }
 
 /// The history columns an end event gives (no key; `query_history_end` fills the rest from the live row). Its `tags`
-/// are the event's, with the statement's `source` over a client's ([`statement_source`]).
+/// are the event's, with the statement's `source` over a client's ([`statement_source`]). `start` is the run's start
+/// when the live row had none ([`run_start`]).
 async fn history_row(
     tx: &mut CrossOrgTx,
     member: &Member,
@@ -753,6 +925,7 @@ async fn history_row(
     state: &str,
     seq: i64,
     emitted: Option<&str>,
+    start: Option<&str>,
 ) -> Result<Value, sqlx::Error> {
     let q = &event.query;
     let mut tags = q.tags.clone();
@@ -760,6 +933,7 @@ async fn history_row(
         tags.insert("source".to_owned(), source);
     }
     let mut row = json!({
+        "started_at": start,
         "ended_at": emitted,
         "member_id": member.member_id,
         "state": state,
@@ -901,6 +1075,9 @@ mod tests {
             ended_at: (state == "ended").then(|| "t0".to_owned()),
             submitted_seen: seen,
             state_seq: 0,
+            platform_ended: false,
+            started: true,
+            member: true,
         }
     }
 
@@ -945,6 +1122,32 @@ mod tests {
             decide(Some(&live("ended", 5, true)), "queued", 1, true),
             Step::Stale
         );
+        // A late Started fills the start that the platform's end did not have, and only that.
+        let platform_end = |started| Live {
+            platform_ended: true,
+            started,
+            ..live("ended", 5, true)
+        };
+        assert_eq!(
+            decide(Some(&platform_end(false)), "running", 2, false),
+            Step::Start {
+                ended_at: "t0".to_owned()
+            }
+        );
+        assert_eq!(
+            decide(Some(&platform_end(true)), "running", 2, false),
+            Step::Stale
+        );
+        assert_eq!(
+            decide(Some(&platform_end(false)), "queued", 2, false),
+            Step::Stale
+        );
+        // After an engine's end without a start, the query never ran: nothing to fill.
+        let engine_end = Live {
+            started: false,
+            ..live("ended", 5, true)
+        };
+        assert_eq!(decide(Some(&engine_end), "running", 2, false), Step::Stale);
     }
 
     #[test]

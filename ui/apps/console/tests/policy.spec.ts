@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 import { stubApi } from "./stubs";
 
-const FRAME_BUDGET_BYTES = 90 * 1024; // U5: frame, gzip
+const HOME_BUDGET_BYTES = (90 + 40) * 1024; // U5: the frame and Home's own, gzip
 
 /** Collects console errors, page errors and CSP violations for one page. */
 function watch(page: Page): string[] {
@@ -45,7 +45,8 @@ function expectedPolicy(): Record<string, string[]> {
     "style-src": ["'self'"],
     "img-src": ["'self'", "blob:"],
     "font-src": ["'self'"],
-    "connect-src": ["'self'"],
+    // The object store's public origin from the server's configuration (playwright.config.ts), nothing else.
+    "connect-src": ["'self'", "http://store.test:9000"],
     "manifest-src": ["'self'"],
     "worker-src": ["'self'"],
     "frame-src": ["'none'"],
@@ -121,13 +122,16 @@ test("a client-side navigation announces the page with the announcer visually hi
   expect(problems).toEqual([]);
 });
 
-test("the frame's JavaScript is within U5's 90 KB (gzip)", async ({ page }) => {
+// The frame alone (90 KB) is held by scripts/check-budgets.js: here Home's content has loaded too.
+test("Home's JavaScript, with the frame, is within U5's 130 KB (gzip)", async ({ page }) => {
   const scripts: string[] = [];
   page.on("response", (r) => {
     if (r.request().resourceType() === "script") scripts.push(new URL(r.url()).pathname);
   });
   const stubs = await stubApi(page);
   await page.goto("/w/acme");
+  // Home's part loads last. Under load the page can be quiet before it asks for its code, and a count then is short.
+  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
   await stubs.idle();
   expect(scripts.length).toBeGreaterThan(0);
   let total = 0;
@@ -137,8 +141,8 @@ test("the frame's JavaScript is within U5's 90 KB (gzip)", async ({ page }) => {
     total += size;
     rows.push(`${size}\t${path}`);
   }
-  console.log(`frame JS ${total} B gzip (budget ${FRAME_BUDGET_BYTES})\n${rows.join("\n")}`);
-  expect(total).toBeLessThanOrEqual(FRAME_BUDGET_BYTES);
+  console.log(`Home JS ${total} B gzip (budget ${HOME_BUDGET_BYTES})\n${rows.join("\n")}`);
+  expect(total).toBeLessThanOrEqual(HOME_BUDGET_BYTES);
 });
 
 test("serving rules: missing chunk 404, API JSON 404, fallback 200, immutable cached", async ({ request }) => {

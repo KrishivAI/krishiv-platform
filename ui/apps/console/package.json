@@ -12,6 +12,7 @@
     "serve": "node scripts/serve.js build",
     "check": "node scripts/check-routes.js src && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test:e2e": "playwright test",
+    "test:e2e:git": "playwright test -c playwright.git.config.ts",
     "gen:api": "openapi-typescript api/openapi.stub.json -o src/lib/api/schema.gen.ts && node scripts/gen-api-header.js src/lib/api/schema.gen.ts && prettier --write --ignore-path=/dev/null src/lib/api/schema.gen.ts",
     "lint": "eslint .",
     "test:unit": "svelte-kit sync && vitest run",
@@ -43,11 +44,9 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-sql": "6.10.0",
     "@codemirror/language": "6.13.1",
-    "@codemirror/lint": "6.9.8",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.3",
     "@lezer/highlight": "1.2.5",

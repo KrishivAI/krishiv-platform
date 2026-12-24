@@ -93,6 +93,21 @@ pub const RETENTION_TABLES: &[RetentionTable] = &[
         partition_column: "ended_at",
         exported: true,
     },
+    // A diagnosis has no export: Postgres keeps it for the whole period (OP-1 piece 6).
+    RetentionTable {
+        name: "query_diagnoses",
+        class: "history",
+        holder: Holder::Workspace,
+        partition_column: "ended_at",
+        exported: false,
+    },
+    RetentionTable {
+        name: "lineage_events",
+        class: "history",
+        holder: Holder::Workspace,
+        partition_column: "day",
+        exported: true,
+    },
     RetentionTable {
         name: "org_audit_records",
         class: "audit",
@@ -284,13 +299,15 @@ impl RetentionDeletes {
         };
         let Some((key, periods)) = next_holder(conn, key, at).await? else {
             // The run is over: this step writes nothing but the loop's `finish`, so it is applied now; the gauge
-            // takes this run's held rows, every known table included.
+            // takes this run's held rows, every exported table included.
             let mut s = self.state();
             self.apply(&mut s, pending);
             let held = std::mem::take(&mut s.held);
             self.counters.with(|c| {
+                // A table without an export holds nothing, so it has no series.
                 c.held_unexported = RETENTION_TABLES
                     .iter()
+                    .filter(|t| t.exported)
                     .map(|t| (t.name, held.get(t.name).copied().unwrap_or(0)))
                     .collect();
             });
@@ -579,6 +596,60 @@ async fn delete_batch(
         )
         .fetch_one(&mut *tx)
         .await?,
+        // Every row of a day has the same `day`, so the batch ends at a row's number, not at a time.
+        "lineage_events" => sqlx::query_scalar!(
+            r#"WITH cut AS (
+                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS capped,
+                          ((now() AT TIME ZONE 'UTC')::date - $4::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,
+                          (SELECT x.position FROM system_exports x
+                           WHERE x.org_id = $1 AND x.workspace_id = $2 AND x.table_name = 'lineage_events') AS cursor,
+                          NOT EXISTS (SELECT 1 FROM legal_holds h
+                                      WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free
+               ), bound AS (
+                   SELECT e.day, e.insert_order FROM lineage_events e, cut
+                   WHERE cut.free AND e.org_id = $1 AND e.workspace_id = $2 AND e.day < cut.capped
+                     AND (e.day < cut.uncapped OR e.position <= cut.cursor)
+                   ORDER BY e.day, e.insert_order OFFSET $5::bigint - 1 LIMIT 1
+               ), gone AS (
+                   DELETE FROM lineage_events e USING cut
+                   WHERE cut.free AND e.org_id = $1 AND e.workspace_id = $2 AND e.day < cut.capped
+                     AND (e.day < cut.uncapped OR e.position <= cut.cursor)
+                     AND (NOT EXISTS (SELECT 1 FROM bound)
+                          OR (e.day, e.insert_order) <= (SELECT b.day, b.insert_order FROM bound b))
+                   RETURNING 1
+               )
+               SELECT count(*) AS "deleted!" FROM gone"#,
+            key.org,
+            key.workspace,
+            cut.capped,
+            cut.uncapped,
+            batch,
+        )
+        .fetch_one(&mut *tx)
+        .await?,
+        // No export, so no cursor: the period alone.
+        "query_diagnoses" => sqlx::query_scalar!(
+            r#"WITH cut AS (
+                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,
+                          NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free
+               ), bound AS (
+                   SELECT d.ended_at FROM query_diagnoses d, cut
+                   WHERE cut.free AND d.org_id = $1 AND d.workspace_id = $2 AND d.ended_at < cut.uncapped
+                   ORDER BY d.ended_at OFFSET $4::bigint - 1 LIMIT 1
+               ), gone AS (
+                   DELETE FROM query_diagnoses d USING cut
+                   WHERE cut.free AND d.org_id = $1 AND d.workspace_id = $2 AND d.ended_at < cut.uncapped
+                     AND d.ended_at <= coalesce((SELECT b.ended_at FROM bound b), 'infinity')
+                   RETURNING 1
+               )
+               SELECT count(*) AS "deleted!" FROM gone"#,
+            key.org,
+            key.workspace,
+            cut.uncapped,
+            batch,
+        )
+        .fetch_one(&mut *tx)
+        .await?,
         "org_audit_records" => sqlx::query_scalar!(
             r#"WITH cut AS (
                    SELECT ((now() AT TIME ZONE 'UTC')::date - $2::integer)::timestamp AT TIME ZONE 'UTC' AS capped,
@@ -634,6 +705,23 @@ async fn held_rows(
                SELECT count(*) AS "held!" FROM audit_records r, cut
                WHERE r.org_id = $1 AND r.workspace_id = $2 AND r.at < cut.capped AND r.at >= cut.uncapped
                  AND NOT coalesce(r.position <= cut.cursor, false)"#,
+            key.org,
+            key.workspace,
+            cut.capped,
+            cut.uncapped,
+        )
+        .fetch_one(&mut *tx)
+        .await?,
+        "lineage_events" => sqlx::query_scalar!(
+            r#"WITH cut AS (
+                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS capped,
+                          ((now() AT TIME ZONE 'UTC')::date - $4::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,
+                          (SELECT x.position FROM system_exports x
+                           WHERE x.org_id = $1 AND x.workspace_id = $2 AND x.table_name = 'lineage_events') AS cursor
+               )
+               SELECT count(*) AS "held!" FROM lineage_events e, cut
+               WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.day < cut.capped
+                 AND e.day >= cut.uncapped AND NOT coalesce(e.position <= cut.cursor, false)"#,
             key.org,
             key.workspace,
             cut.capped,

@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The "Set up with your agent" page's reads and rules (AO1-7): the caller's steps, each computed by the server
+// The "Set up with your agent" page's reads and rules (AO1-P): the caller's steps, each computed by the server
 // from its records (no call here marks one), whether Home sends a first-run person to the page, and the MCP
 // commands to copy, built from the console's own origin.
-import { api, ApiError, body } from "./api/client";
+import { api, body } from "./api/client";
 import type { components } from "./api/schema.gen";
-import { keys } from "./query";
 
 export type Onboarding = components["schemas"]["Onboarding"];
 export type StepName = components["schemas"]["OnboardingStep"]["step"];
 
-/** `GET /api/v1/w/{ws}/onboarding`; re-read on `onboarding.changed` (subject `onboarding`) and while a sample installs. */
+/** The read's key, here and not with the frame's keys: only Home and the setup page load it. */
+export const onboardingKey = (ws: string) => ["w", ws, "onboarding"] as const;
+
+/** `GET /api/v1/w/{ws}/onboarding`; re-read as a watched topic (every 30 s) and, while a sample installs, every 2 s. */
 export const onboardingQuery = (ws: string) => ({
-  queryKey: keys.onboarding(ws),
+  queryKey: onboardingKey(ws),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/onboarding", { params: { path: { ws } } })),
   refetchInterval: (query: { state: { data?: Onboarding } }) =>
     query.state.data?.sample.state === "installing" ? 2_000 : false,
 });
 
-/** The topic the page watches; its events carry the body above, so the read is invalidated, not merged. */
+/** The topic the page watches: the server has no event stream, so `live.svelte.ts` re-reads it on its interval. */
 export const ONBOARDING_TOPIC = "onboarding.changed";
 
 const KNOWN: ReadonlySet<string> = new Set<StepName>([
@@ -42,10 +44,10 @@ export function finished(state: Onboarding): boolean {
 
 /**
  * Home sends the person to the page on a first run: steps left, the page not hidden. A server without the route
- * (404) or a failed read sends no one anywhere; Home stays Home.
+ * (404), a failed read or a list with no step this console knows sends no one anywhere; Home stays Home.
  */
 export function wantsSetupPage(state: Onboarding | undefined): boolean {
-  return state !== undefined && !state.dismissed && !finished(state);
+  return state !== undefined && !state.dismissed && currentStep(state) !== undefined;
 }
 
 /** The step the page marks as current: the first one not done, if any. */
@@ -60,56 +62,30 @@ export function mcpAddress(origin: string, ws: string): string {
 
 export type AgentCommand = { agent: "claude" | "codex" | "cursor"; text: string };
 
-/** section 2 step 5's commands, filled with this install's address; nothing in them is a secret (R1: OAuth in the browser). */
+/**
+ * True for an address a shell takes as one plain word. `encodeURIComponent` leaves `! ' ( ) *` as they are, and an IPv6
+ * host has brackets: the setup tool (`krishiv-platform-mcp`, `setup.rs`) gives no command for such an address either.
+ */
+export function shellSafe(address: string): boolean {
+  return /^[A-Za-z0-9:/._~%-]+$/.test(address);
+}
+
+/**
+ * The commands for the agents the page names, filled with this install's address; nothing in them is a secret (the
+ * agent signs in through the browser). An address that is not `shellSafe` gets only the entry that no shell reads.
+ */
 export function agentCommands(address: string): AgentCommand[] {
+  const cursor: AgentCommand = {
+    agent: "cursor",
+    text: JSON.stringify({ mcpServers: { krishiv: { url: address } } }),
+  };
+  if (!shellSafe(address)) return [cursor];
   return [
     { agent: "claude", text: `claude mcp add --transport http krishiv ${address}` },
     { agent: "codex", text: `codex mcp add krishiv --url ${address}\ncodex mcp login krishiv` },
-    { agent: "cursor", text: JSON.stringify({ mcpServers: { krishiv: { url: address } } }) },
+    cursor,
   ];
 }
 
 /** The line the person pastes into their agent. */
 export const AGENT_PROMPT = "Set up Krishiv with me: https://krishiv.ai/new";
-
-/** section 2 step 7's sample query, for the SQL editor when the person has no agent. */
-export const SAMPLE_QUERY =
-  "SELECT l_returnflag, l_linestatus, count(*) AS line_items, round(sum(l_extendedprice), 2) AS revenue\n" +
-  "FROM samples.tpch.lineitem\nGROUP BY 1, 2\nORDER BY 1, 2";
-
-export type Operation = components["schemas"]["Operation"];
-
-const ENDED: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
-
-/** An operation the console started, read every 2 s until it ends; off until `started` is there. */
-export const operationQuery = (ws: string, started: Operation | undefined) => ({
-  queryKey: keys.operation(ws, started?.id ?? ""),
-  queryFn: async () =>
-    body(await api.GET("/api/v1/w/{ws}/operations/{op}", { params: { path: { ws, op: started?.id ?? "" } } })),
-  enabled: started !== undefined,
-  refetchInterval: (query: { state: { data?: Operation; status: string } }) =>
-    query.state.status === "error" || ENDED.has(query.state.data?.state ?? "") ? false : 2_000,
-});
-
-export type SampleInstallState = "absent" | "installing" | "installed" | "present" | "failed" | "unknown";
-
-/** Where an install of the sample is, from its request and its operation; `unknown` when that cannot be read. */
-export function sampleInstallState(
-  install: { isPending: boolean; error: unknown; data?: Operation },
-  operation: { isError: boolean; data?: Operation },
-): SampleInstallState {
-  if (install.isPending) return "installing";
-  if (install.error) {
-    // "already installed" has no class; a catalog of the person's own in the way has one.
-    const e = install.error;
-    return e instanceof ApiError && e.status === 409 && e.errorClass !== "KRISHIV_SAMPLE_CATALOG_TAKEN"
-      ? "present"
-      : "failed";
-  }
-  if (!install.data) return "absent";
-  const state = operation.data?.state ?? install.data.state;
-  if (state === "succeeded") return "installed";
-  if (ENDED.has(state)) return "failed";
-  // The install may still run: only its operation could not be read.
-  return operation.isError ? "unknown" : "installing";
-}

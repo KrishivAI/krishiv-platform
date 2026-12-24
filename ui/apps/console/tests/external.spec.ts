@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// Register an external Postgres and browse it, against stubs of the draft shapes
+// (api/openapi.stub.json). Querying it in place waits for the engine's Postgres reader and is not tested here.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
+import { CAPABILITIES, CRM, FOREIGN, NOW, stubApi, type Overrides } from "./stubs";
+
+const DB_NOTHING = "Nothing to show here";
+const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const CONNECTION = {
+  id: "con_crm",
+  name: "crm_pg",
+  kind: "postgres",
+  options: {
+    host: "db.example.com",
+    port: 5432,
+    database: "app",
+    user: "reader",
+    "read.max_sessions": 4,
+    "read.statement_timeout_seconds": 300,
+  },
+  secret_ref: "main.app.crm_pw",
+  owner: "usr_asha",
+  created_at: NOW,
+  version: 1,
+};
+const FOUND = {
+  checked_at: NOW,
+  server_version: "16.4",
+  can_query: { ok: true },
+  can_replicate: {
+    ok: false,
+    reason: "Logical decoding is off.",
+    fix: "Set wal_level to logical and restart the database.",
+  },
+  can_fresh_read: { ok: false },
+  can_sync: { ok: false },
+  warnings: ["This user can write to every table."],
+  identity_by_address: false,
+};
+const operation = (state: string, error?: object) => ({
+  id: "op_01jde6x3rgf8xsrbaebxn7q34x",
+  kind: "connection.test",
+  state,
+  target: { type: "connection", id: "con_crm" },
+  created_at: NOW,
+  ...(error ? { error } : {}),
+});
+const refusal = (status: number, code: string) => ({
+  status,
+  json: { error: { code, message: code, support_id: `stub-${status}` } },
+});
+const CREATOR = {
+  [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } } },
+};
+const ONE = {
+  [`GET ${W}/connections`]: { json: { items: [CONNECTION] } },
+  [`GET ${W}/connections/con_crm`]: { json: CONNECTION },
+};
+async function open(page: Page, path: string, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  return stubs;
+}
+
+test.describe("register an external Postgres and browse it", () => {
+  test("a new connection, its test, the catalog, then the database's schemas", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connect", {
+      ...CREATOR,
+      ...CRM,
+      [`GET ${W}/connections`]: { json: { items: [] } },
+      [`POST ${W}/connections`]: { status: 201, json: CONNECTION },
+      [`GET ${W}/connections/con_crm`]: { json: CONNECTION },
+      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
+      [`POST ${W}/connections/con_crm:test`]: { status: 202, json: operation("succeeded") },
+      [`POST ${W}/catalogs`]: { status: 201, json: FOREIGN },
+    });
+    await page.getByRole("button", { name: "Create and continue" }).click();
+    await expect(page.getByLabel("Connection name")).toBeFocused();
+    await expect(page.getByText("Enter the database user.")).toBeVisible();
+
+    await page.getByLabel("Connection name").fill("crm_pg");
+    await page.getByLabel("Host").fill("postgres://reader:pw@db.example.com/app");
+    await page.getByLabel("Database", { exact: true }).fill("app");
+    await page.getByLabel("Database user").fill("reader");
+    await page.getByLabel("Secret with the password").fill("main.app.crm_pw");
+    await page.getByRole("button", { name: "Create and continue" }).click();
+    await expect(page.getByLabel("Host")).toBeFocused();
+    expect(
+      stubs.sent.some((s) => s.method === "POST"),
+      "a pasted address with a password is not sent",
+    ).toBe(false);
+
+    await page.getByLabel("Host").fill("db.example.com");
+    await page.getByRole("button", { name: "Create and continue" }).click();
+    await expect(page).toHaveURL(
+      FOREIGN_CATALOGS_SERVED ? /__connect\?connection=con_crm$/ : /__connections\/con_crm$/,
+    );
+    const made = stubs.sent.find((s) => s.method === "POST" && s.path === `${W}/connections`);
+    expect(made?.request.postDataJSON()).toEqual({
+      name: "crm_pg",
+      kind: "postgres",
+      options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
+      secret_ref: "main.app.crm_pw",
+    });
+    expect(made?.request.headers()["idempotency-key"]).toBeTruthy();
+
+    // No page leads to the second step until a catalog can name a connection; its address still opens it.
+    if (!FOREIGN_CATALOGS_SERVED) await page.goto("/w/acme/catalog/__connect?connection=con_crm");
+    if (CONNECTION_TEST_SERVED) {
+      await page.getByRole("button", { name: "Test the connection" }).click();
+      const answers = page.getByRole("list", { name: "What this connection can do" }).getByRole("listitem");
+      await expect(answers).toHaveCount(4);
+      await expect(answers.first()).toContainText("Yes");
+      await expect(answers.nth(1)).toContainText("Set wal_level to logical and restart the database.");
+      await expect(page.getByText("This user can write to every table.")).toBeVisible();
+    }
+
+    await expect(page.getByLabel("Database", { exact: true })).toHaveValue("app");
+    await page.getByLabel("Catalog name").fill("crm");
+    await page.getByLabel("Schemas").fill("public, sales");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole("button", { name: "Register the database" }).click();
+    await expect(page).toHaveURL(/\/w\/acme\/catalog\/__database\/crm$/);
+    expect(stubs.sent.find((s) => s.method === "POST" && s.path === `${W}/catalogs`)?.request.postDataJSON()).toEqual({
+      name: "crm",
+      kind: "foreign",
+      connection: "con_crm",
+      options: { database: "app", schemas: ["public", "sales"] },
+    });
+    await expect(page.getByRole("list", { name: "Schemas" }).getByRole("link")).toHaveText(["public", "sales"]);
+  });
+
+  test("without the test's routes, neither page offers the test or asks for it", async ({ page }) => {
+    test.skip(CONNECTION_TEST_SERVED, "the connection's test is served");
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", ONE);
+    await expect(page.getByText("reader at db.example.com, database app")).toBeVisible();
+    await expect(page.getByText("300 seconds")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
+    await page.goto("/w/acme/catalog/__connect?connection=con_crm");
+    await expect(page.getByText("Step 2 of 2: choose the name")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
+    expect(stubs.sent.filter((s) => /\/connections\/con_crm(:test|\/capabilities)$/.test(s.path))).toEqual([]);
+  });
+
+  test("without the sessions' route, a connection's page has no sessions and asks for none", async ({ page }) => {
+    test.skip(CONNECTION_SESSIONS_SERVED, "the connection's sessions are served");
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", ONE);
+    await expect(page.getByRole("heading", { level: 2, name: "Read limits" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Who holds sessions" })).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.path.endsWith("/connections/con_crm/sessions"))).toEqual([]);
+  });
+
+  test("while no catalog can name a connection, no page leads to registering a database", async ({ page }) => {
+    test.skip(FOREIGN_CATALOGS_SERVED, "a database can be registered");
+    await open(page, "/w/acme/catalog/__connect", {
+      ...CREATOR,
+      ...ONE,
+      [`POST ${W}/connections`]: { status: 201, json: CONNECTION },
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("New connection");
+    await expect(page.getByRole("main")).not.toContainText(/Step \d of|Register/);
+    await page.getByLabel("Connection name").fill("crm_pg");
+    await page.getByLabel("Host").fill("db.example.com");
+    await page.getByLabel("Database", { exact: true }).fill("app");
+    await page.getByLabel("Database user").fill("reader");
+    await page.getByLabel("Secret with the password").fill("main.app.crm_pw");
+    await page.getByRole("button", { name: "Create and continue" }).click();
+    await expect(page).toHaveURL(/\/catalog\/__connections\/con_crm$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("crm_pg");
+    await expect(page.getByRole("link", { name: "Register a database with it" })).toHaveCount(0);
+  });
+
+  for (const [how, hidden] of [
+    ["left out", {}],
+    [
+      "null",
+      {
+        user: null,
+        "read.max_sessions": null,
+        "read.statement_timeout_seconds": null,
+        "read.max_estimated_rows": null,
+        "read.replica_host": null,
+      },
+    ],
+  ] as const)
+    test(`a person who may only use a connection sees no user and no limits (${how})`, async ({ page }) => {
+      await open(page, "/w/acme/catalog/__connections/con_crm", {
+        [`GET ${W}/connections/con_crm`]: {
+          json: {
+            ...CONNECTION,
+            options: { host: "db.example.com", port: 5432, database: "app", ...hidden },
+            secret_ref: null,
+          },
+        },
+      });
+      await expect(page.getByText("At db.example.com, database app", { exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Read limits" })).toHaveCount(0);
+      await expect(page.getByRole("main")).not.toContainText(/undefined|null|NaN/);
+    });
+
+  test("a test that fails says the server's reason and can be run again", async ({ page }) => {
+    test.skip(!CONNECTION_TEST_SERVED, "the connection's test is not served yet");
+    await open(page, "/w/acme/catalog/__connections/con_crm", {
+      ...ONE,
+      [`GET ${W}/connections/con_crm/capabilities`]: refusal(404, "not_found"),
+      [`GET ${W}/connections/con_crm/sessions`]: refusal(403, "permission_denied"),
+      [`POST ${W}/connections/con_crm:test`]: {
+        status: 202,
+        json: operation("failed", {
+          code: "unavailable",
+          message: "The database asked for a cleartext password.",
+          support_id: "s1",
+        }),
+      },
+    });
+    await expect(page.getByText("This connection has not been tested yet.")).toBeVisible();
+    await expect(page.getByText("300 seconds")).toBeVisible();
+    if (CONNECTION_SESSIONS_SERVED)
+      await expect(page.getByText("People who manage this connection see who holds sessions.")).toBeVisible();
+    await page.getByRole("button", { name: "Test the connection" }).click();
+    await expect(page.getByRole("alert")).toContainText("The database asked for a cleartext password.");
+    await expect(page.getByRole("button", { name: "Test the connection" })).toBeEnabled();
+  });
+
+  test("a name already in use keeps what was typed", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__connect?connection=con_crm", {
+      ...ONE,
+      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
+      [`POST ${W}/catalogs`]: refusal(409, "conflict"),
+    });
+    await page.getByLabel("Catalog name").fill("main");
+    await page.getByRole("button", { name: "Register the database" }).click();
+    await expect(page.getByRole("alert")).toHaveText("This name is already in use. Choose another name.");
+    await expect(page.getByLabel("Catalog name")).toHaveValue("main");
+  });
+
+  test("without the right to create one, only existing connections are offered", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__connect", ONE);
+    await expect(page.getByLabel("Connection name")).toHaveCount(0);
+    await expect(page.getByLabel("Connection", { exact: true }).locator("option:checked")).toHaveText(
+      "Choose a connection",
+    );
+    await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await page.getByLabel("Connection", { exact: true }).selectOption("crm_pg");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page).toHaveURL(/(connection=|__connections\/)con_crm$/);
+  });
+
+  test("with no right and no connection, the page says who can help", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__connect", { [`GET ${W}/connections`]: { json: { items: [] } } });
+    await expect(page.getByRole("heading", { name: "No connection to use yet" })).toBeVisible();
+  });
+
+  test("tables with the database's estimates, then a table's columns", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__database/crm/sales", {
+      ...CRM,
+      [`GET ${W}/catalogs/cat_crm/schemas/sales/tables/orders`]: {
+        json: {
+          name: "orders",
+          kind: "table",
+          estimated_rows: 120000,
+          last_analyzed_at: null,
+          columns: [{ name: "id", type: "BIGINT", nullable: false, comment: "The order's number." }],
+        },
+      },
+    });
+    const rows = page.getByRole("list", { name: "Tables" }).getByRole("listitem");
+    await expect(rows.first()).toContainText("About 120,000 rows");
+    await expect(rows.nth(1)).toContainText("No primary key");
+    await page.getByRole("link", { name: "orders" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("crm.sales.orders");
+    await expect(page.getByRole("cell", { name: "BIGINT" })).toBeVisible();
+    await expect(page.getByText("has not counted its rows yet")).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+
+  test("with no compute to ask, the page leads to one", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__database/crm", {
+      ...CRM,
+      [`GET ${W}/catalogs/cat_crm/schemas`]: refusal(409, "not_ready"),
+    });
+    await expect(page.getByRole("heading", { name: "Start a compute to browse crm" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Go to computes" })).toHaveAttribute("href", "/w/acme/computes");
+  });
+
+  test("reading the lists again says when, and that a refresh just ran", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__database/crm", {
+      ...CRM,
+      [`POST ${W}/catalogs/cat_crm:refresh`]: { json: { generation: 3, refreshed_at: NOW, refreshed: false } },
+    });
+    const lists = () => stubs.sent.filter((s) => s.path === `${W}/catalogs/cat_crm/schemas`).length;
+    await expect.poll(lists).toBe(1);
+    await page.getByRole("button", { name: "Read the lists again" }).click();
+    await expect(page.getByText("A table made since then may be missing.")).toBeVisible();
+    await expect.poll(lists).toBe(2);
+  });
+
+  test("the explorer marks the database and lists connections; a typed address ends on its own page", async ({
+    page,
+  }) => {
+    const all = { ...ONE, ...CRM, [`GET ${W}/catalogs`]: { json: { items: [FOREIGN] } } };
+    await open(page, "/w/acme/catalog", all);
+    await expect(page.getByRole("list", { name: "Catalogs" })).toContainText("External database");
+    await expect(page.getByRole("link", { name: "crm", exact: true })).toHaveAttribute(
+      "href",
+      "/w/acme/catalog/__database/crm",
+    );
+    await expect(page.getByRole("link", { name: "crm_pg" })).toHaveAttribute(
+      "href",
+      "/w/acme/catalog/__connections/con_crm",
+    );
+    await page.goto("/w/acme/catalog/crm");
+    await expect(page).toHaveURL(/\/catalog\/__database\/crm$/);
+  });
+
+  test("the SQL editor's tree opens the database by name", async ({ page }) => {
+    await open(page, "/w/acme/sql", { ...CRM, [`GET ${W}/catalogs`]: { json: { items: [FOREIGN] } } });
+    const tree = page.getByRole("tree");
+    await tree.getByText("crm", { exact: true }).click();
+    await tree.getByText("sales", { exact: true }).click();
+    await expect(tree.getByText("orders", { exact: true })).toBeVisible();
+  });
+
+  test("a database nobody can see says so", async ({ page }) => {
+    // The lookup answers 404 when no visible catalog has the name, never an empty list.
+    const notFound = { error: { code: "not_found", message: "Not found.", support_id: "s" } };
+    await open(page, "/w/acme/catalog/__database/gone", { [`GET ${W}/lookup`]: { status: 404, json: notFound } });
+    await expect(page.getByRole("button", { name: /Try again|Retry/ })).toHaveCount(0);
+    await expect(page.getByText(DB_NOTHING)).toBeVisible();
+  });
+});

@@ -32,7 +32,7 @@ pub mod renewal;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_identity::authority::{
@@ -59,6 +59,9 @@ pub struct InstallAuthority {
     store: Store,
     dir: PathBuf,
     certificate: Mutex<Option<Arc<ProgramCertificate>>>,
+    /// The same certificate once held, for a look that never waits on [`Self::certificate`]'s lock (the system
+    /// health's `signing_key` part). It is set once and never taken back, as `certificate` is.
+    held: OnceLock<Arc<ProgramCertificate>>,
     metrics: Arc<Metrics>,
     /// Told by the housekeeping work that a renewal is asked for.
     asked: Arc<Notify>,
@@ -95,9 +98,19 @@ impl InstallAuthority {
             store,
             dir,
             certificate: Mutex::new(None),
+            held: OnceLock::new(),
             metrics,
             asked: Arc::new(Notify::new()),
         }
+    }
+
+    /// When the held issuing certificates end; `None` while no program certificate is held (before `init`, or
+    /// before its first read). Never waits: the system health reads it.
+    #[must_use]
+    pub fn held_issuers_not_after(&self) -> Option<SystemTime> {
+        self.held
+            .get()
+            .map(|certificate| certificate.authority().issuers_not_after())
     }
 
     /// The authority's directory.
@@ -224,6 +237,8 @@ impl InstallAuthority {
             SystemTime::now(),
         )?);
         *cached = Some(Arc::clone(&certificate));
+        // Only the holder of `cached`'s lock sets it, once: a second set cannot happen.
+        let _ = self.held.set(Arc::clone(&certificate));
         Ok(Some(certificate))
     }
 
@@ -278,11 +293,12 @@ async fn blocking<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_computes::statement_api::STATEMENT_GROUPS;
-    use krishiv_platform_identity::authority::STATEMENTS_GROUP;
+    use krishiv_platform_computes::statement_api::{STATEMENT_GROUPS, WRITE_GROUPS};
+    use krishiv_platform_identity::authority::{STATEMENTS_GROUP, WRITES_GROUP};
 
     #[test]
     fn the_program_impersonates_the_group_the_statement_path_sends() {
-        assert_eq!(STATEMENT_GROUPS.first().copied(), Some(STATEMENTS_GROUP));
+        assert_eq!(STATEMENT_GROUPS, [STATEMENTS_GROUP]);
+        assert_eq!(WRITE_GROUPS, [WRITES_GROUP]);
     }
 }

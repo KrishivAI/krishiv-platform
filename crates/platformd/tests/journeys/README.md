@@ -8,6 +8,18 @@ MinIO; the `KRISHIV_PLATFORM_TEST_DATABASE_URL` and `KRISHIV_PLATFORM_TEST_S3_*`
 cargo nextest run -p platformd --test journeys --run-ignored all --no-fail-fast   # every skeleton fails: that is the todo list
 ```
 
+Some steps already have their body. One without `#[ignore]` runs with the normal test run. One that stays ignored with
+a reason saying which half runs passes today for that half, and stays ignored until the PR it names brings the rest.
+
+Steps that run statements also need an engine: `KRISHIV_PLATFORM_TEST_ENGINE` is the path of a `krishiv` binary. They
+stay ignored, because the normal test run has none, and pass with it:
+
+```sh
+KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --test journeys --run-ignored all -E 'test(/j23_automation::s0[3-7]/)'
+```
+
+Keep the default nextest profile for them: `--profile ci` ends a test after 60 seconds, and steps 4 to 6 can take longer.
+
 A failing step is an issue for the owner of the PR in its row.
 
 ## J23 Automation (checkpoint Sat 01-02; Sat 01-09 if JB-1 is late)
@@ -16,11 +28,11 @@ A failing step is an issue for the owner of the PR in its row.
 |---|---|---|
 | 1 | A service identity gets a token the API accepts | ID-1 |
 | 2 | The Python SDK lists the workspaces with that token | SD-1 |
-| 3 | A SQL job with a cron schedule is created through the SDK | JB-1 |
-| 4 | A manual run succeeds; history and logs are readable | JB-1 |
+| 3 | A SQL job with a cron schedule is created through the SDK | JB-1 (passes through the API); SD-1 (the SDK) |
+| 4 | A manual run succeeds; history and logs are readable | JB-1 (the logs are not built yet) |
 | 5 | A failing task retries, then a repair run fixes it | JB-1 |
 | 6 | A job that keeps failing pauses itself | JB-1 (CG-2) |
-| 7 | Every run is audited as the service identity | JB-1 with ID-1 |
+| 7 | Every run is audited as the service identity | JB-1 with ID-1 (a scheduled run is recorded as the scheduler's) |
 | 8 | A webhook receives the run event, signed | SD-1 |
 | 9 | Terraform creates the job; a second plan is empty | SD-1 |
 | 10 | A deprecated route answers with Deprecation and Sunset headers | SD-1 (AO1-8) |
@@ -71,6 +83,8 @@ A failing step is an issue for the owner of the PR in its row.
 | 9 | after a change and a deploy, `krishiv rollback` restores the previous definition | cli |
 | 10 | `krishiv dev` and `krishiv test` on a branch change nothing in main and the branch is deleted after | cli branches |
 
+The J-DEV steps are the command line's. The upload, a plan and the reads of a target that the commands will call run today in a test without a number (`jdev_projects_as_code.rs`).
+
 ## J14 Scheduled job (checkpoint Sat 01-16)
 
 | # | Step | PR that makes it pass |
@@ -101,6 +115,115 @@ A failing step is an issue for the owner of the PR in its row.
 | 9 | the History panel is on a dashboard, a query and an alert | DB-2 |
 | 10 | Grafana reads the platform through its Flight SQL data source | DB-1 |
 | 11 | a person without access to the dashboard gets not found | DB-1 |
+
+## J22 Agents as users (Sat 01-16)
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | an agent identity gets a token; the MCP endpoint accepts it and lists its tools | AG-1 (with ID-1) |
+| 2 | the agent reads the catalog's context (tables, columns, comments) through the context tools | AG-1 |
+| 3 | a tool call outside the agent's role is refused with the documented error | AG-1 |
+| 4 | the agent's rate limit refuses the call past it and names the limit | AG-1 |
+| 5 | the agent's budget limit stops further calls and says so | AG-1 |
+| 6 | every tool call is in the audit log with the agent as actor and the person who owns it | AG-1 |
+| 7 | revoking the agent's token stops its next call | AG-1 |
+| 8 | a statement the agent sends with its token to the statements API is attributed to it in the query history | RT-1 |
+| 9 | the console lists the agents with their limits and last call | AG-1 |
+| 10 | a person without access to an agent gets not found | AG-1 |
+
+## J13 Notebook (Sat 01-23)
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | a notebook is created, renamed and listed in the workspace | NB-2 |
+| 2 | a SQL cell runs as its own statement and shows a table when the answer has a schema | NB-2 |
+| 3 | a Python cell runs in its kernel and a Markdown cell renders on the page | NB-2, JP-2 |
+| 4 | autosave keeps an edit; a reload shows it; the versions list has it | NB-2 |
+| 5 | outputs are per person: a second person opening the notebook sees none of the first one's | NB-2 |
+| 6 | a parameter set on the notebook is used by a run of it | NB-2 |
+| 7 | a cell's parse error is shown when the cell runs | NB-2 |
+| 8 | the Git panel commits the notebook and shows the commit | JP-2 |
+| 9 | a cell's statement goes through the router and shows in the query history | RT-1 |
+| 10 | the kernel runs in a sandbox with no egress beyond the proxy | NB-1 |
+
+## J15 Data in (Sat 01-23)
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | a volume is created and an upload of a large file resumes after an interruption | DI-1 |
+| 2 | the uploaded file is listed in the volume and readable by a statement | DI-1 |
+| 3 | a Postgres password is stored in the secrets store and never returned by the API | CR-1 |
+| 4 | an external Postgres is registered as a foreign catalog | DI-2 |
+| 5 | browsing lists its schemas, tables and columns | DI-2 |
+| 6 | statistics show the row counts the Postgres reports | DI-2 |
+| 7 | DESCRIBE of a foreign table shows its columns and types | DI-2 |
+| 8 | a query against a foreign table is refused with the documented not-yet-supported error | DI-2 |
+| 9 | a metric view is created and read | DI-2 |
+| 10 | the catalog pages show the volume, the foreign catalog and the metric view | PG-1 |
+
+## J16 Governed access (Sat 01-23)
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | a governed tag is created as a catalog object with an owner | ID-2 |
+| 2 | a tag is put on a table and a column | ID-2 |
+| 3 | a grant on a tag gives access to every object that carries it | ID-2 |
+| 4 | removing the tag from an object removes the access it gave | ID-2 |
+| 5 | a time-bound grant works until its end and not after | ID-1 |
+| 6 | a person with no grant gets not found, not forbidden | ID-2 |
+| 7 | the audit log has each tag and grant change with its actor | ID-2 |
+| 8 | a token from GitHub is exchanged for a platform token with the mapped role | ID-2 |
+| 9 | the console edits tags and time-bound grants | PG-2 |
+| 10 | the console lists who can reach a table and through which grant | PG-2 |
+
+## J18 Cost control (Sat 01-23)
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | a statement with a query_tag appears in query history and billing with compute-seconds | CO-1 |
+| 2 | an untagged statement is refused where the owner or team is required | CO-1 |
+| 3 | a team budget is created with a limit and a webhook | CO-1 |
+| 4 | a statement that ends past the budget triggers the alert and the webhook | CO-1 |
+| 5 | the budget view shows spend against the limit per team | CO-1 |
+| 6 | cost per run of a job is the sum of its statements | CO-1 |
+| 7 | a budget scoped by a governed tag counts the statements on the tagged objects and alerts past its limit | CO-1 (tag scope follows ID-2) |
+| 8 | the console shows cost per team and the budgets page | PG-2 |
+| 9 | the budget alert's webhook payload is signed | CO-1 |
+| 10 | a person outside the team cannot read its budget | CO-1 |
+| 11 | a statement that runs past the compute's time_limit_seconds ends with KRISHIV_QUERY_TIMEOUT, and the compute reports the limit locked | RT2-d (needs an engine 0.3+ member in the journey stack) |
+| 12 | statements past the compute's concurrency wait in its queue and start in turn; one past max_queued is refused with KRISHIV_RESOURCE_GROUP_QUEUE_FULL | RT2-d (needs an engine member in the journey stack) |
+| 13 | a compute woken by a signed-in client that only sends health calls and catalog browsing stays up for its idle timeout, its session survives that time, then it stops with IdleStop | RT2-e (needs an engine member in the journey stack) |
+| 14 | SHOW and DESCRIBE statements alone do not keep a compute past its idle timeout, while a CACHE TABLE does | K2-E1 (engine: a query's kind) |
+
+## J21 Operate (Sat 01-23)
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | the health page lists each component with its state | OP-1 |
+| 2 | the log level of one tenant is raised and lowered; only its lines change | OP-1 (needs an engine call not promised for 0.2) |
+| 3 | a customer alert is created and fires when a compute stops | OP-1 |
+| 4 | the diagnostic bundle downloads and holds no secret | OP-1 (needs an engine call not promised for 0.2) |
+| 5 | a rules-first diagnosis of a failed query names its cause, whose problem it is and the next action | OP-1 |
+| 6 | freshness of a table comes from its snapshot summaries without a scan | OP-2 |
+| 7 | volume of a table comes from the Delta log or snapshot summary without a scan | OP-2 |
+| 8 | a freshness rule fires its alert when a table goes stale | OP-2 |
+| 9 | local usage counters show on the system page and nothing is sent out | OP-1 |
+| 10 | a feature flag turned on for one workspace changes only that workspace | FA-1 |
+
+## J-ADMIN Admin area (Sat 01-23)
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | GET /api/v1/org/overview answers for an admin with the install's counts | A3 |
+| 2 | an admin lands on Admin > Overview from the menu | A2 |
+| 3 | the Admin entry is absent for a non-admin | A2 |
+| 4 | a non-admin who opens /org gets not found | A2 |
+| 5 | an admin invites a person from the admin area; the invitation is listed | A1b |
+| 6 | an admin adds a team and puts the person in it | A1b |
+| 7 | the Workspaces page creates a workspace; the Settings page renames the org | A4 |
+| 8 | Admin > Feature flags turns a flag on for one workspace only | PG-2 |
+| 9 | krishiv admin status prints the same counts as the overview | A3 |
+| 10 | every admin action is in the audit log with its actor | OP-1 |
 
 J14 is named "Scheduled job" in the jobs topic and "cost per run" in the cost topic: the steps cover both (steps 4 and 5 are the cost part).
 

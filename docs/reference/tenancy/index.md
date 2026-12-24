@@ -5,9 +5,8 @@ description: "Organizations and workspaces in the Krishiv Platform: what each ow
 # Organizations and workspaces
 
 > **Draft.** On `main` the organization and workspace tables are merged, with the wall between organizations in
-> Postgres and the unique index on live workspace names. So are the routes and their shapes. No handler serves
-> them yet: the workspace handlers and the name checks are in review. Values marked *(design)* are not fixed
-> yet. This page becomes final with those handlers.
+> Postgres and the unique index on live workspace names. So are the routes and their shapes, the workspace
+> handlers and the naming rules below. Values marked *(design)* are not fixed yet.
 
 ## What each level owns
 
@@ -35,19 +34,29 @@ to at most one workspace, taken from `{ws}` in `/api/v1/w/{ws}/...`.
 ## Naming rules
 
 These rules apply to the names of workspaces, computes, jobs, pipelines, connections, teams, service principals
-and webhooks. Catalogs, schemas and tables follow the SQL rules instead.
+and webhooks. Catalogs, schemas and tables follow the SQL rules instead. The names of people and of access
+tokens are free text of 1 to 255 characters. The organization's name is free text too: 1 to 255 characters at
+setup, and at most 100 when it is renamed with `PATCH /api/v1/org`.
 
-1. 1 to 63 characters: ASCII letters, digits, `-` and `_`. The first character is a letter.
+1. 1 to 63 characters: ASCII letters, digits, `-` and `_`. The first character is a letter. A compute's name is
+   narrower: lowercase letters, digits and inner hyphens only.
 2. A name may not look like an id: letters, then `_`, then exactly 26 characters of the id alphabet, whatever
    the letters are.
 3. Names are not case-sensitive: `Sales` and `sales` are the same name.
 4. A name is unique among the live objects of its scope: the workspace for objects in a workspace, the
    organization for workspaces, teams and service principals. A deleted object's name is free at once.
-5. Renaming changes the name, never the id. A path takes either the id or the name.
-6. These names are reserved: `system`, `admin`, `users`, `default`, `krishiv` *(design)*, `workspace` and `me`.
-   `default` is only the first workspace's name.
+5. Renaming changes the name, never the id. A path takes either the id or the name. A renamed workspace's old
+   name is held for it for 90 days: no other workspace of the organization can take it, and the workspace itself
+   can take it back.
+6. These names are reserved: `system`, `admin`, `users`, `default` and `krishiv`. Setup makes the first workspace
+   and the first compute with the name `default`. A workspace's default catalog takes its name, so a workspace
+   may not take a name the catalog reserves either: `workspace` and `me`.
 
-A name that breaks a rule is refused with `400`. A reserved name gets the error class `KRISHIV_NAME_RESERVED`.
+A name that breaks a rule is refused with `400`. A reserved name gets the error class `KRISHIV_NAME_RESERVED`,
+and so does a workspace name that is held for a renamed workspace. A service principal name that another one has is
+refused with `409` and the class `KRISHIV_SERVICE_PRINCIPAL_NAME_TAKEN`.
+
+Names made before these rules stay as they are and keep working. The rules apply when a name is next changed.
 
 ## Creating, deleting and restoring a workspace
 
@@ -66,5 +75,12 @@ Its computes drain and its schedules stop. Only an organization admin can still 
 *(design)*. The name was free while the workspace was deleted. If another workspace took it, restore answers
 `409 conflict`. Send the request again with a `name` that passes the naming rules.
 
-**Purge.** When the grace period ends, the workspace's files, rows and the workspace itself are removed. A legal
-hold on the organization holds the purge. Audit and usage records are kept for their own retention period.
+**Purge.** When the grace period ends the workspace can no longer be restored, and the platform removes most of
+its rows. The job runs every hour.
+
+- A legal hold keeps the whole workspace until it is lifted. A compute or sandbox that still runs keeps it until
+  that stops, and then until its hours of usage are final, which takes up to two days.
+- The removal of files is not built yet. Tables, volumes and other objects with files are kept, together with
+  their schemas and catalogs. So are the records of saved notebook outputs.
+- Audit and usage records are kept, and so is the workspace's own entry, which only an organization admin can
+  see. In the open edition audit records are kept for 90 days by default.

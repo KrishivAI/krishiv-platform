@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "Set up with your agent", `/w/{ws}/onboarding` (AO1-7). The five steps with the
+<!-- "Set up with your agent", `/w/{ws}/onboarding` (AO1-P). The five steps with the
      state the server computes from its records (GET …/onboarding; nothing here marks a step), the MCP commands to
      copy, the sample-data button (AO1-5's route; the person's click, R5) and the connection form's
      entry (AO1-6: the only place a connection string is typed). Usable without an agent: each step says what to
@@ -26,12 +26,13 @@
     knownSteps,
     mcpAddress,
     type Onboarding,
+    onboardingKey,
     ONBOARDING_TOPIC,
     onboardingQuery,
-    SAMPLE_QUERY,
+    shellSafe,
     type StepName,
   } from "#lib/onboarding.ts";
-  import { keys } from "#lib/query.ts";
+  import { SAMPLE_QUERY } from "#lib/sample.ts";
   import SampleData from "#lib/SampleData.svelte";
   import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -44,19 +45,22 @@
   const live = getLive();
   $effect(() => live?.watch([ONBOARDING_TOPIC]));
 
-  const absent = $derived(ob.error instanceof ApiError && [404, 405].includes(ob.error.status));
+  // Only when nothing was ever read: a later 404 keeps the steps, with the error above them.
+  const absent = $derived(!ob.data && ob.error instanceof ApiError && [404, 405].includes(ob.error.status));
   const address = $derived(mcpAddress(page.url.origin, ws));
   const commands = $derived(agentCommands(address));
   const current = $derived(ob.data ? currentStep(ob.data) : undefined);
   const steps = $derived(ob.data ? knownSteps(ob.data) : []);
   const doneCount = $derived(steps.filter((s) => s.done).length);
   // The connection form's entry shows only with the right to create a connection, as "+ New" does (menu.ts). Until
-  // the capability report is in (or when it failed) neither the entry nor the who-can line shows.
+  // the capability report is in (or when it failed) neither the entry nor the who-can line shows; nor while the
+  // release has no connections at all, since no admin could help then.
   const caps = createQuery(() => capabilitiesQuery(ws));
-  const canConnect = $derived(caps.data ? caps.data.create.includes("connection") : undefined);
+  const canConnect = $derived(caps.data?.create.includes("connection") ?? false);
+  const askToConnect = $derived(caps.data?.refused.includes("connection") ?? false);
   const base = $derived(consolePath(`/w/${encodeURIComponent(ws)}`));
 
-  const reread = () => client.invalidateQueries({ queryKey: keys.onboarding(ws) });
+  const reread = () => client.invalidateQueries({ queryKey: onboardingKey(ws) });
 
   const sample = createMutation(() => ({
     mutationFn: async () => {
@@ -75,7 +79,7 @@
     onSuccess: async (verb: "dismiss" | "restore") => {
       // The cache says hidden even if the re-read fails, so Home does not send the person straight back.
       if (verb === "dismiss") {
-        client.setQueryData<Onboarding>(keys.onboarding(ws), (old) => (old ? { ...old, dismissed: true } : old));
+        client.setQueryData<Onboarding>(onboardingKey(ws), (old) => (old ? { ...old, dismissed: true } : old));
       }
       await reread();
       if (verb === "dismiss") await goto(resolve("/(app)/w/[ws]", { ws }));
@@ -134,7 +138,7 @@
     <ErrorState read error={ob.error} onRetry={() => ob.refetch()} />
   {:else if ob.data}
     {@const s = ob.data}
-    <!-- A failed re-read (the poll, a live event) keeps the last steps and says so above them. -->
+    <!-- A failed re-read (on an interval) keeps the last steps and says so above them. -->
     {#if ob.isError}<ErrorState read error={ob.error} onRetry={() => ob.refetch()} />{/if}
     <section class="stack ob-intro">
       <p>{m.intro()}</p>
@@ -147,7 +151,7 @@
     </section>
 
     {#if finished(s)}
-      <div class="k-callout k-callout--ok" role="status">
+      <div class="k-callout k-callout--ok ob-done" role="status">
         <Icon name="check" />
         <p>{m.allDone()}</p>
       </div>
@@ -181,6 +185,7 @@
               <h3>{label}</h3>
               {@render copyable(c.text, label)}
             {/each}
+            {#if !shellSafe(address)}<p class="help">{m.mcpNoCommand()}</p>{/if}
             <p class="muted">{m.agentOther()}</p>
           {:else if step.step === "data_connected"}
             <p>{m.dataBody()}</p>
@@ -208,10 +213,10 @@
               <p class="help">{m.sampleNote()}</p>
               {#if canConnect}
                 <div>
-                  <a class="k-btn" href={`${base}/catalog?new=connection`}>{m.ownData()}</a>
+                  <a class="k-btn" href={`${base}/catalog/__connect`}>{m.ownData()}</a>
                 </div>
                 <p class="help">{m.ownDataNote()}</p>
-              {:else if canConnect === false}
+              {:else if askToConnect}
                 <p class="help">{m.ownDataNoRight()}</p>
               {/if}
             </div>
@@ -254,6 +259,10 @@
   .ob-intro {
     max-width: 72ch;
   }
+  .ob-done {
+    margin-top: 16px;
+    max-width: 88ch;
+  }
   .ob-steps {
     list-style: none;
     margin: 24px 0;
@@ -278,6 +287,7 @@
     overflow-wrap: anywhere;
   }
   /* A long label (a translation) wraps inside the button instead of widening the card. */
+  .ob-copy .k-btn,
   .ob-steps .k-btn {
     white-space: normal;
     height: auto;

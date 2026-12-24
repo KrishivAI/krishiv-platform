@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT limit_value, version FROM org_quotas WHERE quota = 'compute_vcpus' AND holder_id IS NULL FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "limit_value",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "org_quotas",
+            "name": "limit_value"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "org_quotas",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "5216637d82a7ed1cf6f8cdb74abf24e2a0ce9d9bbedf02351532bb472a86a0c2"
+}

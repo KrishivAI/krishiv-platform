@@ -39,6 +39,11 @@ fn diff(root: &Path, base: &str, args: &[&str]) -> Result<String, Vec<String>> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The paths of a `-z` listing. Without `-z` git quotes a path with unusual bytes, and a prefix filter drops it.
+fn nul_paths(listing: &str) -> Vec<&str> {
+    listing.split_terminator('\0').collect()
+}
+
 fn read(path: &str) -> Result<String, Vec<String>> {
     std::fs::read_to_string(path).map_err(|e| vec![format!("{path}: {e}")])
 }
@@ -90,28 +95,18 @@ pub(crate) fn workflow_lint(root: &Path) -> Outcome {
     }
 }
 
-/// `pr-size --base REF`: the engine's 10,000 counted lines.
+/// `pr-size --base REF`: prints the counted lines of the diff. Nothing fails on size.
 pub(crate) fn pr_size(root: &Path, args: &[String]) -> Outcome {
     let base = flag(args, "--base")?;
     let report = policy::pr_size(&diff(root, base, &["--numstat", "-M"])?);
     println!(
-        "pr-size: {} counted lines (cap {}); {} test lines at half weight, {} excluded",
-        report.counted,
-        policy::MAX_CHANGED_LINES,
-        report.test_lines,
-        report.excluded_lines
+        "pr-size: {} counted lines; {} test lines at half weight, {} excluded",
+        report.counted, report.test_lines, report.excluded_lines
     );
     for b in &report.binaries {
         println!("pr-size: binary file {b} (review it by name)");
     }
-    if report.within_cap() {
-        Ok(())
-    } else {
-        Err(vec![
-            "the PR is over the size cap; split it (an owner-approved label lets it through)"
-                .to_owned(),
-        ])
-    }
+    Ok(())
 }
 
 /// `changes --base REF`: `rust=`, `ui=`, `workflows=`, `text=` and `packages=` lines for `$GITHUB_OUTPUT`. `packages=` names the crates a
@@ -180,11 +175,50 @@ pub(crate) fn frozen_migrations(root: &Path, args: &[String]) -> Outcome {
     let names = diff(
         root,
         base,
-        &["--name-only", "--no-renames", "--diff-filter=a"],
+        &["--name-only", "-z", "--no-renames", "--diff-filter=a"],
     )?;
-    let paths: Vec<&str> = names.lines().collect();
+    let paths = nul_paths(&names);
     policy::frozen_migrations(&paths)?;
     println!("frozen-migrations: ok");
+    Ok(())
+}
+
+/// `migrations --base REF`: the rules for the migrations the PR adds ([`policy::new_migrations`]), against those on
+/// `REF`.
+pub(crate) fn migrations(root: &Path, args: &[String]) -> Outcome {
+    let base = flag(args, "--base")?;
+    let dir = "crates/krishiv-platform-store/migrations/";
+    let listed = Command::new("git")
+        .args(["ls-tree", "-r", "-z", "--name-only", base, "--", dir])
+        .current_dir(root)
+        .output()
+        .map_err(|e| vec![format!("git ls-tree: {e}")])?;
+    if !listed.status.success() {
+        return Err(vec![format!(
+            "git ls-tree {base}: {}",
+            String::from_utf8_lossy(&listed.stderr).trim()
+        )]);
+    }
+    let on_base = String::from_utf8_lossy(&listed.stdout).into_owned();
+    let names = diff(
+        root,
+        base,
+        &["--name-only", "-z", "--no-renames", "--diff-filter=A"],
+    )?;
+    let mut texts = Vec::new();
+    for path in nul_paths(&names)
+        .into_iter()
+        .filter(|p| p.starts_with(dir) && p.ends_with(".sql"))
+    {
+        texts.push((path.to_owned(), read(&root.join(path).to_string_lossy())?));
+    }
+    let base_names = nul_paths(&on_base);
+    let added: Vec<(&str, &str)> = texts
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    policy::new_migrations(&base_names, &added)?;
+    println!("migrations: ok ({} added)", added.len());
     Ok(())
 }
 

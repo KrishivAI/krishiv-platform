@@ -4,7 +4,37 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
+import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { CONNECTION_SESSIONS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
+import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
+import { BACKUPS_SERVED } from "../src/lib/org/served";
+import { DRIFT_SERVED } from "../src/lib/projects/served";
+import { SECRETS_SERVED } from "../src/lib/secrets/served";
+import { alertPages, LATE_PAGE } from "./alerts-stubs";
+import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
+import {
+  ACCESS_REQUESTS_PAGE,
+  AUDIT_OVERRIDES,
+  CAPABILITIES_CREATE_COMPUTE,
+  COMPARE_PAGE,
+  DROPPED_PAGE,
+  EXTERNAL,
+  FILES_PAGE,
+  SHARED_PAGE,
+  lookedUp,
+  MONITORING_OVERRIDES,
+  NO_VOLUMES,
+  SCHEMA_PAGE,
+  NOW,
+  setupLink,
+  stubApi,
+  type Overrides,
+  METRIC_VIEW_PAGE,
+  VOLUME_PAGE,
+} from "./stubs";
+import { WAITING_UPDATE } from "./stubs-proposals";
+import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -58,9 +88,26 @@ const PAGES: Screen[] = [
     ready: "You were added to Acme",
     reads: ["/api/v1/auth/invitations/c0de"],
   },
+  {
+    name: "authorize",
+    path: "/authorize?response_type=code&client_id=c1",
+    ready: "Let a program use a workspace as you?",
+    reads: ["/api/v1/me/client-consent"],
+  },
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
+  ...(ONBOARDING_SERVED
+    ? [{ name: "workspace-onboarding", path: "/w/acme/onboarding", ready: "Set up with your agent" }]
+    : []),
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
+  { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
+  {
+    name: "budgets",
+    path: "/w/acme/usage/budgets",
+    ready: "Budgets",
+    at: NOW,
+    part: ".bu-list > li:nth-child(2) .bu-alerts",
+  },
   {
     name: "compute-new",
     path: "/w/acme/computes/new",
@@ -69,14 +116,6 @@ const PAGES: Screen[] = [
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
-  { name: "compute-advisor", path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", at: NOW, part: "#advisor-h" },
-  {
-    name: "compute-workload",
-    path: "/w/acme/computes/etl-m?tab=workload",
-    ready: "etl-m",
-    at: NOW,
-    part: "#workload-h",
-  },
   { name: "compute-edit", path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", at: NOW },
   { name: "access", path: "/w/acme/access", ready: "Access", at: NOW },
   {
@@ -87,6 +126,17 @@ const PAGES: Screen[] = [
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  // Not found until its routes are served (`secrets-unserved.spec.ts`).
+  ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
+  { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
+  { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
+  { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
+  // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
+  ...(COMPUTE_POLICIES_SERVED
+    ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
+    : []),
+  { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -100,8 +150,112 @@ const PAGES: Screen[] = [
     ready: "ci-deploy",
     at: NOW,
   },
+  { name: "agents", path: "/org/agents", ready: "Agents", at: NOW },
+  { name: "agent", path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", at: NOW },
   { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
+  { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
+  { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
+  { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "org-quotas", path: "/org/quotas", ready: "Quotas", at: NOW },
+  { name: "flags", path: "/org/flags", ready: "Feature flags", at: NOW },
+  { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
+  { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
+  { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
+  ...(BACKUPS_SERVED ? [{ name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW }] : []),
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
+  { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
+  {
+    name: "catalog-schema",
+    path: "/w/acme/catalog/main/sales",
+    ready: "main.sales",
+    at: NOW,
+    part: "form h2",
+    overrides: SCHEMA_PAGE,
+  },
+  {
+    name: "catalog-table",
+    path: "/w/acme/catalog/main/sales/order",
+    ready: "main.sales.order",
+    at: NOW,
+    overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-table-history",
+    path: "/w/acme/catalog/main/sales/order?tab=history",
+    ready: "main.sales.order",
+    at: NOW,
+    part: ".db-plot svg",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
+  },
+  {
+    name: "catalog-metric-view",
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    at: NOW,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
+  },
+  {
+    name: "catalog-files",
+    path: "/w/acme/catalog/main/raw/landing",
+    ready: "main.raw.landing",
+    at: NOW,
+    part: "[role=tabpanel] input[type=file]",
+    overrides: VOLUME_PAGE,
+  },
+  {
+    name: "files",
+    path: "/w/acme/files/main/raw/landing",
+    ready: "Files",
+    at: NOW,
+    part: ".fp-files input[type=file]",
+    overrides: FILES_PAGE,
+  },
+  {
+    name: "files-shared",
+    path: "/w/acme/files/shared-with-me",
+    ready: "Shared with me",
+    at: NOW,
+    overrides: SHARED_PAGE,
+  },
+  ...(ACCESS_REQUESTS_SERVED
+    ? [
+        {
+          name: "access-requests",
+          path: "/w/acme/files/access-requests",
+          ready: "Access requests",
+          at: NOW,
+          overrides: ACCESS_REQUESTS_PAGE,
+        },
+      ]
+    : []),
+  { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
+  {
+    name: "catalog-deleted",
+    path: "/w/acme/catalog/__deleted",
+    ready: "Recently deleted",
+    at: NOW,
+    overrides: DROPPED_PAGE,
+  },
+  ...(TABLE_LOADS_SERVED
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    : []),
+  {
+    name: "catalog-connect",
+    path: "/w/acme/catalog/__connect?connection=con_crm",
+    ready: "Register a database",
+    at: NOW,
+    part: "[id$='-schemas']",
+    overrides: EXTERNAL,
+  },
+  {
+    name: "catalog-connection",
+    path: "/w/acme/catalog/__connections/con_crm",
+    ready: "crm_pg",
+    at: NOW,
+    part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
+    overrides: EXTERNAL,
+  },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
@@ -110,11 +264,34 @@ const PAGES: Screen[] = [
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
     ready: "Compare runs",
     at: NOW,
+    part: ".jc-pick",
+    overrides: COMPARE_PAGE,
   },
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
-  { name: "job-edit", path: "/w/acme/jobs/daily_device_stats/edit", ready: "Edit daily_device_stats", at: NOW },
+  {
+    name: "job-edit",
+    path: "/w/acme/jobs/daily_device_stats/edit",
+    ready: "Edit daily_device_stats",
+    at: NOW,
+    // The schedule's next five runs are asked for a moment after the form shows.
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
   { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
+  { name: "dashboards", path: "/w/acme/dashboards", ready: "Dashboards", at: NOW, overrides: salesPage() },
+  { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
+  {
+    name: "dashboard-history",
+    path: HISTORY_PAGE,
+    ready: "Sales",
+    at: NOW,
+    part: "#db-history .k-diff >> nth=0",
+    overrides: historyPage(),
+  },
+  { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
+  { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },
   { name: "project-target", path: "/w/acme/projects/sales/targets/prod", ready: "sales, target prod", at: NOW },
   {
@@ -123,6 +300,16 @@ const PAGES: Screen[] = [
     ready: "Deployment c3c3c3c3c3c3",
     at: NOW,
   },
+  ...(DRIFT_SERVED
+    ? [
+        {
+          name: "project-drift",
+          path: "/w/acme/projects/sales/targets/prod/drift",
+          ready: "Changes outside the project",
+          at: NOW,
+        },
+      ]
+    : []),
 ];
 
 for (const { name, path, ready, at, part, reads = [], overrides } of PAGES) {

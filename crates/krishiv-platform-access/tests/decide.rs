@@ -427,6 +427,65 @@ async fn the_workspace_roles_decide_and_a_stranger_sees_nothing() -> TestResult 
     Ok(())
 }
 
+/// The gate counts the roles the full decision counts: a person's only with a membership, an agent's only `viewer`
+/// (never `org_admin`).
+#[tokio::test]
+async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let (gone, agent) = (Uuid::new_v4(), Uuid::new_v4());
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES \
+         ($1, $2, 'person', 'p', 'p', 'p@example.com', 'p@example.com'), \
+         ($1, $3, 'agent', 'a', 'a', NULL, NULL)",
+        &[w.org, gone, agent],
+    )
+    .await?;
+    role(db, w.org, w.ws, gone, "admin").await?;
+    for entry in [&WS_USE, &WS_MANAGE, &RUN_COMPUTE] {
+        assert_eq!(
+            w.status(entry, w.ws, person(gone)).await?,
+            StatusCode::NOT_FOUND,
+            "{}",
+            entry.path
+        );
+    }
+    // The same binding counts once the person is a member.
+    member(db, w.org, w.ws, gone).await?;
+    assert_eq!(
+        w.status(&WS_MANAGE, w.ws, person(gone)).await?,
+        StatusCode::OK
+    );
+
+    role(db, w.org, w.ws, agent, "operator").await?;
+    assert_eq!(
+        w.status(&RUN_COMPUTE, w.ws, person(agent)).await?,
+        StatusCode::NOT_FOUND
+    );
+    role(db, w.org, w.ws, agent, "viewer").await?;
+    assert_eq!(
+        w.status(&RUN_COMPUTE, w.ws, person(agent)).await?,
+        StatusCode::OK
+    );
+    // An `org_admin` row (no route binds an agent so) gives it nothing either.
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, agent],
+    )
+    .await?;
+    assert_eq!(
+        w.status(&ORG_MANAGE, w.ws, person(agent)).await?,
+        StatusCode::FORBIDDEN
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_organization_admin_manages_without_a_data_right() -> TestResult {
     let w = world().await?;
@@ -712,7 +771,8 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         &[w.org, admin],
     )
     .await?;
-    // `holder` and `agent` hold MANAGE on `team`; `other_team` (so `via`) on `sp`.
+    // `holder` and `agent` hold MANAGE on `team`; `other_team` (so `via`) on `sp`, on which `stranger`
+    // holds `USE` only: work may run as it, and its tokens stay out of reach.
     exec(
         db,
         w.org,
@@ -720,8 +780,9 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         "INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES \
          ($1, gen_random_uuid(), 'team', $2::text, 'MANAGE', '', $3, $6), \
          ($1, gen_random_uuid(), 'team', $2::text, 'MANAGE', '', $4, $6), \
-         ($1, gen_random_uuid(), 'service_principal', $5::text, 'MANAGE', '', $7, $6)",
-        &[w.org, team, holder, agent, sp, admin, other_team],
+         ($1, gen_random_uuid(), 'service_principal', $5::text, 'MANAGE', '', $7, $6), \
+         ($1, gen_random_uuid(), 'service_principal', $5::text, 'USE', '', $8, $6)",
+        &[w.org, team, holder, agent, sp, admin, other_team, stranger],
     )
     .await?;
     let team_uri = |t: Uuid| format!("/api/v1/org/teams/{}/members", TeamId::from_uuid(t));
@@ -756,6 +817,7 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         (sp_uri(sp), via, StatusCode::OK),
         (sp_uri(sp), admin, StatusCode::OK),
         (sp_uri(sp), holder, StatusCode::FORBIDDEN),
+        (sp_uri(sp), stranger, StatusCode::FORBIDDEN),
         (sp_uri(holder), via, StatusCode::FORBIDDEN),
         // A team's grant names no service principal of the same id, and an id that does not parse names nothing.
         (sp_uri(team), holder, StatusCode::FORBIDDEN),
@@ -766,6 +828,42 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         ),
     ] {
         assert_eq!(send(uri.clone(), who).await?, wanted, "{uri} {who}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_row_makes_an_agent_more_than_a_viewer() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let check = RoleCheck::new(db.store.clone());
+    let at = [("ws".to_owned(), WorkspaceId::from_uuid(w.ws).to_string())];
+    for (kind, held) in [("agent", false), ("service", true)] {
+        let id = Uuid::new_v4();
+        let sql = match kind {
+            "agent" => {
+                "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'agent', $2::text, $2::text)"
+            }
+            _ => {
+                "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'service', $2::text, $2::text)"
+            }
+        };
+        exec(db, w.org, None, sql, &[w.org, id]).await?;
+        let caller = Caller {
+            org_id: w.org,
+            principal_id: id,
+        };
+        role(db, w.org, w.ws, id, "admin").await?;
+        for verb in ["use", "manage"] {
+            let holds = check.holds(&caller, verb, "workspace", &at).await?;
+            assert_eq!(holds, held, "{kind} {verb} as an admin");
+        }
+        role(db, w.org, w.ws, id, "viewer").await?;
+        assert!(check.holds(&caller, "use", "workspace", &at).await?);
+        assert_eq!(
+            check.holds(&caller, "manage", "workspace", &at).await?,
+            held
+        );
     }
     Ok(())
 }

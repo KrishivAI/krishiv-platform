@@ -31,7 +31,7 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_store::records::audit::{Object, RecordTable};
+use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, SessionId, TokenId,
@@ -83,6 +83,12 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &me::DEVICE_REQUEST,
         &me::DEVICE_APPROVE,
         &me::DEVICE_DENY,
+        &me::CLIENT_CONSENT,
+        &me::CLIENT_DECIDE,
+        &me::CREDENTIALS,
+        &me::PASSWORD_CHANGE,
+        &me::CREDENTIAL_DELETE,
+        &me::CREDENTIAL_RENAME,
     ]
 }
 
@@ -110,6 +116,8 @@ where
         .mount(&me::SESSIONS_REVOKE_ALL, revoke_all)?
         .mount(&me::RECOVERY_REGENERATE, regenerate_recovery)
         .and_then(crate::device_routes::mount_me)
+        .and_then(crate::mcp_routes::mount_me)
+        .and_then(crate::credential_routes::mount_me)
 }
 
 /// The access check of the `/me/` routes until the decision (ID1-6) is composed: `use` on `principal` (the
@@ -146,7 +154,7 @@ impl AccessCheck for OwnPrincipal {
 pub(crate) struct Context {
     pub(crate) signed: Signed,
     pub(crate) from: From,
-    recorder: Recorder,
+    pub(crate) recorder: Recorder,
 }
 
 /// A change of `object`, as its record in the organization's table says it.
@@ -157,6 +165,14 @@ fn changed<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed
         changes: &[],
         details,
         compute_id: None,
+    }
+}
+
+/// [`changed`], in the table of the transaction's workspace.
+fn changed_in_workspace<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Workspace,
+        ..changed(object, details)
     }
 }
 
@@ -205,6 +221,69 @@ impl Context {
             .await
     }
 
+    /// Writes `entry`'s record on the compute `compute` (its id's text) to the workspace of `tx`, allowed.
+    pub(crate) async fn record_on_compute(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        compute: &str,
+    ) -> Result<(), HttpError> {
+        let object = Object {
+            kind: "compute",
+            id: Some(compute),
+            name: None,
+        };
+        let changed = Changed {
+            table: RecordTable::Workspace,
+            object,
+            changes: &[],
+            details: &[],
+            compute_id: Some(compute),
+        };
+        self.recorder.record(tx, entry, &changed).await
+    }
+
+    /// [`Context::record`] in the audit table of the workspace `tx` is in.
+    pub(crate) async fn record_in_workspace(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+    ) -> Result<(), HttpError> {
+        self.recorder
+            .record(tx, entry, &changed_in_workspace(object, details))
+            .await
+    }
+
+    /// [`Context::record_in_workspace`] of a change of fields: each one's value before and after.
+    pub(crate) async fn record_changes_in_workspace(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        changes: &[Change<'_>],
+    ) -> Result<(), HttpError> {
+        let changed = Changed {
+            changes,
+            ..changed_in_workspace(object, &[])
+        };
+        self.recorder.record(tx, entry, &changed).await
+    }
+
+    /// [`Context::end`] of a change in a workspace, whose audit table takes the failed record.
+    pub(crate) async fn end_in_workspace<T>(
+        &self,
+        attempt: Attempt,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+        made: Result<T, HttpError>,
+    ) -> Result<T, HttpError> {
+        let on = changed_in_workspace(object, details);
+        attempt.end(&self.recorder, entry, &on, made).await
+    }
+
     /// Opens the transaction of a change; [`Context::end`] ends it.
     pub(crate) async fn attempt(&self, api: &AuthApi) -> Result<Attempt, HttpError> {
         Attempt::begin(open(api, self.signed.org_id).await?).await
@@ -223,6 +302,20 @@ impl Context {
         attempt
             .end(&self.recorder, entry, &changed(object, details), made)
             .await
+    }
+
+    /// Opens the transaction of a change in `workspace`; [`Context::end_in_workspace`] ends it.
+    pub(crate) async fn attempt_in_workspace(
+        &self,
+        api: &AuthApi,
+        workspace: Uuid,
+    ) -> Result<Attempt, HttpError> {
+        let tx = api
+            .store()
+            .workspace(self.signed.org_id, workspace)
+            .await
+            .map_err(|e| store_failure(&e))?;
+        Attempt::begin(tx).await
     }
 }
 
@@ -460,8 +553,8 @@ fn me_refusal(error: profile::MeError) -> HttpError {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// One request's page: its size, the `(created_at, id)` it starts after, and the list's filters.

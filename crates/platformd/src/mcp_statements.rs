@@ -5,14 +5,15 @@
 //!
 //! - [`StoreTokens`]: the live `mcp_token_ids` row (all of organization, workspace, `jti`, principal and OAuth
 //!   client compared; live is a row whose `expires_at` is still ahead, a revoked token's row is deleted).
-//! - [`StoreComputes`]: `resolve` finds the compute the address names, by id or by name, among the workspace's live
-//!   computes. Setup stores the workspace's `default_mcp_compute_id` (`workspace_agent_settings`), but `resolve`
-//!   does not read it yet (the MCP row's reader; no agent default is stored), so with none named it is
-//!   `KRISHIV_MCP_NO_COMPUTE`.
-//!   **Fail closed:** `may_run` refuses every caller until the decision the public statement routes ask (`RUN` on
-//!   the compute, `crate::statement_access`) is composed here too, and `run` refuses with
-//!   `KRISHIV_MCP_READ_ONLY_UNAVAILABLE` until `platformd` holds a program certificate and the engine has ON-E1's
-//!   read-only session; no statement is ever run in a writable session.
+//! - [`StoreComputes`]: persons and agents; every other kind of principal is refused before a compute is looked up.
+//!   `resolve` finds the compute the address names, by id or by name, among the workspace's live computes; with none
+//!   named, the agent's own default there (`agent_workspace_limits`), then the workspace's `default_mcp_compute_id`
+//!   (`workspace_agent_settings`), else `KRISHIV_MCP_NO_COMPUTE`.
+//!   `may_run` is the decision the public statement routes ask (`RUN` on the compute, `crate::statement_access`),
+//!   without its record: [`StoreAudit`]'s carries the chain. A default compute the principal may not see is a
+//!   `404` that says it is a default, without its name. `run` is the computes crate's read-only runner
+//!   ([`run_read_only`]). **Fail closed:** an engine that does not confirm the read-only session runs nothing
+//!   (`KRISHIV_MCP_READ_ONLY_UNAVAILABLE`); no statement is ever run in a writable session.
 //! - [`StoreAudit`]: one `mcp_statement.run` workspace record per statement: `succeeded` is `allowed` with
 //!   `details.state = finished` (what `first_query` reads), `cancelled` is `allowed` with `details.state =
 //!   cancelled`, `refused` is `denied`, `failed` is `failed` with its error class. Never the statement's text or
@@ -22,11 +23,19 @@
 //!   principal's 100, it is only counted and no record is written.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::statement_api::{
+    McpRefused, McpStatement, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
+    run_read_only,
+};
+use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE};
 use krishiv_platform_mcp::StatementRequest;
-use krishiv_platform_mcp::errors::read_only_unavailable;
+use krishiv_platform_mcp::errors::{
+    compute_starting, read_only_unavailable, statement_not_allowed,
+};
 use krishiv_platform_mcp::internal::{
     AUDIT_ACTION, BackendFuture, ComputeRef, McpTokenRows, StatementAudit, StatementBackends,
     StatementCaps, StatementComputes, StatementOutcome, StatementRecord, StatementRows, no_compute,
@@ -44,18 +53,20 @@ use krishiv_platform_types::{
 };
 use uuid::Uuid;
 
-/// The route's backends over `store`.
+use crate::statement_access::DecisionStatements;
+
+/// The route's backends over `store`, running on `engine` (`serve`'s, the public statement routes' too).
 #[must_use]
-pub fn backends(store: &Store) -> StatementBackends {
+pub fn backends(store: &Store, engine: Arc<dyn StatementEngine>) -> StatementBackends {
     StatementBackends::new(
         Arc::new(StoreTokens(store.clone())),
-        Arc::new(StoreComputes(store.clone())),
+        Arc::new(StoreComputes::new(store.clone(), engine)),
         Arc::new(StoreAudit::new(store.clone(), Arc::new(SystemClock))),
     )
 }
 
 /// An organization or workspace id as the role names it: prefixed (`org_…`, `ws_…`) or a bare UUID.
-fn uuid_of<I: PlatformId>(text: &str) -> Option<Uuid> {
+pub(crate) fn uuid_of<I: PlatformId>(text: &str) -> Option<Uuid> {
     text.parse::<I>()
         .map(|id| id.as_uuid())
         .ok()
@@ -71,10 +82,12 @@ fn tenant(request: &StatementRequest) -> Option<(Uuid, Uuid)> {
 }
 
 /// The principal's row id, its kind as `principals.kind` stores it and its canonical public id; `None` for a kind
-/// that holds no MCP token (a team, an agent until G1) or an id that is not the kind's prefixed form. A bare UUID is
+/// that holds no MCP token (a team) or an id that is not the kind's prefixed form. A bare UUID is
 /// refused here, unlike the tenant's ids: the audit record and `first_query` compare the principal as `usr_…` /
 /// `sp_…` text, so one person must never be written in two forms.
-fn principal_row(principal: &PrincipalRef) -> Option<(Uuid, &'static str, String, AuditKind)> {
+pub(crate) fn principal_row(
+    principal: &PrincipalRef,
+) -> Option<(Uuid, &'static str, String, AuditKind)> {
     match principal.kind {
         PrincipalKind::Person => {
             let id = principal.id.parse::<PersonId>().ok()?;
@@ -84,7 +97,12 @@ fn principal_row(principal: &PrincipalRef) -> Option<(Uuid, &'static str, String
             let id = principal.id.parse::<ServicePrincipalId>().ok()?;
             Some((id.as_uuid(), "service", id.to_string(), AuditKind::Service))
         }
-        PrincipalKind::Team | PrincipalKind::Agent => None,
+        // An agent's id is a service principal's (`sp_…`); its row is of the kind `agent`, which is also its audit kind.
+        PrincipalKind::Agent => {
+            let id = principal.id.parse::<ServicePrincipalId>().ok()?;
+            Some((id.as_uuid(), "agent", id.to_string(), AuditKind::Agent))
+        }
+        PrincipalKind::Team => None,
     }
 }
 
@@ -109,12 +127,14 @@ impl McpTokenRows for StoreTokens {
                 return Ok(false);
             };
             let mut tx = self.0.workspace(org, ws).await.map_err(store_failed)?;
-            // The principal's kind is compared too: a person's UUID named as a service principal is not live.
+            // The principal's kind is compared too: a person's UUID named as a service principal is not live. A
+            // principal that is no longer active has no live token either, whatever its rows say.
             let live: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM mcp_token_ids t \
                  JOIN principals p ON p.org_id = t.org_id AND p.id = t.principal_id \
                  WHERE t.org_id = $1 AND t.workspace_id = $2 AND t.jti = $3 AND t.principal_id = $4 \
-                   AND t.client_id = $5 AND t.expires_at > now() AND p.kind = $6)",
+                   AND t.client_id = $5 AND t.expires_at > now() AND p.kind = $6 \
+                   AND p.state = 'active')",
             )
             .bind(org)
             .bind(ws)
@@ -131,69 +151,214 @@ impl McpTokenRows for StoreTokens {
     }
 }
 
-/// [`StatementComputes`] over the computes table, fail closed past `resolve` (see the module documentation).
+/// [`StatementComputes`] over the computes table and the statement runner (see the module documentation).
 #[derive(Debug, Clone)]
-pub struct StoreComputes(pub Store);
+pub struct StoreComputes {
+    store: Store,
+    access: DecisionStatements,
+    statements: StatementApi,
+}
+
+impl StoreComputes {
+    /// Over `store`, running on `engine`.
+    #[must_use]
+    pub fn new(store: Store, engine: Arc<dyn StatementEngine>) -> Self {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let access = DecisionStatements::new(store.clone(), Arc::clone(&clock));
+        let statements = StatementApi::new(store.clone(), Arc::new(access.clone()), engine, clock);
+        Self {
+            store,
+            access,
+            statements,
+        }
+    }
+}
+
+/// The person or the agent `request` runs as. A service principal is refused: what one may run through
+/// `run_query` is not decided yet.
+fn runs_as(request: &StatementRequest) -> Result<Uuid, ApiError> {
+    match principal_row(&request.principal) {
+        Some((id, _, _, AuditKind::Person | AuditKind::Agent)) => Ok(id),
+        _ => Err(ApiError::new(
+            ErrorCode::PermissionDenied,
+            "`run_query` runs for a person or an agent only on this server.",
+        )),
+    }
+}
+
+/// The live compute `named` (an id or a name) of the workspace.
+async fn named_compute(
+    store: &Store,
+    org: Uuid,
+    ws: Uuid,
+    named: &str,
+) -> Result<Option<Uuid>, ApiError> {
+    // An id or a name: text that reads as a UUID is tried as an id first, then as a name, so a
+    // compute named with a UUID's text (or 32 hex digits) can still be named.
+    let by_id = Uuid::parse_str(named).ok();
+    let mut tx = store.workspace(org, ws).await.map_err(store_failed)?;
+    let found = sqlx::query_scalar(
+        "SELECT id FROM computes \
+         WHERE org_id = $1 AND workspace_id = $2 AND deleted_at IS NULL \
+           AND (id = $3 OR name_key = $4) \
+         ORDER BY (id = $3) IS TRUE DESC LIMIT 1",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(by_id)
+    .bind(names::name_key(named))
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(store_failed)?;
+    tx.commit().await.map_err(store_failed)?;
+    Ok(found)
+}
+
+/// The live compute `principal`'s statements run on when the address names none: an agent's own default, then the
+/// workspace's.
+async fn default_compute(
+    store: &Store,
+    org: Uuid,
+    ws: Uuid,
+    principal: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
+    let mut tx = store.workspace(org, ws).await.map_err(store_failed)?;
+    let found = sqlx::query_scalar(
+        "SELECT c.id FROM ( \
+             SELECT 0 AS place, default_compute_id AS id FROM agent_workspace_limits \
+             WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3 \
+             UNION ALL \
+             SELECT 1, default_mcp_compute_id FROM workspace_agent_settings \
+             WHERE org_id = $1 AND workspace_id = $2) d \
+         JOIN computes c ON c.org_id = $1 AND c.workspace_id = $2 AND c.id = d.id AND c.deleted_at IS NULL \
+         ORDER BY d.place LIMIT 1",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(principal)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(store_failed)?;
+    tx.commit().await.map_err(store_failed)?;
+    Ok(found)
+}
+
+/// The route's answer for a statement the runner refused or that failed.
+fn refused(refused: McpRefused, compute: &ComputeRef) -> ApiError {
+    match refused {
+        McpRefused::Starting => compute_starting(),
+        McpRefused::NotReadOnly => read_only_unavailable(&compute.id),
+        McpRefused::NotAllowed(failure) => statement_not_allowed(&failure.message),
+        // `conflict`, as the console's result read of a failed statement: the record says `failed`, not `refused`.
+        McpRefused::Engine(failure) => {
+            let sqlstate = failure.sqlstate.map(|s| s.as_str().to_owned());
+            ApiError::new(
+                ErrorCode::Conflict,
+                format!("The statement failed: {}", failure.message),
+            )
+            .with_class(failure.class, sqlstate)
+        }
+        McpRefused::NotShown(what) => ApiError::new(
+            ErrorCode::Conflict,
+            format!("`run_query` cannot show this result: {what}. Cast the column to a string."),
+        )
+        .with_class(TYPE_NOT_SHOWN, None),
+        McpRefused::Api(error) => *error,
+        McpRefused::NoAnswer(cause) => {
+            ApiError::new(ErrorCode::Unavailable, OUTCOME_UNKNOWN_MESSAGE)
+                .with_class(OUTCOME_UNKNOWN, None)
+                .with_cause(cause)
+        }
+    }
+}
+
+/// The ids a resolved request and its compute carry.
+fn ids(request: &StatementRequest, compute: &ComputeRef) -> Result<(Uuid, Uuid, Uuid), ApiError> {
+    let (org, ws) = tenant(request).ok_or_else(ApiError::not_found)?;
+    let compute = Uuid::parse_str(&compute.id).map_err(|_| ApiError::not_found())?;
+    Ok((org, ws, compute))
+}
 
 impl StatementComputes for StoreComputes {
     fn resolve<'a>(&'a self, request: &'a StatementRequest) -> BackendFuture<'a, ComputeRef> {
         Box::pin(async move {
-            // No agent `default_compute_id` is stored, and the workspace's `default_mcp_compute_id` (set by setup)
-            // is not read here yet: that reader is the MCP row's.
-            let Some(named) = request.compute.as_deref() else {
-                return Err(no_compute());
+            // First, so a principal that may run nothing here learns no compute's name.
+            let principal = runs_as(request)?;
+            let (org, ws) = tenant(request).ok_or_else(ApiError::not_found)?;
+            let found = match request.compute.as_deref() {
+                Some(named) => named_compute(&self.store, org, ws, named)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?,
+                None => default_compute(&self.store, org, ws, principal)
+                    .await?
+                    .ok_or_else(no_compute)?,
             };
-            let Some((org, ws)) = tenant(request) else {
-                return Err(ApiError::not_found());
-            };
-            // An id or a name: text that reads as a UUID is tried as an id first, then as a name, so a
-            // compute named with a UUID's text (or 32 hex digits) can still be named.
-            let by_id = Uuid::parse_str(named).ok();
-            let mut tx = self.0.workspace(org, ws).await.map_err(store_failed)?;
-            let found: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM computes \
-                 WHERE org_id = $1 AND workspace_id = $2 AND deleted_at IS NULL \
-                   AND (id = $3 OR name_key = $4) \
-                 ORDER BY (id = $3) IS TRUE DESC LIMIT 1",
-            )
-            .bind(org)
-            .bind(ws)
-            .bind(by_id)
-            .bind(names::name_key(named))
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(store_failed)?;
-            tx.commit().await.map_err(store_failed)?;
-            found
-                .map(|id| ComputeRef { id: id.to_string() })
-                .ok_or_else(ApiError::not_found)
+            Ok(ComputeRef {
+                id: found.to_string(),
+            })
         })
     }
 
     fn may_run<'a>(
         &'a self,
-        _principal: &'a PrincipalRef,
-        _compute: &'a ComputeRef,
+        request: &'a StatementRequest,
+        compute: &'a ComputeRef,
     ) -> BackendFuture<'a, ()> {
-        // Refused until the decision the public routes ask (`RUN` on the compute) is composed here too (see the
-        // module documentation); `run` refuses every statement before then anyway.
-        Box::pin(async {
-            Err(ApiError::new(
-                ErrorCode::PermissionDenied,
-                "No access decision is configured on this server.",
-            ))
+        Box::pin(async move {
+            let principal = runs_as(request)?;
+            let (org, ws, id) = ids(request, compute)?;
+            match self
+                .access
+                .decide_unrecorded(org, principal, ws, id)
+                .await?
+            {
+                RunDecision::Allowed { .. } => Ok(()),
+                RunDecision::Denied { chain } => Err(ApiError::permission_denied(
+                    "You do not have the privilege RUN on this compute.",
+                    chain,
+                )),
+                RunDecision::Hidden if request.compute.is_none() => Err(ApiError::new(
+                    ErrorCode::NotFound,
+                    "You have no access to the default MCP compute here. Add `/c/<compute>` to the MCP address to \
+                     name another; a workspace admin can change the default.",
+                )),
+                RunDecision::Hidden => Err(ApiError::not_found()),
+            }
         })
     }
 
     fn run<'a>(
         &'a self,
-        _request: &'a StatementRequest,
+        request: &'a StatementRequest,
         compute: &'a ComputeRef,
-        _caps: StatementCaps,
+        caps: StatementCaps,
     ) -> BackendFuture<'a, StatementRows> {
         Box::pin(async move {
-            Err(read_only_unavailable(&compute.id)
-                .with_cause("no program certificate is configured for the members' engines"))
+            let principal = runs_as(request)?;
+            let (org_id, workspace_id, compute_id) = ids(request, compute)?;
+            let statement = McpStatement {
+                org_id,
+                workspace_id,
+                principal,
+                jti: request.jti.clone(),
+                compute_id,
+                text: request.sql.clone(),
+                outside: self.access.outside_of(org_id).await?,
+                max_rows: u32::try_from(caps.max_rows).unwrap_or(u32::MAX),
+                max_bytes: caps.max_bytes,
+                time: Duration::try_from_secs_f64(caps.max_seconds).unwrap_or_default(),
+            };
+            let rows = run_read_only(&self.statements, statement)
+                .await
+                .map_err(|e| refused(e, compute))?;
+            Ok(StatementRows {
+                query_id: rows.query_id.to_string(),
+                columns: rows.columns,
+                rows: rows.rows,
+                more: rows.more,
+                bytes_cut: rows.bytes_cut,
+                timed_out: rows.timed_out,
+            })
         })
     }
 }
@@ -220,17 +385,21 @@ impl StoreAudit {
     }
 }
 
-/// The audit outcome and `details.state` of `record`. The outcome follows the route's `outcome_of`, which goes by
-/// the answer's code: `KRISHIV_MCP_READ_ONLY_UNAVAILABLE` is `unavailable`, so it is recorded `failed` with its
-/// class, not `denied`, although calls it a refusal: the statement was allowed and could not be run.
-fn audit_outcome(record: &StatementRecord) -> (Outcome<'_>, Option<&'static str>) {
+/// The audit outcome and `details.state` of `record`, a refusal's with `chain`, the decision's as JSON text.
+/// The outcome follows the route's `outcome_of`, which goes by the answer's code:
+/// `KRISHIV_MCP_READ_ONLY_UNAVAILABLE` is `unavailable`, so it is recorded `failed` with its class, not `denied`:
+/// the statement was allowed and could not be run.
+fn audit_outcome<'a>(
+    record: &'a StatementRecord,
+    chain: Option<&'a str>,
+) -> (Outcome<'a>, Option<&'static str>) {
     let reason = record.reason_class.as_deref();
     match record.outcome {
         StatementOutcome::Succeeded => (Outcome::Allowed, Some("finished")),
         StatementOutcome::Cancelled => (Outcome::Allowed, Some("cancelled")),
         StatementOutcome::Refused => (
             Outcome::Denied {
-                chain: None,
+                chain,
                 // The key's default too, so a swept summary and the rows it sums name one reason.
                 reason_class: Some(reason.unwrap_or(ErrorCode::PermissionDenied.as_str())),
             },
@@ -254,15 +423,16 @@ impl StatementAudit for StoreAudit {
                     "The statement names a malformed organization or workspace.",
                 ));
             };
-            // The canonical id the token check used, never the request's text (finding 1). A team or an agent holds
-            // no MCP token, so no statement of one passes the check and no record of one is made.
+            // The canonical id the token check used, never the request's text (finding 1). A team holds no MCP
+            // token, so no statement of one passes the check and no record of one is made.
             let Some((_, _, principal_id, kind)) = principal_row(&record.principal) else {
                 return Err(ApiError::new(
                     ErrorCode::InvalidRequest,
-                    "Only a person or a service principal runs MCP statements.",
+                    "Only a person, an agent or a service principal runs MCP statements.",
                 ));
             };
-            let (outcome, state) = audit_outcome(&record);
+            let chain = record.chain.as_ref().map(serde_json::Value::to_string);
+            let (outcome, state) = audit_outcome(&record, chain.as_deref());
             let mut details: Vec<(&str, &str)> = vec![("client_id", &record.client_id)];
             if let Some(state) = state {
                 details.push(("state", state));

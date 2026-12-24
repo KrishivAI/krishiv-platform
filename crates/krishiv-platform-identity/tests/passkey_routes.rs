@@ -763,8 +763,13 @@ async fn an_install_without_a_relying_party_answers_unavailable() -> TestResult 
     let methods = world.get("/api/v1/auth/methods").await?;
     assert_eq!(methods.status, StatusCode::OK, "{}", methods.body);
     assert_eq!(methods.body["passkey"], json!(false), "{}", methods.body);
-    let with = World::new(true).await?;
-    let methods = with.get("/api/v1/auth/methods").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_install_with_a_relying_party_offers_the_passkey() -> TestResult {
+    let world = World::new(true).await?;
+    let methods = world.get("/api/v1/auth/methods").await?;
     assert_eq!(methods.body["passkey"], json!(true), "{}", methods.body);
     Ok(())
 }
@@ -1037,5 +1042,164 @@ async fn a_registration_uses_up_the_persons_invitation() -> TestResult {
     let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
     assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
     assert_eq!(used().await?, [true]);
+    Ok(())
+}
+
+/// A live `kind` code for `person`, planted as the people routes store one.
+async fn plant_code(world: &World, person: Uuid, kind: &str) -> Result<String, Box<dyn Error>> {
+    let org =
+        <krishiv_platform_types::OrgId as krishiv_platform_types::PlatformId>::from_uuid(world.org)
+            .to_string();
+    let code = format!(
+        "kinv_{}_{}",
+        org.strip_prefix("org_").ok_or("no prefix")?,
+        "a".repeat(52)
+    );
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, now() + interval '7 days')",
+    )
+    .bind(world.org)
+    .bind(krishiv_platform_identity::invitation::hash(&code).as_slice())
+    .bind(kind)
+    .bind(person)
+    .bind(world.person)
+    .execute(&mut admin)
+    .await?;
+    Ok(code)
+}
+
+/// `passkey_only`: the accept opens a restricted session and leaves the code live; the registration uses the code
+/// up and makes the person active.
+#[tokio::test]
+async fn an_invited_person_registers_a_passkey_and_only_then_is_active() -> TestResult {
+    let world = World::new(true).await?;
+    world.set_methods("passkey_only").await?;
+    let bo = Uuid::new_v4();
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+         VALUES ($1, $2, 'person', 'Bo Li', 'bo li', 'bo@example.com', 'bo@example.com', 'pending')",
+    )
+    .bind(world.org)
+    .bind(bo)
+    .execute(&mut admin)
+    .await?;
+    let code = plant_code(&world, bo, "invite").await?;
+    let uri = format!("/api/v1/auth/invitations/{code}:accept");
+    let state = || async {
+        let mut admin = world.db.connect_admin().await?;
+        let row: (String, bool) = sqlx::query_as(
+            "SELECT p.state, i.used_at IS NOT NULL FROM principals p \
+             JOIN invitations i ON i.org_id = p.org_id AND i.principal_id = p.id WHERE p.id = $1",
+        )
+        .bind(bo)
+        .fetch_one(&mut admin)
+        .await?;
+        Ok::<_, Box<dyn Error>>(row)
+    };
+
+    let password = world
+        .post(&uri, None, None, Some(json!({"password": PASSWORD})))
+        .await?;
+    assert_eq!(
+        password.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        password.body
+    );
+    assert!(password.cookies.is_empty());
+
+    // The page closed after the first accept: the same link opens a second session.
+    let first = world.post(&uri, None, None, None).await?;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(first.body, json!({"state": "enrol"}));
+    let left = first.cookie(session::COOKIE).ok_or("no cookie")?.to_owned();
+    let second = world.post(&uri, None, None, Some(json!({}))).await?;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.body);
+    let held = second
+        .cookie(session::COOKIE)
+        .ok_or("no cookie")?
+        .to_owned();
+    assert_ne!(left, held);
+    assert_eq!(state().await?, ("pending".to_owned(), false));
+
+    let mut key = Authenticator::new(11)?;
+    let enrolled = world.register(&held, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+    assert_eq!(state().await?, ("active".to_owned(), true));
+    // The registration ended the first accept's session too.
+    let left = format!("{}={left}", session::COOKIE);
+    let ended = world
+        .post(
+            "/api/v1/me/credentials/passkey:begin",
+            Some(&left),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.body);
+    let used = world.post(&uri, None, None, None).await?;
+    assert_eq!(used.status, StatusCode::NOT_FOUND, "{}", used.body);
+    let records = world.records("person.accept").await?;
+    assert_eq!(records.len(), 2);
+    for (outcome, _, details) in records {
+        assert_eq!(outcome, "allowed");
+        assert_eq!(
+            details,
+            Some(json!({"purpose": "invite", "method": "passkey", "state": "enrol"}))
+        );
+    }
+    Ok(())
+}
+
+/// A pending person's restricted session is good only while their code is: a withdrawn invitation ends it.
+#[tokio::test]
+async fn a_pending_persons_session_ends_with_the_code() -> TestResult {
+    let world = World::new(true).await?;
+    world.set_methods("passkey_only").await?;
+    let bo = Uuid::new_v4();
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+         VALUES ($1, $2, 'person', 'Bo Li', 'bo li', 'bo@example.com', 'bo@example.com', 'pending')",
+    )
+    .bind(world.org)
+    .bind(bo)
+    .execute(&mut admin)
+    .await?;
+    let code = plant_code(&world, bo, "invite").await?;
+    let opened = world
+        .post(
+            &format!("/api/v1/auth/invitations/{code}:accept"),
+            None,
+            None,
+            None,
+        )
+        .await?;
+    let held = opened
+        .cookie(session::COOKIE)
+        .ok_or("no cookie")?
+        .to_owned();
+    let cookie = format!("{}={held}", session::COOKIE);
+    let begin = async || {
+        world
+            .post(
+                "/api/v1/me/credentials/passkey:begin",
+                Some(&cookie),
+                None,
+                None,
+            )
+            .await
+    };
+    let live = begin().await?;
+    assert_eq!(live.status, StatusCode::OK, "{}", live.body);
+    sqlx::query("UPDATE invitations SET expires_at = clock_timestamp() WHERE org_id = $1")
+        .bind(world.org)
+        .execute(&mut admin)
+        .await?;
+    let ended = begin().await?;
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.body);
     Ok(())
 }
