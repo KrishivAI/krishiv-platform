@@ -28,6 +28,8 @@
 //! FD-2: [`rule_coverage`], how many failures a week the diagnosis rules explained.
 //!
 //! LI-1a: [`lineage`], the sink that stores what a run read and wrote, and what a workspace's lineage covers.
+//! LI-1d: [`system_lineage`], the stored events as rows of `system.lineage.tables`.
+//! LI-1e: [`view_lineage`], what the views read, and whether that is known.
 
 pub mod alert_routes;
 pub mod alerts;
@@ -48,6 +50,8 @@ pub mod queries;
 pub mod rule_coverage;
 pub mod serve;
 pub mod split;
+pub mod system_lineage;
+pub mod view_lineage;
 pub mod write;
 
 use krishiv_platform_api::RouteEntry;

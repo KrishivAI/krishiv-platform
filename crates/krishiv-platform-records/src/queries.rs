@@ -622,8 +622,7 @@ const SOURCES: &[&str] = &[
 ];
 
 /// The `source` of a `console_statements` row `s`, as SQL: the words `statement_history::source` writes.
-pub(crate) const STATEMENT_SOURCE: &str =
-    "CASE s.origin WHEN 'mcp' THEN 'agent' WHEN 'load' THEN 'other' ELSE 'sql_editor' END";
+pub(crate) const STATEMENT_SOURCE: &str = "CASE s.origin WHEN 'mcp' THEN 'agent' WHEN 'load' THEN 'other' WHEN 'lineage' THEN 'other' ELSE 'sql_editor' END";
 
 /// The `source` a row has, as SQL over its columns: a history row's `tags.source` names its client; a live row has
 /// no tags, so a live query a console or MCP statement ran takes its source from that statement's origin (the words
