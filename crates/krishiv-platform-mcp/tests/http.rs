@@ -1453,6 +1453,7 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
         assert_eq!(content["verified_queries"][0]["sql"], sql, "{setting}");
         assert_eq!(verified.raw.contains("'Ann'"), setting == "on", "{setting}");
 
+        let unknown = rpc(call("no_such_tool", json!({}))).await;
         assert_eq!(unknown.body["error"]["code"], -32602, "{setting}");
     }
 }

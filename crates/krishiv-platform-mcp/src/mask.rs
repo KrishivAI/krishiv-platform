@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 //! Literals of the SQL a context tool answers, hidden from a caller whose workspace keeps row values back.
 //!
