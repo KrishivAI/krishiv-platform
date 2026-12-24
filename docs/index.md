@@ -24,6 +24,9 @@ in review, or the design; its note says which, and values that are only design a
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
 - [Limits](agents/limits.md): what an agent may use and what a refusal says.
 - [Approvals](agents/approvals.md): proposals, who approves them and their states.
+- [Developers](developers/index.md): which tool to build with: the API, an SDK, an orchestrator, projects or the MCP.
+- [Python SDK](developers/python.md): install, sign in, a worked example, errors and paging.
+- [TypeScript SDK](developers/typescript.md): build, sign in, a worked example, errors and paging.
 - [Run jobs from an orchestrator](developers/orchestrators.md): start, follow and cancel a job from Airflow, Dagster or Prefect.
 - [Projects as code](developers/projects.md): krishiv.yaml, targets, plans and deployments, and exporting from the console.
 - [Grafana](operations/grafana.md): what works today over Flight SQL; not a supported client.
