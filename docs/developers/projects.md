@@ -70,7 +70,7 @@ stored.
 | Resources in one plan | 200 |
 | A stored plan | 24 hours |
 
-The routes are under `/api/v1/w/{ws}/projects` in the server's `openapi.json` (see the
+The routes are under `/api/v1/w/{ws}/projects` in the repository's `openapi.json` (see the
 [API overview](../reference/api/index.md)).
 
 ## Bring in work made in the console
