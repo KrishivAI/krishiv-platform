@@ -26,6 +26,7 @@ use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_records::serve::{InProcess, IngestService};
 use krishiv_platform_records::write::Member;
+use krishiv_platform_store::records::job_query::principal;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::{JobId, PlatformId as _, RunId, WorkspaceId};
@@ -169,7 +170,7 @@ fn over(state: &str) -> bool {
 
 /// The member's event file, read by its collector into records ingest, ends the query of `run`'s statement on a row
 /// that names the job: what usage reads.
-async fn metered(lab: &Lab, run: Uuid) -> TestResult {
+async fn metered(lab: &Lab, run: Uuid, who: Uuid) -> TestResult {
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
     let (compute,): (Uuid,) =
         sqlx::query_as("SELECT compute_id FROM compute_members WHERE id = $1")
@@ -207,14 +208,34 @@ async fn metered(lab: &Lab, run: Uuid) -> TestResult {
     .await??;
 
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
-    let rows: Vec<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT job_id, task_key FROM query_history WHERE job_run_id = $1")
-            .bind(RunId::from_uuid(run).to_string())
-            .fetch_all(&mut *tx)
-            .await?;
+    // `ended_by = 'engine'` shows that the engine's events reached the row, not only the platform's cleanup; usage
+    // charges the job only where the query ran as the run's run-as principal.
+    type Metered = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Metered> = sqlx::query_as(
+        "SELECT h.job_id, h.task_key, h.principal_id, l.ended_by FROM query_history h \
+         JOIN query_live l USING (org_id, workspace_id, compute_id, session_id, query_id) \
+         WHERE h.job_run_id = $1",
+    )
+    .bind(RunId::from_uuid(run).to_string())
+    .fetch_all(&mut *tx)
+    .await?;
     tx.rollback().await?;
     let job = JobId::from_uuid(job_id).to_string();
-    assert_eq!(rows, [(Some(job), Some("t".to_owned()))]);
+    let run_as = principal(Some("person"), who).map(|(id, _)| id);
+    assert_eq!(
+        rows,
+        [(
+            Some(job),
+            Some("t".to_owned()),
+            run_as,
+            Some("engine".to_owned())
+        )]
+    );
     Ok(())
 }
 
@@ -297,7 +318,7 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
         lab.log()
     );
     holds(&lab, ben, &[1]).await?;
-    metered(&lab, written).await?;
+    metered(&lab, written, ben).await?;
 
     due_job(
         &lab,
