@@ -19,6 +19,11 @@ use crate::system_health::{KeptRoot, StoragePart};
 pub(super) struct ManagedStorage {
     pub(super) commits: Arc<dyn Commits>,
     pub(super) bundle: Arc<dyn SampleData>,
+    pub(super) health: StorageHealth,
+}
+
+/// What the system health looks at in the storage root.
+pub(super) struct StorageHealth {
     /// The root's folder as it was at the start; `None` without a root and for one in the object store.
     pub(super) kept_root: Option<KeptRoot>,
     pub(super) part: StoragePart,
@@ -86,8 +91,10 @@ impl ManagedStorage {
         Ok(Self {
             commits,
             bundle,
-            kept_root,
-            part: storage_part,
+            health: StorageHealth {
+                kept_root,
+                part: storage_part,
+            },
         })
     }
 }
