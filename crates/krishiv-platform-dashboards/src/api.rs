@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The bodies the saved query and dashboard routes share. Each kind's own bodies are in [`crate::routes`].
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::diff::Change;
@@ -91,4 +93,14 @@ pub struct RestoreVersion {
     /// A note for the new version, at most 500 characters.
     #[serde(default)]
     pub note: Option<String>,
+}
+
+/// An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct ObjectExport {
+    /// `<kind>/<name>`, as the project's deployment names the object.
+    pub address: String,
+    /// The fields of the object's document.
+    #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
+    pub spec: BTreeMap<String, serde_json::Value>,
 }

@@ -8,7 +8,7 @@ use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::alert::Alert;
-use crate::api::{ObjectAuthor, ObjectPrivilege};
+use crate::api::{ObjectAuthor, ObjectExport, ObjectPrivilege};
 use crate::routes::WORKSPACE_USE;
 
 /// `POST /alerts`.
@@ -160,6 +160,25 @@ pub static GET_ALERT: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The alert.", schema::<AlertObject>)],
 });
 
+/// `GET /api/v1/w/{ws}/alerts/{alert}/export`.
+pub static EXPORT_ALERT: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/alerts/{alert}/export",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "export_alert",
+    summary: "One alert as a `krishiv.yaml` project writes it: its address and its spec.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The address and the spec.",
+        schema::<ObjectExport>,
+    )],
+});
+
 /// `PATCH /api/v1/w/{ws}/alerts/{alert}`.
 pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
     Method::Patch,
@@ -173,7 +192,7 @@ pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
     operation_id: "update_alert",
     summary: "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. \
               `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is \
-              current: `409`).",
+              current: `409`). A new document for an alert that a project declares is `409` too.",
     request: Some(request_schema::<UpdateAlert>),
     answers: &[Answer::json(200, "The alert.", schema::<AlertObject>)],
 });
@@ -189,7 +208,7 @@ pub static DELETE_ALERT: RouteEntry = RouteEntry::new(
 .versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "delete_alert",
-    summary: "Deletes an alert. `If-Match` takes the `version`.",
+    summary: "Deletes an alert. `If-Match` takes the `version`. One that a project declares is `409`.",
     request: None,
     answers: &[Answer::empty(204, "Deleted.")],
 });
@@ -242,6 +261,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &LIST_ALERTS,
         &CREATE_ALERT,
         &GET_ALERT,
+        &EXPORT_ALERT,
         &UPDATE_ALERT,
         &DELETE_ALERT,
         &EVALUATE_ALERT,
