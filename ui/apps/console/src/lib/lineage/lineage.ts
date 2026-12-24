@@ -7,11 +7,14 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 import { addressOf, nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
 
-export type LineageNode = components["schemas"]["LineageNode"];
-export type LineageEdge = components["schemas"]["LineageEdge"];
-export type LineageGraph = components["schemas"]["LineageGraph"];
-export type LineageImpact = components["schemas"]["LineageImpact"];
-export type LineageCoverage = components["schemas"]["LineageCoverage"];
+type Answer = components["schemas"]["LineageGraphAnswer"];
+export type LineageNode = components["schemas"]["LineageGraphNode"];
+export type LineageImpact = components["schemas"]["LineageImpactAnswer"];
+export type LineageCoverage = components["schemas"]["LineageCoveredSource"];
+/** Data went from one node to another, or only through objects the reader cannot see. */
+export type LineageEdge = { from: string; to: string; through_hidden: boolean };
+/** One answer as the picture needs it: which node it is about, and both kinds of edge in one list. */
+export type LineageGraph = Pick<Answer, "nodes" | "truncated" | "coverage"> & { focus: string; edges: LineageEdge[] };
 export type DropAnswer = components["schemas"]["DropAnswer"];
 export type Direction = "up" | "down" | "both";
 
@@ -21,14 +24,39 @@ export type Change = { change: "drop" | "rename" } | { change: "drop_column"; co
 /** How far the first graph reaches on each side. */
 export const DEPTH = 3;
 
-export const graphQuery = (ws: string, node: string, direction: Direction = "both", depth: number = DEPTH) => ({
-  queryKey: keys.lineage(ws, node, direction, depth),
+/** An object's own node: the main line of a table or anything read like one, or a whole volume. */
+export const nodeKey = (o: Pick<ObjectItem, "id" | "kind">): string =>
+  `${o.kind === "volume" ? "volume" : "table"}:${o.id}`;
+
+export function graphOf(focus: string, a: Answer): LineageGraph {
+  const edges = (list: Answer["edges"], through_hidden: boolean) =>
+    list.map((e) => ({ from: e.source, to: e.target, through_hidden }));
+  return {
+    focus,
+    nodes: a.nodes,
+    edges: [...edges(a.edges, false), ...edges(a.through_hidden, true)],
+    truncated: a.truncated,
+    coverage: a.coverage,
+  };
+}
+
+export const graphQuery = (
+  ws: string,
+  node: string,
+  copies: boolean,
+  direction: Direction = "both",
+  depth: number = DEPTH,
+) => ({
+  queryKey: keys.lineage(ws, node, direction, depth, copies),
   queryFn: async ({ signal }: { signal: AbortSignal }): Promise<LineageGraph> =>
-    body(
-      await api.GET("/api/v1/w/{ws}/lineage/graph", {
-        params: { path: { ws }, query: { node, direction, depth } },
-        signal,
-      }),
+    graphOf(
+      node,
+      body(
+        await api.GET("/api/v1/w/{ws}/lineage/graph", {
+          params: { path: { ws }, query: { node, direction, depth, copies } },
+          signal,
+        }),
+      ),
     ),
 });
 
@@ -60,19 +88,22 @@ export async function renameObject(ws: string, id: string, name: string): Promis
   return body(await api.POST("/api/v1/w/{ws}/objects/{id}:rename", { params: { path: { ws, id } }, body: { name } }));
 }
 
-/** A node's page, or nothing for one without a page (an outside address, a path, a dropped object). */
-export const pageOf = (ws: string, n: Pick<LineageNode, "full_name" | "dropped">): string | undefined =>
-  n.full_name === undefined || n.dropped ? undefined : addressOf(ws, ...nameParts(n.full_name));
+/** A node's page, or nothing where there is none: a dropped object, or a branch, whose name is that of the main line. */
+export const pageOf = (ws: string, n: Pick<LineageNode, "name" | "dropped" | "branch_id">): string | undefined =>
+  n.name === null || n.dropped || n.branch_id !== null ? undefined : addressOf(ws, ...nameParts(n.name));
 
-/** A node's name in two parts: what to read first, and where it is. An address without a full name stays whole. */
-export function titleOf(n: Pick<LineageNode, "name" | "full_name">): { title: string; within: string } {
-  if (n.full_name === undefined) return { title: n.name, within: "" };
-  const parts = nameParts(n.full_name);
+/** What a node is called: its full name, or its key when no name was recorded before it was dropped. */
+export const nameOf = (n: Pick<LineageNode, "id" | "name">): string => n.name ?? n.id;
+
+/** A node's name in two parts: what to read first, and where it is. */
+export function titleOf(n: Pick<LineageNode, "id" | "name">): { title: string; within: string } {
+  if (n.name === null) return { title: n.id, within: "" };
+  const parts = nameParts(n.name);
   return { title: parts.at(-1) ?? n.name, within: parts.slice(0, -1).join(".") };
 }
 
 /** The kinds of source lineage knows, in the order the coverage line names them. */
-export const SOURCES = ["engine", "dbt", "pipeline", "ingest", "view", "sync"] as const;
+export const SOURCES = ["engine", "pipeline", "ingest", "view", "sync"] as const;
 
 /** Which sources are recorded, and which of the known ones are not. External databases are named only once they are
  * recorded: nothing copies to one before that. A source this page does not know stays listed. */

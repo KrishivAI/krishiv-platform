@@ -9994,7 +9994,7 @@
     },
     "/api/v1/w/{ws}/lineage/graph": {
       "get": {
-        "operationId": "get_lineage_graph",
+        "operationId": "getLineageGraph",
         "summary": "What a node reads from and what reads it, as far as the caller may see. Draft shape: not yet in openapi.json.",
         "parameters": [
           {
@@ -10012,7 +10012,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The node's id; an object's is its own id."
+            "description": "The node's key, such as `table:<id>` or `volume:<id>`."
           },
           {
             "name": "direction",
@@ -10031,6 +10031,15 @@
               "type": "integer"
             },
             "description": "Steps from the node; 3 when left out."
+          },
+          {
+            "name": "copies",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Whether the platform's own copies are part of the answer; not when left out."
           }
         ],
         "responses": {
@@ -10039,7 +10048,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LineageGraph"
+                  "$ref": "#/components/schemas/LineageGraphAnswer"
                 }
               }
             }
@@ -10059,7 +10068,7 @@
     },
     "/api/v1/w/{ws}/lineage/impact": {
       "get": {
-        "operationId": "get_lineage_impact",
+        "operationId": "getLineageImpact",
         "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change. Draft shape: not yet in openapi.json.",
         "parameters": [
           {
@@ -10103,7 +10112,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LineageImpact"
+                  "$ref": "#/components/schemas/LineageImpactAnswer"
                 }
               }
             }
@@ -32832,187 +32841,126 @@
           }
         }
       },
-      "LineageNode": {
+      "LineageGraphNode": {
         "type": "object",
-        "description": "One place data is read from or written to.",
-        "required": ["id", "kind", "name"],
+        "description": "One object data is read from or written to.",
+        "required": ["id", "kind", "name", "branch_id", "dropped"],
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`."
           },
           "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "table",
-                  "view",
-                  "metric_view",
-                  "materialized_view",
-                  "streaming_table",
-                  "model",
-                  "volume",
-                  "outside",
-                  "path"
-                ]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown one is shown as text."
+            "type": "string",
+            "description": "`table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`."
           },
           "name": {
-            "type": "string",
-            "description": "What to show: an object's full name, a volume's path, `connection:<name>/…` or an address without its secrets."
+            "type": ["string", "null"],
+            "description": "The object's full name; for a dropped one the last that was recorded, or null."
           },
-          "full_name": {
-            "type": "string",
-            "description": "An object's quoted full name; left out for a node with no page of its own."
-          },
-          "branch": {
-            "type": "string",
-            "description": "The branch, when the node is not the table's main line."
+          "branch_id": {
+            "type": ["string", "null"],
+            "description": "The branch; null for the table's main line."
           },
           "dropped": {
-            "type": "boolean",
-            "description": "The object was dropped; only an admin is told."
-          },
-          "copy": {
-            "type": "boolean",
-            "description": "A copy the platform keeps, such as a clone."
-          },
-          "incomplete": {
-            "type": "boolean",
-            "description": "What this view reads could not be worked out in full."
+            "type": "boolean"
           }
         }
       },
-      "LineageEdge": {
+      "LineageGraphEdge": {
         "type": "object",
-        "description": "Data went from one node to another. A field about who or what did it is left out when the caller may not see it.",
-        "required": ["from", "to", "through_hidden"],
+        "description": "Data went from one node to another.",
+        "required": ["source", "target"],
         "properties": {
-          "from": {
+          "source": {
             "type": "string"
           },
-          "to": {
-            "type": "string"
-          },
-          "through_hidden": {
-            "type": "boolean",
-            "description": "The way leads through objects the caller cannot see; nothing else is said about them."
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["query", "pipeline", "refresh", "ingest", "sync", "view"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown one is shown as text."
-          },
-          "last_seen_at": {
-            "type": "string"
-          },
-          "last_principal": {
-            "type": "string",
-            "description": "The name of the last writer."
-          },
-          "job_id": {
-            "type": "string"
-          },
-          "job_run_id": {
-            "type": "string"
-          },
-          "pipeline_id": {
-            "type": "string"
-          },
-          "query_id": {
+          "target": {
             "type": "string"
           }
         }
       },
-      "LineageCoverage": {
+      "LineageCoveredSource": {
         "type": "object",
         "description": "One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded.",
         "required": ["source", "since"],
         "properties": {
           "source": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["engine", "pipeline", "ingest", "view", "sync"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown one is shown as text."
+            "type": "string",
+            "description": "`engine`, `pipeline`, `ingest`, `view` or `sync`."
           },
           "since": {
             "type": "string"
           }
         }
       },
-      "LineageGraph": {
+      "LineageGraphAnswer": {
         "type": "object",
         "description": "GET /lineage/graph answer.",
-        "required": ["focus", "nodes", "edges", "truncated", "coverage"],
+        "required": ["nodes", "edges", "through_hidden", "truncated", "coverage"],
         "properties": {
-          "focus": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            },
+            "description": "The nodes the reader may see, the one asked about among them."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            }
+          },
+          "through_hidden": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            },
+            "description": "Pairs of nodes joined only through objects the reader cannot see."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "There are more nodes than one answer holds."
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            }
+          }
+        }
+      },
+      "LineageImpactGroup": {
+        "type": "object",
+        "description": "The objects of one kind.",
+        "required": ["kind", "nodes"],
+        "properties": {
+          "kind": {
             "type": "string"
           },
           "nodes": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LineageNode"
-            }
-          },
-          "edges": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LineageEdge"
-            }
-          },
-          "truncated": {
-            "type": "boolean",
-            "description": "There are more visible nodes than one answer holds (1,000)."
-          },
-          "coverage": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LineageCoverage"
+              "$ref": "#/components/schemas/LineageGraphNode"
             }
           }
         }
       },
-      "LineageImpact": {
+      "LineageImpactAnswer": {
         "type": "object",
         "description": "GET /lineage/impact answer.",
-        "required": ["groups", "truncated", "coverage"],
+        "required": ["groups", "notice", "truncated", "coverage"],
         "properties": {
           "groups": {
             "type": "array",
             "items": {
-              "type": "object",
-              "description": "The objects of one kind.",
-              "required": ["kind", "items"],
-              "properties": {
-                "kind": {
-                  "type": "string"
-                },
-                "items": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/LineageNode"
-                  }
-                }
-              }
+              "$ref": "#/components/schemas/LineageImpactGroup"
             }
+          },
+          "notice": {
+            "type": "string",
+            "description": "Always said: there may be effects on objects the reader cannot see."
           },
           "truncated": {
             "type": "boolean"
@@ -33020,7 +32968,7 @@
           "coverage": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LineageCoverage"
+              "$ref": "#/components/schemas/LineageCoveredSource"
             }
           }
         }

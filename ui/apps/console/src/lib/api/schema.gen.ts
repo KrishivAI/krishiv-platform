@@ -1820,7 +1820,7 @@ export interface paths {
       cookie?: never;
     };
     /** What a node reads from and what reads it, as far as the caller may see. Draft shape: not yet in openapi.json. */
-    get: operations["get_lineage_graph"];
+    get: operations["getLineageGraph"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1837,7 +1837,7 @@ export interface paths {
       cookie?: never;
     };
     /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. Draft shape: not yet in openapi.json. */
-    get: operations["get_lineage_impact"];
+    get: operations["getLineageImpact"];
     put?: never;
     post?: never;
     delete?: never;
@@ -9032,75 +9032,52 @@ export interface components {
       name: string;
       schema_id?: string | null;
     };
-    /** @description One place data is read from or written to. */
-    LineageNode: {
+    /** @description One object data is read from or written to. */
+    LineageGraphNode: {
+      /** @description The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`. */
       id: string;
-      /** @description Open value: an unknown one is shown as text. */
-      kind:
-        | (
-            | "table"
-            | "view"
-            | "metric_view"
-            | "materialized_view"
-            | "streaming_table"
-            | "model"
-            | "volume"
-            | "outside"
-            | "path"
-          )
-        | string;
-      /** @description What to show: an object's full name, a volume's path, `connection:<name>/…` or an address without its secrets. */
-      name: string;
-      /** @description An object's quoted full name; left out for a node with no page of its own. */
-      full_name?: string;
-      /** @description The branch, when the node is not the table's main line. */
-      branch?: string;
-      /** @description The object was dropped; only an admin is told. */
-      dropped?: boolean;
-      /** @description A copy the platform keeps, such as a clone. */
-      copy?: boolean;
-      /** @description What this view reads could not be worked out in full. */
-      incomplete?: boolean;
+      /** @description `table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`. */
+      kind: string;
+      /** @description The object's full name; for a dropped one the last that was recorded, or null. */
+      name: string | null;
+      /** @description The branch; null for the table's main line. */
+      branch_id: string | null;
+      dropped: boolean;
     };
-    /** @description Data went from one node to another. A field about who or what did it is left out when the caller may not see it. */
-    LineageEdge: {
-      from: string;
-      to: string;
-      /** @description The way leads through objects the caller cannot see; nothing else is said about them. */
-      through_hidden: boolean;
-      /** @description Open value: an unknown one is shown as text. */
-      kind?: ("query" | "pipeline" | "refresh" | "ingest" | "sync" | "view") | string;
-      last_seen_at?: string;
-      /** @description The name of the last writer. */
-      last_principal?: string;
-      job_id?: string;
-      job_run_id?: string;
-      pipeline_id?: string;
-      query_id?: string;
+    /** @description Data went from one node to another. */
+    LineageGraphEdge: {
+      source: string;
+      target: string;
     };
     /** @description One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded. */
-    LineageCoverage: {
-      /** @description Open value: an unknown one is shown as text. */
-      source: ("engine" | "pipeline" | "ingest" | "view" | "sync") | string;
+    LineageCoveredSource: {
+      /** @description `engine`, `pipeline`, `ingest`, `view` or `sync`. */
+      source: string;
       since: string;
     };
     /** @description GET /lineage/graph answer. */
-    LineageGraph: {
-      focus: string;
-      nodes: components["schemas"]["LineageNode"][];
-      edges: components["schemas"]["LineageEdge"][];
-      /** @description There are more visible nodes than one answer holds (1,000). */
+    LineageGraphAnswer: {
+      /** @description The nodes the reader may see, the one asked about among them. */
+      nodes: components["schemas"]["LineageGraphNode"][];
+      edges: components["schemas"]["LineageGraphEdge"][];
+      /** @description Pairs of nodes joined only through objects the reader cannot see. */
+      through_hidden: components["schemas"]["LineageGraphEdge"][];
+      /** @description There are more nodes than one answer holds. */
       truncated: boolean;
-      coverage: components["schemas"]["LineageCoverage"][];
+      coverage: components["schemas"]["LineageCoveredSource"][];
+    };
+    /** @description The objects of one kind. */
+    LineageImpactGroup: {
+      kind: string;
+      nodes: components["schemas"]["LineageGraphNode"][];
     };
     /** @description GET /lineage/impact answer. */
-    LineageImpact: {
-      groups: {
-        kind: string;
-        items: components["schemas"]["LineageNode"][];
-      }[];
+    LineageImpactAnswer: {
+      groups: components["schemas"]["LineageImpactGroup"][];
+      /** @description Always said: there may be effects on objects the reader cannot see. */
+      notice: string;
       truncated: boolean;
-      coverage: components["schemas"]["LineageCoverage"][];
+      coverage: components["schemas"]["LineageCoveredSource"][];
     };
   };
   responses: never;
@@ -14670,14 +14647,16 @@ export interface operations {
       };
     };
   };
-  get_lineage_graph: {
+  getLineageGraph: {
     parameters: {
       query: {
-        /** @description The node's id; an object's is its own id. */
+        /** @description The node's key, such as `table:<id>` or `volume:<id>`. */
         node: string;
         direction?: "up" | "down" | "both";
         /** @description Steps from the node; 3 when left out. */
         depth?: number;
+        /** @description Whether the platform's own copies are part of the answer; not when left out. */
+        copies?: boolean;
       };
       header?: never;
       path: {
@@ -14693,7 +14672,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["LineageGraph"];
+          "application/json": components["schemas"]["LineageGraphAnswer"];
         };
       };
       /** @description The error object (TA4.6). */
@@ -14707,7 +14686,7 @@ export interface operations {
       };
     };
   };
-  get_lineage_impact: {
+  getLineageImpact: {
     parameters: {
       query: {
         node: string;
@@ -14729,7 +14708,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["LineageImpact"];
+          "application/json": components["schemas"]["LineageImpactAnswer"];
         };
       };
       /** @description The error object (TA4.6). */

@@ -2,17 +2,18 @@
 // Copyright 2026 Krishiv AI
 // Places a lineage graph: one column per step from the object in the middle, sources to the left, what is made from it to
 // the right. Pure, so the picture is the same for the same answer.
-import { DEPTH, type LineageEdge, type LineageGraph, type LineageNode } from "./lineage.ts";
+import { DEPTH, type LineageEdge, type LineageGraph, type LineageNode, nameOf } from "./lineage.ts";
 
 export const CARD = { width: 220, height: 84, across: 72, down: 16 } as const;
 
 export type Card = { node: LineageNode; x: number; y: number; rank: number; more: "up" | "down" | undefined };
-export type Line = { key: string; d: string; hidden: boolean; edges: LineageEdge[] };
+export type Line = { key: string; d: string; edge: LineageEdge };
 export type Placed = { cards: Card[]; lines: Line[]; loops: ReadonlySet<string>; width: number; height: number };
 
-export const edgeKey = (e: LineageEdge): string => JSON.stringify([e.from, e.to, e.kind ?? "", e.through_hidden]);
+export const edgeKey = (e: LineageEdge): string => JSON.stringify([e.from, e.to, e.through_hidden]);
 
-/** One graph out of the first answer and those of the steps opened later. The first answer's own words win. */
+/** One graph out of the first answer and those of the steps opened later. The first answer's own words win. As within one
+ * answer, a pair joined directly is not also joined through hidden objects. */
 export function merge(first: LineageGraph, more: readonly LineageGraph[]): LineageGraph {
   const nodes = new Map<string, LineageNode>();
   const edges = new Map<string, LineageEdge>();
@@ -23,32 +24,14 @@ export function merge(first: LineageGraph, more: readonly LineageGraph[]): Linea
   return {
     ...first,
     nodes: [...nodes.values()],
-    edges: [...edges.values()].filter((e) => nodes.has(e.from) && nodes.has(e.to)),
+    edges: [...edges.values()].filter(
+      (e) =>
+        nodes.has(e.from) &&
+        nodes.has(e.to) &&
+        !(e.through_hidden && edges.has(edgeKey({ ...e, through_hidden: false }))),
+    ),
     truncated: first.truncated || more.some((g) => g.truncated),
   };
-}
-
-/**
- * The graph without the platform's own copies. A copy that something else hangs from stays: without it the rest would
- * look unrelated.
- */
-export function withoutCopies(g: LineageGraph): LineageGraph {
-  let nodes = g.nodes;
-  let edges = g.edges;
-  for (;;) {
-    const near = new Map<string, Set<string>>();
-    for (const e of edges) {
-      if (e.from === e.to) continue;
-      near.set(e.from, (near.get(e.from) ?? new Set()).add(e.to));
-      near.set(e.to, (near.get(e.to) ?? new Set()).add(e.from));
-    }
-    const gone = new Set(
-      nodes.filter((n) => n.copy && n.id !== g.focus && (near.get(n.id)?.size ?? 0) <= 1).map((n) => n.id),
-    );
-    if (gone.size === 0) return { ...g, nodes, edges };
-    nodes = nodes.filter((n) => !gone.has(n.id));
-    edges = edges.filter((e) => !gone.has(e.from) && !gone.has(e.to));
-  }
 }
 
 /** Steps from the focus along `next`. */
@@ -103,7 +86,7 @@ export function ranks(g: LineageGraph): Map<string, number> {
 /** Columns ordered so that a card stands near what it is tied to: the mean place of its neighbours one column nearer. */
 function columns(g: LineageGraph, rank: ReadonlyMap<string, number>): Map<number, LineageNode[]> {
   const cols = new Map<number, LineageNode[]>();
-  for (const n of [...g.nodes].sort((a, b) => a.name.localeCompare(b.name, "en"))) {
+  for (const n of [...g.nodes].sort((a, b) => nameOf(a).localeCompare(nameOf(b), "en"))) {
     const r = rank.get(n.id) as number;
     cols.set(r, [...(cols.get(r) ?? []), n]);
   }
@@ -150,7 +133,7 @@ export function place(g: LineageGraph, opened: ReadonlySet<string> = new Set()):
       });
     });
   }
-  const pairs = new Map<string, Line>();
+  const lines: Line[] = [];
   const loops = new Set<string>();
   for (const e of g.edges) {
     const a = at.get(e.from);
@@ -160,14 +143,11 @@ export function place(g: LineageGraph, opened: ReadonlySet<string> = new Set()):
       loops.add(e.from);
       continue;
     }
-    const key = JSON.stringify([e.from, e.to, e.through_hidden]);
-    const line = pairs.get(key);
-    if (line) line.edges.push(e);
-    else pairs.set(key, { key, d: curve(a, b), hidden: e.through_hidden, edges: [e] });
+    lines.push({ key: edgeKey(e), d: curve(a, b), edge: e });
   }
   return {
     cards: [...at.values()].sort((a, b) => a.rank - b.rank || a.y - b.y),
-    lines: [...pairs.values()],
+    lines,
     loops,
     width: (most - least) * (CARD.width + CARD.across) + CARD.width,
     height,

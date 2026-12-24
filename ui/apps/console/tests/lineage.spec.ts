@@ -5,7 +5,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { LINEAGE_SERVED } from "../src/lib/catalog/served";
 import { NOW, OBJECT_ORDER, type Overrides, stubApi } from "./stubs";
-import { API, GRAPH, IMPACT, LINEAGE_PATH, lineagePage, NARROW, NO_IMPACT, NOTHING, STEP } from "./stubs-lineage";
+import { API, BRANCHED, GRAPH, IMPACT, LINEAGE_PATH, lineagePage, NARROW, NO_IMPACT, NOTHING, STEP, WITH_COPIES } from "./stubs-lineage";
 
 test.skip(!LINEAGE_SERVED, "the lineage routes are not served yet");
 
@@ -19,7 +19,7 @@ async function open(page: Page, overrides: Overrides = {}) {
 const graph = (page: Page) => page.getByRole("group", { name: "Lineage of main.sales.order" });
 const refusal = (status: number, title: string) => ({ status, json: { type: "about:blank", title, status } });
 
-test("the graph shows what the table reads and feeds, and the table under it says how", async ({ page }) => {
+test("the graph shows what the table reads and feeds, and the table under it says the same", async ({ page }) => {
   const stubs = await open(page);
   await expect(graph(page).getByRole("link", { name: "raw_orders" })).toHaveAttribute(
     "href",
@@ -27,35 +27,38 @@ test("the graph shows what the table reads and feeds, and the table under it say
   );
   await expect(graph(page)).toContainText("This object");
   await expect(graph(page).getByText("Dropped")).toBeVisible();
-  await expect(graph(page).getByText("Incomplete")).toBeVisible();
-  // A dropped view and an outside path have no page.
+  // A dropped view has no page.
   await expect(graph(page).getByRole("link", { name: "v_old" })).toHaveCount(0);
-  await expect(graph(page).getByRole("link", { name: /acme-landing/ })).toHaveCount(0);
-  await expect(page.getByText(/Recorded: notebooks and SQL since .*2026/)).toContainText(
-    "Not recorded: dbt, pipelines",
-  );
+  await expect(page.getByText(/Recorded: notebooks and SQL since .*2026/)).toContainText("Not recorded: pipelines");
 
-  const row = page.getByRole("row").filter({ hasText: "raw_orders" });
-  await expect(row).toContainText("asha@example.com");
-  await expect(row.getByRole("link", { name: "Job run" })).toHaveAttribute(
-    "href",
-    "/w/acme/jobs/job_nightly/runs/run_1",
-  );
-  await expect(page.getByRole("row").filter({ hasText: "acme-landing" })).toContainText(
-    "Through objects you cannot see",
-  );
+  const through = "Through objects you cannot see";
+  await expect(page.getByRole("row").filter({ hasText: "raw_orders" })).not.toContainText(through);
+  await expect(page.getByRole("row").filter({ hasText: "main.landing.files" })).toContainText(through);
   const asked = stubs.sent.filter((s) => s.path === `${API}/lineage/graph`).map((s) => new URL(s.request.url()));
-  expect(asked.map((u) => u.search)).toEqual(["?node=tbl_order&direction=both&depth=3"]);
+  expect(asked.map((u) => u.search)).toEqual(["?node=table%3Atbl_order&direction=both&depth=3&copies=false"]);
 });
 
 test("self edges and copies are hidden until they are asked for", async ({ page }) => {
-  await open(page);
+  const stubs = await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: WITH_COPIES }] });
   await expect(graph(page).getByText("order_backup")).toHaveCount(0);
-  await page.getByRole("checkbox", { name: "Show copies" }).check();
+  const copies = page.getByRole("checkbox", { name: "Show copies" });
+  await copies.focus();
+  await page.keyboard.press("Space");
   await expect(graph(page).getByText("order_backup", { exact: true })).toBeVisible();
+  await expect(copies).toBeFocused();
+  const last = stubs.sent.filter((s) => s.path === `${API}/lineage/graph`).at(-1);
+  expect(new URL(last?.request.url() ?? "").searchParams.get("copies")).toBe("true");
   await expect(page.getByRole("img", { name: "Reads and writes itself" })).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Show self edges" }).check();
   await expect(page.getByRole("img", { name: "Reads and writes itself" })).toBeVisible();
+});
+
+test("copies that cannot be read leave a way back", async ({ page }) => {
+  await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, refusal(503, "Unavailable")] });
+  await page.getByRole("checkbox", { name: "Show copies" }).check();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.getByRole("checkbox", { name: "Show copies" }).uncheck();
+  await expect(graph(page).getByRole("link", { name: "raw_orders" })).toBeVisible();
 });
 
 test("one step more is read from the object at the edge", async ({ page }) => {
@@ -66,7 +69,7 @@ test("one step more is read from the object at the edge", async ({ page }) => {
   // The button is gone, and the focus stays with its card.
   await expect(page.getByRole("button", { name: "Connections of main.sales.top_customers" })).toBeFocused();
   const last = stubs.sent.filter((s) => s.path === `${API}/lineage/graph`).at(-1);
-  expect(new URL(last?.request.url() ?? "").search).toBe("?node=tbl_top&direction=down&depth=1");
+  expect(new URL(last?.request.url() ?? "").search).toBe("?node=table%3Atbl_top&direction=down&depth=1&copies=false");
 });
 
 test("a step that cannot be read is said, and can be tried again", async ({ page }) => {
@@ -106,6 +109,17 @@ test("a reader who may not see every object learns that a path is hidden, and no
   await expect(graph(page).getByText("raw_orders")).toHaveCount(0);
 });
 
+test("a branch is told apart from its main line, and does not lead to the main line's page", async ({ page }) => {
+  await open(page, lineagePage(BRANCHED));
+  await expect(graph(page).getByText("daily_revenue", { exact: true })).toHaveCount(2);
+  await expect(graph(page).getByRole("link", { name: "daily_revenue" })).toHaveCount(1);
+  const main = graph(page).getByRole("button", { name: "Connections of main.sales.daily_revenue", exact: true });
+  await expect(main).toHaveCount(1);
+  const name = "Connections of main.sales.daily_revenue (Branch br_featu)";
+  await graph(page).getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+});
+
 test("the connections of one object can be shown alone", async ({ page }) => {
   await open(page);
   const pick = graph(page).getByRole("button", { name: "Connections of main.sales.daily_revenue" });
@@ -127,20 +141,20 @@ test("a change is checked before it is made, and hidden effects are always named
   await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop a column" });
   await page.getByLabel("Column", { exact: true }).selectOption("amount");
   const answer = page.getByRole("status").filter({ hasText: "This affects" });
-  await expect(answer).toContainText("This affects 4 objects:");
-  await expect(answer).toContainText("nightly-orders");
+  await expect(answer).toContainText("This affects 3 objects:");
+  await expect(answer).toContainText("main.sales.v_revenue");
   await expect(answer).toContainText("There may be effects on objects you cannot see.");
   const asked = stubs.sent
     .filter((s) => s.path === `${API}/lineage/impact`)
     .map((s) => new URL(s.request.url()).search);
-  expect(asked).toEqual(["?node=tbl_order&change=drop_column&column=amount"]);
+  expect(asked).toEqual(["?node=table%3Atbl_order&change=drop_column&column=amount"]);
 });
 
 test("a list that is cut says there are more, and counts what it shows", async ({ page }) => {
   await open(page, lineagePage(GRAPH, { ...IMPACT, truncated: true }));
   await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop it" });
-  const answer = page.getByRole("status").filter({ hasText: "This affects 4 objects:" });
-  await expect(answer.locator("dd li")).toHaveCount(4);
+  const answer = page.getByRole("status").filter({ hasText: "This affects 3 objects:" });
+  await expect(answer.locator("dd li")).toHaveCount(3);
   await expect(answer).toContainText("There are more than the list holds.");
 });
 
@@ -195,7 +209,7 @@ test("a table is renamed, and its page moves to the new name", async ({ page }) 
   const dialog = page.getByRole("dialog");
   const go = dialog.getByRole("button", { name: "Rename", exact: true });
   await expect(go).toBeDisabled();
-  await expect(dialog).toContainText("This affects 4 objects:");
+  await expect(dialog).toContainText("This affects 3 objects:");
   await dialog.getByLabel("New name").fill("orders");
   await go.click();
   await expect(dialog).toContainText("This schema already has an object with that name.");

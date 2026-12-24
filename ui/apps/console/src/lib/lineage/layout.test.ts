@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { CARD, merge, place, ranks, withoutCopies } from "./layout.ts";
+import { CARD, merge, place, ranks } from "./layout.ts";
 import type { LineageEdge, LineageGraph, LineageNode } from "./lineage.ts";
 
-const node = (id: string, more: Partial<LineageNode> = {}): LineageNode => ({ id, kind: "table", name: id, ...more });
+const node = (id: string, more: Partial<LineageNode> = {}): LineageNode => ({
+  id,
+  kind: "table",
+  name: id,
+  branch_id: null,
+  dropped: false,
+  ...more,
+});
 const edge = (from: string, to: string, more: Partial<LineageEdge> = {}): LineageEdge => ({
   from,
   to,
   through_hidden: false,
-  kind: "query",
   ...more,
 });
 const graph = (edges: LineageEdge[], more: Partial<LineageGraph> = {}): LineageGraph => {
@@ -68,17 +74,10 @@ describe("place", () => {
     expect(card(g, "y")?.y).toBeLessThan(card(g, "x")?.y as number);
   });
 
-  it("draws one line for two ways between the same objects, and a separate one through hidden objects", () => {
-    const g = graph([
-      edge("f", "a"),
-      edge("f", "a", { kind: "pipeline" }),
-      edge("f", "a", { kind: undefined, through_hidden: true }),
-    ]);
-    const { lines } = place(g);
-    expect(lines.map((l) => [l.hidden, l.edges.length])).toEqual([
-      [false, 2],
-      [true, 1],
-    ]);
+  it("draws a line of its own through hidden objects between two that are also joined directly", () => {
+    const { lines } = place(graph([edge("f", "a"), edge("f", "a", { through_hidden: true })]));
+    expect(lines.map((l) => l.edge.through_hidden)).toEqual([false, true]);
+    expect(new Set(lines.map((l) => l.key)).size).toBe(2);
   });
 
   it("tells a self edge apart from the lines", () => {
@@ -118,22 +117,10 @@ describe("merge", () => {
     g.nodes = g.nodes.filter((n) => n.id !== "a");
     expect(merge(g, []).edges).toEqual([]);
   });
-});
 
-describe("withoutCopies", () => {
-  const copies = (g: LineageGraph, ...ids: string[]) => ({
-    ...g,
-    nodes: g.nodes.map((n) => (ids.includes(n.id) ? { ...n, copy: true } : n)),
-  });
-
-  it("leaves out copies, and copies of copies", () => {
-    const g = withoutCopies(copies(graph([edge("f", "a"), edge("f", "c"), edge("c", "cc")]), "c", "cc"));
-    expect(g.nodes.map((n) => n.id)).toEqual(["f", "a"]);
-    expect(g.edges).toHaveLength(1);
-  });
-
-  it("keeps a copy that something else is made from, and the object itself", () => {
-    const g = withoutCopies(copies(graph([edge("f", "c"), edge("c", "a")]), "c", "f"));
-    expect(g.nodes.map((n) => n.id)).toEqual(["f", "c", "a"]);
+  it("keeps the direct edge alone when a later step finds one for a pair tied through hidden objects", () => {
+    const hidden = edge("f", "a", { through_hidden: true });
+    expect(merge(graph([hidden]), [graph([edge("f", "a")])]).edges).toEqual([edge("f", "a")]);
+    expect(merge(graph([hidden]), [graph([edge("a", "f")])]).edges).toEqual([hidden, edge("a", "f")]);
   });
 });

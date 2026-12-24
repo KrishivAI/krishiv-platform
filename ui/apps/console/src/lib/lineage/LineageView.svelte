@@ -1,12 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The Lineage tab: what an object is made from on the left, what is made from it on the right, three steps each way and
-     a step more on request. The table under the picture says the same in words (how, when, who, by what), and is all
-     there is on a phone. An empty answer says what is recorded and what is not, never that nothing depends on it. -->
+     a step more on request. The table under the picture says the same in words, and is all there is on a phone. An empty answer says what is recorded and what is not, never that nothing depends on it. -->
 <script lang="ts">
   import { tick } from "svelte";
-  import { resolve } from "$app/paths";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import type { ObjectItem } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/lineage.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { px } from "#lib/sql/cssom.ts";
@@ -14,49 +13,54 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import ImpactNotice from "./ImpactNotice.svelte";
-  import { CARD, type Card, edgeKey, merge, place, withoutCopies } from "./layout.ts";
+  import { CARD, type Card, edgeKey, merge, place } from "./layout.ts";
   import {
     type Change,
     coverageOf,
     graphQuery,
     type LineageGraph,
     type LineageNode,
+    nameOf,
+    nodeKey,
     pageOf,
     titleOf,
   } from "./lineage.ts";
-  import { howText, kindText, sourceText } from "./words.ts";
+  import { branchText, kindText, labelOf, sourceText } from "./words.ts";
 
   let {
     ws,
-    id,
-    name,
+    object,
     columns,
-    dateText,
-  }: { ws: string; id: string; name: string; columns: readonly string[]; dateText: (iso: string) => string } = $props();
+  }: { ws: string; object: Pick<ObjectItem, "id" | "kind" | "full_name">; columns: readonly string[] } = $props();
 
   const client = useQueryClient();
   const uid = $props.id();
-  const first = createQuery(() => ({ ...graphQuery(ws, id), retry: false }));
+  const id = $derived(nodeKey(object));
+  let copies = $state(false);
+  // The answer without copies stays in view while the one with them is read, and the other way round.
+  const first = createQuery(() => ({
+    ...graphQuery(ws, id, copies),
+    retry: false,
+    placeholderData: (before: LineageGraph | undefined) => (before?.focus === id ? before : undefined),
+  }));
 
   // The steps opened after the first answer, by the node they start from. They belong to the answer they were opened on:
   // once that is read again, an older step could bring back what is gone.
   type Steps = ReadonlyMap<string, LineageGraph>;
   const NONE: Steps = new Map();
-  let opened = $state.raw({ on: 0, steps: NONE });
-  const steps = $derived(opened.on === first.dataUpdatedAt ? opened.steps : NONE);
+  const answer = $derived(JSON.stringify([id, copies, first.dataUpdatedAt]));
+  let opened = $state.raw({ on: "", steps: NONE });
+  const steps = $derived(opened.on === answer ? opened.steps : NONE);
   let opening = $state<string>();
   let openFailed = $state.raw<{ error: unknown; card: Card }>();
   let selfEdges = $state(false);
-  let copies = $state(false);
   let picked = $state<string>();
 
   const whole = $derived(first.data && merge(first.data, [...steps.values()]));
-  const shown = $derived(whole && (copies ? whole : withoutCopies(whole)));
-  const placed = $derived(shown && place(shown, new Set(steps.keys())));
-  const byId = $derived(new Map((shown?.nodes ?? []).map((n) => [n.id, n])));
+  const placed = $derived(whole && place(whole, new Set(steps.keys())));
+  const byId = $derived(new Map((whole?.nodes ?? []).map((n) => [n.id, n])));
   const hasSelf = $derived(whole?.edges.some((e) => e.from === e.to) ?? false);
-  const hasCopies = $derived(whole?.nodes.some((n) => n.copy && n.id !== whole.focus) ?? false);
-  const edges = $derived((shown?.edges ?? []).filter((e) => selfEdges || e.from !== e.to));
+  const edges = $derived((whole?.edges ?? []).filter((e) => selfEdges || e.from !== e.to));
   // A picked card that a toggle took away no longer narrows the table.
   const only = $derived(picked !== undefined && byId.has(picked) ? picked : undefined);
   const rows = $derived(only === undefined ? edges : edges.filter((e) => e.from === only || e.to === only));
@@ -81,16 +85,24 @@
         : { change: what },
   );
 
-  const nameOf = (node: string) => byId.get(node)?.name ?? node;
+  const nameAt = (node: string) => {
+    const n = byId.get(node);
+    return n ? nameOf(n) : node;
+  };
+
+  const onlyLabel = $derived.by(() => {
+    const n = only === undefined ? undefined : byId.get(only);
+    return n ? labelOf(n) : "";
+  });
 
   async function more(card: Card) {
-    if (!card.more || opening !== undefined) return;
+    if (!card.more || opening !== undefined || first.isPlaceholderData) return;
     opening = card.node.id;
     openFailed = undefined;
-    const on = first.dataUpdatedAt;
+    const on = answer;
     try {
-      const next = await client.fetchQuery({ ...graphQuery(ws, card.node.id, card.more, 1), retry: false });
-      if (on === first.dataUpdatedAt) opened = { on, steps: new Map([...steps, [card.node.id, next]]) };
+      const next = await client.fetchQuery({ ...graphQuery(ws, card.node.id, copies, card.more, 1), retry: false });
+      if (on === answer) opened = { on, steps: new Map([...steps, [card.node.id, next]]) };
     } catch (error) {
       openFailed = { error, card };
     } finally {
@@ -106,22 +118,26 @@
 
 {#snippet marks(n: LineageNode)}
   {#if n.dropped}<span class="k-badge k-badge--warn">{m.dropped()}</span>{/if}
-  {#if n.incomplete}<span class="k-badge k-badge--warn" title={m.incompleteHelp()}>{m.incomplete()}</span>{/if}
-  {#if n.copy}<span class="k-badge">{m.copy()}</span>{/if}
-  {#if n.branch}<span class="k-badge">{m.branch({ name: n.branch })}</span>{/if}
+  {#if n.branch_id !== null}<span class="k-badge" title={n.branch_id}>{branchText(n.branch_id)}</span>{/if}
 {/snippet}
 
 {#snippet end(node: string)}
   {@const n = byId.get(node)}
   {@const href = n && node !== id ? pageOf(ws, n) : undefined}
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- pageOf resolves it -->
-  {#if href}<a {href}>{nameOf(node)}</a>{:else}{nameOf(node)}{/if}
+  {#if href}<a {href}>{nameAt(node)}</a>{:else}{nameAt(node)}{/if}
   {#if n}{@render marks(n)}{/if}
+{/snippet}
+
+{#snippet copiesBox()}
+  <label class="k-check"><input type="checkbox" bind:checked={copies} /> {m.showCopies()}</label>
 {/snippet}
 
 {#if first.isPending}
   <Loading />
 {:else if first.isError}
+  <!-- The way back to the answer without copies. -->
+  {#if copies}{@render copiesBox()}{/if}
   <ErrorState read error={first.error} onRetry={() => first.refetch()} />
 {:else if placed}
   <div class="l-view">
@@ -140,35 +156,28 @@
       {/if}
     </p>
 
+    <!-- The answer does not say whether it left out copies, so they can always be asked for. -->
+    <div class="l-toggles" aria-busy={first.isPlaceholderData}>
+      {#if hasSelf}
+        <label class="k-check"><input type="checkbox" bind:checked={selfEdges} /> {m.showSelf()}</label>
+      {/if}
+      {@render copiesBox()}
+    </div>
     {#if whole?.edges.length === 0}
       <Empty title={m.none()} body={m.noneBody()} icon="db" />
     {:else}
-      {#if hasSelf || hasCopies}
-        <div class="l-toggles">
-          {#if hasSelf}
-            <label class="k-check"><input type="checkbox" bind:checked={selfEdges} /> {m.showSelf()}</label>
-          {/if}
-          {#if hasCopies}
-            <label class="k-check"><input type="checkbox" bind:checked={copies} /> {m.showCopies()}</label>
-          {/if}
-        </div>
-      {/if}
       {#if whole?.truncated}<p class="l-note" role="status">{m.truncated()}</p>{/if}
       <!-- A wide picture scrolls with the arrow keys. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="l-scroll" role="group" aria-label={m.graphLabel({ name })} tabindex="0">
+      <div class="l-scroll" role="group" aria-label={m.graphLabel({ name: object.full_name })} tabindex="0">
         <div class="l-plane" {@attach px("width", placed.width)} {@attach px("height", placed.height)}>
           <svg width={placed.width} height={placed.height} aria-hidden="true">
             {#each placed.lines as line (line.key)}
               <path
                 d={line.d}
-                class={{ hidden: line.hidden, lit: line.edges.some((e) => e.from === only || e.to === only) }}
+                class={{ hidden: line.edge.through_hidden, lit: line.edge.from === only || line.edge.to === only }}
               >
-                <title>
-                  {line.hidden
-                    ? m.throughHidden()
-                    : list.format([...new Set(line.edges.map((e) => howText(e.kind)))].filter((t) => t !== ""))}
-                </title>
+                {#if line.edge.through_hidden}<title>{m.throughHidden()}</title>{/if}
               </path>
             {/each}
           </svg>
@@ -183,7 +192,7 @@
               {@attach px("width", CARD.width)}
               {@attach px("height", CARD.height)}
             >
-              <span class="l-title" title={n.name}>
+              <span class="l-title" title={nameOf(n)}>
                 <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- pageOf resolves it -->
                 {#if href}<a {href}>{t.title}</a>{:else}{t.title}{/if}
                 {#if selfEdges && placed.loops.has(n.id)}
@@ -201,8 +210,8 @@
                 class="l-pick"
                 type="button"
                 aria-pressed={n.id === only}
-                aria-label={m.connectionsOf({ name: n.name })}
-                title={m.connectionsOf({ name: n.name })}
+                aria-label={m.connectionsOf({ name: labelOf(n) })}
+                title={m.connectionsOf({ name: labelOf(n) })}
                 onclick={() => (picked = n.id === only ? undefined : n.id)}
               >
                 ⋯
@@ -212,7 +221,7 @@
                   class={["l-more", card.more]}
                   type="button"
                   disabled={opening !== undefined}
-                  aria-label={m.moreOf({ name: n.name })}
+                  aria-label={m.moreOf({ name: labelOf(n) })}
                   title={m.more()}
                   onclick={() => more(card)}
                 >
@@ -233,7 +242,7 @@
       <section aria-labelledby="{uid}-rows">
         <div class="l-rows-head">
           <h2 id="{uid}-rows" tabindex="-1">
-            {only === undefined ? m.connections() : m.connectionsOf({ name: nameOf(only) })}
+            {only === undefined ? m.connections() : m.connectionsOf({ name: onlyLabel })}
           </h2>
           {#if only !== undefined}
             <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => (picked = undefined)}>
@@ -244,33 +253,17 @@
         <div class="k-grid-wrap">
           <table class="k-grid k-grid--cards l-rows">
             <thead>
-              <tr>
-                <th>{m.from()}</th><th>{m.to()}</th><th>{m.how()}</th><th>{m.lastSeen()}</th><th>{m.lastWriter()}</th>
-                <th>{m.byWhat()}</th>
-              </tr>
+              <tr><th>{m.from()}</th><th>{m.to()}</th></tr>
             </thead>
             <tbody>
               {#each rows as e (edgeKey(e))}
                 <tr>
                   <td class="lead long">{@render end(e.from)}</td>
-                  <td class="long" data-label={m.to()}><span>{@render end(e.to)}</span></td>
-                  <td data-label={m.how()}>{e.through_hidden ? m.throughHidden() : howText(e.kind)}</td>
-                  <td data-label={m.lastSeen()}>{e.last_seen_at ? dateText(e.last_seen_at) : ""}</td>
-                  <td class="long" data-label={m.lastWriter()}>{e.last_principal ?? ""}</td>
-                  <td data-label={m.byWhat()}>
-                    {#if e.job_id && e.job_run_id}
-                      <a
-                        href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: e.job_id, run: e.job_run_id })}
-                      >
-                        {m.jobRun()}
-                      </a>
-                    {:else if e.job_id}
-                      <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: e.job_id })}>{m.job()}</a>
-                    {:else if e.pipeline_id}
-                      {m.pipeline({ id: e.pipeline_id })}
-                    {:else if e.query_id}
-                      <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: e.query_id })}>{m.query()}</a>
-                    {/if}
+                  <td class="long" data-label={m.to()}>
+                    <span>
+                      {@render end(e.to)}
+                      {#if e.through_hidden}<span class="k-badge">{m.throughHidden()}</span>{/if}
+                    </span>
                   </td>
                 </tr>
               {/each}
@@ -280,7 +273,7 @@
         <div class="l-steps">
           {#each placed.cards.filter((c) => c.more) as card (card.node.id)}
             <button class="k-btn k-btn--sm" type="button" disabled={opening !== undefined} onclick={() => more(card)}>
-              {m.moreOf({ name: card.node.name })}
+              {m.moreOf({ name: labelOf(card.node) })}
             </button>
           {/each}
         </div>
@@ -310,7 +303,7 @@
           </div>
         {/if}
       </div>
-      {#if change}<ImpactNotice {ws} {id} of={change} />{/if}
+      {#if change}<ImpactNotice {ws} node={id} of={change} />{/if}
     </section>
   </div>
 {/if}

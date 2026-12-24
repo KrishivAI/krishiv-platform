@@ -306,7 +306,7 @@
       <Lazy load={lineageView} loading={Loading}>
         {#snippet children(LineageView)}
           {#key o.id}
-            <LineageView {ws} id={o.id} name={o.full_name} columns={(o.columns ?? []).map((c) => c.name)} {dateText} />
+            <LineageView {ws} object={o} columns={(o.columns ?? []).map((c) => c.name)} />
           {/key}
         {/snippet}
       </Lazy>

@@ -6,14 +6,14 @@
   import { createQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/lineage.ts";
   import { type Change, impactQuery, pageOf } from "./lineage.ts";
-  import { kindText } from "./words.ts";
+  import { kindText, labelOf } from "./words.ts";
 
-  let { ws, id, of }: { ws: string; id: string; of: Change } = $props();
+  let { ws, node, of }: { ws: string; node: string; of: Change } = $props();
 
   // Read each time it is asked: an answer kept from an earlier look could miss what came since.
-  const impact = createQuery(() => ({ ...impactQuery(ws, id, of), staleTime: 0, gcTime: 0, retry: false }));
-  const groups = $derived((impact.data?.groups ?? []).filter((g) => g.items.length > 0));
-  const count = $derived(groups.reduce((n, g) => n + g.items.length, 0));
+  const impact = createQuery(() => ({ ...impactQuery(ws, node, of), staleTime: 0, gcTime: 0, retry: false }));
+  const groups = $derived((impact.data?.groups ?? []).filter((g) => g.nodes.length > 0));
+  const count = $derived(groups.reduce((n, g) => n + g.nodes.length, 0));
 </script>
 
 <div class="i-notice" role="status" aria-busy={impact.isPending}>
@@ -31,11 +31,11 @@
           <dt>{kindText(g.kind)}</dt>
           <dd>
             <ul>
-              {#each g.items as n (n.id)}
+              {#each g.nodes as n (n.id)}
                 {@const href = pageOf(ws, n)}
                 <li>
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- pageOf resolves it -->
-                  {#if href}<a {href}>{n.name}</a>{:else}{n.name}{/if}
+                  {#if href}<a {href}>{labelOf(n)}</a>{:else}{labelOf(n)}{/if}
                 </li>
               {/each}
             </ul>

@@ -12,7 +12,7 @@
   import * as m from "#lib/i18n/gen/lineage.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import ImpactNotice from "./ImpactNotice.svelte";
-  import { type DropAnswer, dropObject, renameObject } from "./lineage.ts";
+  import { type DropAnswer, dropObject, nodeKey, renameObject } from "./lineage.ts";
 
   let { ws, o, ondropped }: { ws: string; o: ObjectItem; ondropped: (answer: DropAnswer) => void } = $props();
 
@@ -102,13 +102,13 @@
     <input id="{id}-name" class="k-input mono" bind:value={name} autocomplete="off" spellcheck="false" />
   </div>
   <p>{m.renameNote()}</p>
-  {#if renaming}<ImpactNotice {ws} id={o.id} of={{ change: "rename" }} />{/if}
+  {#if renaming}<ImpactNotice {ws} node={nodeKey(o)} of={{ change: "rename" }} />{/if}
   {#if failed}<ErrorState error={failed} title={renameTitle} />{/if}
 </Confirm>
 
 <Confirm bind:open={dropping} title={m.dropTitle({ name: o.name })} action={m.drop()} danger {busy} onconfirm={drop}>
   <p>{m.dropNote()}</p>
-  {#if dropping}<ImpactNotice {ws} id={o.id} of={{ change: "drop" }} />{/if}
+  {#if dropping}<ImpactNotice {ws} node={nodeKey(o)} of={{ change: "drop" }} />{/if}
   {#if failed}<ErrorState error={failed} title={dropTitle} />{/if}
 </Confirm>
 

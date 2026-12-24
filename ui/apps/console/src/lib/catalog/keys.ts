@@ -9,8 +9,8 @@ export const catalogKeys = {
   objects: (ws: string, sch: string) => ["w", ws, "object", "list", sch] as const,
   object: (ws: string, id: string) => ["w", ws, "object", "one", id] as const,
   // Under `object`, so a rename or drop anywhere in the workspace reads the open graph again.
-  lineage: (ws: string, node: string, direction: string, depth: number) =>
-    ["w", ws, "object", "lineage", node, direction, depth] as const,
+  lineage: (ws: string, node: string, direction: string, depth: number, copies: boolean) =>
+    ["w", ws, "object", "lineage", node, direction, depth, copies] as const,
   impact: (ws: string, node: string, change: string, column?: string) =>
     ["w", ws, "object", "impact", node, change, column ?? ""] as const,
   /** An object's grants, whoever they are for: the key and the answer of its Grants tab, so the two make one request. */
