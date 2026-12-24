@@ -370,6 +370,7 @@ pub const RULES: &[TableRule] = &[
     table("lineage_edges", Rule::Keep),
     table("lineage_events", Rule::Keep),
     table("lineage_view_edges", Rule::Keep),
+    table("lineage_views", Rule::Keep),
     table("lineage_writers", Rule::Keep),
     table("managed_objects", Rule::Keep),
     table("member_preferences", Rule::Keep),

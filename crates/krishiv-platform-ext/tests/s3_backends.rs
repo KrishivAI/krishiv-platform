@@ -1591,6 +1591,58 @@ async fn client_keys_stay_out_of_volume_reserved_folders() {
     assert!(script.sent().is_empty());
 }
 
+/// An ingest key is for one load attempt's whole folder, in both of its modes; a client gets no key there.
+#[test]
+fn ingest_keys_are_for_one_load_attempt() {
+    use krishiv_platform_ext::storage::check_caller;
+    let at = |prefix: Prefix, mode: AccessMode, caller: Caller| KeyRequest {
+        prefix,
+        ..request(mode, caller)
+    };
+    let refused =
+        |r: &KeyRequest| matches!(check_caller(r), Err(StorageError::ReservedPrefix { .. }));
+    let attempt = "o/o1/w/w1/_staging/loads/op1/1";
+    let own = Prefix::folder(attempt).unwrap();
+    for mode in [AccessMode::Read, AccessMode::Stage] {
+        assert!(check_caller(&at(own.clone(), mode, Caller::Ingest)).is_ok());
+        for elsewhere in [
+            Prefix::folder("o/o1/w/w1").unwrap(),
+            Prefix::folder("o/o1/w/w1/_staging").unwrap(),
+            Prefix::folder("o/o1/w/w1/_staging/loads").unwrap(),
+            Prefix::folder("o/o1/w/w1/_staging/loads/op1").unwrap(),
+            Prefix::folder(&format!("{attempt}/deeper")).unwrap(),
+            Prefix::key(attempt).unwrap(),
+            Prefix::key(&format!("{attempt}/part-0")).unwrap(),
+            Prefix::folder("o/o1/w/w1/c/cat/t/t1").unwrap(),
+            Prefix::folder("o/o1/w/w1/c/cat/v/vol").unwrap(),
+            Prefix::folder("o/o1/w/w1/v/vol/.staging").unwrap(),
+        ] {
+            let r = at(elsewhere, mode, Caller::Ingest);
+            assert!(refused(&r), "{mode:?} {}", r.prefix);
+        }
+    }
+    for mode in [
+        AccessMode::Read,
+        AccessMode::Write,
+        AccessMode::WriteFiles,
+        AccessMode::DeleteFiles,
+    ] {
+        assert!(refused(&at(own.clone(), mode, Caller::Client)), "{mode:?}");
+        assert!(
+            refused(&at(
+                Prefix::key(&format!("{attempt}/part-0")).unwrap(),
+                mode,
+                Caller::Client
+            )),
+            "{mode:?}"
+        );
+    }
+    assert!(matches!(
+        check_caller(&at(own, AccessMode::Stage, Caller::Client)),
+        Err(StorageError::ModeRefused { .. })
+    ));
+}
+
 /// Finding 2: an empty source is not copied; the target is a conditional `PutObject` of no bytes with the
 /// source's type, the request's metadata and the SHA-256 of no bytes.
 #[tokio::test]

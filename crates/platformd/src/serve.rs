@@ -158,15 +158,17 @@ use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use reports::{log_diagnoses_failure, memory_of_size, size_cores, size_rates};
+use reports::{log_diagnoses_failure, memory_of_size};
+use routes::{identity_entries, identity_routes};
+use sizes::{size_cores, size_rates};
 
 mod events;
 mod listeners;
 mod reports;
 mod routes;
+mod sizes;
 use listeners::published_on_loopback;
 pub use listeners::{check_plain_listener, listen_loopback};
-use routes::{identity_entries, identity_routes};
 
 use crate::access_check::SessionAccess;
 use crate::access_mount::access_routes;
@@ -216,6 +218,7 @@ use crate::system_health::{
 };
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
+use crate::view_lineage::ViewLineage;
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
@@ -823,6 +826,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The loop that finds out what the views read.
+    view_lineage: ViewLineage,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
 }
@@ -1110,6 +1115,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
+    // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
+    let view_lineage = ViewLineage::over(&store, &statements, &clock);
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     let task_logs = VolumeLogs::open(&store, volumes.as_ref());
     let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
@@ -1368,6 +1375,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ingest,
         admission: config.admission,
         job_loops,
+        view_lineage,
         run_logs,
     })
 }
@@ -1806,6 +1814,7 @@ impl Started {
                 }
             }
         });
+        let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1872,6 +1881,9 @@ impl Started {
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut view_lineage).await {
+            log("view_lineage_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

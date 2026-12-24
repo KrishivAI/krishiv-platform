@@ -202,6 +202,15 @@ pub enum StorageError {
         /// The limit.
         max: usize,
     },
+    /// The path holds `*`, `?` or `${`, which MinIO's policies read as a pattern and have no escape for: a key for it
+    /// would reach other paths.
+    #[error(
+        "no key can be cut for {prefix:?}: the store's policies read `*`, `?` and `${{` as a pattern"
+    )]
+    PatternInPath {
+        /// The prefix the key was asked for.
+        prefix: String,
+    },
     /// STS refused the session policy as too large once packed with the session tags
     /// (`PackedPolicyTooLarge`): a refusal like [`StorageError::PolicyTooLarge`], not retried.
     #[error(
