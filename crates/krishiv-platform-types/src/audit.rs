@@ -174,6 +174,8 @@ const JOB: &[AuditField] = &[
     plain("owner_team_id"),
     plain("cost_tags"),
 ];
+/// What the costs of a new job are charged to.
+const NEW_JOB: &[AuditField] = &[plain("owner_team_id"), plain("cost_tags")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -476,7 +478,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
-    action("job.create", &["create_job"]),
+    changing("job.create", &["create_job"], NEW_JOB),
     action("job.delete", &["delete_job"]),
     action("job.pause", &["pause_job"]),
     action("job.resume", &["resume_job"]),
