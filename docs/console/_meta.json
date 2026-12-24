@@ -4,5 +4,6 @@
   "load-data": "Load data",
   "dashboards-and-alerts": "Dashboards and alerts",
   "jobs": "Jobs",
+  "computes-and-cost": "Computes and cost",
   "approvals-and-flags": "Approvals and feature flags"
 }
