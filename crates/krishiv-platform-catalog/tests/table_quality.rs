@@ -219,6 +219,28 @@ async fn a_late_table_gets_one_event_and_the_next_commit_ends_it() -> TestResult
 }
 
 #[tokio::test]
+async fn a_weekly_load_is_late_after_three_weeks_and_not_before() -> TestResult {
+    const WEEK: i64 = 7 * 24;
+    let bed = Bed::new().await?;
+    for w in 0..6 {
+        bed.commit(&stats("append", 100 * (w + 1), 100), at(WEEK * w, 0))
+            .await?;
+    }
+    // The last load is of week 5: the day after it, a missed week, and a minute short of day 21.
+    for quiet in [
+        at(WEEK * 5 + 24, 0),
+        at(WEEK * 6 + 24, 0),
+        at(WEEK * 8 - 1, 59),
+    ] {
+        bed.pass(quiet).await?;
+        assert_eq!(bed.kinds().await?, [], "at {quiet}");
+    }
+    bed.pass(at(WEEK * 8, 0)).await?;
+    assert_eq!(bed.kinds().await?, [event("table_late", true)]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn no_rule_speaks_before_there_are_five_earlier_loads() -> TestResult {
     let bed = Bed::new().await?;
     for h in 0..5 {
