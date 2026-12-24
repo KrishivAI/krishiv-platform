@@ -56,6 +56,8 @@ struct Statements {
     lock: &'static str,
     head: &'static str,
     list: &'static str,
+    document: &'static str,
+    named: &'static str,
 }
 
 macro_rules! statements {
@@ -108,6 +110,16 @@ macro_rules! statements {
                    AND ($3::uuid IS NULL OR o.created_by = $3) AND ($4::text IS NULL OR o.name = $4) \
                    AND ($5::text IS NULL OR o.name COLLATE \"C\" > $5) \
                  ORDER BY o.name COLLATE \"C\" LIMIT $6"
+            ),
+            document: concat!(
+                "SELECT document::text FROM ",
+                $table,
+                " WHERE id = $1 AND deleted_at IS NULL"
+            ),
+            named: concat!(
+                "SELECT id FROM ",
+                $table,
+                " WHERE name = $1 AND deleted_at IS NULL"
             ),
         }
     };
@@ -241,6 +253,9 @@ pub enum StoreError {
     /// The `If-Match` version is not the current one (`412`).
     #[error("the object changed since it was read")]
     Stale,
+    /// A project declares the object, at this address: only a deploy changes or deletes it (`409`).
+    #[error("a project manages the object as '{0}'")]
+    Managed(String),
     /// The document reads a saved query that the workspace does not have, or starts to read one that its author may
     /// not read.
     #[error("there is no saved query '{0}'")]
@@ -406,11 +421,38 @@ pub async fn read<D: Document>(
     .transpose()
 }
 
+/// The current document of a live object. The transaction's row security limits it to the
+/// workspace.
+pub(crate) async fn live_document<D: Document>(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<D>, StoreError> {
+    let document: Option<String> = sqlx::query_scalar(D::KIND.sql().document)
+        .bind(id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(document
+        .map(|document| serde_json::from_str(&document))
+        .transpose()?)
+}
+
+/// The live object named `name`, in the workspace of the transaction's row security.
+pub(crate) async fn live_id(
+    conn: &mut PgConnection,
+    kind: Kind,
+    name: &str,
+) -> Result<Option<Uuid>, StoreError> {
+    Ok(sqlx::query_scalar(kind.sql().named)
+        .bind(name)
+        .fetch_optional(conn)
+        .await?)
+}
+
 /// Replaces a live object's document under `If-Match` and keeps the version. `None` for an unknown or
 /// deleted object.
 ///
 /// # Errors
-/// [`StoreError::Invalid`], [`StoreError::Stale`], [`StoreError::NoSavedQuery`], [`StoreError::Note`],
+/// [`StoreError::Invalid`], [`StoreError::Managed`], [`StoreError::Stale`], [`StoreError::NoSavedQuery`], [`StoreError::Note`],
 /// [`StoreError::Json`] for a current document that does not read, or a database error.
 pub async fn save<D: Document + Clone>(
     conn: &mut PgConnection,
@@ -467,6 +509,31 @@ pub(crate) enum Keep {
     Add,
 }
 
+/// Refuses a change by hand of an object that a project declares. One that a rollback only kept is free to edit.
+///
+/// The caller holds the object's row lock.
+pub(crate) async fn check_unmanaged(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    kind: &str,
+    id: Uuid,
+) -> Result<(), StoreError> {
+    let address: Option<String> = sqlx::query_scalar(
+        "SELECT address FROM managed_objects \
+         WHERE org_id = $1 AND workspace_id = $2 AND object_kind = $3 AND object_id = $4 AND hold = 'declared'",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(kind)
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    match address {
+        Some(address) => Err(StoreError::Managed(address)),
+        None => Ok(()),
+    }
+}
+
 async fn write<D: Document + Clone>(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
@@ -480,6 +547,7 @@ async fn write<D: Document + Clone>(
     let Some((name, version)) = lock_live(conn, D::KIND, (org_id, workspace_id), id).await? else {
         return Ok(None);
     };
+    check_unmanaged(conn, (org_id, workspace_id), D::KIND.word(), id).await?;
     if if_match.check(version).is_err() {
         return Err(StoreError::Stale);
     }
@@ -518,7 +586,7 @@ async fn write<D: Document + Clone>(
 /// Soft-deletes a live object under `If-Match`; its versions stay. `false` for an unknown or deleted object.
 ///
 /// # Errors
-/// [`StoreError::Stale`] or a database error.
+/// [`StoreError::Managed`], [`StoreError::Stale`] or a database error.
 pub async fn delete(
     conn: &mut PgConnection,
     kind: Kind,
@@ -529,6 +597,7 @@ pub async fn delete(
     let Some((_, version)) = lock_live(conn, kind, (org_id, workspace_id), id).await? else {
         return Ok(false);
     };
+    check_unmanaged(conn, (org_id, workspace_id), kind.word(), id).await?;
     if if_match.check(version).is_err() {
         return Err(StoreError::Stale);
     }
