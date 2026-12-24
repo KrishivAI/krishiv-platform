@@ -13,14 +13,16 @@ orchestrator only starts a run, waits for it and, if asked, cancels it.
 ## Set up once
 
 1. An organization admin makes a service principal for the orchestrator.
-2. An admin of the workspace adds it as a member, and grants it `READ` and `RUN` on the workspace. A grant on one
-   job can't be made yet, so these cover every job in the workspace, and `RUN` covers every compute in it too.
-3. Give the tool a credential with the scope `run`, limited to that workspace. `run` allows reads, and starting and
-   cancelling job runs. It is one of:
+2. An admin of the workspace adds it as a member with the workspace role `admin`. The job routes do not read grants
+   yet, only roles and the job's owner: `operator` can start a run but cannot read one of a job it does not own.
+3. Give the tool a credential with the scope `write`, limited to that workspace. A `run` token cannot start or
+   cancel a run yet: it gets `403` `KRISHIV_TOKEN_SCOPE`. It is one of:
    - a [service token](../reference/identity/tokens.md), kept in the tool's secret store;
    - in GitHub Actions, GitLab CI or Kubernetes, a
      [token exchange](../reference/identity/tokens.md#exchanging-a-workloads-token), which needs no stored secret.
      The token lasts 15 minutes by default: exchange again when a poll answers `401`.
+
+> This credential can do everything in the workspace. Keep it as you would an admin's.
 
 Send it on every request as `Authorization: Bearer <token>`.
 
@@ -39,8 +41,8 @@ answer is `202` with the run. Keep its `id`.
 
 **Make the key from the orchestrator's run, task and try number.** Then a request you send again, after a timeout or
 a lost answer, gives you the run it already made instead of a second one. A new try has a new key, so it starts a new
-run. A key is 1 to 255 visible ASCII characters (hash a longer one) and is kept for 24 hours: after that, the same key
-starts a new run.
+run. A key is 1 to 255 visible ASCII characters (hash a longer one). After 24 hours the same key still gives you the
+run it started.
 
 ## Follow the run
 
@@ -57,7 +59,7 @@ Poll until the run is over. Wait a few seconds between polls, and longer for a l
 | `failed` | A task failed with no retry left. | Fails. |
 | `timed_out` | The run's time limit passed. | Fails. |
 | `cancelled` | A person, a token or the job's overlap setting cancelled it. | Fails. |
-| `skipped` | The job was already running and its overlap setting is to skip. Nothing ran. | Does not report success. |
+| `skipped` | A scheduled or triggered run met a run of the job that was still going, and the job skips then. Nothing ran. | Does not report success. |
 
 A later release can add states. Treat a state you don't know as not over while `ended_at` is empty, and as a failure
 once `ended_at` is set. Never treat it as success.
@@ -88,7 +90,7 @@ The [API overview](../reference/api/index.md) has the error shape.
 | No answer, a timeout, `503` | Send the same request again, with the same key, after a pause. |
 | `409` `conflict`: the same key is still being handled | Wait and send it again. |
 | `429` | Wait for `Retry-After`, then send it again. |
-| `401`, `403`, `404` | Stop: check the token, its scope and workspace, the grants and the job's name. |
+| `401`, `403`, `404` | Stop: check the token, its scope and workspace, the role and the job's name. |
 | `422` `idempotency_mismatch` | Stop: the key was used before for a different request. |
 
 ## Not supported yet
