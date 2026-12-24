@@ -1597,7 +1597,7 @@
             "type": "object"
           },
           {
-            "description": "One job. Refused at create: the time of jobs is not metered yet.",
+            "description": "One job. Refused at create: a budget on one job is not supported yet.",
             "properties": {
               "id": {
                 "description": "The job's id.",
