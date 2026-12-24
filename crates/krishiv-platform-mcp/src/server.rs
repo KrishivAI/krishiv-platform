@@ -24,14 +24,16 @@ use krishiv_platform_types::PrincipalRef;
 use serde_json::{Map, Value};
 
 use crate::config::McpConfig;
-use crate::errors::{invalid_argument, is_token_not_live, secret_in_argument, tool_error};
+use crate::errors::{
+    invalid_argument, is_token_not_live, secret_in_argument, tool_disabled, tool_error,
+};
 use crate::proposals;
 use crate::protocol::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
 use crate::reads::{READ_TOOLS, Read, ReadRequest};
 use crate::secret::find_secret_argument;
 use crate::statement::{RunQueryArgs, StatementRequest, StatementRoute};
 use crate::status::{SERVER_NAME, SERVER_VERSION, status_result};
-use crate::token::{TokenRefused, TokenVerifier, VerifiedToken, is_mcp_audience};
+use crate::token::{DataTools, TokenRefused, TokenVerifier, VerifiedToken, is_mcp_audience};
 use crate::vocabulary::{DATA_FRAMING, Vocabulary};
 
 /// The session header.
@@ -400,7 +402,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         };
         let answer = match method {
             "ping" => protocol::ok(&id, serde_json::json!({})),
-            "tools/list" => protocol::ok(&id, self.tools_list()),
+            "tools/list" => protocol::ok(&id, self.tools_list(token.data_tools)),
             "tools/call" => {
                 match self.tools_call(&id, &params, &token, compute.clone()).await {
                     Ok(answer) => answer,
@@ -416,9 +418,21 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         json(StatusCode::OK, &answer)
     }
 
-    fn tools_list(&self) -> Value {
+    /// The tools this server lists for a caller whose workspace has `data_tools`.
+    fn tool_names_for(&self, data_tools: DataTools) -> Vec<&str> {
+        let mut names = self.tool_names();
+        names.retain(|n| {
+            self.inner
+                .vocabulary
+                .tool(n)
+                .is_some_and(|t| data_tools.allows(t))
+        });
+        names
+    }
+
+    fn tools_list(&self, data_tools: DataTools) -> Value {
         let tools: Vec<Value> = self
-            .tool_names()
+            .tool_names_for(data_tools)
             .iter()
             .filter_map(|n| self.inner.vocabulary.tool(n))
             .map(crate::vocabulary::ToolDef::list_entry)
@@ -433,11 +447,16 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         token: &VerifiedToken,
         compute: Option<String>,
     ) -> Result<Value, TokenRefused> {
-        let names = self.tool_names();
+        let names = self.tool_names_for(token.data_tools);
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return Ok(protocol::error(id, INVALID_PARAMS, "`name` is required"));
         };
         if !names.contains(&name) {
+            // Served here but not under this workspace's setting: say so, and run nothing.
+            if self.tool_names().contains(&name) {
+                let refusal = tool_disabled(name, token.data_tools.as_str());
+                return Ok(protocol::ok(id, tool_error(refusal)));
+            }
             return Ok(protocol::error(id, INVALID_PARAMS, "tool not found"));
         }
         let args = match params.get("arguments") {
@@ -848,6 +867,7 @@ mod tests {
             client_id: "c".into(),
             jti: "j".into(),
             audience: "krishiv:ws:w:mcp".into(),
+            data_tools: DataTools::On,
         };
         let live = service.open_session(&token).ok_or("no session")?;
         let idle = service.open_session(&token).ok_or("no session")?;

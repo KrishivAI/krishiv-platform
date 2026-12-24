@@ -26,5 +26,5 @@ pub use reads::{McpReads, Read, ReadAnswer, ReadRequest};
 pub use server::McpService;
 pub use setup::{AgentClient, McpAddress, SetupError, SetupStep};
 pub use statement::{StatementRequest, StatementRoute, StatementText};
-pub use token::{TokenRefused, TokenVerifier, VerifiedToken, mcp_audience};
+pub use token::{DataTools, TokenRefused, TokenVerifier, VerifiedToken, mcp_audience};
 pub use vocabulary::Vocabulary;

@@ -1,0 +1,2 @@
+- Added: the workspace setting `mcp_data_tools` applies to platform MCP callers: `metadata_only` serves no
+  tool that returns table data and `off` serves no data tool. A refused call answers `KRISHIV_MCP_TOOL_DISABLED`.
