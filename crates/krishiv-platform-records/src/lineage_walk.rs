@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The reader's walk over lineage (lineage spec §6 and §7): breadth first from one node, showing only what the
+//! The reader's walk over lineage: breadth first from one node, showing only what the
 //! reader may see.
 //!
 //! - A node the reader may not see is absent. A path between two visible nodes that passes only through absent
@@ -30,7 +30,7 @@ pub(crate) struct Limits {
     pub hidden_per_edge: usize,
     /// The visible nodes of an answer.
     pub max_nodes: usize,
-    /// The absent nodes all dashed pairs of a walk may visit between them.
+    /// The absent nodes all dashed pairs of one direction of a walk may visit between them.
     pub hidden_work: usize,
 }
 
@@ -148,8 +148,9 @@ pub(crate) async fn walk<G: Graph>(
     };
     let mut walked = Walked::default();
     walked.nodes.insert(start.to_owned());
-    let mut hidden_left = limits.hidden_work;
     for &direction in directions {
+        // A budget each, so that what is upstream does not decide what is shown downstream.
+        let mut hidden_left = limits.hidden_work;
         let mut reached: BTreeSet<String> = BTreeSet::from([start.to_owned()]);
         let mut frontier: Vec<String> = vec![start.to_owned()];
         for _ in 0..depth {
@@ -492,5 +493,20 @@ mod tests {
         let walked = run(&mut graph, 0, &[Direction::Down], 3, limits);
         assert_eq!(walked.nodes, BTreeSet::from([name(0), name(3)]));
         assert!(!walked.truncated);
+    }
+
+    #[test]
+    fn work_spent_upstream_takes_nothing_from_downstream() {
+        let limits = Limits {
+            hidden_work: 1,
+            ..Limits::API
+        };
+        // One dashed pair on each side of node 0.
+        let mut graph = made(&[(2, 1), (1, 0), (0, 3), (3, 4)], &[1, 3]);
+        let walked = run(&mut graph, 0, &BOTH, 1, limits);
+        assert_eq!(
+            walked.dashed,
+            BTreeSet::from([(name(2), name(0)), (name(0), name(4))])
+        );
     }
 }

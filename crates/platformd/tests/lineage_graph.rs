@@ -212,6 +212,14 @@ fn key(id: Uuid) -> String {
     format!("table:{id}")
 }
 
+/// An error answer without the id that is new on every request.
+fn told((status, mut body): (u16, Value)) -> (u16, Value) {
+    if let Some(error) = body["error"].as_object_mut() {
+        error.remove("support_id");
+    }
+    (status, body)
+}
+
 /// The keys of an answer's nodes, sorted.
 fn nodes(body: &Value) -> Vec<String> {
     let mut ids: Vec<String> = body["nodes"]
@@ -276,10 +284,7 @@ async fn a_hidden_node_is_in_no_answer_and_the_way_through_it_is_dashed() -> Tes
         .get(w.reader, &format!("graph?node={}", key(secret)))
         .await?;
     assert_eq!(hidden.0, StatusCode::NOT_FOUND.as_u16());
-    assert_eq!(
-        (hidden.0, &hidden.1["code"]),
-        (unknown.0, &unknown.1["code"])
-    );
+    assert_eq!(told(hidden), told(unknown));
     Ok(())
 }
 
@@ -298,12 +303,14 @@ async fn a_dropped_object_is_told_to_workspace_admins_only() -> TestResult {
 
     let body = w.ok(w.reader, &format!("graph?node={}", key(a))).await?;
     assert_eq!(nodes(&body), keys(&[a]));
-    assert_eq!(
-        w.get(w.reader, &format!("graph?node={}", key(gone)))
-            .await?
-            .0,
-        404
-    );
+    let dropped = w
+        .get(w.reader, &format!("graph?node={}", key(gone)))
+        .await?;
+    let unknown = w
+        .get(w.reader, &format!("graph?node={}", key(Uuid::new_v4())))
+        .await?;
+    assert_eq!(dropped.0, 404);
+    assert_eq!(told(dropped), told(unknown));
 
     let body = w.ok(w.boss, &format!("graph?node={}", key(gone))).await?;
     assert_eq!(nodes(&body), keys(&[a, gone]));
@@ -316,6 +323,12 @@ async fn a_dropped_object_is_told_to_workspace_admins_only() -> TestResult {
         dropped.map(|node| (node["dropped"].clone(), node["name"].clone())),
         Some((json!(true), json!(format!("main.sales.was_{gone}"))))
     );
+    // A walk that follows no edge of the dropped node still answers for it, with its name.
+    let body = w
+        .ok(w.boss, &format!("graph?node={}&direction=down", key(gone)))
+        .await?;
+    assert_eq!(nodes(&body), keys(&[gone]));
+    assert_eq!(body["nodes"][0]["name"], format!("main.sales.was_{gone}"));
     // An id that lineage never named is unknown to an admin too.
     assert_eq!(
         w.get(w.boss, &format!("graph?node={}", key(Uuid::new_v4())))
@@ -379,6 +392,88 @@ async fn the_edge_of_a_copy_is_drawn_when_asked_for() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_lineage_of_another_workspace_or_organization_is_in_no_answer() -> TestResult {
+    let w = world().await?;
+    let a = w.table("a", true).await?;
+    for same_org in [true, false] {
+        let org = if same_org { w.org } else { Uuid::new_v4() };
+        let (ws, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = w.db.store.organization(org).await?;
+        for sql in [
+            "INSERT INTO organizations (id, name, name_key) SELECT $1, 'p', 'p' WHERE $2::uuid IS NOT NULL \
+             ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO endpoint_labels (region, label) SELECT 'local', $2::text WHERE $1::uuid IS NOT NULL",
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'b', 'b', $2::text, 'local')",
+        ] {
+            sqlx::query(sql)
+                .bind(org)
+                .bind(ws)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        // The same keys as here, joined over there.
+        let mut tx = w.db.store.workspace(org, ws).await?;
+        for (source, target) in [(a, other), (other, a)] {
+            sqlx::query(
+                "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
+                     source_id, source_name, target_kind, target_id, target_name, first_seen_at, last_seen_at, \
+                     event_count, last_event_id, last_principal_id) \
+                 VALUES ($1, $2, 'table:' || $3::uuid, 'table:' || $4::uuid, 'ingest', 'table', $3, 'x.y.z', \
+                     'table', $4, 'x.y.z', now(), now(), 1, gen_random_uuid(), 'p')",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(source)
+            .bind(target)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+
+        for who in [w.boss, w.reader] {
+            let body = w.ok(who, &format!("graph?node={}", key(a))).await?;
+            assert_eq!(nodes(&body), keys(&[a]), "same organization: {same_org}");
+            assert_eq!(body["edges"], json!([]));
+            assert_eq!(body["through_hidden"], json!([]));
+            assert_eq!(
+                w.get(who, &format!("graph?node={}", key(other))).await?.0,
+                404
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_answer_counts_only_what_the_reader_may_see() -> TestResult {
+    let w = world().await?;
+    let a = w.table("a", true).await?;
+    // Ids without an object: dropped, so the admin's to see and nobody else's.
+    w.run(
+        "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, source_id, \
+             source_name, target_kind, target_id, target_name, first_seen_at, last_seen_at, event_count, \
+             last_event_id, last_principal_id) \
+         SELECT $1, $2, 'table:' || $3::uuid, 'table:' || t.id, 'ingest', 'table', $3, 'main.sales.a', 'table', t.id, \
+             'main.sales.gone', now(), now(), 1, gen_random_uuid(), 'p' \
+         FROM (SELECT gen_random_uuid() AS id FROM generate_series(1, 1100)) AS t",
+        a,
+    )
+    .await?;
+
+    let body = w.ok(w.boss, &format!("graph?node={}", key(a))).await?;
+    assert_eq!(
+        (nodes(&body).len(), &body["truncated"]),
+        (1_000, &json!(true))
+    );
+    let body = w.ok(w.reader, &format!("graph?node={}", key(a))).await?;
+    assert_eq!(nodes(&body), keys(&[a]));
+    assert_eq!(body["truncated"], false);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_request_that_says_too_little_or_too_much_is_refused() -> TestResult {
     let w = world().await?;
     let node = key(w.table("a", true).await?);
@@ -394,5 +489,101 @@ async fn a_request_that_says_too_little_or_too_much_is_refused() -> TestResult {
     ] {
         assert_eq!(w.get(w.reader, &what).await?.0, 400, "{what}");
     }
+    Ok(())
+}
+
+/// The stated target: a graph at depth 3 answers within 300 ms at p99 with 100,000 stored edges. The walk has
+/// 911 nodes (a tree of 10, then 9, then 9 children), one in five of them hidden from the reader; the other
+/// edges are chains elsewhere in the workspace. Run by hand, on a quiet machine.
+#[tokio::test]
+#[ignore = "scale: 100,000 edges, run by hand"]
+async fn a_graph_at_depth_three_meets_its_target_with_100_000_edges() -> TestResult {
+    const EDGES: usize = 100_000;
+    const TREE: usize = 1 + 10 + 90 + 810;
+    let w = world().await?;
+    let ids: Vec<Uuid> = (0..TREE).map(|_| Uuid::new_v4()).collect();
+    let (mut sources, mut targets) = (Vec::new(), Vec::new());
+    let mut next = 1;
+    for (parent, &id) in ids.iter().enumerate().take(1 + 10 + 90) {
+        for _ in 0..if parent == 0 { 10 } else { 9 } {
+            sources.push(id);
+            targets.push(ids[next]);
+            next += 1;
+        }
+    }
+    assert_eq!(next, TREE);
+    let mut chain = Uuid::new_v4();
+    while sources.len() < EDGES {
+        let after = Uuid::new_v4();
+        sources.push(chain);
+        targets.push(after);
+        chain = if sources.len() % 10 == 0 {
+            Uuid::new_v4()
+        } else {
+            after
+        };
+    }
+    let readable: Vec<Uuid> = ids
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| n % 5 != 1)
+        .map(|(_, id)| *id)
+        .collect();
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         SELECT $1, $2, id, '{0}', 'table', 'relation', 't' || n, 't' || n, '{1}', '{1}' \
+         FROM unnest($3::uuid[]) WITH ORDINALITY AS t(id, n)",
+        w.schema, w.boss
+    )))
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+                             granted_by) \
+         SELECT $1, $2, gen_random_uuid(), 'table', id::text, 'READ', '', '{0}', '{0}' \
+         FROM unnest($3::uuid[]) AS t(id)",
+        w.reader
+    )))
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(&readable)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, source_id, \
+             source_name, target_kind, target_id, target_name, first_seen_at, last_seen_at, event_count, \
+             last_event_id, last_principal_id, has_original) \
+         SELECT $1, $2, 'table:' || s, 'table:' || t, 'ingest', 'table', s, 'main.sales.x', 'table', t, \
+             'main.sales.y', now(), now(), 1, gen_random_uuid(), 'p', true \
+         FROM unnest($3::uuid[], $4::uuid[]) AS e(s, t)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(&sources)
+    .bind(&targets)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let what = format!("graph?node={}&direction=down&depth=3", key(ids[0]));
+    let body = w.ok(w.reader, &what).await?;
+    assert_eq!(body["truncated"], json!(false));
+    assert!(nodes(&body).len() > 500, "{}", nodes(&body).len());
+    let mut took = Vec::new();
+    for _ in 0..200 {
+        let start = std::time::Instant::now();
+        w.ok(w.reader, &what).await?;
+        took.push(start.elapsed());
+    }
+    took.sort();
+    let (p50, p99) = (took[took.len() / 2], took[took.len() * 99 / 100]);
+    println!("nodes {}, p50 {p50:?}, p99 {p99:?}", nodes(&body).len());
+    assert!(p99 < std::time::Duration::from_millis(300), "p99 {p99:?}");
     Ok(())
 }

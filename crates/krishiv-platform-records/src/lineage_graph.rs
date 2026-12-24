@@ -237,6 +237,50 @@ impl Stored<'_> {
     }
 }
 
+impl Stored<'_> {
+    /// Takes the name of the dropped node `key` from any edge of it, whichever way the request walks and whether it
+    /// asks for copies. Any id can be taken for a dropped object, so one that no edge names is unknown.
+    async fn name_dropped(&mut self, key: &str) -> Result<(), ApiError> {
+        // A view's node is its table key, without a branch.
+        let view = node_ref(key)
+            .filter(|_| branch_of(key).is_none())
+            .map(|node| node.id);
+        let mut tx = self
+            .store
+            .workspace(self.caller.org_id, self.workspace)
+            .await
+            .map_err(store_error)?;
+        let name = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT name FROM ( \
+                 SELECT source_name AS name, last_seen_at FROM lineage_edges \
+                 WHERE org_id = $1 AND workspace_id = $2 AND source_node = $3 \
+                 UNION ALL \
+                 SELECT target_name, last_seen_at FROM lineage_edges \
+                 WHERE org_id = $1 AND workspace_id = $2 AND target_node = $3 \
+                 UNION ALL \
+                 SELECT concat_ws('.', source_catalog, source_schema, source_object), NULL FROM lineage_view_edges \
+                 WHERE org_id = $1 AND workspace_id = $2 AND source_node = $3 \
+                 UNION ALL \
+                 SELECT NULL, NULL FROM lineage_view_edges \
+                 WHERE org_id = $1 AND workspace_id = $2 AND view_id = $4 \
+             ) AS named \
+             ORDER BY coalesce(name, '') = '', last_seen_at DESC NULLS LAST LIMIT 1",
+        )
+        .bind(self.caller.org_id)
+        .bind(self.workspace)
+        .bind(key)
+        .bind(view)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| ApiError::not_found().with_cause("lineage does not name the dropped node"))?;
+        if let Some(name) = name.filter(|name| !name.is_empty()) {
+            self.names.insert(key.to_owned(), name);
+        }
+        Ok(())
+    }
+}
+
 impl Graph for Stored<'_> {
     async fn neighbours(
         &mut self,
@@ -433,13 +477,13 @@ impl Lineage {
         }
         let depth = usize::try_from(depth).unwrap_or(usize::MAX);
         let walked = walk(&mut graph, start, directions, depth, Limits::API).await?;
+        // An admin is told of a dropped object, but only of one that lineage names.
+        if graph.seen.get(start).is_some_and(|node| node.dropped) {
+            graph.name_dropped(start).await?;
+        }
         let Stored {
             mut seen, names, ..
         } = graph;
-        // An admin is told of a dropped object, but only of one that lineage names: any other id is unknown.
-        if seen.get(start).is_some_and(|node| node.dropped) && !names.contains_key(start) {
-            return Err(ApiError::not_found().with_cause("lineage does not name the dropped node"));
-        }
         let nodes = walked
             .nodes
             .iter()
@@ -604,7 +648,7 @@ pub static LINEAGE_GRAPH: RouteEntry = RouteEntry::new(
     },
 ])
 .doc(Doc {
-    operation_id: "getLineageGraph",
+    operation_id: "get_lineage_graph",
     summary: "The lineage around a node, as far as the caller may see it.",
     request: None,
     answers: &[Answer::json(
@@ -638,7 +682,7 @@ pub static LINEAGE_IMPACT: RouteEntry = RouteEntry::new(
     },
 ])
 .doc(Doc {
-    operation_id: "getLineageImpact",
+    operation_id: "get_lineage_impact",
     summary: "What a change to a node would reach, as far as the caller may see it.",
     request: None,
     answers: &[Answer::json(

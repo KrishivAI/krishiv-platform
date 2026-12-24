@@ -448,17 +448,18 @@ async fn store_part(
                (org_id, workspace_id, source_node, target_node, kind,
                 source_kind, source_id, source_branch_id, source_text, source_name,
                 target_kind, target_id, target_branch_id, target_text, target_name,
-                first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id)
+                first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id, has_original)
            SELECT org_id, workspace_id, source_node, target_node, kind,
                   source_kind, source_id, source_branch_id, source_text, source_name,
                   target_kind, target_id, target_branch_id, target_text, target_name,
-                  at, at, 1, id, principal_id
+                  at, at, 1, id, principal_id, NOT is_copy
            FROM event
            ORDER BY source_node COLLATE "C", target_node COLLATE "C"
            ON CONFLICT (org_id, workspace_id, source_node, target_node, kind) DO UPDATE SET
                first_seen_at = least(e.first_seen_at, excluded.first_seen_at),
                last_seen_at = greatest(e.last_seen_at, excluded.last_seen_at),
                event_count = e.event_count + 1,
+               has_original = e.has_original OR excluded.has_original,
                last_event_id = CASE WHEN excluded.last_seen_at >= e.last_seen_at
                                     THEN excluded.last_event_id ELSE e.last_event_id END,
                last_principal_id = CASE WHEN excluded.last_seen_at >= e.last_seen_at
@@ -496,30 +497,9 @@ async fn store_part(
         record.pipeline_id,
         head.is_copy,
     )
-    .execute(&mut *conn)
+    .execute(conn)
     .await
     .map_err(database_error)?;
-    if !head.is_copy {
-        // The same pairs as above. The rows are locked by the upsert of this transaction, so no order is needed.
-        sqlx::query(
-            "UPDATE lineage_edges AS e SET has_original = true \
-             FROM unnest($3::bigint[], $4::bigint[]) AS p (s, t) \
-             JOIN unnest($5::text[]) WITH ORDINALITY AS f (node, n) ON f.n = p.s \
-             JOIN unnest($6::text[]) WITH ORDINALITY AS g (node, n) ON g.n = p.t \
-             WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.source_node = f.node AND e.target_node = g.node \
-               AND e.kind = $7 AND NOT e.has_original",
-        )
-        .bind(record.org)
-        .bind(record.workspace)
-        .bind(&from_index)
-        .bind(&to_index)
-        .bind(&from.node)
-        .bind(&to.node)
-        .bind(head.kind)
-        .execute(conn)
-        .await
-        .map_err(database_error)?;
-    }
     Ok(stored.rows_affected())
 }
 
