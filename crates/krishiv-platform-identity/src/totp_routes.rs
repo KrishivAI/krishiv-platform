@@ -15,8 +15,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiRouter, HttpError, MountError, RouteEntry};
-use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::Object;
+use krishiv_platform_store::{StoreError, ways_in};
 use krishiv_platform_types::{
     ApiError, CredentialId, ErrorCode, PersonId, PlatformId as _, Secret,
 };
@@ -26,7 +26,7 @@ use crate::authn::Signed;
 use crate::credential::passkey::{self, PasskeyError};
 use crate::credential::totp::{self, Pending, SeedOf, SeedSealer, SeedUnavailable};
 use crate::me::{self, Credential, CredentialKind, Enrolled, TotpConfirm, TotpEnrolment};
-use crate::own::{Context, session_required, signed};
+use crate::own::{Context, second_step_not_allowed, session_required, signed};
 use crate::passkey_routes::{append_cookie, use_invitation};
 use crate::routes::{AuthApi, field, internal, store_failure};
 use crate::session::{self, Live, Origin};
@@ -83,6 +83,9 @@ async fn begin(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, org_id).await.map_err(database)?.totp {
+            return Err(second_step_not_allowed());
+        }
         if totp::stored(tx, org_id, principal_id)
             .await
             .map_err(database)?
@@ -189,6 +192,9 @@ async fn finish(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, org_id).await.map_err(database)?.totp {
+            return Err(second_step_not_allowed());
+        }
         // Two `:finish` of one enrolment: the second finds it taken.
         if passkey::take(tx, org_id, &body.challenge_id)
             .await

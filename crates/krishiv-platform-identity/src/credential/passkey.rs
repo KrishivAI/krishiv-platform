@@ -43,6 +43,7 @@
 //! button sends no `krishiv_step` cookie: a step left by an abandoned password sign-in would make its `:begin` a
 //! second step for that person for five minutes.
 
+use krishiv_platform_store::ways_in;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{CredentialId, PlatformId as _, Secret};
 use sqlx::PgConnection;
@@ -424,7 +425,7 @@ pub(crate) async fn complete_enrolment(
         .bind(principal_id)
         .execute(&mut *conn)
         .await?;
-    let recovery_codes = if first {
+    let recovery_codes = if first && ways_in::allowed(conn, org_id).await?.recovery {
         recovery::replace(conn, org_id, principal_id).await?
     } else {
         Vec::new()
@@ -438,11 +439,18 @@ pub(crate) async fn complete_enrolment(
     Ok((recovery_codes, session))
 }
 
+/// Whether no passkey signs in: under `oidc_only`, and where `sign_in.second_steps` leaves passkeys out.
+async fn off(conn: &mut PgConnection, org_id: Uuid) -> Result<bool, sqlx::Error> {
+    Ok(sign_in::methods(conn, org_id).await? == OIDC_ONLY
+        || !ways_in::allowed(conn, org_id).await?.passkey)
+}
+
 /// `POST /api/v1/auth/passkey:begin` in the organization `org_id` (the step's, or the request's by `tenancy.md`
 /// section 4 rule 7): with a step, the second step over the person's passkeys; without one, a passkey alone.
 ///
 /// # Errors
-/// [`PasskeyError::PasskeySignInOff`] under `oidc_only`; [`PasskeyError::StepEnded`] for a step that is not live;
+/// [`PasskeyError::PasskeySignInOff`] under `oidc_only` or where passkeys are not an allowed second step;
+/// [`PasskeyError::StepEnded`] for a step that is not live;
 /// [`PasskeyError::NoPasskey`] when the step's person has none; a database refusal.
 pub async fn sign_in_begin(
     conn: &mut PgConnection,
@@ -450,7 +458,7 @@ pub async fn sign_in_begin(
     org_id: Uuid,
     step: Option<&str>,
 ) -> Result<PasskeyChallenge, PasskeyError> {
-    if sign_in::methods(conn, org_id).await? == OIDC_ONLY {
+    if off(conn, org_id).await? {
         return Err(PasskeyError::PasskeySignInOff);
     }
     let (options, id) = if let Some(step) = step {
@@ -497,7 +505,7 @@ pub async fn sign_in_begin(
 /// and opens a full session. `step` is the `krishiv_step` cookie, which a second-step ceremony needs.
 ///
 /// # Errors
-/// [`PasskeyError::PasskeySignInOff`] under `oidc_only`; [`PasskeyError::Malformed`] for an answer that is not
+/// [`PasskeyError::PasskeySignInOff`] as at the begin; [`PasskeyError::Malformed`] for an answer that is not
 /// WebAuthn's JSON form (the ceremony is spent: the handler commits); [`PasskeyError::StoredState`]; a database or
 /// random-source failure. A refused sign-in is [`SignInOutcome::Failed`].
 pub async fn sign_in_finish(
@@ -508,7 +516,7 @@ pub async fn sign_in_finish(
     response: &PasskeyResponse,
     origin: &Origin<'_>,
 ) -> Result<SignInOutcome, PasskeyError> {
-    if sign_in::methods(conn, org_id).await? == OIDC_ONLY {
+    if off(conn, org_id).await? {
         return Err(PasskeyError::PasskeySignInOff);
     }
     // Taken before the answer is read: every finish spends its ceremony, a malformed answer too.

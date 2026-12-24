@@ -1,0 +1,1 @@
+- Added: the organization setting `sign_in.second_steps` chooses which second-step methods (passkey, authenticator app, recovery codes) members may use. All are allowed by default, the second step cannot be turned off, and a change that would leave an organization admin without access is refused.

@@ -11,6 +11,7 @@ pub mod password;
 pub mod recovery;
 pub mod totp;
 
+use krishiv_platform_store::ways_in;
 use krishiv_platform_types::{CredentialId, PlatformId as _};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -181,7 +182,11 @@ pub async fn delete(
         let way_in = match crate::sign_in::methods(conn, org_id).await?.as_str() {
             "passkey_only" => left("passkey"),
             "oidc_only" => true,
-            _ => left("passkey") || (left("password") && left("totp")),
+            _ => {
+                let allowed = ways_in::allowed(conn, org_id).await?;
+                (allowed.passkey && left("passkey"))
+                    || (allowed.totp && left("password") && left("totp"))
+            }
         };
         if !way_in {
             return Ok(Err(DeleteRefused::LastSecondStep));

@@ -25,7 +25,7 @@ use krishiv_platform_store::records::audit::{
     write_record,
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
@@ -117,6 +117,8 @@ async fn second_step(
             .with_class(PASSWORD_SIGN_IN_OFF, None),
         ));
     }
+    // A code of a kind the organization does not allow counts as a wrong one.
+    let allowed = ways_in::allowed(&mut tx, org_id).await.map_err(database)?;
     // Six digits are an authenticator app's code; anything else is a recovery code.
     let typed = body.code.expose().trim();
     let method = if totp::is_code(typed) {
@@ -124,7 +126,7 @@ async fn second_step(
     } else {
         "recovery_code"
     };
-    let used = if totp::is_code(typed) {
+    let used = if totp::is_code(typed) && allowed.totp {
         let stored = totp::stored(&mut tx, org_id, principal_id)
             .await
             .map_err(database)?;
@@ -159,10 +161,12 @@ async fn second_step(
                 }
             }
         }
-    } else {
+    } else if !totp::is_code(typed) && allowed.recovery {
         recovery::redeem(&mut tx, org_id, principal_id, typed)
             .await
             .map_err(|_| internal("a credential check failed"))?
+    } else {
+        false
     };
     if !used {
         let live = sign_in::fail(&mut tx, step).await.map_err(database)?;

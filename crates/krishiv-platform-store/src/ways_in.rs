@@ -13,7 +13,7 @@
 //! `last_used_at` and then the person's row, the other way round.
 //!
 //! **A way in** is a passkey, or a password with a one-time code, or a password inside the enrolment window
-//! (`password_and_second_step`); a passkey (`passkey_only`); a subject of an enabled provider (`oidc_only`).
+//! (`password_and_second_step`, where a passkey or a code counts only if `sign_in.second_steps` allows it); a passkey (`passkey_only`); a subject of an enabled provider (`oidc_only`).
 
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -23,6 +23,52 @@ pub const ADMINS_WOULD_LOSE_ACCESS: &str = "KRISHIV_ADMINS_WOULD_LOSE_ACCESS";
 
 /// `sign_in.methods` where an organization has not set it.
 pub const DEFAULT_METHODS: &str = "password_and_second_step";
+
+/// The key of the second-step methods an organization allows.
+pub const SECOND_STEPS_KEY: &str = "sign_in.second_steps";
+
+/// The class of the refusal of a second step the organization does not allow.
+pub const SECOND_STEP_NOT_ALLOWED: &str = "KRISHIV_SECOND_STEP_NOT_ALLOWED";
+
+/// The second steps an organization can allow, and the default of `sign_in.second_steps`: all of them.
+pub const SECOND_STEPS: [&str; 3] = ["passkey", "totp", "recovery"];
+
+/// Which second steps a person of the organization may enrol and use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Allowed {
+    /// Passkeys.
+    pub passkey: bool,
+    /// The authenticator app's one-time codes.
+    pub totp: bool,
+    /// Recovery codes.
+    pub recovery: bool,
+}
+
+/// The second steps the organization allows: `sign_in.second_steps` under `password_and_second_step`, and all of
+/// them when it is not set or under another method, where the setting means nothing.
+///
+/// # Errors
+/// The database failed.
+pub async fn allowed(conn: &mut PgConnection, org_id: Uuid) -> Result<Allowed, sqlx::Error> {
+    let all = (true, true, true);
+    let (passkey, totp, recovery) = if methods(conn, org_id).await? == DEFAULT_METHODS {
+        sqlx::query_as(
+            "SELECT value::jsonb ? 'passkey', value::jsonb ? 'totp', value::jsonb ? 'recovery' \
+             FROM org_settings WHERE org_id = $1 AND key = 'sign_in.second_steps'",
+        )
+        .bind(org_id)
+        .fetch_optional(conn)
+        .await?
+        .unwrap_or(all)
+    } else {
+        all
+    };
+    Ok(Allowed {
+        passkey,
+        totp,
+        recovery,
+    })
+}
 
 /// The organization's `sign_in.methods`, [`DEFAULT_METHODS`] when it is not set.
 ///
@@ -109,6 +155,30 @@ pub async fn without(
     methods: &str,
     person: Option<Uuid>,
 ) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    query(conn, org_id, methods, None, person).await
+}
+
+/// The organization's admins with no way in if `steps`, the JSON array of a new `sign_in.second_steps`, were
+/// stored. The caller holds the locks of [`lock_admins`].
+///
+/// # Errors
+/// The database failed.
+pub async fn admins_without_allowing(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    steps: &str,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    let methods = methods(conn, org_id).await?;
+    query(conn, org_id, &methods, Some(steps), None).await
+}
+
+async fn query(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    methods: &str,
+    steps: Option<&str>,
+    person: Option<Uuid>,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT p.id, p.name FROM principals p \
          CROSS JOIN LATERAL ( \
@@ -119,6 +189,11 @@ pub async fn without(
                               ON v.org_id = o.org_id AND v.issuer = o.issuer AND v.enabled \
                             WHERE o.org_id = p.org_id AND o.principal_id = p.id) AS oidc \
              FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id) has \
+         CROSS JOIN ( \
+             SELECT coalesce($4::jsonb, \
+                        (SELECT value::jsonb FROM org_settings \
+                         WHERE org_id = $1 AND key = 'sign_in.second_steps'), \
+                        '[\"passkey\", \"totp\", \"recovery\"]'::jsonb) AS steps) allow \
          WHERE p.org_id = $1 AND p.kind = 'person' AND p.state = 'active' \
            AND CASE WHEN $3::uuid IS NULL \
                     THEN EXISTS (SELECT 1 FROM org_role_bindings b \
@@ -127,7 +202,8 @@ pub async fn without(
            AND (CASE $2 \
                         WHEN 'passkey_only' THEN has.passkey \
                         WHEN 'oidc_only' THEN has.oidc \
-                        ELSE has.passkey OR (has.password AND has.totp) \
+                        ELSE (has.passkey AND allow.steps ? 'passkey') \
+                             OR (has.password AND has.totp AND allow.steps ? 'totp') \
                              OR (has.password AND p.enrol_until > clock_timestamp()) \
                     END) IS NOT TRUE \
          ORDER BY p.name_key, p.id",
@@ -135,6 +211,7 @@ pub async fn without(
     .bind(org_id)
     .bind(methods)
     .bind(person)
+    .bind(steps)
     .fetch_all(conn)
     .await
 }

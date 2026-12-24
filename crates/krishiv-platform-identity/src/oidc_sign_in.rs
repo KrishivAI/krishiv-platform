@@ -55,6 +55,7 @@ use krishiv_platform_api::{ApiJson, HttpError};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, RecordTable, write_record,
 };
+use krishiv_platform_store::ways_in;
 use krishiv_platform_types::{
     ApiError, ErrorCode, OidcProviderId, OrgId, PlatformId as _, SupportId,
 };
@@ -438,7 +439,7 @@ pub(crate) async fn sign_in_methods(
         .collect();
     Ok(SignInMethods {
         password: method == PASSWORD_METHOD,
-        passkey: method != OIDC_ONLY && passkeys,
+        passkey: method != OIDC_ONLY && passkeys && ways_in::allowed(conn, org_id).await?.passkey,
         oidc,
         device: true,
     })

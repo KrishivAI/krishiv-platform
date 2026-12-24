@@ -38,7 +38,7 @@ use krishiv_platform_store::records::audit::{
     RecordTable, write_record,
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
 use sha2::{Digest as _, Sha256};
@@ -48,7 +48,7 @@ use crate::auth::{self, PasskeyChallenge, PasskeyResponse, SignIn, SignInState};
 use crate::authn::{Signed, cookie};
 use crate::credential::passkey::{self, Party, PasskeyError, SignInOutcome};
 use crate::me::{self, Enrolled, NewPasskey};
-use crate::own::{Context, session_required, signed};
+use crate::own::{Context, second_step_not_allowed, session_required, signed};
 use crate::routes::{
     AuthApi, Caller, action, commit, failed_sign_in, field, internal, signed_in, store_failure,
 };
@@ -348,6 +348,13 @@ async fn register_begin(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, org_id)
+            .await
+            .map_err(database)?
+            .passkey
+        {
+            return Err(second_step_not_allowed());
+        }
         let challenge = passkey::register_begin(tx, party, org_id, principal_id)
             .await
             .map_err(refusal)?;
@@ -412,6 +419,13 @@ async fn register_finish(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, caller.org_id)
+            .await
+            .map_err(database)?
+            .passkey
+        {
+            return Err(second_step_not_allowed());
+        }
         let registered = match passkey::register_finish(tx, party, &caller, &body, &origin).await {
             Ok(registered) => registered,
             Err(e) => {
@@ -551,6 +565,10 @@ async fn finish_error(tx: TenantTx, error: PasskeyError) -> HttpError {
         return e;
     }
     refusal(error)
+}
+
+fn database(error: sqlx::Error) -> HttpError {
+    store_failure(&StoreError::Database(error))
 }
 
 /// The answer to a request whose session ended while it ran: as to one with no session.
