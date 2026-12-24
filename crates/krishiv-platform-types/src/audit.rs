@@ -236,6 +236,9 @@ const COMPUTE_POLICY: &[AuditField] = &[
     plain("profiles_allowed"),
 ];
 
+/// The mode, and an entry a change added, removed or relabelled.
+const NETWORK_ALLOWLIST: &[AuditField] = &[plain("mode"), plain("entries")];
+
 /// A field that is no secret.
 const fn plain(name: &'static str) -> AuditField {
     AuditField {
@@ -430,6 +433,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
+    changing(
+        "network.allowlist.update",
+        &["put_network_allowlist"],
+        NETWORK_ALLOWLIST,
+    ),
     action("network.connection.refused", &[]),
     action("notebook_session.create", &["create_notebook_session"]),
     action("notebook_session.delete", &["delete_notebook_session"]),

@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use krishiv_platform_store::queue::housekeeping::Housekeeping;
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::denials::{
-    Denial, RefusalKey, Verdict, add_refusal_count, count_denial,
+    CountSender, Denial, RefusalCount, RefusalKey, Verdict, add_refusal_counts, count_denial,
 };
 use krishiv_platform_store::records::records_work;
 use krishiv_platform_store::roles::Role;
@@ -674,24 +674,38 @@ async fn router_refusals_and_counts_give_per_address_and_many_sources_summaries(
     .await?;
     let minute = Timestamp::from_second(minute)?;
     let mut tx = db.store.workspace(org, ws[0]).await?;
-    add_refusal_count(&mut tx, RefusalKey::Name { name: "ep" }, minute, 7).await?;
-    add_refusal_count(
-        &mut tx,
-        RefusalKey::Address {
-            source_address: addresses[3],
-            name: "ep",
-        },
+    let sender = CountSender {
+        router_id: "router-a",
+        incarnation: 1,
+    };
+    let count = |key, minute, count| RefusalCount {
+        key,
+        sent_minute: minute,
         minute,
-        5,
-    )
-    .await?;
+        count,
+    };
+    let name = RefusalKey::Name { name: "ep" };
+    let message = [
+        count(name, minute, 7),
+        count(
+            RefusalKey::Address {
+                source_address: addresses[3],
+                name: "ep",
+            },
+            minute,
+            5,
+        ),
+    ];
+    assert_eq!(add_refusal_counts(&mut tx, sender, &message).await?, 2);
+    // Sent again after a lost answer: nothing is added.
+    assert_eq!(add_refusal_counts(&mut tx, sender, &message).await?, 0);
     // Refused: no count, or a minute that does not start a minute.
     for (n, at) in [
         (0, minute),
         (1, minute + jiff::SignedDuration::from_secs(1)),
     ] {
         assert!(matches!(
-            add_refusal_count(&mut tx, RefusalKey::Name { name: "ep" }, at, n).await,
+            add_refusal_counts(&mut tx, sender, &[count(name, at, n)]).await,
             Err(StoreError::Refused(_))
         ));
     }

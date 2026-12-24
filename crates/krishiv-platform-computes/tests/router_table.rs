@@ -4,6 +4,7 @@
 
 use std::error::Error;
 
+use krishiv_platform_computes::allowlist::{self, Allowlist, Entry, Mode, Network};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::router_table::publish;
 use krishiv_platform_testkit::TestDb;
@@ -192,5 +193,125 @@ async fn a_job_or_pipeline_compute_has_no_router_name() -> TestResult {
         assert_eq!(after(&db, key, None).await?, 0, "{kind}");
     }
     assert_eq!(counter(&db).await?, 0);
+    Ok(())
+}
+
+/// Saves `mode` and `networks` as the workspace's list.
+async fn save(
+    db: &TestDb,
+    key: ComputeKey,
+    mode: Mode,
+    networks: &[&str],
+) -> Result<Allowlist, Box<dyn Error>> {
+    let entries = networks
+        .iter()
+        .map(|n| {
+            Ok(Entry {
+                network: Network::parse(n)?,
+                label: format!("for {n}"),
+            })
+        })
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    allowlist::lock(&mut tx, key.org_id, key.workspace_id).await?;
+    let by = Uuid::new_v4();
+    let stored =
+        allowlist::replace(&mut tx, key.org_id, key.workspace_id, mode, &entries, by).await?;
+    tx.commit().await?;
+    Ok(stored)
+}
+
+#[tokio::test]
+async fn a_saved_allowlist_reaches_every_row_of_its_workspace_only() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "shared").await?;
+    let other = compute(&db, "shared").await?;
+    after(&db, key, None).await?;
+    after(&db, other, None).await?;
+    let before = changes(&db, 0).await?;
+    assert!(
+        before
+            .iter()
+            .all(|c| c.2.as_ref().is_some_and(|r| r["allowlist_ref"].is_null()))
+    );
+
+    let stored = save(&db, key, Mode::Allowlist, &["2001:db8::/32", "10.0.0.0/8"]).await?;
+    assert_eq!(stored.version, 1);
+    let id = stored.id.ok_or("a saved list has an id")?.to_string();
+    let now = changes(&db, 6).await?;
+    assert_eq!(now.iter().map(|c| c.0).collect::<Vec<_>>(), [7, 8, 9]);
+    for (_, name, row) in &now {
+        let row = row.as_ref().ok_or("a put")?;
+        assert_eq!(
+            row["workspace_id"],
+            json!(key.workspace_id.to_string()),
+            "{name}"
+        );
+        assert_eq!(
+            row["allowlist_ref"],
+            json!({"id": id, "version": 1, "mode": "allowlist", "cidrs": ["10.0.0.0/8", "2001:db8::/32"]})
+        );
+        // The rest of the row stays.
+        assert_eq!(row["state"], json!("stopped"));
+    }
+    // The compute's own writer agrees with the rows the save wrote.
+    assert_eq!(after(&db, key, None).await?, 0);
+
+    let again = save(&db, key, Mode::Off, &["10.0.0.0/8"]).await?;
+    assert_eq!((again.version, again.id), (2, stored.id));
+    assert_eq!(again.entries.len(), 1);
+    let last = changes(&db, 9).await?;
+    assert_eq!(last.len(), 3);
+    assert!(last.iter().all(|c| c.2.as_ref().is_some_and(|r| {
+        r["allowlist_ref"]
+            == json!({"id": id, "version": 2, "mode": "off", "cidrs": ["10.0.0.0/8"]})
+    })));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_entry_that_stays_keeps_who_added_it() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "shared").await?;
+    save(&db, key, Mode::Allowlist, &["10.0.0.0/8"]).await?;
+    let who = async || -> Result<Vec<(String, Uuid)>, Box<dyn Error>> {
+        let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+        let rows = sqlx::query_as(
+            "SELECT cidr::text, created_by FROM network_allowlist_entries ORDER BY cidr",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    };
+    let first = who().await?;
+    save(&db, key, Mode::Allowlist, &["10.0.0.0/8", "192.0.2.0/24"]).await?;
+    let second = who().await?;
+    assert_eq!(second.len(), 2);
+    assert_eq!(second.first(), first.first());
+    assert_ne!(second.get(1).map(|e| e.1), first.first().map(|e| e.1));
+    Ok(())
+}
+
+/// The save waits for a writer that has read the old list, then rewrites its rows: the saved list is last.
+#[tokio::test]
+async fn a_writer_that_read_the_old_list_never_outlives_the_save() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "shared").await?;
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    // The compute's first rows, with no list yet, not committed.
+    assert_eq!(publish(&mut tx, &key).await?, 3);
+    let saving = save(&db, key, Mode::PrivateLinkOnly, &[]);
+    tokio::pin!(saving);
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(300), &mut saving).await;
+    assert!(waited.is_err(), "the save waits for the writer");
+    tx.commit().await?;
+    saving.await?;
+    let last = changes(&db, 3).await?;
+    assert_eq!(last.len(), 3, "the save found every row");
+    assert!(last.iter().all(|c| {
+        c.2.as_ref()
+            .is_some_and(|r| r["allowlist_ref"]["mode"] == json!("private_link_only"))
+    }));
     Ok(())
 }

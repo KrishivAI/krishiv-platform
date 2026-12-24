@@ -63,14 +63,14 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- and `pd_<w>` its deployment.
         -- The jobs module: `job_<w>` a job, `jobv_<w>` its version, `run_<w>` a run.
         -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
-        -- `brs_<w>` a branch with no table yet (the own insert's).
+        -- `brs_<w>` a branch with no table yet (the own insert's). `al_<w>` is its allowlist (RT-T3).
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
                            ('pt', '10'), ('pd', '11'),
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
-                           ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a')) AS k (p, n),
+                           ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a'), ('al', '1b')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -288,6 +288,27 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO workspace_agent_settings (org_id, workspace_id) VALUES ({org}, {ws}) '
          'ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = workspace_agent_settings.version + 1',
          'set_at = now()', false, NULL, false, NULL),
+        -- The workspace's allowlist (RT-T3): one per workspace, so its own-scope insert is an upsert too.
+        ('network_allowlists', 'org_id', 'workspace',
+         'INSERT INTO network_allowlists (org_id, workspace_id, id, mode, updated_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''off'', gen_random_uuid()) '
+         'ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = network_allowlists.version + 1',
+         'updated_at = now()', false, NULL, false, NULL),
+        -- In `al_wa`, the own scope's list.
+        ('network_allowlist_entries', 'org_id', 'workspace',
+         'INSERT INTO network_allowlist_entries (org_id, workspace_id, allowlist_id, cidr, created_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000ea1'', ''198.51.100.0/24'', gen_random_uuid())',
+         'label = ''renamed''', false, NULL, false, NULL),
+        -- What the router reports (RT-T3): a count's receipt and an hour's bytes.
+        ('router_count_receipts', 'org_id', 'workspace',
+         'INSERT INTO router_count_receipts (org_id, workspace_id, router_id, incarnation, minute, key_hash) '
+         'VALUES ({org}, {ws}, ''probe'', 1, now(), decode(repeat(''00'', 32), ''hex''))',
+         'received_at = now()', false, NULL, false, NULL),
+        ('router_bytes', 'org_id', 'workspace',
+         'INSERT INTO router_bytes (org_id, workspace_id, id, period_start, copy_id, incarnation, compute_id, path, '
+         'bytes_in, bytes_out, connections) VALUES ({org}, {ws}, repeat(''1'', 32), to_timestamp(0), ''r'', 1, '
+         'gen_random_uuid(), ''public'', 1, 1, 1)',
+         'received_at = now()', false, NULL, false, NULL),
         ('console_statements', 'org_id', 'workspace',
          'WITH c AS (INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, '
          'profile, backend, spark_version, owner_principal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), '
@@ -868,6 +889,12 @@ BEGIN
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('cm_' || w)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO network_allowlists (org_id, workspace_id, id, mode, updated_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('al_' || w), 'allowlist', tap_tests.id('pa')
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO network_allowlist_entries (org_id, workspace_id, allowlist_id, cidr, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('al_' || w), '192.0.2.0/24', tap_tests.id('pa')
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, session_id,
                                     operation_id, idempotency_key, request_hash, expires_at)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), 'console', tap_tests.id('cm_' || w),
@@ -919,6 +946,14 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 1, 'run.state'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO router_count_receipts (org_id, workspace_id, router_id, incarnation, minute, key_hash)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'r', 1, now(), decode(repeat('00', 32), 'hex')
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO router_bytes (org_id, workspace_id, id, period_start, copy_id, incarnation, compute_id, path,
+                              bytes_in, bytes_out, connections)
+    SELECT tap_tests.id(o), tap_tests.id(w), repeat('0', 32), to_timestamp(0), 'r', 1, tap_tests.id('cm_' || w),
+           'public', 1, 1, 1
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO idempotency_keys (org_id, principal_id, key, request_hash, state, reservation_id, lease_until)
     SELECT tap_tests.id(o), gen_random_uuid(), o, decode(repeat('00', 32), 'hex'), 'reserved', gen_random_uuid(),

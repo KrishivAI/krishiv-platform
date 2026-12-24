@@ -7256,6 +7256,150 @@
         ],
         "type": "object"
       },
+      "NetworkAllowlist": {
+        "description": "The workspace's network allowlist.",
+        "properties": {
+          "entries": {
+            "description": "The networks, in order of address. Kept, and not asked, in the other two modes.",
+            "items": {
+              "$ref": "#/components/schemas/NetworkAllowlistEntry"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/NetworkAllowlistMode",
+            "description": "What a public connection needs."
+          },
+          "version": {
+            "description": "The list's version, also the `ETag`; 0 before the first save.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "entries",
+          "version"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistEntry": {
+        "additionalProperties": false,
+        "description": "One network of the list.",
+        "properties": {
+          "cidr": {
+            "description": "An IPv4 or IPv6 network, as `203.0.113.0/24` or `2001:db8::/32`; a bare address is that one host, and is\nanswered with its prefix. No bits may be set after the prefix.",
+            "type": "string"
+          },
+          "label": {
+            "description": "A note on it, at most 100 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cidr"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistMode": {
+        "anyOf": [
+          {
+            "enum": [
+              "off",
+              "allowlist",
+              "private_link_only"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "`mode`: what a public connection needs.",
+        "x-krishiv-open": true
+      },
+      "NetworkAllowlistPut": {
+        "additionalProperties": false,
+        "description": "A whole new list.",
+        "properties": {
+          "confirm": {
+            "description": "`true` to save an empty list in mode `allowlist`, which refuses every public connection.",
+            "type": "boolean"
+          },
+          "entries": {
+            "description": "The networks, at most 200, each once.",
+            "items": {
+              "$ref": "#/components/schemas/NetworkAllowlistEntry"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "description": "What a public connection needs.",
+            "enum": [
+              "off",
+              "allowlist",
+              "private_link_only"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          }
+        },
+        "required": [
+          "mode",
+          "entries"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistTest": {
+        "additionalProperties": false,
+        "description": "An address to check.",
+        "properties": {
+          "address": {
+            "description": "An IPv4 or IPv6 address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistTested": {
+        "description": "What the saved list does with a public connection from the address.",
+        "properties": {
+          "address": {
+            "description": "The address, in its one form.",
+            "type": "string"
+          },
+          "allowed": {
+            "description": "Whether the list lets it in.",
+            "type": "boolean"
+          },
+          "matched": {
+            "description": "The narrowest entry that holds the address, whatever the mode; null when none does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/NetworkAllowlistMode",
+            "description": "The mode it was checked in."
+          },
+          "version": {
+            "description": "The list's version.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address",
+          "allowed",
+          "mode",
+          "version"
+        ],
+        "type": "object"
+      },
       "NewAlertRule": {
         "additionalProperties": false,
         "description": "The body of a create.",
@@ -31755,6 +31899,259 @@
           }
         },
         "summary": "Ends a membership: the row and the member's preferences go; the audit record is the history.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/network/allowlist": {
+      "get": {
+        "operationId": "get_network_allowlist",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkAllowlist"
+                }
+              }
+            },
+            "description": "The list.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's network allowlist: the mode and the networks that may connect to its computes; mode `off` and version 0 before the first save.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "put_network_allowlist",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkAllowlistPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkAllowlist"
+                }
+              }
+            },
+            "description": "The list.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replaces the whole network allowlist; open connections are never cut. `If-Match` takes the `version` (stale: `412`). An empty list in mode `allowlist` needs `confirm: true`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/network/allowlist:test": {
+      "post": {
+        "operationId": "test_network_allowlist",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkAllowlistTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkAllowlistTested"
+                }
+              }
+            },
+            "description": "What the list does with the address.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the saved network allowlist lets a public connection from an address in. Changes nothing.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"
