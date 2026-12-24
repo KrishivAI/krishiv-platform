@@ -11,9 +11,10 @@
 //! - **The size.** The member row's size from the install's size list, CPU in thousandths of a core.
 //! - **The trust** (CS13 (2)). A server certificate of the install authority's server key whose one DNS name is the
 //!   member's [`server_name`], so every caller checks this member's certificate and no other; the client trust
-//!   anchor is the program issuing certificate ([`Authority::member_trust`] with [`ADMIN_TRUST`], whose settings go in
-//!   the engine configuration and whose word the member's row records); the verification keys and the member's compute-internal token come from the
-//!   [`MemberCredentials`]. The certificate is kept per member in memory and issued again when 14 days of it are
+//!   anchor is the program issuing certificate. The settings in the engine configuration come from
+//!   [`Authority::member_trust`] with the trust the member's row records ([`ADMIN_TRUST`] for a new row; a row without
+//!   one is configured as [`AdminTrust::Both`]). The verification keys and the member's compute-internal token come
+//!   from the [`MemberCredentials`]. The certificate is kept per member in memory and issued again when 14 days of it are
 //!   left ([`RENEW_LEFT`]) or after a restart of `platformd` (the next pass then renews the member's material in
 //!   place), so [`Specs::trust_version`] signs at most once per member per renewal.
 //! - **No refusal causes** outside the compute row: the open edition has no admin run state and no organisation
