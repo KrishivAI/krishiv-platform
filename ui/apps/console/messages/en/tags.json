@@ -26,6 +26,7 @@
   "keyHelp": "The key cannot be changed later. Capital and small letters count as the same.",
   "keyRequired": "Give the tag a key.",
   "keyShape": "A key has no = or / and no control characters.",
+  "keyReserved": "Keys that start with krishiv. are reserved. Pick another key.",
   "keyTooLong": "A key has at most 255 characters.",
   "valuesLabel": "Allowed values (optional)",
   "valuesHelp": "One on each line, at most 100. With none, the tag takes no value.",

@@ -19,6 +19,7 @@ export const colAt = (): string => msg("tags-assign", "colAt", "When");
 export const colActions = (): string => msg("tags-assign", "colActions", "Actions");
 export const whole = (): string => msg("tags-assign", "whole", "All of it");
 export const none = (): string => msg("tags-assign", "none", "None");
+export const reserved = (): string => msg("tags-assign", "reserved", "This tag is reserved. You cannot put it on data or take it off here.");
 export const change = (): string => msg("tags-assign", "change", "Change value");
 export const remove = (): string => msg("tags-assign", "remove", "Take off");
 export const actionOn = (values: { action: string | number; place: string | number }): string => msg("tags-assign", "actionOn", "{action}: {place}", values);

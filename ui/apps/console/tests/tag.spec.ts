@@ -208,6 +208,13 @@ test("a tag without values has no value to choose or change", async ({ page }) =
   await expect(page.getByRole("form").getByRole("combobox")).toHaveCount(0);
 });
 
+test("a reserved tag's page offers no action", async ({ page }) => {
+  await open(page, { [`GET ${W}/tags/tag_level`]: { json: { ...TAGS.items[0], key: "krishiv.certification" } } });
+  await expect(page.getByText("This tag is reserved.")).toBeVisible();
+  await expect(row(page, "order")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Put on data|Change value|Take off)/ })).toHaveCount(0);
+});
+
 test("no data, a list that stops early, more of it, and no such tag are said", async ({ page }) => {
   const overrides: Overrides = { [`GET ${LIST}`]: { json: { items: [] } } };
   await open(page, overrides);

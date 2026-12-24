@@ -33,6 +33,7 @@ export const keyLabel = (): string => msg("tags", "keyLabel", "Key");
 export const keyHelp = (): string => msg("tags", "keyHelp", "The key cannot be changed later. Capital and small letters count as the same.");
 export const keyRequired = (): string => msg("tags", "keyRequired", "Give the tag a key.");
 export const keyShape = (): string => msg("tags", "keyShape", "A key has no = or / and no control characters.");
+export const keyReserved = (): string => msg("tags", "keyReserved", "Keys that start with krishiv. are reserved. Pick another key.");
 export const keyTooLong = (): string => msg("tags", "keyTooLong", "A key has at most 255 characters.");
 export const valuesLabel = (): string => msg("tags", "valuesLabel", "Allowed values (optional)");
 export const valuesHelp = (): string => msg("tags", "valuesHelp", "One on each line, at most 100. With none, the tag takes no value.");

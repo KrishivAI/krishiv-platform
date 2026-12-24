@@ -9,6 +9,7 @@ import {
   DESCRIPTION_MAX,
   type Draft,
   draftOf,
+  isReserved,
   KEY_MAX,
   matching,
   notDeleted,
@@ -57,6 +58,14 @@ describe("problems", () => {
   it("refuses a long description", () => {
     expect(problems(draft({ description: "d".repeat(DESCRIPTION_MAX + 1) }))).toHaveProperty("description");
   });
+});
+
+it("keeps the keys of the server's own tags apart", () => {
+  for (const key of ["krishiv.certification", " KRISHIV.team "]) {
+    expect(isReserved(key)).toBe(true);
+    expect(problems(draft({ key })).key).toContain("reserved");
+  }
+  for (const key of ["krishiv", "krishivs.team", "team.krishiv."]) expect(problems(draft({ key }))).toEqual({});
 });
 
 describe("what is sent", () => {

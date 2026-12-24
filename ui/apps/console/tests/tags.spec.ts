@@ -227,6 +227,24 @@ test("another person's change is read again, without closing the form", async ({
   await expect(page.getByLabel("Key")).toHaveValue("region");
 });
 
+test("a reserved tag is not in the list, and its key is refused", async ({ page }) => {
+  const own = { ...LEVEL, id: "tag_cert", key: "krishiv.certification" };
+  const overrides: Overrides = { [`GET ${W}/tags`]: { json: { items: [own, TEAM] } } };
+  const stubs = await open(page, overrides);
+  await expect(row(page, TEAM.key)).toBeVisible();
+  await expect(row(page, own.key)).toHaveCount(0);
+  await page.getByRole("button", { name: "New tag" }).click();
+  const form = page.getByRole("form", { name: "New tag" });
+  await form.getByLabel("Key").fill("Krishiv.team");
+  await form.getByRole("button", { name: "Make tag" }).click();
+  await expect(form.getByText("Keys that start with krishiv. are reserved.")).toBeVisible();
+  expect(sentTo(stubs, "POST", `${W}/tags`)).toHaveLength(0);
+
+  overrides[`GET ${W}/tags`] = { json: { items: [own] } };
+  await page.reload();
+  await expect(page.getByText("No tags yet")).toBeVisible();
+});
+
 test("no tags and no list are said", async ({ page }) => {
   const overrides: Overrides = { [`GET ${W}/tags`]: { json: { items: [] } } };
   await open(page, overrides);

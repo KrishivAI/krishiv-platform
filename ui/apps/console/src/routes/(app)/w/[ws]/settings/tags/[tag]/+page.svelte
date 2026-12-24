@@ -23,7 +23,7 @@
   import More from "#lib/states/More.svelte";
   import { kindText, placeOf, removeRefusal, type TagAssignment, targetOf } from "#lib/tags/assign.ts";
   import AssignForm from "#lib/tags/AssignForm.svelte";
-  import { ownerText } from "#lib/tags/model.ts";
+  import { isReserved, ownerText } from "#lib/tags/model.ts";
   import { assignmentsQuery, tagPageKeys, tagQuery, unassignTag } from "#lib/tags/queries.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
@@ -34,6 +34,7 @@
 
   const one = createQuery(() => tagQuery(ws, id));
   const tag = $derived(one.data);
+  const reserved = $derived(tag !== undefined && isReserved(tag.key));
   const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
   const list = createInfiniteQuery(() => assignmentsQuery(ws, id));
   const places = $derived((list.data?.pages ?? []).flatMap((p) => p.items));
@@ -114,15 +115,18 @@
         <h1>{tag.key}</h1>
         {#if tag.description}<p class="sub">{tag.description}</p>{/if}
       </div>
-      <div class="actions">
-        <button class="k-btn k-btn--primary" type="button" bind:this={assignButton} onclick={(e) => show(e, {})}>
-          <Icon name="plus" />
-          {m.assign()}
-        </button>
-      </div>
+      {#if !reserved}
+        <div class="actions">
+          <button class="k-btn k-btn--primary" type="button" bind:this={assignButton} onclick={(e) => show(e, {})}>
+            <Icon name="plus" />
+            {m.assign()}
+          </button>
+        </div>
+      {/if}
     </div>
     <div class="tg-head">
       <p>{m.ownedBy({ who: ownerText(tag) })}</p>
+      {#if reserved}<p>{m.reserved()}</p>{/if}
       {#if tag.allowed_values.length === 0}
         <p>{tags.noValues()}</p>
       {:else}
@@ -185,7 +189,7 @@
           <th>{m.colValue()}</th>
           <th>{m.colBy()}</th>
           <th>{m.colAt()}</th>
-          <th>{m.colActions()}</th>
+          {#if !reserved}<th>{m.colActions()}</th>{/if}
         </tr>
       </thead>
       <tbody>
@@ -200,12 +204,14 @@
             <td data-label={m.colValue()}>{a.value ?? m.none()}</td>
             <td data-label={m.colBy()}>{a.assigned_by.name ?? a.assigned_by.id}</td>
             <td data-label={m.colAt()}>{date.format(Date.parse(a.assigned_at))}</td>
-            <td data-label={m.colActions()}>
-              <div class="tg-acts">
-                {#if withValues}{@render act(m.change(), a, (e) => show(e, { at: a }))}{/if}
-                {@render act(m.remove(), a, () => ask(a))}
-              </div>
-            </td>
+            {#if !reserved}
+              <td data-label={m.colActions()}>
+                <div class="tg-acts">
+                  {#if withValues}{@render act(m.change(), a, (e) => show(e, { at: a }))}{/if}
+                  {@render act(m.remove(), a, () => ask(a))}
+                </div>
+              </td>
+            {/if}
           </tr>
         {/each}
       </tbody>

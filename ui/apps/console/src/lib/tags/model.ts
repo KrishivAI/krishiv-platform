@@ -41,11 +41,18 @@ export function valuesOf(text: string, keep: readonly string[] = []): string[] {
     .filter((v) => v !== "");
 }
 
+/**
+ * Whether the server keeps this key for itself, as it does `krishiv.certification`. Nobody can make, change, delete or
+ * put on such a tag here, so the list leaves it out. As on the server, capital and small letters count as the same.
+ */
+export const isReserved = (key: string): boolean => key.trim().toLowerCase().startsWith("krishiv.");
+
 function keyProblem(typed: string): string | undefined {
   const key = typed.trim();
   if (key === "") return m.keyRequired();
   // eslint-disable-next-line no-control-regex -- the server refuses control characters in a key
   if (/[=/\u0000-\u001f\u007f-\u009f]/.test(key)) return m.keyShape();
+  if (isReserved(key)) return m.keyReserved();
   return length(key) > KEY_MAX ? m.keyTooLong() : undefined;
 }
 

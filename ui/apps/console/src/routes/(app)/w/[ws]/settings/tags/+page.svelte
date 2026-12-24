@@ -15,7 +15,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/tags.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { matching, notDeleted, ownerText, type Tag } from "#lib/tags/model.ts";
+  import { isReserved, matching, notDeleted, ownerText, type Tag } from "#lib/tags/model.ts";
   import { deleteTag, tagsKey, tagsQuery } from "#lib/tags/queries.ts";
   import TagForm from "#lib/tags/TagForm.svelte";
   import Empty from "#lib/states/Empty.svelte";
@@ -30,7 +30,7 @@
   $effect(() => getLive()?.watch(["tag.create", "tag.update", "tag.delete"]));
 
   const list = createInfiniteQuery(() => tagsQuery(ws));
-  const tags = $derived((list.data?.pages ?? []).flatMap((p) => p.items));
+  const tags = $derived((list.data?.pages ?? []).flatMap((p) => p.items).filter((t) => !isReserved(t.key)));
   let search = $state("");
   const shown = $derived(matching(tags, search));
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
@@ -137,7 +137,7 @@
     <Loading lines={4} />
   {:else if list.isError && !list.isFetchNextPageError && tags.length === 0}
     <ErrorState error={list.error} read onRetry={() => list.refetch()} />
-  {:else if tags.length === 0}
+  {:else if tags.length === 0 && !list.hasNextPage}
     <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="layers" />
   {:else}
     <div class="tg-search">

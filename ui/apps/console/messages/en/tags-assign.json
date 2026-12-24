@@ -12,6 +12,7 @@
   "colActions": "Actions",
   "whole": "All of it",
   "none": "None",
+  "reserved": "This tag is reserved. You cannot put it on data or take it off here.",
   "change": "Change value",
   "remove": "Take off",
   "actionOn": "{action}: {place}",

@@ -16,7 +16,7 @@ Select **New tag** and fill in:
 
 | Field | Rule |
 |---|---|
-| Key | At most 255 characters, without `=` or `/`. Unique in the workspace; capital and small letters count as the same. It cannot be changed later |
+| Key | At most 255 characters, without `=` or `/`. Unique in the workspace; capital and small letters count as the same. It cannot be changed later. Keys that start with `krishiv.` are reserved: the console does not list such tags |
 | Allowed values | One on each line, at most 100. With none, the tag takes no value |
 | Description | At most 2,000 characters. Everyone who may use the tag reads it |
 

@@ -26,6 +26,7 @@
   "keyHelp": "[Thé kéý çáññöt bé çháñgéd látér. Çápîtál áñd šmáll léttérš çöüñt áš thé šámé. ·····························]",
   "keyRequired": "[Gîvé thé tág á kéý. ······]",
   "keyShape": "[Å kéý háš ñö = ör / áñd ñö çöñtröl çháráçtérš. ·················]",
+  "keyReserved": "[Kéýš thát štárt wîth krîšhîv. áré réšérvéd. Pîçk áñöthér kéý. ·······················]",
   "keyTooLong": "[Å kéý háš át möšt 255 çháráçtérš. ············]",
   "valuesLabel": "[Ållöwéd válüéš (öptîöñál) ········]",
   "valuesHelp": "[Öñé öñ éáçh lîñé, át möšt 100. Wîth ñöñé, thé tág tákéš ñö válüé. ························]",
