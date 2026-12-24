@@ -466,8 +466,8 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
     let (fake, address) = fake::serve().await?;
     let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
     fake.lock().admin = fake::Admin {
-        revision: 4,
-        member_id: "ignored below 5".into(),
+        revision: 5,
+        member_id: "ignored below 6".into(),
         not_ready: true,
         ..fake::Admin::default()
     };
@@ -476,12 +476,12 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
         admin.version().await?,
         Version {
             version: "0.3.1".into(),
-            admin_v1_revision: 4,
+            admin_v1_revision: 5,
             member_id: None,
         }
     );
     fake.lock().admin = fake::Admin {
-        revision: 5,
+        revision: 6,
         member_id: String::new(),
         not_ready: false,
         ..fake::Admin::default()
