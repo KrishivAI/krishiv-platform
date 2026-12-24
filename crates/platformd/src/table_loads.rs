@@ -132,6 +132,7 @@ impl LoadSeat for Seat {
                 ));
             };
             let Self { api, place } = *self;
+            let file = load.file;
             let load = TableLoad {
                 owner: place.owner,
                 compute_id: place.compute_id,
@@ -142,21 +143,34 @@ impl LoadSeat for Seat {
                 start_time: Duration::min(load.start_time, LOAD_START_MAX),
                 time: load.time,
             };
-            end(run_load(&api, load).await)
+            end(run_load(&api, load).await, &file)
         })
     }
 }
 
-fn end(end: LoadEnd) -> EngineEnd {
+/// The end as the catalog takes it. The caller reads the engine's message, so it does not name the copy `file`.
+fn end(end: LoadEnd, file: &str) -> EngineEnd {
     match end {
         LoadEnd::Succeeded { rows } => EngineEnd::Succeeded { rows },
         LoadEnd::NotRun(refusal) => EngineEnd::NotRun(refusal),
         LoadEnd::Failed(failure) => EngineEnd::Failed {
             class: Some(failure.class).filter(|class| !class.is_empty()),
-            message: failure.message,
+            message: without_path(&failure.message, file),
         },
         LoadEnd::Unknown { over, cause } => EngineEnd::Unknown { over, cause },
     }
+}
+
+/// `message` with "the file" for the path of this machine's copy, which is not the caller's to know.
+fn without_path(message: &str, file: &str) -> String {
+    if file.is_empty() {
+        return message.to_owned();
+    }
+    ["file://", "file:", ""]
+        .iter()
+        .fold(message.to_owned(), |message, scheme| {
+            message.replace(&format!("{scheme}{file}"), "the file")
+        })
 }
 
 /// The engine's plan of `load`; `None` for columns no engine takes, which the request's check refuses first.
@@ -275,6 +289,25 @@ mod tests {
             scale: 0,
         };
         assert!(plan(&append(wide)).is_none());
+    }
+
+    #[test]
+    fn an_engine_message_does_not_name_the_copy() {
+        for (message, shown) in [
+            (
+                "bad row in file:///files/.load/a, line 2",
+                "bad row in the file, line 2",
+            ),
+            ("cannot read file:/files/.load/a", "cannot read the file"),
+            (
+                "'/files/.load/a' is not Parquet",
+                "'the file' is not Parquet",
+            ),
+            ("division by zero", "division by zero"),
+        ] {
+            assert_eq!(without_path(message, "/files/.load/a"), shown);
+        }
+        assert_eq!(without_path("division by zero", ""), "division by zero");
     }
 
     #[test]
