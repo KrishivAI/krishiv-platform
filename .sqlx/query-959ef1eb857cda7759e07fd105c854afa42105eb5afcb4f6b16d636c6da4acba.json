@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT holder_id, (extract(epoch FROM full_at - clock_timestamp()) * 1000000)::bigint AS \"full_in_us!\" FROM request_budgets WHERE org_id = $1 AND holder_id = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "holder_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "request_budgets",
+            "name": "holder_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_in_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "959ef1eb857cda7759e07fd105c854afa42105eb5afcb4f6b16d636c6da4acba"
+}
