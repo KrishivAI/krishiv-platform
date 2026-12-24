@@ -1008,6 +1008,49 @@ async fn a_table_without_a_snapshot_is_healthy() -> TestResult {
     Ok(())
 }
 
+/// The statistics and the health count every row, so a table with a row filter gives them to nobody, its admin
+/// included.
+#[tokio::test]
+async fn the_stats_and_the_health_of_a_table_with_a_row_filter_are_refused() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let path = format!("tables/{table}/stats");
+    assert_eq!(w.get(w.boss, &path).await?.0, 200);
+    let tag = Uuid::new_v4();
+    w.run(
+        "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'region', 'region', gen_random_uuid(), gen_random_uuid())",
+        tag,
+    )
+    .await?;
+    w.run(
+        "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'row_filter', 'true', gen_random_uuid())",
+        tag,
+    )
+    .await?;
+    let health = format!("tables/{table}/health");
+    // The policy alone, on no table, refuses nothing.
+    assert_eq!(w.get(w.boss, &path).await?.0, 200);
+    assert_eq!(w.get(w.boss, &health).await?.0, 200);
+    w.run(
+        &format!(
+            "INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'table', '{table}', gen_random_uuid())"
+        ),
+        tag,
+    )
+    .await?;
+    let (status, _, body) = w.get(w.boss, &path).await?;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(w.traces().await?, ["table.read denied"]);
+    let (status, _, body) = w.get(w.boss, &health).await?;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body.get("data_files"), None, "{body}");
+    assert_eq!(w.traces().await?, ["table.read denied"; 2]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_mute_takes_manage_keeps_its_first_time_and_leaves_a_record() -> TestResult {
     let w = world().await?;

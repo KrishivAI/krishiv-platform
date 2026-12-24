@@ -157,8 +157,8 @@ impl Fixture {
     }
 }
 
-/// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog, the workspace's cleanup
-/// settings, and a table when `table` is true.
+/// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog with a policy, a
+/// certification, the workspace's cleanup settings, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -231,6 +231,24 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(ws)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
+         SELECT $1, $2, gen_random_uuid(), id, 'mask', 'NULL', $3 FROM tags WHERE workspace_id = $2",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
+         VALUES ($1, $2, 'view', gen_random_uuid()::text, 'certified', 'checked', $3)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -273,7 +291,9 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     for table in [
         "saved_queries",
         "maintenance_policies",
+        "certifications",
         "tag_assignments",
+        "tag_policies",
         "tags",
         "objects",
         "schemas",

@@ -26,7 +26,9 @@ use krishiv_platform_catalog::iceberg::commit::route::{
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
-use krishiv_platform_catalog::iceberg::gate::{Gate, Object, Verb, View, ViewFuture};
+use krishiv_platform_catalog::iceberg::gate::{
+    Gate, Object, PolicedFuture, Verb, View, ViewFuture,
+};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_catalog::iceberg::store;
 use krishiv_platform_catalog::iceberg::store::TableRow;
@@ -69,6 +71,16 @@ impl View for Open {
 impl Gate for Open {
     fn view<'a>(&'a self, _: &'a Caller, _: Uuid) -> ViewFuture<'a> {
         Box::pin(async move { Ok(Some(Box::new(Open) as Box<dyn View>)) })
+    }
+
+    fn policed<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Caller,
+        _: Uuid,
+        _: Object<'a>,
+    ) -> PolicedFuture<'a> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

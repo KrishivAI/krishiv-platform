@@ -6,6 +6,9 @@
 //! the snapshot `main` points at. The snapshots come from the metadata file and the manifests from the head's
 //! manifest list, both read after the transaction. No data file is read and nothing is listed.
 //!
+//! The figures are of every row, so a table that a row filter or a column mask applies to for the caller is `403`, as
+//! its statistics are.
+//!
 //! **A number that is not known is said to be so**, never taken for a healthy one: when one is not known, there is no
 //! score. Only a check that nothing makes yet (`not_measured`) takes nothing off. The score informs; no limit reads it.
 //!
@@ -98,6 +101,18 @@ impl BrowseRoutes {
                 "table.read",
                 "READ",
                 "You may not read this table, so not its health either.",
+            ));
+        }
+        let policies = row
+            .policed(self.gate.as_ref(), &mut tx, caller, workspace)
+            .await?;
+        if !policies.is_empty() {
+            return Err(Stop::policed(
+                rights.as_ref(),
+                kind,
+                "table.read",
+                "READ",
+                policies,
             ));
         }
         let last: Option<LastCommit> = sqlx::query_as(

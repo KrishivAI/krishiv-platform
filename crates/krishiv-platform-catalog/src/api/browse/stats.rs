@@ -4,8 +4,8 @@
 //! `/tables/{id}/stats/mute` (the access rules are in [`super::super::routes`]).
 //!
 //! The trend takes `READ` on the table, as its commits do: the counts are a property of its data. A table the caller
-//! cannot see is `404`. Not here yet: the row-filtered table, whose counts only its owner and admins may read, since
-//! the catalog has no row filter.
+//! cannot see is `404`, and one that a row filter or a column mask applies to for the caller is `403`: the counts are
+//! of the rows it keeps from the caller.
 //!
 //! A mute is the state of a retired table, read by the freshness and volume pass (OP2-3), which closes the open
 //! events of a muted table. It is changed by the table's owner and by whoever has `MANAGE` on it, in one transaction
@@ -101,6 +101,18 @@ impl BrowseRoutes {
                 "table.read",
                 "READ",
                 "You may not read this table, so not its statistics either.",
+            ));
+        }
+        let policies = row
+            .policed(self.gate.as_ref(), &mut tx, caller, workspace)
+            .await?;
+        if !policies.is_empty() {
+            return Err(Stop::policed(
+                rights.as_ref(),
+                kind,
+                "table.read",
+                "READ",
+                policies,
             ));
         }
         let mut rows: Vec<StatsRow> = sqlx::query_as(
