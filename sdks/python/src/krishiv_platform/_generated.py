@@ -3445,6 +3445,7 @@ LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 McpClientId: TypeAlias = str
 
 McpDataTools: TypeAlias = Union[Literal["on", "metadata_only", "off"], str]
+
 NetworkAllowlistMode: TypeAlias = Union[Literal["off", "allowlist", "private_link_only"], str]
 
 ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
