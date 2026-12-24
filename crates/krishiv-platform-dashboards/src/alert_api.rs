@@ -206,7 +206,7 @@ pub static EVALUATE_ALERT: RouteEntry = RouteEntry::new(
     operation_id: "evaluate_alert",
     summary: "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. \
               The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, \
-              or four of the workspace are: `429`.",
+              or four of the workspace are: `429`, which leaves no audit record.",
     request: None,
     answers: &[Answer::json(
         200,
