@@ -271,7 +271,7 @@ pub async fn run(deps: Deps, settings: LocalSandboxSettings, stop: impl Future<O
 async fn start(deps: &Deps, settings: &LocalSandboxSettings) -> Result<Option<Manager>, String> {
     let Some(certificate) = deps
         .authority
-        .program_certificate()
+        .manager_certificate()
         .await
         .map_err(|e| error_text(&e))?
     else {
