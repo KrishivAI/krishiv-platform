@@ -402,8 +402,12 @@ mod tests {
         ] {
             assert!(env.contains(&(name, value.to_owned())), "{name}: {env:?}");
         }
+        // A URL only names files; a key as text comes from the variables sqlx reads.
+        let as_text = PgConnectOptions::new_without_pgpass()
+            .ssl_client_key_from_pem("-----BEGIN KEY-----x-----END KEY-----");
         assert!(
-            of("sslkey=-----BEGIN%20KEY-----x-----END%20KEY-----")
+            pg_env(&as_text)
+                .unwrap_or_default()
                 .iter()
                 .all(|(name, _)| *name != "PGSSLKEY"),
             "a key given as text is no path"

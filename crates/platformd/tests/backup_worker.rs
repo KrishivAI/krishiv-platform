@@ -203,9 +203,14 @@ impl Install {
 
     async fn queue(&mut self, trigger: &str) -> Result<Uuid, sqlx::Error> {
         let id = Uuid::now_v7();
-        sqlx::query("INSERT INTO backups (id, trigger, target) VALUES ($1, $2, 'install')")
+        // Only a manual one has somebody who asked for it.
+        let asked_by = (trigger == "manual").then(Uuid::now_v7);
+        sqlx::query(
+            "INSERT INTO backups (id, trigger, target, requested_by) VALUES ($1, $2, 'install', $3)",
+        )
             .bind(id)
             .bind(trigger)
+            .bind(asked_by)
             .execute(&mut self.admin)
             .await?;
         Ok(id)

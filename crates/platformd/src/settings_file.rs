@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `platformd.toml`: the admin's settings that are not addresses, paths or secrets (those are variables). Read once,
-//! at start. Its sections are `[admission]` and `[backup]`.
+//! at start. Its sections are `[admission]`, `[backup]` and `[jobs]`.
 
-use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::admission::{Admission, OutOfRange};
 use serde::Deserialize;
 
 use crate::backup::targets::BackupSettings;
@@ -21,6 +21,43 @@ pub struct Settings {
     pub admission: Admission,
     /// Where backups may go.
     pub backup: BackupSettings,
+    /// The jobs' runs.
+    pub jobs: JobSettings,
+}
+
+/// `[jobs]`: what is kept of the jobs' runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct JobSettings {
+    /// The days a run's logs are kept after it ended.
+    pub log_retention_days: u32,
+}
+
+impl Default for JobSettings {
+    fn default() -> Self {
+        Self {
+            log_retention_days: 30,
+        }
+    }
+}
+
+impl JobSettings {
+    /// Checks every value's range.
+    ///
+    /// # Errors
+    /// The first value out of its range.
+    pub fn check(&self) -> Result<(), OutOfRange> {
+        let (min, max) = (1, 3650);
+        if (min..=max).contains(&self.log_retention_days) {
+            return Ok(());
+        }
+        Err(OutOfRange {
+            key: "log_retention_days",
+            value: self.log_retention_days,
+            min,
+            max,
+        })
+    }
 }
 
 impl Settings {
@@ -44,6 +81,10 @@ impl Settings {
             .backup
             .check()
             .map_err(|e| wrong(format!("[backup] {e}")))?;
+        settings
+            .jobs
+            .check()
+            .map_err(|e| wrong(format!("[jobs] {e}")))?;
         Ok(settings)
     }
 }
@@ -85,11 +126,28 @@ mod tests {
     }
 
     #[test]
+    fn the_jobs_section_is_read() -> TestResult {
+        assert_eq!(read("[jobs]\n")??.jobs.log_retention_days, 30);
+        let got = read("[jobs]\nlog_retention_days = 7\n")??;
+        assert_eq!(got.jobs.log_retention_days, 7);
+        assert_eq!(got.admission, Admission::default());
+        Ok(())
+    }
+
+    #[test]
     fn a_file_that_is_wrong_stops_the_start_and_says_where() -> TestResult {
         for (text, part) in [
             ("[admissions]\nqueue_max = 8", "admissions"),
             ("[admission]\nretry_cap = 3", "retry_cap"),
             ("[admission]\nqueue_max = 0", "[admission] queue_max is 0"),
+            (
+                "[jobs]\nlog_retention_days = 0",
+                "[jobs] log_retention_days is 0",
+            ),
+            (
+                "[jobs]\nlog_retention_days = 3651",
+                "[jobs] log_retention_days is 3651",
+            ),
             ("[admission", "TOML parse error"),
             ("[backup]\nkeep = 3", "keep"),
             (

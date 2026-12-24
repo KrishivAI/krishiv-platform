@@ -37,6 +37,7 @@ use krishiv_platform_types::{
 };
 use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
+use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -196,6 +197,7 @@ impl World {
                 targets: [("nas".to_owned(), nas())].into(),
                 ..Default::default()
             },
+            jobs: JobSettings::default(),
         };
         let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;
