@@ -53,7 +53,7 @@ marked `default: true`.
 |---|---|
 | `platform`, `workspace` | The platform's address and the workspace there. You use the profile signed in to that address |
 | `default` | The target used when `-t` is absent; at most one target has it |
-| `isolate: per-user` | Each person gets their own copy: names end in the person's suffix and triggers are paused |
+| `isolate: per-user` | Each person gets their own copy: names end in the person's suffix |
 | `run_as` | The identity jobs run as; without it, the person who deploys |
 | `patch` | Overrides by `address.field.path`, for this target only |
 | `params` | Values of the project's parameters for this target |
@@ -70,7 +70,8 @@ stored.
 | Resources in one plan | 200 |
 | A stored plan | 24 hours |
 
-The [API reference](../reference/api/index.md) has the routes under `/api/v1/w/{ws}/projects`.
+The routes are under `/api/v1/w/{ws}/projects` in the server's `openapi.json` (see the
+[API overview](../reference/api/index.md)).
 
 ## Bring in work made in the console
 
@@ -81,7 +82,9 @@ krishiv export dashboard/revenue -t prod   # print it
 krishiv import dashboard/revenue -t prod   # add it to krishiv.yaml
 ```
 
-- The address is `saved_query/<name>`, `dashboard/<name>` or `alert/<name>`.
+- Run both in the project's folder: they use the targets in its `krishiv.yaml`.
+- The address is `saved_query/<name>`, `dashboard/<name>` or `alert/<name>`. The name is at most 64 lower-case
+  letters, digits and `_`, a letter first.
 - `import` changes only your `krishiv.yaml`. The object in the workspace stays as it is, and the project does not
   manage it: a deploy to that workspace is refused while an object of that name exists there.
 - `import` needs a target that everyone shares, not one with `isolate: per-user`.
