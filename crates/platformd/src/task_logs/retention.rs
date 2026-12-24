@@ -52,9 +52,12 @@ pub(crate) struct LogRetention {
     store: Store,
     files: Files,
     keep_days: u32,
-    budget: Duration,
-    batch: i64,
-    slow: Duration,
+    /// How long a step begins new runs ([`BUDGET`]).
+    pub(super) budget: Duration,
+    /// The runs read at a time ([`BATCH`]).
+    pub(super) batch: i64,
+    /// How long a failed delete takes that ends its workspace's turn ([`SLOW`]).
+    pub(super) slow: Duration,
     /// The workspaces whose turn ended early in this pass.
     passed_over: Mutex<HashSet<Uuid>>,
     /// The last run a step took before its budget ended: the next step goes on after it.
@@ -82,21 +85,6 @@ impl LogRetention {
             passed_over: Mutex::default(),
             after: Mutex::new(None),
         }
-    }
-
-    /// Sets how long a step begins new runs, and how many it reads at a time.
-    #[cfg(test)]
-    pub(super) fn with_bounds(mut self, budget: Duration, batch: i64) -> Self {
-        self.budget = budget;
-        self.batch = batch;
-        self
-    }
-
-    /// Sets how long a failed delete takes that ends its workspace's turn.
-    #[cfg(test)]
-    pub(super) fn with_slow(mut self, slow: Duration) -> Self {
-        self.slow = slow;
-        self
     }
 
     fn passed_over(&self) -> MutexGuard<'_, HashSet<Uuid>> {

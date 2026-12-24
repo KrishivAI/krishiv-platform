@@ -1546,6 +1546,11 @@ fn the_documents_name_every_query_parameter() -> Result<(), Box<dyn Error>> {
             "get /runs job string",
             "get /runs state string",
             "get /runs trigger string",
+            "get /runs/{run}/logs after string",
+            "get /runs/{run}/logs attempt string",
+            "get /runs/{run}/logs follow string",
+            "get /runs/{run}/logs repair_pass string",
+            "get /runs/{run}/logs task string",
         ]
     );
     Ok(())

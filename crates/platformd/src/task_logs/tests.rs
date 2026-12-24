@@ -277,7 +277,9 @@ async fn an_old_runs_logs_go_and_a_younger_runs_and_a_held_organizations_stay() 
     let mut conn = db.connect_admin().await?;
 
     // One run a step: the next step goes on where the last one stopped.
-    let work = LogRetention::over(&db.store, files, 30).with_bounds(Duration::ZERO, 2);
+    let mut work = LogRetention::over(&db.store, files, 30);
+    work.budget = Duration::ZERO;
+    work.batch = 2;
     assert_eq!(removal(&db, &work).await?, 4);
     for key in &old {
         assert!(logs.chunks(key).await?.is_empty());
@@ -373,9 +375,10 @@ async fn a_slow_failure_ends_the_turn_of_its_workspace_only() -> TestResult {
     std::fs::write(&in_the_way, b"x")?;
 
     // Every failure counts as a slow one.
-    let work = LogRetention::over(&db.store, files, 30)
-        .with_bounds(Duration::from_mins(1), 2)
-        .with_slow(Duration::ZERO);
+    let mut work = LogRetention::over(&db.store, files, 30);
+    work.budget = Duration::from_mins(1);
+    work.batch = 2;
+    work.slow = Duration::ZERO;
     removal(&db, &work).await?;
     assert!(marked(&db, &others).await?);
     for key in [&stuck, &same_batch, &later_batch] {
