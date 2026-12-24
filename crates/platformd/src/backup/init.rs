@@ -221,7 +221,7 @@ async fn authority(
     dir: &Path,
 ) -> Result<(Vec<(String, Vec<u8>)>, String), ServeError> {
     let authority = InstallAuthority::new(store, dir.to_owned(), Arc::new(Metrics::new()));
-    let certificate = authority.program_certificate().await?.ok_or_else(|| {
+    let certificate = authority.statements_certificate().await?.ok_or_else(|| {
         ServeError::Config(
             "the install has no first admin yet: finish its set-up, then set backups up".to_owned(),
         )
