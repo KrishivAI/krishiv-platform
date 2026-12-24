@@ -70,7 +70,8 @@ pub(crate) fn zone(name: &str) -> Option<TimeZone> {
 /// Why a range cannot be cut into steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TooMany {
-    Steps,
+    /// Over [`MAX_STEPS`]; `count` is exact but for a change of the zone's offset.
+    Steps { count: i64 },
 }
 
 /// The boundaries of the steps of `[start, end)`: step `i` is `[b[i], b[i + 1])`. The last one ends at `end`.
@@ -86,7 +87,13 @@ pub(crate) fn boundaries(
             break;
         }
         if bounds.len() > MAX_STEPS {
-            return Err(TooMany::Steps);
+            let length = step
+                .boundary(start, zone, 1)
+                .map_or(1, |first| (first.as_second() - start.as_second()).max(1));
+            let span = end.as_second() - start.as_second();
+            return Err(TooMany::Steps {
+                count: span / length + i64::from(span % length > 0),
+            });
         }
         let next = step
             .boundary(start, zone, i)
@@ -153,6 +160,11 @@ mod tests {
             MAX_STEPS + 1
         );
         let over = at("2026-01-07T22:41:00Z");
-        assert_eq!(boundaries(start, over, minute, &zone), Err(TooMany::Steps));
+        assert_eq!(
+            boundaries(start, over, minute, &zone),
+            Err(TooMany::Steps {
+                count: (MAX_STEPS + 1) as i64
+            })
+        );
     }
 }

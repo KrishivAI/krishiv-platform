@@ -26,7 +26,7 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{
-    ApiError, BackfillId, JobId, OperationId, Page, PageSize, PageToken, PlatformId,
+    ApiError, BackfillId, ErrorCode, JobId, OperationId, Page, PageSize, PageToken, PlatformId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -34,7 +34,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use self::advance::{advance, timestamp};
-use self::steps::{Step, boundaries, zone};
+use self::steps::{MAX_STEPS, Step, TooMany, boundaries, zone};
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
 use crate::jobs::{
@@ -47,6 +47,8 @@ use crate::record::By;
 use crate::runs::{actor, holder};
 use crate::scheduler::ACTIVE;
 
+/// `KRISHIV_JOB_BACKFILL_TOO_LARGE`: the range gives more steps than one backfill takes.
+pub const KRISHIV_JOB_BACKFILL_TOO_LARGE: &str = "KRISHIV_JOB_BACKFILL_TOO_LARGE";
 /// The longest list of succeeded step starts a plan answers.
 const LISTED_STARTS: usize = 1_000;
 /// The most cron fires read to decide which steps already succeeded.
@@ -671,8 +673,16 @@ impl Jobs {
                 "is not `<n>d`, `<n>h` or `<n>m` of at least a minute",
             )
         })?;
-        let bounds = boundaries(asked.start, asked.end, step, &time_zone)
-            .map_err(|_| bad_field("end", "gives more than 10,000 steps"))?;
+        let bounds = boundaries(asked.start, asked.end, step, &time_zone).map_err(
+            |TooMany::Steps { count }| {
+                ApiError::new(
+                    ErrorCode::InvalidRequest,
+                    format!("The range gives {count} steps; a backfill takes at most {MAX_STEPS}."),
+                )
+                .with_class(KRISHIV_JOB_BACKFILL_TOO_LARGE, None)
+                .with_hint("Use a longer step or a shorter range.")
+            },
+        )?;
         let steps_total = bounds.len().saturating_sub(1);
 
         // What the runs get, checked now so that the loop does not meet a set too large for a run.

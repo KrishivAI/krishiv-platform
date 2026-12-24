@@ -3134,6 +3134,17 @@ async fn a_backfill_refuses_a_bad_range_and_an_unknown_id() -> Result<(), Box<dy
             answer.body
         );
     }
+    let body = json!({"start": day, "end": "2026-04-01T00:00:00Z", "step": "* * * * *"});
+    let answer = send(&app, "POST", &start, Some(body), None).await?;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert!(
+        answer
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_TOO_LARGE"),
+        "{}",
+        answer.body
+    );
     let unknown = format!("/api/v1/w/{}/backfills/nothing", f.ws);
     let answer = send(&app, "GET", &unknown, None, None).await?;
     assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
