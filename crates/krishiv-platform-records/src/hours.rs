@@ -357,7 +357,9 @@ struct Facts {
     /// The number of ended queries whose window meets the hour, and the sum of their `insert_order`: a replaced row
     /// has a new one.
     history: (i64, String),
-    /// The number of queries that run, and the sum of their starts.
+    /// The number of queries that run, and the sum of their starts, then that of their samples' numbers (a newer
+    /// sample of a worker has a higher one, a new worker adds at least 1) and the number whose samples are partial: a
+    /// change of these splits an open hour again.
     running: (i64, String),
 }
 
@@ -523,7 +525,10 @@ const COUNT_HISTORY: &str = "SELECT count(*), coalesce(sum(insert_order), 0)::te
      WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND member_id = $4 \
        AND ended_at > timestamptz 'epoch' + $5 * interval '1 microsecond' \
        AND started_at < timestamptz 'epoch' + $6 * interval '1 microsecond' AND started_at < ended_at";
-const COUNT_RUNNING: &str = "SELECT count(*), coalesce(sum(extract(epoch FROM started_at)), 0)::text FROM query_live \
+const COUNT_RUNNING: &str = "SELECT count(*), coalesce(sum(extract(epoch FROM started_at)), 0)::text \
+         || '/' || coalesce(sum((SELECT sum((w.value ->> 'seq')::numeric + 1) FROM jsonb_each(progress) w)), 0)::text \
+         || '/' || count(*) FILTER (WHERE progress_partial) \
+     FROM query_live \
      WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND member_id = $4 AND state <> 'ended' \
        AND $5::bigint IS NOT NULL AND started_at < timestamptz 'epoch' + $6 * interval '1 microsecond'";
 
@@ -544,7 +549,9 @@ async fn count(
         .await?)
 }
 
-/// The queries of [`COUNT_HISTORY`] and [`COUNT_RUNNING`]. A running one has no tags yet: they come with its end.
+/// The queries of [`COUNT_HISTORY`] and [`COUNT_RUNNING`]. A running one has no tags yet: they come with its
+/// end. Its CPU time so far is that of all its workers' newest samples, not known when one
+/// of them has none or was not kept; its wall time is the longest of theirs.
 async fn queries(tx: &mut TenantTx, due: &Due, hour: Span) -> Result<Vec<PgRow>, StoreError> {
     Ok(sqlx::query(
         "SELECT session_id, query_id, (extract(epoch FROM started_at) * 1000000)::bigint AS started, \
@@ -555,10 +562,15 @@ async fn queries(tx: &mut TenantTx, due: &Due, hour: Span) -> Result<Vec<PgRow>,
            AND ended_at > timestamptz 'epoch' + $5 * interval '1 microsecond' \
            AND started_at < timestamptz 'epoch' + $6 * interval '1 microsecond' AND started_at < ended_at \
          UNION ALL \
-         SELECT session_id, query_id, (extract(epoch FROM started_at) * 1000000)::bigint, NULL, NULL, NULL, \
+         SELECT session_id, query_id, (extract(epoch FROM started_at) * 1000000)::bigint, NULL, used.cpu_ns, used.wall_ns, \
                 principal_id, principal_name, principal_kind, actor_id, actor_name, actor_kind, job_id, job_run_id, \
                 '{}'::jsonb \
-         FROM query_live \
+         FROM query_live CROSS JOIN LATERAL ( \
+             SELECT CASE WHEN bool_and(w.value ->> 'cpu_ns' IS NOT NULL) AND NOT progress_partial THEN \
+                        least(greatest(sum((w.value ->> 'cpu_ns')::numeric), 0), 9223372036854775807)::bigint END AS cpu_ns, \
+                    max((w.value ->> 'wall_ns')::bigint) AS wall_ns \
+             FROM jsonb_each(progress) w \
+         ) used \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND member_id = $4 AND state <> 'ended' \
            AND started_at < timestamptz 'epoch' + $6 * interval '1 microsecond'",
     )

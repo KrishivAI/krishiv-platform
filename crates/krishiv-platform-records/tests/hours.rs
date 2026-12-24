@@ -163,6 +163,23 @@ impl Fixture {
         .await
     }
 
+    /// The newest samples of the running query `id`: `(worker, number, CPU time, wall time)`.
+    async fn sampled(&self, id: &str, samples: &[(&str, i64, Option<i64>, i64)]) -> TestResult {
+        let progress: serde_json::Map<String, Value> = samples
+            .iter()
+            .map(|(worker, seq, cpu, wall)| {
+                // One time for all: only the number tells a newer sample.
+                let sample = json!({"seq": seq, "at_ms": 1, "cpu_ns": cpu, "wall_ns": wall});
+                ((*worker).to_owned(), sample)
+            })
+            .collect();
+        self.sql(&format!(
+            "UPDATE query_live SET progress = '{}' WHERE query_id = '{id}'",
+            Value::Object(progress),
+        ))
+        .await
+    }
+
     /// The member's events are known through `through`, with the margin off.
     async fn read(&self, through: i64) -> TestResult {
         self.sql(&format!(
@@ -546,6 +563,77 @@ async fn a_running_query_is_charged_through_what_was_read_and_not_past_a_loss() 
         f.rows(h).await?,
         [row("not_attributed", None, true, HOUR, 0)]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn running_queries_share_by_cpu_once_each_has_a_sample() -> TestResult {
+    let f = Fixture::new().await?;
+    let h = f.hour - HOUR;
+    let wall = 1_800_000_000_000;
+    f.ran(h, None, true).await?;
+    f.runs("a", h).await?;
+    f.runs("b", h).await?;
+    f.read(h + 2 * HOUR).await?;
+    let by_wall = [
+        row("query", Some("a"), true, 30 * MINUTE, 30 * MINUTE),
+        row("query", Some("b"), true, 30 * MINUTE, 30 * MINUTE),
+    ];
+    assert_eq!(f.split(h).await?, Outcome::Written);
+    assert_eq!(f.rows(h).await?, by_wall);
+
+    // One of them has no sample, or one worker's has no CPU time: the hour stays split by wall time.
+    f.sampled(
+        "a",
+        &[("w1", 1, Some(wall), wall), ("w2", 1, Some(wall / 2), wall)],
+    )
+    .await?;
+    f.split(h).await?;
+    assert_eq!(f.rows(h).await?, by_wall);
+    f.sampled("b", &[("w1", 1, Some(wall), wall), ("w2", 1, None, wall)])
+        .await?;
+    f.split(h).await?;
+    assert_eq!(f.rows(h).await?, by_wall);
+
+    // Both are known: `a` used 1.5 cores over its two workers, `b` half a core.
+    f.sampled(
+        "b",
+        &[("w1", 1, Some(wall / 2), wall), ("w2", 2, Some(0), wall)],
+    )
+    .await?;
+    assert_eq!(f.split(h).await?, Outcome::Written);
+    assert_eq!(
+        f.rows(h).await?,
+        [
+            row("query", Some("a"), true, 45 * MINUTE, 0),
+            row("query", Some("b"), true, 15 * MINUTE, 0),
+        ]
+    );
+    assert_eq!(f.split(h).await?, Outcome::Same);
+
+    // A newer sample splits the open hour again; the hour's total never changes.
+    f.sampled(
+        "b",
+        &[
+            ("w1", 2, Some(wall / 2 * 3), wall),
+            ("w2", 2, Some(0), wall),
+        ],
+    )
+    .await?;
+    assert_eq!(f.split(h).await?, Outcome::Written);
+    assert_eq!(
+        f.rows(h).await?,
+        [
+            row("query", Some("a"), true, 30 * MINUTE, 0),
+            row("query", Some("b"), true, 30 * MINUTE, 0),
+        ]
+    );
+
+    // A worker of `b` was not kept: its sum is too low to share by, so the hour goes back to wall time.
+    f.sql("UPDATE query_live SET progress_partial = true WHERE query_id = 'b'")
+        .await?;
+    assert_eq!(f.split(h).await?, Outcome::Written);
+    assert_eq!(f.rows(h).await?, by_wall);
     Ok(())
 }
 
