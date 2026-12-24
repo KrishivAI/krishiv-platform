@@ -1508,6 +1508,9 @@ async fn an_agent_files_a_proposal_once() -> TestResult {
     let again = proposals.propose(&request).await?;
     assert_eq!(first.result["state"], "open");
     assert_eq!(again.result["proposal"], first.result["proposal"]);
+    let id = first.result["proposal"].as_str().ok_or("a proposal id")?;
+    let page = format!("/w/{}/approvals/{id}", request.workspace_id);
+    assert_eq!(first.result["url"], page.as_str());
     // A proposal past its time is not the open one, even before the housekeeping expires it.
     f.exec(
         "UPDATE proposals SET expires_at = now() - interval '1 second' WHERE workspace_id = $1",
