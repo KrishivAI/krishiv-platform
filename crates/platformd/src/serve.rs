@@ -428,7 +428,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
-        match authority.program_certificate().await {
+        match authority.certificates().await {
             Ok(_) => {}
             // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
             // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.

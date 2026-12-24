@@ -16,7 +16,7 @@ use krishiv_platform_computes::statement_api::EngineReattach;
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
-use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_records::diagnoses::Diagnoses;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
@@ -69,14 +69,16 @@ impl Started {
         self.programs.is_some()
     }
 
-    /// `platformd`'s program certificate for the engine calls ([`AUTHORITY_DIR`](super::AUTHORITY_DIR)); `None` without the directory or
+    /// `platformd`'s statements certificate for the engine calls ([`AUTHORITY_DIR`](super::AUTHORITY_DIR)); `None` without the directory or
     /// before `init`. Read at the first call after `init` when the start found no install, then kept.
     ///
     /// # Errors
-    /// As [`InstallAuthority::program_certificate`](crate::install_authority::InstallAuthority::program_certificate).
-    pub async fn program_certificate(&self) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
+    /// As [`InstallAuthority::statements_certificate`](crate::install_authority::InstallAuthority::statements_certificate).
+    pub async fn statements_certificate(
+        &self,
+    ) -> Result<Option<Arc<StatementsCertificate>>, ServeError> {
         match &self.authority {
-            Some(authority) => authority.program_certificate().await,
+            Some(authority) => authority.statements_certificate().await,
             None => Ok(None),
         }
     }
