@@ -26,9 +26,10 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 16] = [
+const OPERATIONS: [&str; 17] = [
     "cancel_operation",
     "cancel_statement",
+    "close_compute_session",
     "create_compute",
     "create_compute_policy",
     "create_compute_token",
@@ -50,8 +51,9 @@ const ELSEWHERE: [&str; 1] = ["put_network_allowlist"];
 
 /// No allowed call here: they need an operation that can be cancelled, a running compute and a loaded signer. The
 /// tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 4] = [
+const WITHOUT_ALLOWED: [&str; 5] = [
     "cancel_operation",
+    "close_compute_session",
     "create_compute_token",
     "create_statement_token",
     "restart_compute",
@@ -88,6 +90,9 @@ async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("update_compute", stale("etl", json!({"idle_timeout": 60})))
         .await?;
     run.fails("restart_compute", to("etl")).await?;
+    // It does not run, so it has no session to close.
+    run.fails_with(409, "close_compute_session", to("etl/any"))
+        .await?;
     let started = run.made("start_compute", to("etl")).await?;
     run.fails("cancel_operation", to(&text(&started, "id")?))
         .await?;

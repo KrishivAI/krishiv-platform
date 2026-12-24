@@ -26,12 +26,14 @@ mod log_text;
 pub mod managed;
 
 mod mcp_mount;
+pub mod mcp_proposals;
 pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
 
 mod cli;
 pub mod ext;
+mod member_admin;
 pub mod migrate;
 mod mounts;
 mod notebooks_mount;
@@ -45,6 +47,7 @@ pub mod settings_file;
 pub mod setup;
 mod signer_keys;
 mod statement_access;
+pub mod statement_exchange;
 pub mod status;
 pub mod system_health;
 pub mod trash;
@@ -90,6 +93,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_cost::entries());

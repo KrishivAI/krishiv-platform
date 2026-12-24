@@ -11,7 +11,7 @@
 //! - `POST /internal/v1/router-usage`: the bytes a copy passed per compute, path and hour, one `router_bytes` row a
 //!   record, once per record `id`.
 //!
-//! **A message is taken in parts**, one transaction per workspace and at most [`BATCH`] counts or records, so a
+//! **A message is taken in parts**, one transaction per workspace and at most [`BATCH`] singles, counts or records, so a
 //! call that fails half way keeps what it committed and the next send goes on from there. Counts and usage records
 //! are exact over that; singles are not sent again: the router counts a batch it got no answer for, so those
 //! refusals may be counted twice (`router.md` §6.2).
@@ -53,7 +53,7 @@ use crate::wake_route::{MAX_NAME, MAX_ROUTER_ID};
 /// refused for its size would be sent again until the router drops it.
 pub const BODY_LIMIT: usize = 16 << 20;
 
-/// Counts or usage records written by one statement and transaction.
+/// Singles, counts or usage records written by one transaction.
 pub const BATCH: usize = 1000;
 
 /// The longest `reason` taken.
@@ -381,13 +381,13 @@ async fn refusals(
             };
             (c.minute, name, address)
         });
-        if !singles.is_empty() {
+        for batch in singles.chunks(BATCH) {
             let mut tx = api
                 .store
                 .workspace(org, workspace)
                 .await
                 .map_err(internal)?;
-            for (single, at) in &singles {
+            for (single, at) in batch {
                 let id = Uuid::now_v7();
                 let source_address = single.source_addr.to_canonical();
                 let denial = Denial::Refusal {
@@ -422,7 +422,7 @@ async fn refusals(
                     .map_err(internal)?;
             }
             tx.commit().await.map_err(internal)?;
-            taken.taken += singles.len() as u64;
+            taken.taken += batch.len() as u64;
         }
         let sender = CountSender {
             router_id: &message.router_id,

@@ -18,9 +18,14 @@ pub(crate) const AREA: Area = Area {
 /// See [`Area::answers`].
 const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_statement", [404, 404, 404, 200]),
+    ("close_compute_session", [403, 409, 404, 409]),
     ("create_compute_policy", [403, 403, 404, 201]),
     ("delete_compute_policy", [403, 403, 404, 404]),
     ("get_compute_policy", [403, 403, 404, 404]),
+    ("get_compute_capabilities", [200, 200, 404, 200]),
+    ("get_compute_workload", [409, 409, 404, 409]),
+    // The served install has no install authority here.
+    ("get_trust_roots", [503, 503, 404, 503]),
     ("get_network_allowlist", [403, 403, 404, 200]),
     // The walk's `If-Match` is no version of the list.
     ("put_network_allowlist", [403, 403, 404, 412]),
@@ -37,6 +42,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_statement", [404, 404, 404, 200]),
     ("get_statement_result", [404, 404, 404, 409]),
     ("list_compute_auto_decisions", [200, 200, 404, 200]),
+    ("list_compute_events", [200, 200, 404, 200]),
+    ("list_compute_sessions", [403, 409, 404, 409]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
     ("resize_compute", [403, 403, 404, 202]),

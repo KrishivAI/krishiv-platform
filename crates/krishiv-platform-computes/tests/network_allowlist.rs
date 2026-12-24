@@ -3,6 +3,7 @@
 //! The network allowlist's routes (`router.md` §10) through the API frame, against a migrated Postgres: the default
 //! before the first save, a save with its version, router rows and audit record, every refusal, and `:test`.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -80,6 +81,14 @@ impl ComputeAccess for Unasked {
         _principal_id: Uuid,
     ) -> BoxFuture<'a, Result<ComputePrincipal, ApiError>> {
         Box::pin(async { Err(ApiError::not_found()) })
+    }
+
+    fn agents<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _principals: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashSet<Uuid>, ApiError>> {
+        Box::pin(async { Ok(HashSet::new()) })
     }
 
     fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {

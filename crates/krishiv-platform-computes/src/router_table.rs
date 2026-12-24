@@ -105,6 +105,9 @@ fn content(
 /// # Errors
 /// A stored word that does not parse, or the database.
 pub async fn publish(tx: &mut PgConnection, k: &ComputeKey) -> Result<usize, StoreError> {
+    // Held shared to the commit, so a list saved meanwhile is never overwritten with an older one. Taken before
+    // anything here touches the counter, the order a save takes the two in.
+    allowlist::lock_shared(&mut *tx, k).await?;
     let Some(wanted) = wanted(&mut *tx, k).await? else {
         return Ok(0);
     };
@@ -309,8 +312,6 @@ async fn wanted(
         last_ended: LastEnded::NotFailed,
     })
     .router;
-    // Held shared to the commit, so a list saved meanwhile is never overwritten with this older one.
-    allowlist::lock_shared(&mut *tx, k).await?;
     let list = allowlist::read(&mut *tx, k.org_id, k.workspace_id).await?;
     let row = content(
         k,
