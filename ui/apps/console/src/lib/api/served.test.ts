@@ -71,7 +71,7 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
-  // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the page out of reach.
+  // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",
     "POST /w/{}/secrets",

@@ -49,7 +49,8 @@ use krishiv_platform_engine_client::proto::{
 };
 use krishiv_platform_engine_client::{CLIENT_TYPE, SessionMode, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP, WRITES_GROUP,
+    AdminTrust, Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP,
+    WRITES_GROUP,
 };
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -290,7 +291,7 @@ async fn start(
     let MemberTrust {
         program_ca_pem,
         settings: trust,
-    } = authority.member_trust(ROLE_STATEMENTS)?;
+    } = authority.member_trust(AdminTrust::Both);
     std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
     let private = |name: &str, text: &str| -> std::io::Result<()> {
         std::fs::OpenOptions::new()

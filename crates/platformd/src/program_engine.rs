@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The statement routes' engine (HQ1-2b): a [`ConnectEngine`] presenting `platformd`'s program certificate (role
-//! `statements`, from the install authority, [`InstallAuthority::program_certificate`]) to each member, anchored
+//! `statements`, from the install authority, [`InstallAuthority::statements_certificate`]) to each member, anchored
 //! at the install root, checking the member's [`server_name`]. Never plain gRPC.
 //!
 //! **Before the certificate exists** (no authority directory, or no install before `platformd admin init`) every
 //! call is answered [`NO_ENGINE`] and nothing reaches a member, as before HQ1-2b. The first call after `init` reads
-//! the certificate ([`InstallAuthority::program_certificate`] makes the authority then) and builds the engine,
+//! the certificate ([`InstallAuthority::statements_certificate`] makes the authority then) and builds the engine,
 //! which is kept for the life of the process: its kept operations are one map. A certificate read that fails is
 //! logged and answered [`NO_READ`] (not [`NO_ENGINE`]: one is configured, it could not be read). Until the engine
 //! is built, a read that found no certificate (or failed) is not tried again for [`RETRY_AFTER`]: the calls in
@@ -14,7 +14,7 @@
 //! and one line in that time.
 //!
 //! **Renewal:** the material is asked for at each call ([`TlsSource`]), so a renewed program certificate
-//! ([`ProgramCertificate::current`]) is presented from the next call on; a renewal that fails past the current
+//! ([`StatementsCertificate`]) is presented from the next call on; a renewal that fails past the current
 //! certificate's end is that call's no-answer.
 //!
 //! The same engine is the housekeeping's [`EngineReattach`](krishiv_platform_computes::statement_api::EngineReattach)
@@ -37,7 +37,7 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_engine_client::load::LoadPlan;
-use krishiv_platform_identity::authority::{ProgramCertificate, ROLE_STATEMENTS};
+use krishiv_platform_identity::authority::{ROLE_STATEMENTS, StatementsCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::statement::StatementAssertion;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -69,7 +69,7 @@ fn no_read() -> NoAnswer {
 
 /// The material for each member from `certificate`: the install root as the trust anchor, the current program
 /// certificate (renewed when due) and the member's server name.
-pub fn tls_source(certificate: Arc<ProgramCertificate>) -> TlsSource {
+pub fn tls_source(certificate: Arc<StatementsCertificate>) -> TlsSource {
     Arc::new(move |member| {
         let issued = certificate.current(SystemTime::now()).map_err(|e| {
             log("statement_engine", &format!("program certificate: {e}"));
@@ -227,7 +227,7 @@ impl ProgramEngine {
                 no_engine()
             });
         }
-        let certificate = match authority.program_certificate().await {
+        let certificate = match authority.statements_certificate().await {
             Ok(Some(certificate)) => certificate,
             Ok(None) => {
                 self.read_failed.store(false, Ordering::Relaxed);
@@ -348,14 +348,10 @@ mod tests {
     #[test]
     fn the_material_is_the_program_certificate_under_the_root_for_the_members_name()
     -> Result<(), Box<dyn std::error::Error>> {
-        use krishiv_platform_identity::authority::{Authority, ROLE_STATEMENTS};
+        use krishiv_platform_identity::authority::Authority;
         let now = SystemTime::now();
         let authority = Arc::new(Authority::create("install", now)?);
-        let certificate = Arc::new(ProgramCertificate::new(
-            Arc::clone(&authority),
-            ROLE_STATEMENTS,
-            now,
-        )?);
+        let certificate = Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?);
         let source = tls_source(Arc::clone(&certificate));
         let member = Uuid::new_v4();
         let material = source(member)?;
