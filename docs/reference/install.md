@@ -67,6 +67,19 @@ log_retention_days = 30       # the days a run's logs are kept after it ended (1
 Older logs are deleted within about an hour; the run itself stays in the job's history. The logs of an organization with
 a legal hold stay while the hold does.
 
+The same file can limit how fast the API is called. The limits are off by default:
+
+```toml
+[limits]
+enabled = true                  # false by default: no request is counted
+principal_per_minute = 600      # the points a person or a service principal gets back each minute
+principal_burst = 60            # the most points they can have at once (at least 5)
+organization_per_minute = 3000  # the points of a whole organization each minute; its most at once is a tenth of it
+```
+
+A read costs 1 point and most changes cost 5. What a client sees is under
+[Request limits](api/index.md#request-limits).
+
 Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
 range, and its log says which.
 

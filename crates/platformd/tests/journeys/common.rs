@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_catalog::iceberg::store::{
     SchemaRow, Writer, create_managed_catalog, create_schema,
 };
@@ -319,6 +320,7 @@ impl Install {
             samples_dir: None,
             admission: Admission::default(),
             backup: platformd::backup::targets::BackupSettings::default(),
+            limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),

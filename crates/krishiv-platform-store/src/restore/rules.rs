@@ -404,6 +404,7 @@ pub const RULES: &[TableRule] = &[
     table("records_partitioned_tables", Rule::Keep),
     table("records_retention_defaults", Rule::Keep),
     table("refused_commits", Rule::Keep),
+    table("request_budgets", Rule::Keep),
     table("restore_epoch", Rule::Keep),
     table("retention_settings", Rule::Keep),
     table("role_bindings", Rule::Keep),

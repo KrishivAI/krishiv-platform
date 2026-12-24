@@ -18,6 +18,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::{Audit, Credential, RouteEntry};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
@@ -197,6 +198,7 @@ impl World {
                 targets: [("nas".to_owned(), nas())].into(),
                 ..Default::default()
             },
+            limits: RequestLimits::default(),
             jobs: JobSettings::default(),
         };
         let started = tokio::spawn(async move { start(&config).await }).await??;
