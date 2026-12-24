@@ -575,6 +575,36 @@ async fn the_engines_events_of_a_statement_make_one_row_under_its_session() -> T
     Ok(())
 }
 
+/// A sample of a statement's run names the engine's session too: it is kept on the one live row, under the
+/// statement's session.
+#[tokio::test]
+async fn a_sample_of_a_statement_is_kept_on_the_row_under_its_session() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let ids @ [compute, session, operation] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    f.member.compute_id = compute.to_string();
+    let mut admin = f.db.connect_admin().await?;
+    let owner = statement(&f, &mut admin, "console", ids).await?;
+    let of = |line: String| from_engine(&line, compute, operation, owner);
+    post(
+        &f,
+        1,
+        &[of(submitted(1, t - 3000)), of(started(2, t - 2000))],
+    )
+    .await?;
+    let w = post(&f, 3, &[of(sample(3, t - 1000, "w1", 1, 100))]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    let kept: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT session_id, (progress -> 'w1' ->> 'cpu_ns')::bigint FROM query_live WHERE query_id = $1",
+    )
+    .bind(operation.to_string())
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(kept, [(session.to_string(), Some(100))]);
+    admin.close().await?;
+    Ok(())
+}
+
 /// Another user of the compute sends a query under a statement's operation id: it keeps its own row and names, and
 /// the statement's row is not touched.
 #[tokio::test]
