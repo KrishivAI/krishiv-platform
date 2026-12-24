@@ -101,6 +101,7 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::AuthorityError;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_records::queries::Queries;
@@ -126,6 +127,8 @@ use crate::mcp_reads::StoreReads;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
+use crate::task_logs::VolumeLogs;
+use crate::task_logs::retention::LogRetention;
 use crate::volume_access::PublicCheck;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::{compute_internal, flag_routes, mcp_mount, webhook_routes};
@@ -143,6 +146,7 @@ mod console;
 mod events;
 mod health;
 mod jobs;
+mod listeners;
 mod probe;
 mod programs;
 mod reports;
@@ -159,11 +163,11 @@ pub use config::{
     HOUSEKEEPING_URL_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS, LISTEN_NOT_IP,
     LISTEN_OPS, LISTEN_PROGRAMS, LISTEN_PUBLIC, POSITION_URL_FILE, PUBLIC_BIND_NEEDS_TLS,
     PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, SAMPLES_DIR,
-    ServeConfig, XORG_URL_FILE, check_compute_internal, check_plain_listener, database_url,
-    listen_loopback,
+    ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
 };
 pub use console::CONSOLE_FILES;
 use jobs::{job_loops, job_routes};
+pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::{Ready, read_compat, read_fold_version};
 use programs::{PROGRAMS_SOCKET_MODE, programs_router};
@@ -336,6 +340,8 @@ pub struct Started {
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
+    /// The task logs' route, whose open streams end when the copy stops.
+    run_logs: RunLogs,
 }
 
 impl fmt::Debug for Started {
@@ -554,6 +560,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
+    let task_logs = VolumeLogs::open(&store, volumes.as_ref());
+    let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
     let job_loops = job_loops(
         config,
         &store,
@@ -561,8 +569,9 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         &computes,
         &clock,
         &metrics,
+        &task_logs,
     );
-    let router = job_routes(router, &store, &metrics)?;
+    let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let Managed {
@@ -675,6 +684,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
         store,
@@ -697,6 +707,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         ingest,
         admission: config.admission,
         job_loops,
+        run_logs,
     })
 }
 

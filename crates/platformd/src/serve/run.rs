@@ -365,6 +365,8 @@ impl Started {
         self.ready.serving.store(false, Ordering::Release);
         // A send fails only when every receiver is gone: nothing is left to stop then.
         let _ = stage.send(1);
+        // The drain waits for every open answer, and a followed log stays open for up to an hour.
+        self.run_logs.stop();
         log("stopping", "draining the public listener");
         let public_ended = match public_ended {
             Some(ended) => ended,

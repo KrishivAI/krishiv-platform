@@ -6,8 +6,9 @@ use krishiv_platform_api::console::Console;
 use krishiv_platform_api::forwarded::Forwarded;
 use krishiv_platform_outbound::Egress;
 
-use super::super::config::{forwarded, published_on_loopback};
+use super::super::config::forwarded;
 use super::super::console::browser_origin;
+use super::super::listeners::published_on_loopback;
 use super::super::sign_in::rp_id;
 use super::super::*;
 
