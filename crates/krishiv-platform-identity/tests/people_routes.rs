@@ -26,9 +26,9 @@ use krishiv_platform_api::{
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::people_routes::{
-    self, DEACTIVATE_SELF, LAST_ADMIN, PERSON_EMAIL_TAKEN, PERSON_NOT_ACTIVE, PERSON_NOT_PENDING,
-    REASSIGN_INACTIVE, REASSIGN_KIND, REASSIGN_NOT_MEMBER, REASSIGN_SELF, REASSIGN_UNKNOWN,
-    RESET_OIDC_ONLY, RESET_SELF,
+    self, ADMINS_WOULD_LOSE_ACCESS, DEACTIVATE_SELF, LAST_ADMIN, PERSON_EMAIL_TAKEN,
+    PERSON_NOT_ACTIVE, PERSON_NOT_PENDING, REASSIGN_INACTIVE, REASSIGN_KIND, REASSIGN_NOT_MEMBER,
+    REASSIGN_SELF, REASSIGN_UNKNOWN, RESET_OIDC_ONLY, RESET_SELF,
 };
 use krishiv_platform_identity::routes;
 use krishiv_platform_identity::routes::AuthApi;
@@ -1275,6 +1275,87 @@ async fn a_person_who_never_accepted_is_reactivated_as_pending() -> TestResult {
     assert_eq!(text(&back.body, "/state")?, "pending");
     assert_eq!(w.count(None, EVENTS, bo).await?, 2);
     assert_eq!(w.records("person.reactivate").await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_with_no_way_in_is_not_reactivated() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let ws = w.workspace("sales").await?;
+    // Bo has a password alone, which the default `sign_in.methods` does not accept.
+    let bo = active_bo(&w, &write, ws).await?;
+    let id = PersonId::from_uuid(bo).to_string();
+    w.exec(
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, bo],
+    )
+    .await?;
+    let off = act(&w, &write, &id, "deactivate").await?;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    let refused = act(&w, &write, &id, "reactivate").await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(ADMINS_WOULD_LOSE_ACCESS));
+    assert_eq!(
+        refused.body.pointer("/error/details/admins"),
+        Some(&json!([{ "id": id, "name": "Bo" }])),
+        "{}",
+        refused.body
+    );
+    assert_eq!(w.failed("person.reactivate").await?, 1);
+    assert_eq!(w.records("person.reactivate").await?.len(), 0);
+
+    // With a second step the same call passes.
+    w.exec(
+        None,
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         VALUES ($1, gen_random_uuid(), $2, 'totp', uuid_send(gen_random_uuid()))",
+        &[w.org, bo],
+    )
+    .await?;
+    let on = act(&w, &write, &id, "reactivate").await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    assert_eq!(text(&on.body, "/state")?, "active");
+    Ok(())
+}
+
+/// A role change holds the admin bindings and then takes the person's row. A deactivate with a `reassign_to` waits for
+/// the bindings and holds no person's row meanwhile, so the two never wait for each other.
+#[tokio::test]
+async fn a_deactivate_waits_for_a_role_change_before_it_holds_a_person() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let ws = w.workspace("sales").await?;
+    let bo = active_bo(&w, &write, ws).await?;
+    let path = format!("{BASE}/{}:deactivate", PersonId::from_uuid(bo));
+    let body = json!({ "reassign_to": PersonId::from_uuid(w.asha).to_string() });
+
+    let mut change = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "SELECT 1 FROM org_role_bindings WHERE org_id = $1 AND role = 'org_admin' FOR UPDATE",
+    )
+    .bind(w.org)
+    .execute(&mut *change)
+    .await?;
+    let role_change = async {
+        // Long enough for the deactivate to reach its first lock; a shorter wait can only let the test pass early.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sqlx::query(
+            "SELECT 1 FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT",
+        )
+        .bind(w.org)
+        .bind(bo)
+        .execute(&mut *change)
+        .await?;
+        change.commit().await?;
+        Ok::<(), Box<dyn Error>>(())
+    };
+    let (deactivated, changed) =
+        tokio::join!(w.call(&write, "POST", &path, None, Some(body)), role_change);
+    changed?;
+    let deactivated = deactivated?;
+    assert_eq!(deactivated.status, StatusCode::OK, "{}", deactivated.body);
     Ok(())
 }
 
