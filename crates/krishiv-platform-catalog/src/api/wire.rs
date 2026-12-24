@@ -362,7 +362,8 @@ pub struct AlertEventItem {
     pub subject_id: Option<String>,
     /// `true` when the caller may not see the subject: the event is listed without what would name it.
     pub subject_hidden: bool,
-    /// The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`).
+    /// The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+    /// and no row filter or column mask that applies to the caller).
     #[schema(value_type = Option<Object>)]
     pub figures: Option<serde_json::Value>,
 }

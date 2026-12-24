@@ -9,11 +9,11 @@
 //! confirm the object.
 //!
 //! - A **table** is there for whoever sees it; its figures are properties of its data and need `READ`, as its
-//!   statistics do.
+//!   statistics do. They count every row, so whoever a row filter or a column mask applies to does not get them.
 //! - The **workspace** is there for every member, a refused **principal** for itself and the admins.
 //! - Any other subject is hidden from everyone until the rules that write it bring their check here.
 //!
-//! A page's tables are read in one statement, not one for each event.
+//! A page's tables are read in one statement, not one for each event; the filters and masks once for each table.
 
 use std::collections::HashMap;
 
@@ -161,7 +161,12 @@ impl BrowseRoutes {
             for row in found {
                 let sight = if !row.may(rights.as_ref(), Need::See)? {
                     Sight::Hidden
-                } else if row.may(rights.as_ref(), Need::Read)? {
+                } else if row.may(rights.as_ref(), Need::Read)?
+                    && row
+                        .policed(self.gate.as_ref(), &mut tx, caller, workspace)
+                        .await?
+                        .is_empty()
+                {
                     Sight::Full
                 } else {
                     Sight::Named

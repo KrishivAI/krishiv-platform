@@ -150,6 +150,8 @@ pub struct TableSwap {
     pub removed: RemovedSnapshots,
     /// What the new head of `main` says of the data; `None` when the head did not change.
     pub stats: Option<CommitStats>,
+    /// The commit changed the table's columns, which marks its certification.
+    pub reshaped: bool,
 }
 
 /// A commit of one table, or of several in one transaction.
@@ -465,6 +467,14 @@ async fn swap_one(tx: &mut TenantTx, table: &TableSwap) -> Result<Swapped, Stop>
         if !table.removed.is_empty() {
             let branches = pins(tx, table.table_id).await?;
             table.removed.check(&branches).map_err(IcebergError::from)?;
+        }
+        if table.reshaped {
+            sqlx::query(
+                "UPDATE certifications SET changed_since = now() WHERE object_id = $1 AND changed_since IS NULL",
+            )
+            .bind(table.table_id.to_string())
+            .execute(&mut **tx)
+            .await?;
         }
         return Ok(Swapped { seq, created });
     }

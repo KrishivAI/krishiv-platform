@@ -95,10 +95,10 @@ impl QualityPass {
         let is_due = |time: Option<i64>| time.is_some_and(|time| time <= at);
         let mut tx = self.store.workspace(key.org, key.workspace).await?;
         let Some(mut state) = State::locked(&mut tx, key).await? else {
-            return Ok(tx.rollback().await?);
+            return tx.rollback().await;
         };
         if !is_due(state.late_after_at) && !is_due(state.load_closes_at) {
-            return Ok(tx.rollback().await?);
+            return tx.rollback().await;
         }
         let mut loads = Loads::read(&mut tx, key).await?;
         if is_due(state.load_closes_at) {

@@ -26,7 +26,7 @@ admin cannot be deactivated or lose the role (`409 last_admin`).
 | Routes | What they do |
 |---|---|
 | `/api/v1/org/people`, `/api/v1/org/people/{person}` | List, add (as `pending`, with an invitation shown once), read and rename people. |
-| `POST /api/v1/org/people/{person}:deactivate`, `:reactivate` | Deactivate or reactivate a person. |
+| `POST /api/v1/org/people/{person}:deactivate`, `:reactivate` | Deactivate or reactivate a person. An organization admin with no credential that `sign_in.methods` accepts is not reactivated (`409 KRISHIV_ADMINS_WOULD_LOSE_ACCESS`). |
 | `GET /api/v1/org/people/{person}/owned` | What a person owns, to choose who takes it over when you deactivate them. |
 | `POST /api/v1/org/people/{person}:reinvite` | A new invitation for a person who has not signed in yet. |
 | `POST /api/v1/org/people/{person}:reset-credentials` | Make a person enrol again: their credentials and sessions end, and the answer shows a new invitation once. |
