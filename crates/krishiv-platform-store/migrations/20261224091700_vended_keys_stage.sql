@@ -3,7 +3,7 @@
 -- `vended_keys.mode` takes `stage`: a key that only puts files into one load attempt's staging folder.
 --
 -- The list only grows, so every row passes. The lock is held for one scan of the keys cut since `vended_keys` was
--- made, one migration ago; the partitions get the check from their parent.
+-- made; the partitions get the check from their parent.
 SET lock_timeout = '5s';
 
 ALTER TABLE vended_keys
