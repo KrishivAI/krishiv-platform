@@ -12,7 +12,7 @@ answers are typed from the API's own description. It is an ES module: use `impor
 
 ## Install
 
-Build it in the checkout:
+You need Node.js and pnpm. This repository uses Node.js 26. Build it in the checkout:
 
 ```bash
 cd sdks/typescript
@@ -25,6 +25,8 @@ Then add that folder to your project:
 ```bash
 pnpm add /path/to/checkout/sdks/typescript
 ```
+
+The samples read `process.env`, so a TypeScript project also needs the types in `@types/node`.
 
 ## Sign in
 
@@ -48,15 +50,26 @@ address, because the token goes with every request.
 
 ## Example: list the computes and start one
 
-This lists the computes of the workspace `default`, then starts the one named `etl`. It needs a token with the scope
-`write`.
+The routes of a workspace take its id, not its name. This finds the workspace `analytics`, lists its computes, then
+starts the one named `etl`. It needs a token with the scope `write`.
 
 ```typescript
 import { ApiError, paginate } from "@krishiv/platform";
 
+async function findWorkspace(name: string) {
+  const workspaces = paginate(async (page_token) => {
+    const { data } = await client.GET("/api/v1/org/workspaces", { params: { query: { page_token } } });
+    return data!;
+  });
+  for await (const each of workspaces) if (each.name === name) return each;
+  throw new Error(`no workspace ${name}`);
+}
+
+const workspace = await findWorkspace("analytics");
+
 const computes = paginate(async (page_token) => {
   const { data } = await client.GET("/api/v1/w/{ws}/computes", {
-    params: { path: { ws: "default" }, query: { page_token } },
+    params: { path: { ws: workspace.id }, query: { page_token } },
   });
   return data!;
 });
@@ -64,7 +77,7 @@ for await (const compute of computes) console.log(compute.name, compute.state);
 
 try {
   const { data: operation } = await client.POST("/api/v1/w/{ws}/computes/{compute}:start", {
-    params: { path: { ws: "default", compute: "etl" } },
+    params: { path: { ws: workspace.id, compute: "etl" } },
   });
   console.log(operation?.id, operation?.state);
 } catch (error) {
@@ -133,7 +146,7 @@ your own key and send the same request with the same key again: the server runs 
 const key = crypto.randomUUID();
 await client.POST("/api/v1/org/workspaces", {
   params: { header: { "Idempotency-Key": key } },
-  body: { name: "analytics" },
+  body: { name: "reports" },
 });
 ```
 
@@ -143,7 +156,7 @@ Read the resource, then send its `ETag` with the change. If someone changed it i
 `ApiError` with status 412: read it again and decide.
 
 ```typescript
-const path = { ws: "default", compute: "etl" };
+const path = { ws: workspace.id, compute: "etl" };
 const { response } = await client.GET("/api/v1/w/{ws}/computes/{compute}", { params: { path } });
 await client.PATCH("/api/v1/w/{ws}/computes/{compute}", {
   params: { path, header: { "If-Match": response.headers.get("ETag") ?? undefined } },

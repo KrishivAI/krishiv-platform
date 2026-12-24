@@ -8,7 +8,7 @@ description: "The Python SDK of Krishiv Platform: install it from a checkout, si
 > checkout of the platform's repository. Names can still change.
 
 The package `krishiv-platform` calls the platform's [HTTP API](../reference/api/index.md). It needs Python 3.11 or
-later and has no dependencies.
+later and needs no other package at run time.
 
 ## Install
 
@@ -17,6 +17,8 @@ From the root of the checkout:
 ```bash
 pip install ./sdks/python
 ```
+
+`pip` also fetches the build tool `hatchling` from your package index.
 
 ## Sign in
 
@@ -37,18 +39,21 @@ start with `https://` or `http://`. Use `https://`, because the token goes with 
 
 ## Example: start a compute and wait for it
 
-This lists the computes of the workspace `default`, then starts the one named `etl`. It needs a token with the scope
-`write`.
+The routes of a workspace take its id, not its name. This finds the id of the workspace `analytics`, lists its
+computes, then starts the one named `etl`. It needs a token with the scope `write`.
 
 ```python
 from krishiv_platform import ApiError, OperationFailed
 
-for compute in client.paginate("list_computes", path={"ws": "default"}):
+workspaces = client.paginate("list_workspaces")
+workspace = next(each["id"] for each in workspaces if each["name"] == "analytics")
+
+for compute in client.paginate("list_computes", path={"ws": workspace}):
     print(compute["name"], compute["state"])
 
 try:
-    started = client.request("start_compute", path={"ws": "default", "compute": "etl"})
-    client.wait(started.body, workspace="default", timeout=300)
+    started = client.request("start_compute", path={"ws": workspace, "compute": "etl"})
+    client.wait(started.body, workspace=workspace, timeout=300)
 except ApiError as error:
     print(error.status, error.code, error.message, error.support_id)
 except OperationFailed as failure:
@@ -69,7 +74,7 @@ method, path = OPERATIONS["get_compute"]
 
 | Argument | What it is |
 |---|---|
-| `path` | The values of the path, such as `{"ws": "default"}`. The client encodes them. |
+| `path` | The values of the path, such as `{"ws": workspace}`. The client encodes them. |
 | `query` | The query parameters. One that is `None` is left out. |
 | `body` | The JSON body. |
 | `if_match` | The version you read, for a change that must not overwrite someone else's. |
@@ -84,7 +89,7 @@ The answer has `status`, `body` (the decoded JSON) and `etag`.
 change how many items each request reads:
 
 ```python
-computes = list(client.paginate("list_computes", path={"ws": "default"}, query={"page_size": 200}))
+computes = list(client.paginate("list_computes", path={"ws": workspace}, query={"page_size": 200}))
 ```
 
 ## Long work
@@ -95,7 +100,7 @@ An operation that takes time answers `202` with an operation. `client.wait` wait
 - For work of the organization, such as making a workspace, leave it out.
 
 ```python
-started = client.request("create_workspace", body={"name": "analytics"})
+started = client.request("create_workspace", body={"name": "reports"})
 client.wait(started.body)
 ```
 
@@ -107,7 +112,7 @@ A job's run is not such an operation. To follow one, read it with `get_run`:
 
 ## Errors
 
-An answer with an error status raises `ApiError`:
+An answer with an error status raises `ApiError`. So does a redirect, which the client does not follow:
 
 | Field | What it is |
 |---|---|
@@ -129,7 +134,7 @@ again: the server runs it once and repeats its [first answer](../reference/api/i
 import uuid
 
 key = str(uuid.uuid4())
-started = client.request("create_workspace", body={"name": "analytics"}, idempotency_key=key)
+started = client.request("create_workspace", body={"name": "reports"}, idempotency_key=key)
 ```
 
 ## Change something without overwriting
@@ -138,7 +143,7 @@ Read the resource, then send its `etag` with the change. If someone changed it i
 `ApiError` with status 412: read it again and decide.
 
 ```python
-where = {"ws": "default", "compute": "etl"}
+where = {"ws": workspace, "compute": "etl"}
 current = client.request("get_compute", path=where)
 client.request("update_compute", path=where, body={"idle_timeout": 900}, if_match=current.etag)
 ```
