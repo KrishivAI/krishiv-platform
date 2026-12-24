@@ -978,7 +978,9 @@
     <button class="k-btn k-btn--sm" onclick={() => void openReopened(record)}>{m.lastText()}</button>
     {#if textFailed}<span role="alert">{m.lastTextFailed()}</span>{/if}
   {:else}
-    <button class="k-btn k-btn--sm" onclick={() => void run(lastRun)} disabled={busy || !compute}>{m.runAgain()}</button>
+    <button class="k-btn k-btn--sm" onclick={() => void run(lastRun)} disabled={busy || !compute}>
+      {m.runAgain()}
+    </button>
   {/if}
 {/snippet}
 

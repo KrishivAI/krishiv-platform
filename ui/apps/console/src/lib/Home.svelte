@@ -140,7 +140,10 @@
     </h3>
     <p>{m.homeAgentBody()}</p>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <pre class="k-code" tabindex="0" role="region" aria-label={m.homeAgent()}>{new URL(consolePath(`/w/${encodeURIComponent(ws)}/mcp`), location.origin).href}</pre>
+    <pre class="k-code" tabindex="0" role="region" aria-label={m.homeAgent()}>{new URL(
+        consolePath(`/w/${encodeURIComponent(ws)}/mcp`),
+        location.origin,
+      ).href}</pre>
   </div>
 </section>
 
