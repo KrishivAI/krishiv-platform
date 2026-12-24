@@ -9,7 +9,7 @@
 //! | `principal.state_changed`, state `deactivated` or `removed` | [`Revocation::Ended`] |
 //! | `principal.state_changed`, state `active` or `pending` | `None` |
 //! | `principal.state_changed`, a state this release does not know, or data it cannot read | [`Revocation::Recheck`] of the organization |
-//! | `membership.ended`, `grant.revoked`, `role.changed`, `tag.assignment_changed`, `tag.deleted` | [`Revocation::Recheck`] of the event's workspace, or of the organization when it names none |
+//! | `membership.ended`, `grant.revoked`, `role.changed`, `policy.created`, `policy.deleted`, `tag.assignment_changed`, `tag.deleted` | [`Revocation::Recheck`] of the event's workspace, or of the organization when it names none |
 //! | `workspace.deleted` | [`Revocation::Recheck`] of that workspace, which is the event's subject |
 //! | `team.member_removed` | [`Revocation::Recheck`] of the organization (a team's grants may be in any workspace) |
 //! | any other | `None` |
@@ -78,6 +78,8 @@ impl Revocation {
             "membership.ended"
             | "grant.revoked"
             | "role.changed"
+            | "policy.created"
+            | "policy.deleted"
             | "tag.assignment_changed"
             | "tag.deleted" => Some(Self::Recheck {
                 org_id,
@@ -159,6 +161,8 @@ mod tests {
             "membership.ended",
             "grant.revoked",
             "role.changed",
+            "policy.created",
+            "policy.deleted",
             "tag.assignment_changed",
             "tag.deleted",
         ] {
