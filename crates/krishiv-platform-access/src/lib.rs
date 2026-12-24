@@ -13,6 +13,7 @@
 //! (`USE` on a service principal), and [`capabilities`] reports the caller's console pages and creatable kinds in a
 //! workspace. [`access_requests`] and [`access_request_routes`] let a person ask for verbs on an object and whoever
 //! manages it answer.
+//! workspace. [`certification_routes`] marks a table or a view certified or deprecated ([`certifications`]).
 //!
 //! **One shape for both scopes.** `GET`, `POST` and `DELETE` of `…/grants` take and answer the same types on the
 //! workspace and on the organization; `POST` adds the verbs of [`grants::GrantChange`] and `DELETE` removes them, so the
@@ -22,6 +23,8 @@ pub mod access_request_routes;
 pub mod access_requests;
 pub mod cache;
 pub mod capabilities;
+pub mod certification_routes;
+pub mod certifications;
 pub mod check;
 pub mod decide;
 pub mod decision;
@@ -31,6 +34,8 @@ pub mod grant_read;
 pub mod grant_routes;
 pub mod grants;
 pub mod org_grant_routes;
+pub mod policy;
+pub mod policy_routes;
 pub mod purge;
 pub mod read;
 pub mod role_routes;
@@ -54,5 +59,6 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(capabilities::entries());
     entries.extend(tags::entries());
     entries.extend(access_requests::entries());
+    entries.extend(certifications::entries());
     entries
 }

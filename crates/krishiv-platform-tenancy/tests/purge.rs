@@ -157,8 +157,8 @@ impl Fixture {
     }
 }
 
-/// A catalog and a schema of `ws` with a view, two saved queries, a tag and an open access request on the catalog, and a
-/// table when `table` is true.
+/// A catalog and a schema of `ws` with a view, two saved queries, a tag with a policy and an open access request on the
+/// catalog, a certification, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -224,6 +224,24 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .execute(&mut *tx)
     .await?;
     sqlx::query(
+        "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
+         SELECT $1, $2, gen_random_uuid(), id, 'mask', 'NULL', $3 FROM tags WHERE workspace_id = $2",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
+         VALUES ($1, $2, 'view', gen_random_uuid()::text, 'certified', 'checked', $3)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
         "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
          VALUES ($1, $2, gen_random_uuid(), $3, 'catalog', $4, ARRAY['SELECT'])",
     )
@@ -275,7 +293,9 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     for table in [
         "access_requests",
         "saved_queries",
+        "certifications",
         "tag_assignments",
+        "tag_policies",
         "tags",
         "objects",
         "schemas",

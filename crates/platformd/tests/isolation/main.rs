@@ -25,11 +25,13 @@ use axum::http::{Request, StatusCode, header};
 use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
+use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
@@ -56,8 +58,8 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
-    TokenKind, TokenScope, agent_routes, device, mcp_sign_in, oidc_provider_routes, own, routes,
-    token, workspace_member_routes,
+    TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
+    own, routes, token, workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_projects::room::Limits;
@@ -175,6 +177,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(agent_routes::entries());
+    entries.extend(agent_limits::entries());
     entries.extend(workspace_member_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -432,6 +435,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, gen_random_uuid(), $3, 'table', $4::text, '{SELECT}')",
             vec![table],
         ),
+        (
+            "INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
+             VALUES ($1, $2, 'table', $4::text, 'certified', 'checked', $3)",
+            vec![table],
+        ),
     ] {
         let mut binds = vec![org, ws, admin];
         binds.extend(ids);
@@ -576,7 +584,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_audit_actions()?
         .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
-    let router = agent_routes::mount(router)?;
+    let router = agent_limits::mount(agent_routes::mount(router)?)?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(
@@ -589,6 +597,14 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_tag_assignments(
         router,
         &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
+    )?;
+    let router = mount_tag_policies(
+        router,
+        &TagPolicyRoutes::new(TagRoutes::new(db.store.clone())),
+    )?;
+    let router = mount_certifications(
+        router,
+        &CertificationRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
     )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
     // No pages: who sees the workspace is asked before any page is.
@@ -807,6 +823,8 @@ const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
+    // The world sets no default compute: the settings name no object.
+    "/api/v1/w/{ws}/settings/agents",
 ];
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
@@ -914,7 +932,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 16, "the workspace GETs served");
+    assert_eq!(tested, 18, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

@@ -349,6 +349,8 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
+    TagPolicyId => "tgp", "tag policy";
     /// A person's request for verbs on an object. The prefix is ours.
     AccessRequestId => "arq", "access request";
 }
