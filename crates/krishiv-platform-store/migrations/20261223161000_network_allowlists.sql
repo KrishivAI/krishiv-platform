@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv authors
--- RT-T3 (`design/platform-specs/router.md` section 6.1): the workspace's network allowlist, one per workspace,
+-- RT-T3: the workspace's network allowlist, one per workspace,
 -- absent until an admin saves one (absent reads as mode `off`). The router gets it in every row of the workspace
 -- (`router_rows`, `allowlist_ref`); the write rewrites those rows in its own transaction.
 --

@@ -148,7 +148,7 @@ pub async fn publish(tx: &mut PgConnection, k: &ComputeKey) -> Result<usize, Sto
     Ok(changed)
 }
 
-/// Puts the saved `list` into every router row of the workspace (§4.2: one version a row) and notifies [`CHANNEL`].
+/// Puts the saved `list` into every router row of the workspace (one version a row) and notifies [`CHANNEL`].
 /// The caller holds [`allowlist::lock`], so no other writer of the workspace's rows is between its read and its
 /// commit, and commits next. Returns how many rows changed.
 pub(crate) async fn put_allowlist(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The network allowlist's routes (`router.md` §10) through the API frame, against a migrated Postgres: the default
+//! The network allowlist's routes through the API frame, against a migrated Postgres: the default
 //! before the first save, a save with its version, router rows and audit record, every refusal, and `:test`.
 
 use std::collections::HashSet;

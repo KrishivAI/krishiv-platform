@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! What the router reports to `platformd` (`router.md` §6.2 and §7, readings RO15 and RO16), on the program-internal
+//! What the router reports to `platformd`, on the program-internal
 //! listener, for `krishiv-router` only. The router has no path into Postgres and sends again whatever it got no
 //! `2xx` for, so both routes may be called twice with one message.
 //!
@@ -14,7 +14,7 @@
 //! **A message is taken in parts**, one transaction per workspace and at most [`BATCH`] singles, counts or records, so a
 //! call that fails half way keeps what it committed and the next send goes on from there. Counts and usage records
 //! are exact over that; singles are not sent again: the router counts a batch it got no answer for, so those
-//! refusals may be counted twice (`router.md` §6.2).
+//! refusals may be counted twice.
 //!
 //! **A record of a workspace that does not exist is left out, logged and answered `200`**: refused, it would hold
 //! back every later minute or hour of the copy, which sends oldest first. A message that breaks the wire format

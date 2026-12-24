@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The workspace's network allowlist (`router.md` §10, X12): `GET` and `PUT /api/v1/w/{ws}/network/allowlist` and
+//! The workspace's network allowlist: `GET` and `PUT /api/v1/w/{ws}/network/allowlist` and
 //! `POST .../network/allowlist:test`, all `MANAGE` on the workspace, which the route's own access check decides.
 //! The stored list and its way into the router's rows are [`crate::allowlist`]'s.
 //!
@@ -8,15 +8,15 @@
 //! save's condition.
 //!
 //! **`PUT`** replaces the whole list, with `If-Match` = the `version` (stale: `412`
-//! `KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT`; absent or `*`: the last write wins, ADR 0052 §2 rule 3). The body is
+//! `KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT`; absent or `*`: the last write wins). The body is
 //! checked whole before the version: every bad entry is named in one `400` `KRISHIV_NETWORK_ALLOWLIST_INVALID`, as is
 //! a network given twice or a list over [`MAX_ENTRIES`]. An empty list in mode `allowlist` refuses every public
-//! connection, so it is `400` `KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL` without `confirm: true` (§6.1). A save
+//! connection, so it is `400` `KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL` without `confirm: true`. A save
 //! that changes nothing writes nothing: the version stays, no router row moves and no record is written *(mine)*.
 //! Otherwise the list, the router's rows and the audit record `network.allowlist.update`, whose changes are the mode
 //! and one `entries` change per entry added, removed or given another label, commit together.
 //!
-//! **`:test`** answers what the router would do with a public connection from an address under the saved list (§6.2).
+//! **`:test`** answers what the router would do with a public connection from an address under the saved list.
 //! It answers for the list alone: not whether a compute is there, nor for a private link.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,16 +43,16 @@ use super::read::workspace;
 use super::{ComputeApi, caller, internal, invalid};
 use crate::allowlist::{self, Allowlist, Entry, MAX_ENTRIES, Mode, Network};
 
-/// `KRISHIV_NETWORK_ALLOWLIST_INVALID` (`router.md` §11): an entry that is no network, one given twice, too many.
+/// `KRISHIV_NETWORK_ALLOWLIST_INVALID`: an entry that is no network, one given twice, too many.
 pub const KRISHIV_NETWORK_ALLOWLIST_INVALID: &str = "KRISHIV_NETWORK_ALLOWLIST_INVALID";
-/// `KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL` (§11): an empty list in mode `allowlist`, not confirmed.
+/// `KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL`: an empty list in mode `allowlist`, not confirmed.
 pub const KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL: &str =
     "KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL";
-/// `KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT` (§11): the list changed since it was read.
+/// `KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT`: the list changed since it was read.
 pub const KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT: &str =
     "KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT";
 
-/// The audit action of a save (§11).
+/// The audit action of a save.
 pub(super) const UPDATE_ACTION: &str = "network.allowlist.update";
 
 /// The longest label, in characters *(mine)*.
@@ -243,7 +243,7 @@ pub(super) async fn test(
     Ok(ApiJson(tested(&list, address.to_canonical())).into_response())
 }
 
-/// The router's check of a public connection (§6.2), over the saved list.
+/// The router's check of a public connection, over the saved list.
 fn tested(list: &Allowlist, address: IpAddr) -> NetworkAllowlistTested {
     let matched = list
         .entries

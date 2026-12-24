@@ -39,7 +39,7 @@
 //!
 //! **Trust roots** (the `trust_roots` module): `GET /trust-roots.pem`, what a client's one connection trusts.
 //!
-//! **The network allowlist** (the `network` module; `router.md` §10): the workspace's list, `MANAGE` on the
+//! **The network allowlist** (the `network` module): the workspace's list, `MANAGE` on the
 //! workspace for all three routes.
 //!
 //! `platformd` mounts these routes once its [`ComputeAccess`] exists over the decision function (ID1-6).
@@ -673,7 +673,7 @@ pub static POLICY_DELETE: RouteEntry = RouteEntry::new(
     answers: &[Answer::empty(204, "Deleted.")],
 });
 
-/// `GET /api/v1/w/{ws}/network/allowlist` (`router.md` §10).
+/// `GET /api/v1/w/{ws}/network/allowlist`.
 pub static ALLOWLIST: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/network/allowlist",
@@ -690,7 +690,7 @@ pub static ALLOWLIST: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The list.", schema::<NetworkAllowlist>)],
 });
 
-/// `PUT /api/v1/w/{ws}/network/allowlist` (`router.md` §10).
+/// `PUT /api/v1/w/{ws}/network/allowlist`.
 pub static ALLOWLIST_PUT: RouteEntry = RouteEntry::new(
     Method::Put,
     "/api/v1/w/{ws}/network/allowlist",
@@ -707,7 +707,7 @@ pub static ALLOWLIST_PUT: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The list.", schema::<NetworkAllowlist>)],
 });
 
-/// `POST /api/v1/w/{ws}/network/allowlist:test` (`router.md` §10).
+/// `POST /api/v1/w/{ws}/network/allowlist:test`.
 pub static ALLOWLIST_TEST: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/network/allowlist:test",

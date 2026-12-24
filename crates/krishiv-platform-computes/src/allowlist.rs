@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The workspace's network allowlist (`router.md` §6.1): its entries' form, the stored list, and the write that
-//! puts it into every router row of the workspace in the same transaction (§4.2).
+//! The workspace's network allowlist: its entries' form, the stored list, and the write that
+//! puts it into every router row of the workspace in the same transaction.
 //!
 //! **Lock order.** The writer of one compute's rows ([`crate::router_table::publish`]) holds the workspace's
 //! allowlist lock shared from its read of the list to its commit; [`lock`] takes it exclusive. So that writer never
@@ -20,10 +20,10 @@ use crate::ParseError;
 use crate::claims::ComputeKey;
 use crate::router_table;
 
-/// The most entries a workspace's list has (`router.md` §6.1, a starting value).
+/// The most entries a workspace's list has (a starting value).
 pub const MAX_ENTRIES: usize = 200;
 
-/// What the workspace asks of a public connection (`router.md` §6.2).
+/// What the workspace asks of a public connection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
     /// No wall.

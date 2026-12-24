@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv authors
--- RT-T3: what the router reports to `platformd` (`design/platform-specs/router.md` sections 6.2 and 7, readings RO15
--- and RO16). The router has no path into PostgreSQL; it sends again whatever it got no answer for, so both tables
+-- RT-T3: what the router reports to `platformd`.
+-- The router has no path into PostgreSQL; it sends again whatever it got no answer for, so both tables
 -- make a repeated send count once.
 SET lock_timeout = '5s';
 
