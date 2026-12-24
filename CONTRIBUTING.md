@@ -58,6 +58,17 @@ cargo nextest run --workspace --all-features --locked --profile ci
 
 If port 5432 is taken, publish another port and use it in the URL.
 
+The OIDC sign-in tests also need a Keycloak, and fail without one. To leave them out, add
+`-E 'not test(keycloak)'` to the command above. To run them:
+
+```text
+docker run --rm -d --name krishiv-platform-keycloak -p 127.0.0.1:8080:8080 -e KC_HOSTNAME=https://keycloak.test \
+  -e KC_HTTP_ENABLED=true -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=dev \
+  quay.io/keycloak/keycloak:26.4 start-dev
+export KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:8080
+export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
+```
+
 CI on a pull request leaves out the slow database and compute test binaries, among them the store's slowest three
 tenant-isolation and row-security ones, `tenancy`, `catalog_check` and `records_denials` (`.github/workflows/ci.yml`,
 step `tests`); they run after the merge and nightly. It also skips the console's Playwright run (policy, page gates,
@@ -152,8 +163,9 @@ yourself.
 - One change per pull request. CI prints its size (counted changed lines: test code at half weight; lock files and
   generated files are not counted) and nothing fails on it, but a smaller change is reviewed faster.
 - Open the pull request as a draft while you work: on a draft CI runs only the fast checks (fmt, lints, secrets,
-  private terms, PR policy) and its `gates-ready` stays red; the whole gate runs when you mark it ready for review
-  and on every push after that.
+  private terms, PR policy, and the UI's lints, types and unit tests when `ui/` changed) and its `gates-ready` stays red.
+  The whole gate, the benchmarks, the kind smoke test and the gVisor sandbox tests run when you mark it ready for
+  review and on every push after that. A workflow you add for pull requests follows the same rule.
 - Tests come with the change, and docs are updated in the same pull request.
 - A new migration (`crates/krishiv-platform-store/migrations/`) has a version later than the newest on `main`, a version no
   other migration has, and starts with `SET lock_timeout = '5s';` (a `-- no-transaction` file for `CREATE INDEX

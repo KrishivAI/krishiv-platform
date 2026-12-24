@@ -17,7 +17,7 @@ use krishiv_operator::settings::{ENGINE_CONF_KEY, Settings, conf_args};
 use krishiv_platform_compute_kubernetes::crd::{
     EnvironmentRef, INSTALL_LABEL, KrishivCompute, KrishivComputeSpec, Size, TrustRefs,
 };
-use krishiv_platform_identity::authority::Authority;
+use krishiv_platform_identity::authority::{AdminTrust, Authority};
 
 /// The operator's configuration for namespace `{ns}`.
 fn config(ns: &str) -> String {
@@ -26,9 +26,9 @@ fn config(ns: &str) -> String {
 [operator]
 install_id = "sk8"
 namespace = "{ns}"
-image_prefixes = ["ghcr.io/krishiv-ai/"]
-operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev"
-collector_image = "ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev"
+image_prefixes = ["ghcr.io/krishivai/"]
+operator_image = "ghcr.io/krishivai/operator:0.1.0-dev"
+collector_image = "ghcr.io/krishivai/collector:0.1.0-dev"
 engine_min_version = "0.4.0"
 "#
     )
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "m-smoke",
         KrishivComputeSpec {
             member_id: "mem_smoke".to_owned(),
-            image: format!("ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:{}", "0".repeat(64)),
+            image: format!("ghcr.io/krishivai/krishiv:0.4.0@sha256:{}", "0".repeat(64)),
             spark_version: "4.2".to_owned(),
             workers: 0,
             managed_by: None,
@@ -86,7 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The ConfigMap `platformd` writes for every member: its trust settings (`Authority::member_trust`, the
     // `spiffe://` principal keys included) as one `engine.conf`. The smoke test dry-runs it with the Pod, so the
     // API server checks its key.
-    let trust = Authority::create("sk8", SystemTime::now())?.member_trust("statements")?;
+    let trust = Authority::create("sk8", SystemTime::now())?.member_trust(AdminTrust::Both);
     let text = krishiv_platform_compute_kubernetes::settings::engine_conf(&trust.settings);
     let data = BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), text)]);
     let configmap = serde_json::json!({

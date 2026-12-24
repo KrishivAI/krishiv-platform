@@ -76,6 +76,12 @@ pub enum IcebergError {
     /// statements exist.
     #[error("{0}")]
     PrincipalRequired(&'static str),
+    /// A row filter or a column mask applies to the caller's read of this table, and an Iceberg client would get
+    /// its files whole.
+    #[error(
+        "a row filter or a column mask applies to your reads of `{0}`, so its files are not handed out; read it through a compute"
+    )]
+    PolicyRequiresEngine(String),
     /// The admission gate refused the commit.
     #[error("{0}")]
     Admission(#[from] AdmissionRefusal),
@@ -136,6 +142,16 @@ impl From<CheckError> for IcebergError {
 }
 
 impl IcebergError {
+    /// Whether a commit was refused because the table had changed since its writer read it. An object store that did not
+    /// answer is none, though a client is told to try again in the same way.
+    #[must_use]
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::CommitFailed(_) | Self::Branch(BranchCommitError::Stale { .. })
+        )
+    }
+
     /// The HTTP status.
     #[must_use]
     pub fn status(&self) -> u16 {
@@ -163,7 +179,10 @@ impl IcebergError {
             Self::Branch(_) => 400,
             Self::NotOffered(_) => 501,
             Self::NotAuthorized => 401,
-            Self::ReadOnlyCatalog | Self::Forbidden(_) | Self::PrincipalRequired(_) => 403,
+            Self::ReadOnlyCatalog
+            | Self::Forbidden(_)
+            | Self::PrincipalRequired(_)
+            | Self::PolicyRequiresEngine(_) => 403,
             Self::Admission(e) => e.status(),
             Self::Hook(e) => e.status(),
             Self::Store(_) | Self::Transaction(_) => 500,
@@ -203,6 +222,7 @@ impl IcebergError {
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
+            | Self::PolicyRequiresEngine(_)
             | Self::Hook(_) => "ForbiddenException",
             Self::Store(_) | Self::Transaction(_) => "ServiceFailureException",
         }
@@ -228,6 +248,7 @@ impl IcebergError {
             }
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
+            Self::PolicyRequiresEngine(_) => Some("KRISHIV_POLICY_REQUIRES_ENGINE"),
             _ => None,
         }
     }
@@ -404,6 +425,11 @@ mod tests {
                 403,
                 "ForbiddenException",
             ),
+            (
+                IcebergError::PolicyRequiresEngine("s.t".into()),
+                403,
+                "ForbiddenException",
+            ),
         ];
         for (error, status, kind) in cases {
             assert_eq!((error.status(), error.kind()), (status, kind), "{error}");
@@ -480,6 +506,29 @@ mod tests {
         let error = IcebergError::from(HookRefusal::SyncTargetOwned);
         assert_eq!(error.error_class(), Some("KRISHIV_SYNC_TARGET_OWNED"));
         assert!(error.details().is_empty());
+    }
+
+    #[test]
+    fn only_a_changed_table_is_a_conflict() {
+        let stale = BranchCommitError::Stale {
+            expected: Some(1),
+            found: Some(2),
+        };
+        for e in [
+            IcebergError::CommitFailed(CommitFailed("x".into())),
+            IcebergError::Branch(stale),
+        ] {
+            assert!(e.is_conflict(), "{e:?}");
+        }
+        // Each asks the client to try again as a conflict does, but no other commit came first.
+        for e in [
+            IcebergError::ObjectStore("read: no route".into()),
+            IcebergError::CommitDeadline,
+            IcebergError::from(AdmissionRefusal::TableReconciling),
+        ] {
+            assert_eq!(e.status(), 409, "{e:?}");
+            assert!(!e.is_conflict(), "{e:?}");
+        }
     }
 
     #[test]

@@ -15,6 +15,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, Uri, header};
 use hyper_util::rt::TokioIo;
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_catalog::volumes::api::{
     FileEntry, FileList, FileRead, UploadAnswer, UploadState,
@@ -39,11 +40,15 @@ use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
 use platformd::managed::StorageRoot;
 use platformd::object_store::{ObjectStoreConfig, StoreKeys, StsSettings};
 use platformd::serve::{ServeConfig, ServeError, start};
+use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
+
+#[path = "volume_files/keys.rs"]
+mod keys;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -183,6 +188,8 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            limits: RequestLimits::default(),
+            jobs: JobSettings::default(),
         })
     }
 

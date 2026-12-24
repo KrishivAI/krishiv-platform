@@ -100,10 +100,12 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/statements/{statement}:cancel",
   "POST /api/v1/w/{ws}/table-loads",
   "POST /api/v1/w/{ws}/tags",
+  "POST /api/v1/w/{ws}/tags/{tag}/policies",
   "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move",
   "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:restore",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
+  "POST /api/v1/w/{ws}/volumes/{vol}:credentials",
   "POST /api/v1/w/{ws}/webhooks",
 ]);

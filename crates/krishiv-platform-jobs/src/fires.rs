@@ -30,7 +30,9 @@ use uuid::Uuid;
 
 use crate::cron::{CronError, Dst, Fire, Schedule};
 use crate::definition::TriggerDefinition;
-use crate::jobs::{Jobs, WORKSPACE_USE, bad_field, internal, signed_in, sql_error, workspace_of};
+use crate::jobs::{
+    JobFilter, Jobs, WORKSPACE_USE, bad_field, internal, signed_in, sql_error, workspace_of,
+};
 use crate::model::OverlapPolicy;
 
 /// The range of `GET /jobs/fires` is empty, or longer than [`MAX_RANGE`].
@@ -55,7 +57,7 @@ pub static LIST_FIRES: RouteEntry = RouteEntry::new(
 .query(&[
     QueryParam::required("from", "The start of the range (RFC 3339); one in the past counts as now."),
     QueryParam::required("to", "The end of the range (RFC 3339), not in it; at most 31 days after its start."),
-    QueryParam::optional("job", "Only this job's fires: `job_…`."),
+    QueryParam::optional("job", "Only this job's fires: its id (`job_…`) or its name."),
 ])
 .doc(Doc {
     operation_id: "list_job_fires",
@@ -366,15 +368,7 @@ impl Jobs {
     ) -> Result<FiresPage, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
         let room = usize::try_from(size).unwrap_or(usize::MAX);
-        let job = query
-            .job
-            .as_deref()
-            .map(|text| {
-                text.parse::<JobId>()
-                    .map(|id| id.as_uuid())
-                    .map_err(|_| bad_field("job", "is a `job_` id"))
-            })
-            .transpose()?;
+        let job = query.job.as_deref().map(JobFilter::parse).transpose()?;
         let filter_text = filters_of(raw);
         let after = query
             .page_token
@@ -398,7 +392,7 @@ impl Jobs {
         } else {
             Some(caller.principal_id)
         };
-        let triggers = self.cron_triggers(&caller, ws, only, job).await?;
+        let triggers = self.cron_triggers(&caller, ws, only, job.as_ref()).await?;
         let mut fires = merged(
             &triggers,
             range,
@@ -447,7 +441,7 @@ impl Jobs {
         caller: &Caller,
         ws: Uuid,
         only: Option<Uuid>,
-        job: Option<Uuid>,
+        job: Option<&JobFilter>,
     ) -> Result<Vec<Trigger>, ApiError> {
         let mut tx = self
             .store
@@ -458,12 +452,15 @@ impl Jobs {
             "SELECT t.id, t.spec, j.id AS job_id, j.name, j.paused FROM job_triggers t \
              JOIN jobs j ON j.org_id = t.org_id AND j.workspace_id = t.workspace_id AND j.id = t.job_id \
              WHERE t.org_id = $3 AND t.workspace_id = $4 AND t.kind = 'cron' \
-               AND ($1::uuid IS NULL OR j.owner_principal = $1) AND ($2::uuid IS NULL OR j.id = $2)",
+               AND ($1::uuid IS NULL OR j.owner_principal = $1) \
+               AND ($2 OR j.id = $5 OR j.name_key = $6)",
         )
         .bind(only)
-        .bind(job)
+        .bind(job.is_none())
         .bind(caller.org_id)
         .bind(ws)
+        .bind(job.and_then(|job| job.id))
+        .bind(job.and_then(|job| job.name_key.as_deref()))
         .fetch_all(&mut *tx)
         .await
         .map_err(sql_error)?;
