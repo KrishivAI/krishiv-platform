@@ -92,6 +92,7 @@ fn engine(rows: &[Option<&str>]) -> Engine {
             next_cursor: None,
             oversized_row: false,
             types: None,
+            arrow: Vec::new(),
         },
         sent: Mutex::default(),
     }

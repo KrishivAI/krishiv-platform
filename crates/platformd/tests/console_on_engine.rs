@@ -110,6 +110,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
+        limits: Default::default(),
     };
     let args = parse_args(["--print-link".to_owned()])?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
