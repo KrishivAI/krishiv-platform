@@ -8,7 +8,7 @@
 //! Iceberg's `S3URI` ends the key there, so the checked string would not be the key that is read.
 //!
 //! Hadoop writes a local path with one slash, `file:/x`, and Spark commits its files so. It names the file
-//! `file:///x` and is read as that ([`file_url`]), for `file` only: no other scheme has an address without `//`.
+//! `file:///x` and is read as that (`file_url`), for `file` only: no other scheme has an address without `//`.
 
 use std::borrow::Cow;
 

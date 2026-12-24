@@ -24,7 +24,7 @@
 //! - the request metrics, which read [`IcebergState::truncated_lists`] (OBS-A).
 //!
 //! Every write of a namespace or a table leaves an audit record and an event, and its refusal a record, as a load's
-//! refusal does (`trace.rs`). So does a `404` of theirs that hides something ([`Want`]); a list, a `HEAD`, `getConfig` and
+//! refusal does (`trace.rs`). So does a `404` of theirs that hides something (`Want`); a list, a `HEAD`, `getConfig` and
 //! a namespace's load leave none.
 //!
 //! Later rows: a table's register; keys (CT-T3b). A commit is [`crate::iceberg::commit::route`], a load
