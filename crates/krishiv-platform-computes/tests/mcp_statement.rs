@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `run_query`'s runner against a migrated Postgres and a scripted engine: each bound, each refusal, and that every
+//! The runner of `run_query` and of a view's analysis against a migrated Postgres and a scripted engine: each bound, each refusal, and that every
 //! end leaves a closed row, no running operation and no session.
 
 use std::collections::VecDeque;
@@ -14,7 +14,7 @@ use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, McpRefused, McpRows, McpStatement,
-    NoAnswer, Page, PageLimits, PageRead, Progress, READ_ONLY, ResultTypes, RunDecision,
+    NoAnswer, Page, PageLimits, PageRead, Progress, READ_ONLY, ReadFor, ResultTypes, RunDecision,
     StatementAccess, StatementApi, StatementEngine, Submission, Submitted, Target, run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, Sqlstate};
@@ -233,7 +233,9 @@ impl World {
             org_id: self.key.org_id,
             workspace_id: self.key.workspace_id,
             principal: Uuid::new_v4(),
-            jti: "j1".to_owned(),
+            read_for: ReadFor::Tool {
+                jti: "j1".to_owned(),
+            },
             compute_id: self.key.compute_id,
             text: "SELECT n FROM t".to_owned(),
             outside: CLEAR,
@@ -254,7 +256,7 @@ impl World {
             .workspace(self.key.org_id, self.key.workspace_id)
             .await?;
         Ok(sqlx::query_as(
-            "SELECT state, error_class, member_id FROM console_statements WHERE origin = 'mcp'",
+            "SELECT state, error_class, member_id FROM console_statements WHERE origin IN ('mcp', 'lineage')",
         )
         .fetch_optional(&mut *tx)
         .await?)
@@ -776,4 +778,75 @@ async fn a_principal_has_four_calls_at_once_and_the_next_one_runs_nothing() -> T
         answered = w.run(mine.clone()) => Err(format!("answered: {answered:?}").into()),
         reading = w.reading(6) => reading,
     }
+}
+
+/// An analysis of a view in `Main`.`Sales`.
+fn analysis(w: &World) -> McpStatement {
+    McpStatement {
+        read_for: ReadFor::Lineage {
+            catalog: "Main".to_owned(),
+            schema: "Sales".to_owned(),
+        },
+        ..w.statement(1, 1 << 20, AMPLE)
+    }
+}
+
+/// What a person asked of the compute.
+async fn asked(w: &World) -> Result<String, Box<dyn Error>> {
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    Ok(
+        sqlx::query_scalar("SELECT desired_state FROM computes WHERE id = $1")
+            .bind(w.key.compute_id)
+            .fetch_one(&mut *tx)
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn an_analysis_never_starts_a_compute() -> TestResult {
+    let w = World::new("lineagestop").await?;
+    let refused = w.run(analysis(&w)).await;
+    assert!(
+        matches!(refused, Err(McpRefused::NotServing)),
+        "{refused:?}"
+    );
+    assert_eq!(asked(&w).await?, "stopped");
+    assert_eq!(
+        w.closed().await?,
+        ("not_started".to_owned(), None, None),
+        "the row is not left open"
+    );
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_analysis_runs_on_a_serving_compute_in_the_views_schema() -> TestResult {
+    let w = World::serving("lineagerun", vec![PageRead::Page(page(0, 1, None))]).await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+        .bind(w.key.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let statement = analysis(&w);
+    let owner = statement.principal;
+    let rows = w.run(statement).await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(rows.rows.len(), 1);
+    assert_eq!(w.closed().await?.0, "succeeded");
+    let script = w.engine.script();
+    let [submitted] = script.submitted.as_slice() else {
+        return Err("one submit".into());
+    };
+    assert_eq!(submitted.catalog.as_deref(), Some("Main"));
+    assert_eq!(submitted.schema.as_deref(), Some("Sales"));
+    assert_eq!(submitted.target.principal, owner);
+    Ok(())
 }
