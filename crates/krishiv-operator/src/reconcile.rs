@@ -733,9 +733,9 @@ mod tests {
 [operator]
 install_id = "inst-1"
 namespace = "krishiv-computes"
-image_prefixes = ["ghcr.io/krishiv-ai/"]
-operator_image = "ghcr.io/krishiv-ai/operator:1"
-collector_image = "ghcr.io/krishiv-ai/collector:1"
+image_prefixes = ["ghcr.io/krishivai/"]
+operator_image = "ghcr.io/krishivai/operator:1"
+collector_image = "ghcr.io/krishivai/collector:1"
 engine_min_version = "0.4.0"
 "#;
 
@@ -775,7 +775,7 @@ engine_min_version = "0.4.0"
             "m-abc",
             KrishivComputeSpec {
                 member_id: "mem_1".to_owned(),
-                image: "ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00".to_owned(),
+                image: "ghcr.io/krishivai/krishiv:0.4.0@sha256:00".to_owned(),
                 spark_version: "4.2".to_owned(),
                 workers: 0,
                 managed_by: None,
@@ -1480,9 +1480,9 @@ engine_min_version = "0.4.0"
     #[test]
     fn an_image_or_settings_the_engine_cannot_take_get_no_pod() {
         let mut digest_only = object(None);
-        digest_only.spec.image = "ghcr.io/krishiv-ai/krishiv@sha256:00".into();
+        digest_only.spec.image = "ghcr.io/krishivai/krishiv@sha256:00".into();
         let mut old = object(None);
-        old.spec.image = "ghcr.io/krishiv-ai/krishiv:0.3.1@sha256:00".into();
+        old.spec.image = "ghcr.io/krishivai/krishiv:0.3.1@sha256:00".into();
         let no_trust = Settings::Found(BTreeMap::new());
         let cases = [
             (digest_only, good(), reason::ENGINE_TOO_OLD),

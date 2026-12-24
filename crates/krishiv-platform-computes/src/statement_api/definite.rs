@@ -156,7 +156,7 @@ fn word(sql: &str) -> Option<(&str, &str)> {
 }
 
 /// What follows the block comment `text` starts with; block comments nest.
-fn after_comment(text: &str) -> Option<&str> {
+pub(super) fn after_comment(text: &str) -> Option<&str> {
     let (mut depth, mut at) = (0_u32, 0);
     loop {
         let rest = text.get(at..)?;
