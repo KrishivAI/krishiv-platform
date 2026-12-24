@@ -8,6 +8,8 @@ export const catalogKeys = {
   schemas: (ws: string, cat: string) => ["w", ws, "schema", "list", cat] as const,
   objects: (ws: string, sch: string) => ["w", ws, "object", "list", sch] as const,
   object: (ws: string, id: string) => ["w", ws, "object", "one", id] as const,
+  /** An object's grants, whoever they are for: the key and the answer of its Grants tab, so the two make one request. */
+  grants: (ws: string, object: string) => ["w", ws, "grant", object, ""] as const,
   // U1: a name in the address to its id (under `object`, so a rename or drop event reads it again), a catalog or
   // schema page's own read, a table's commits (`table.committed`), and Recently deleted (`object.dropped`,
   // `object.undropped`).
@@ -35,6 +37,9 @@ export const catalogKeys = {
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,
+  /** A load of a file into a table (or its preview), and the preview's rows. No event names them. */
+  tableLoad: (ws: string, op: string) => ["w", ws, "table-load", op] as const,
+  tableLoadPreview: (ws: string, op: string) => ["w", ws, "table-load", op, "preview"] as const,
   /** A file's versions, or the files deleted at its path: read again with the folders. No prefix has this shape. */
   fileVersions: (ws: string, vol: string, path: string, which: "live" | "deleted") =>
     ["w", ws, "volume", "files", vol, "versions", path, which] as const,
