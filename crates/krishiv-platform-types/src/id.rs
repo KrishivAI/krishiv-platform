@@ -349,6 +349,8 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A token a registered compute reports its queries with. The prefix is ours.
+    ReportTokenId => "crt", "report token";
 }
 
 #[cfg(test)]

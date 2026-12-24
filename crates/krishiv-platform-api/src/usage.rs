@@ -307,6 +307,20 @@ pub struct NotMetered {
     pub name: String,
 }
 
+/// What the engine of a registered compute reported of its own queries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct ReportedByCompute {
+    /// The compute (`cmp_...`).
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The queries it reported that ended in the range.
+    pub queries: i64,
+    /// Their CPU time in nanoseconds, as reported. Null when no query has one.
+    #[schema(value_type = Option<i64>)]
+    pub cpu_ns: Option<i64>,
+}
+
 /// The answer of `GET /api/v1/w/{ws}/usage`.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct UsageBody {
@@ -349,6 +363,9 @@ pub struct UsageBody {
     pub other_keys: Vec<String>,
     /// The registered computes, whose running time is in no figure; empty for a caller who is no admin.
     pub not_metered_computes: Vec<NotMetered>,
+    /// What registered computes reported of their queries in the range. The platform did not check it: no other figure,
+    /// total, cost or budget has it. Empty for a caller who is no admin.
+    pub reported_by_computes: Vec<ReportedByCompute>,
     /// The sizes whose cores are not known, since no list has them.
     pub cores_missing_sizes: Vec<String>,
     /// The sizes that ran and have no rate.
@@ -561,10 +578,15 @@ impl Usage {
         let read = usage::usage(&mut tx, reach, &grouping)
             .await
             .map_err(store_error)?;
-        let not_metered = if admin {
-            usage::not_metered(&mut tx).await.map_err(store_error)?
+        let (not_metered, reported) = if admin {
+            (
+                usage::not_metered(&mut tx).await.map_err(store_error)?,
+                usage::reported(&mut tx, from, to)
+                    .await
+                    .map_err(store_error)?,
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         tx.rollback().await.map_err(store_error)?;
         let priced = cost::price(
@@ -601,6 +623,15 @@ impl Usage {
                 .map(|(id, name)| NotMetered {
                     id: ComputeId::from_uuid(id).to_string(),
                     name,
+                })
+                .collect(),
+            reported_by_computes: reported
+                .into_iter()
+                .map(|r| ReportedByCompute {
+                    id: ComputeId::from_uuid(r.id).to_string(),
+                    name: r.name,
+                    queries: r.queries,
+                    cpu_ns: r.cpu_ns,
                 })
                 .collect(),
             cores_missing_sizes: read.totals.unknown_sizes,

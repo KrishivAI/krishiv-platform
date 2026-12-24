@@ -4481,3 +4481,139 @@ async fn a_compute_of_kind_job_a_person_made_is_left_alone() -> TestResult {
     );
     Ok(())
 }
+
+/// `name` as a registered compute.
+async fn registered(w: &World, name: &str, label: char) -> Result<Uuid, Box<dyn Error>> {
+    let id = w.compute(name, "shared", label).await?;
+    w.exec(
+        "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn report_tokens_are_made_listed_and_revoked() -> TestResult {
+    let w = World::new().await?;
+    let id = registered(&w, "ext", 'x').await?;
+    let tokens = format!("{}/ext/report-tokens", w.base());
+    let none = serde_json::json!({});
+
+    let (status, _, made) = w.json("POST", &tokens, &none, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let secret = made["secret"].as_str().ok_or("the token's text")?;
+    assert!(secret.starts_with("krpt_"), "{secret}");
+    let (_, _, second) = w.json("POST", &tokens, &none, None).await?;
+
+    w.exec(
+        "INSERT INTO compute_report_state (org_id, workspace_id, compute_id, day, rows_today, not_taken, \
+         hour_started_at, last_report_at) \
+         VALUES ($1, $2, $3, (now() AT TIME ZONE 'UTC')::date, 7, 2, now(), '2026-12-24T10:00:00Z')",
+        id,
+    )
+    .await?;
+    w.exec(
+        "INSERT INTO compute_report_positions (org_id, workspace_id, compute_id, ring, segment, byte_offset, gaps, \
+         lost_bytes) VALUES ($1, $2, $3, 'r1', 0, 9, 1, 30), ($1, $2, $3, 'r2', 0, 9, 2, 12)",
+        id,
+    )
+    .await?;
+    let (status, _, listed) = w.read(&tokens).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(
+        listed["items"],
+        serde_json::json!([second["token"], made["token"]]),
+        "the newest first"
+    );
+    assert!(!listed.to_string().contains("krpt_"), "{listed}");
+    let reports = &listed["reports"];
+    assert_eq!(
+        (&reports["taken_today"], &reports["not_taken_today"]),
+        (&serde_json::json!(7), &serde_json::json!(2))
+    );
+    assert_eq!(
+        (&reports["gaps"], &reports["lost_bytes"]),
+        (&serde_json::json!(3), &serde_json::json!(42))
+    );
+    let path = reports["path"].as_str().ok_or("the address")?;
+    assert!(path.ends_with("/events:report"), "{path}");
+
+    // Yesterday's counts are not today's.
+    w.exec(
+        "UPDATE compute_report_state SET day = day - 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, listed) = w.read(&tokens).await?;
+    assert_eq!(listed["reports"]["taken_today"], 0);
+    assert_eq!(listed["reports"]["not_taken_today"], 0);
+
+    let first = made["token"]["id"].as_str().ok_or("the token's id")?;
+    let (status, _, body) = w
+        .call(
+            "DELETE",
+            &format!("{tokens}/{first}"),
+            Some(w.principal),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, _, listed) = w.read(&tokens).await?;
+    assert_eq!(listed["items"], serde_json::json!([second["token"]]));
+
+    let (short, all) = audit(&w).await?;
+    assert_eq!(
+        short.iter().map(|r| &r[0]).collect::<Vec<_>>(),
+        [
+            "compute.report_token_create",
+            "compute.report_token_create",
+            "compute.report_token_revoke"
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&all)?.contains(secret),
+        "no record has the text"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn report_tokens_are_for_a_manager_of_a_registered_compute() -> TestResult {
+    let w = World::new().await?;
+    let id = registered(&w, "ext", 'x').await?;
+    w.compute("etl", "shared", 'e').await?;
+    let tokens = format!("{}/ext/report-tokens", w.base());
+    let none = serde_json::json!({});
+
+    let managed = format!("{}/etl/report-tokens", w.base());
+    let (status, _, body) = w.json("POST", &managed, &none, None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // Three may be live at once.
+    let mut last = String::new();
+    for _ in 0..3 {
+        let (status, _, body) = w.json("POST", &tokens, &none, None).await?;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        last = body["token"]["id"].as_str().ok_or("an id")?.to_owned();
+    }
+    let (status, _, body) = w.json("POST", &tokens, &none, None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let past = serde_json::json!({"expires_at": "2020-01-01T00:00:00Z"});
+    let (status, _, body) = w.json("POST", &tokens, &past, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    for (method, uri) in [
+        ("GET", tokens.clone()),
+        ("POST", tokens.clone()),
+        ("DELETE", format!("{tokens}/{last}")),
+    ] {
+        let body = (method == "POST").then_some(&none);
+        let (status, _, body) = w.send(method, &uri, Some(w.principal), None, body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}: {body}");
+    }
+    Ok(())
+}

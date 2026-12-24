@@ -190,6 +190,11 @@
           {#if u.not_metered_computes.length > 0}
             <li>{m.notMeteredLine({ names: list.format(u.not_metered_computes.map((c) => c.name)) })}</li>
           {/if}
+          {#if u.reported_by_computes.length > 0}
+            <li>
+              {m.reportedLine({ names: list.format(u.reported_by_computes.map((c) => m.reportedOne({ name: c.name, count: c.queries }))) })}
+            </li>
+          {/if}
           {#if view.by === "job"}
             <li>
               {u.job_attribution.task_kinds.length > 0

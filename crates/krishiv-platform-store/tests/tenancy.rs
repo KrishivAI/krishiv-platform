@@ -512,6 +512,13 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) \
     SELECT {org}, {ws}, gen_random_uuid(), id, '192.0.2.1', true FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO compute_report_tokens (org_id, workspace_id, compute_id, id, token_hash, created_by) \
+    SELECT {org}, {ws}, id, gen_random_uuid(), sha256(uuid_send(id)), {p} FROM computes \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO compute_report_positions (org_id, workspace_id, compute_id, ring, segment, byte_offset) \
+    SELECT {org}, {ws}, id, 'r', 0, 0 FROM computes WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO compute_report_state (org_id, workspace_id, compute_id, day, hour_started_at) \
+    SELECT {org}, {ws}, id, current_date, now() FROM computes WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, \
                                         to_value, reason) \
     SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
@@ -655,6 +662,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
     ("compute_wakes", "org_id", "at = now()"),
+    ("compute_report_tokens", "org_id", "revoked_at = now()"),
+    ("compute_report_positions", "org_id", "gaps = 1"),
+    ("compute_report_state", "org_id", "not_taken = 1"),
     ("compute_auto_decisions", "org_id", "reason = 'install_max'"),
     ("compute_claims", "org_id", "due_at = now()"),
     ("workspace_agent_settings", "org_id", "set_at = now()"),

@@ -35,6 +35,7 @@ pub mod outbox;
 pub mod owned;
 pub mod queue;
 pub mod records;
+pub mod report_token;
 pub mod roles;
 pub mod settings;
 mod store;

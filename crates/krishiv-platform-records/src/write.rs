@@ -69,6 +69,7 @@ use serde_json::{Map, Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::claim::{BY_COMPUTE, Claim};
 use crate::ingest::{Accepted, IngestCounts, Prepared, Refusal, Window, prepare};
 use crate::queries::STATEMENT_SOURCE;
 
@@ -109,6 +110,12 @@ pub struct Written {
     pub rejected: u64,
     /// `query.state` events appended (one per state change).
     pub events: u64,
+    /// A claim's records left out because its compute already has as many live queries as it may.
+    pub not_taken: u64,
+    /// Rows a claim added to the live and history tables.
+    pub rows: u64,
+    /// The live rows a claim opened, less those it ended.
+    pub open: i64,
 }
 
 /// How long an `ended` live row is kept after its `ended_at`: a record for a key with no live row emitted before
@@ -163,25 +170,7 @@ pub async fn ingest(
     };
     let now_ms = Timestamp::now().as_millisecond();
     for record in &prepared.records {
-        sqlx::query("SAVEPOINT ingest_record")
-            .execute(&mut *tx)
-            .await?;
-        let before = written;
-        match apply(&mut tx, member, &record.event, now_ms, &mut written).await {
-            Ok(()) => {
-                sqlx::query("RELEASE SAVEPOINT ingest_record")
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            Err(IngestError::Store(StoreError::Database(e))) if refused_value(&e) => {
-                sqlx::query("ROLLBACK TO SAVEPOINT ingest_record")
-                    .execute(&mut *tx)
-                    .await?;
-                written = before;
-                written.rejected += 1;
-            }
-            Err(e) => return Err(e),
-        }
+        apply_alone(&mut tx, member, None, &record.event, now_ms, &mut written).await?;
     }
     put_position(&mut tx, member, &prepared).await?;
     if let Some(generation) = prepared.lost_before {
@@ -196,6 +185,38 @@ pub async fn ingest(
     }
     tx.commit().await?;
     Ok(written)
+}
+
+/// Applies one record under a savepoint: values the database refuses roll back that record alone, and are counted.
+pub(crate) async fn apply_alone(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    claim: Option<&Claim>,
+    event: &QueryEvent,
+    now_ms: i64,
+    written: &mut Written,
+) -> Result<(), IngestError> {
+    sqlx::query("SAVEPOINT ingest_record")
+        .execute(&mut **tx)
+        .await?;
+    let before = *written;
+    match apply(tx, member, claim, event, now_ms, written).await {
+        Ok(()) => {
+            sqlx::query("RELEASE SAVEPOINT ingest_record")
+                .execute(&mut **tx)
+                .await?;
+            Ok(())
+        }
+        Err(IngestError::Store(StoreError::Database(e))) if refused_value(&e) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT ingest_record")
+                .execute(&mut **tx)
+                .await?;
+            *written = before;
+            written.rejected += 1;
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether the database refused a record's values (data exception class 22, or a `CHECK` violation 23514): that
@@ -221,7 +242,7 @@ fn scrub(v: Value) -> Value {
 }
 
 /// `s` with U+0000 replaced by U+FFFD.
-fn scrub_str(s: &str) -> Cow<'_, str> {
+pub(crate) fn scrub_str(s: &str) -> Cow<'_, str> {
     if s.contains('\0') {
         Cow::Owned(s.replace('\0', "\u{FFFD}"))
     } else {
@@ -230,7 +251,7 @@ fn scrub_str(s: &str) -> Cow<'_, str> {
 }
 
 /// Sets the member's holder, local to the transaction.
-async fn hold(tx: &mut CrossOrgTx, member: &Member) -> Result<(), sqlx::Error> {
+pub(crate) async fn hold(tx: &mut CrossOrgTx, member: &Member) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT set_config('krishiv.org_id', $1, true), set_config('krishiv.workspace_id', $2, true)",
     )
@@ -373,6 +394,8 @@ pub(crate) struct Live {
     pub(crate) started: bool,
     /// Whether the query's member is known: a row the platform wrote before the submit has none.
     pub(crate) member: bool,
+    /// Whether it is a claim: the compute reported it, the platform did not see it.
+    pub(crate) claimed: bool,
 }
 
 /// What one record does to its query's rows.
@@ -458,13 +481,16 @@ pub(crate) fn history_state(body: &Body) -> Option<&'static str> {
 /// When the run began, from the engine's end record; `None` for a query that never ran. The engine sets `queued_ns`
 /// when a query starts (0 if it did not wait). Without it the record's window begins at the submission.
 fn run_start(body: &Body) -> Option<String> {
+    run_start_ms(body).and_then(at)
+}
+
+/// [`run_start`] in milliseconds.
+pub(crate) fn run_start_ms(body: &Body) -> Option<i64> {
     let (Body::Finished { usage, .. } | Body::Cancelled { usage, .. }) = body else {
         return None;
     };
     usage.queued_ns?;
-    Some(usage.window_start_ms)
-        .filter(|ms| *ms > 0)
-        .and_then(at)
+    Some(usage.window_start_ms).filter(|ms| *ms > 0)
 }
 
 /// The event's time as RFC 3339 text for a `timestamptz`; `None` outside jiff's range.
@@ -483,6 +509,7 @@ const LIVE_KEY: &str = "query_live.org_id = $1 AND query_live.workspace_id = $2 
 async fn apply(
     tx: &mut CrossOrgTx,
     member: &Member,
+    claim: Option<&Claim>,
     event: &QueryEvent,
     now_ms: i64,
     written: &mut Written,
@@ -494,7 +521,7 @@ async fn apply(
     let live = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT state, seq, ended_at::text AS ended_at, submitted_seen, state_seq, \
          ended_by IS NOT DISTINCT FROM 'platform' AS platform_ended, started_at IS NOT NULL AS started, \
-         member_id IS NOT NULL AS member FROM query_live WHERE {KEY} FOR UPDATE"
+         member_id IS NOT NULL AS member, reported_by = 'compute' AS claimed FROM query_live WHERE {KEY} FOR UPDATE"
     )))
     .bind(member.org_id)
     .bind(member.workspace_id)
@@ -513,9 +540,15 @@ async fn apply(
             platform_ended: r.try_get("platform_ended")?,
             started: r.try_get("started")?,
             member: r.try_get("member")?,
+            claimed: r.try_get("claimed")?,
         })
     })
     .transpose()?;
+    if claim.is_some() && live.as_ref().is_some_and(|l| !l.claimed) {
+        // A claim changes nothing the platform saw itself.
+        written.stale += 1;
+        return Ok(());
+    }
     if live.as_ref().is_some_and(|l| !l.member) {
         set_member(tx, member, event).await?;
     }
@@ -547,11 +580,19 @@ async fn apply(
         }
         return Ok(());
     }
-    let seq = i64::try_from(event.seq).unwrap_or(i64::MAX);
+    if !end && live.is_none() && claim.is_some_and(|c| written.open >= c.live_left) {
+        written.not_taken += 1;
+        return Ok(());
+    }
+    let seq = event_seq(event);
     let emitted = at(event.emitted_at_ms);
     let submitted = matches!(event.body, Body::Submitted { .. });
     let step = decide(live.as_ref(), state, seq, submitted);
     let mut cols = live_columns(event, state, seq, emitted.as_deref());
+    if claim.is_some() {
+        // The key columns give a claim's principal, and it has no actor.
+        cols.retain(|(c, _)| !matches!(*c, "principal_id" | "actor_id"));
+    }
     // The end record's start, only where none was read: the history functions prefer what the end gives.
     let start = run_start(&event.body).filter(|_| live.as_ref().is_none_or(|l| !l.started));
     if let Some(start) = &start {
@@ -573,15 +614,18 @@ async fn apply(
         Step::Insert => {
             cols.push(("state_seq", json!(1)));
             changed = Some(1);
-            let mut all = key_columns(member, event);
+            let mut all = key_columns(member, claim, event);
             all.extend(cols);
             insert_live(tx, &all).await?;
-            if let (Some(h), Some(before)) = (history, emitted.as_deref()) {
+            if claim.is_some() {
+                written.rows += 1;
+                written.open += i64::from(!end);
+            } else if let (Some(h), Some(before)) = (history, emitted.as_deref()) {
                 // An end with no live row: housekeeping may have deleted the row the platform ended, more than 8
                 // days before, and left the platform's history row (P3).
                 if let Some(old) = platform_end(tx, member, event, before).await? {
                     let row =
-                        history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+                        history_row(tx, member, claim, event, h, emitted.as_deref(), start).await?;
                     // `None`: the row went between the two calls (its day dropped); the end is inserted below.
                     if let Some(replaced) = rewrite(tx, member, event, &old, &row, true).await? {
                         written.late += 1;
@@ -606,6 +650,9 @@ async fn apply(
                 changed = Some(next);
             }
             update_live(tx, member, event, &cols).await?;
+            if claim.is_some() && end {
+                written.open -= 1;
+            }
         }
         Step::Replace { ref old_ended_at } => {
             // Only an end replaces, and an end's state was checked above.
@@ -617,13 +664,14 @@ async fn apply(
             };
             // The row stays ended; the engine's end and seq replace the platform's (or the lower engine end).
             update_live(tx, member, event, &cols).await?;
-            let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+            let row = history_row(tx, member, claim, event, h, emitted.as_deref(), start).await?;
             let replaced = rewrite(tx, member, event, old_ended_at, &row, true).await?;
             if replaced.is_none() {
                 // The old row is gone (its day dropped, or none was written): the engine's row is inserted from
                 // the live row, now ended at this end, so the query is never lost from both tables.
                 history_end(tx, member, event, &row).await?;
                 written.late += 1;
+                written.rows += u64::from(claim.is_some());
             }
             // The row stays `ended`: the change is in the final state, which only the rewrite saw.
             if replaced.as_deref() != Some(h) {
@@ -677,8 +725,9 @@ async fn apply(
         }
     }
     if let Some(h) = history {
-        let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+        let row = history_row(tx, member, claim, event, h, emitted.as_deref(), start).await?;
         history_end(tx, member, event, &row).await?;
+        written.rows += u64::from(claim.is_some());
     }
     if let Some(next) = changed {
         state_event(tx, member, event, next, shown).await?;
@@ -860,15 +909,30 @@ const SUBMITTED_COLUMNS: [&str; 5] = [
 
 type Columns = Vec<(&'static str, Value)>;
 
-fn key_columns(member: &Member, event: &QueryEvent) -> Columns {
-    vec![
+/// The event's `seq` as the tables hold it.
+fn event_seq(event: &QueryEvent) -> i64 {
+    i64::try_from(event.seq).unwrap_or(i64::MAX)
+}
+
+fn key_columns(member: &Member, claim: Option<&Claim>, event: &QueryEvent) -> Columns {
+    let mut cols = vec![
         ("org_id", json!(member.org_id)),
         ("workspace_id", json!(member.workspace_id)),
         ("compute_id", json!(member.compute_id)),
         ("session_id", json!(event.query.session_id)),
         ("query_id", json!(event.query.query_id)),
         ("member_id", json!(member.member_id)),
-    ]
+    ];
+    if let Some(claim) = claim {
+        cols.extend([
+            ("reported_by", json!(BY_COMPUTE)),
+            ("claimed_tags", json!(event.query.tags)),
+            ("principal_id", json!(event.query.principal)),
+            ("principal_name", json!(claim.compute_name)),
+            ("principal_kind", json!("service")),
+        ]);
+    }
+    cols
 }
 
 /// The live columns a record sets besides the key: never one it does not carry, so an update reads no content.
@@ -1006,19 +1070,22 @@ async fn statement_source(
 
 /// The history columns an end event gives (no key; `query_history_end` fills the rest from the live row). Its `tags`
 /// are the event's, with the statement's `source` over a client's ([`statement_source`]). `start` is the run's start
-/// when the live row had none ([`run_start`]).
+/// when the live row had none ([`run_start`]). A claim's tags are no tags of the platform's: they stand in
+/// `claimed_tags`, and no statement of the platform's can have run it.
 async fn history_row(
     tx: &mut CrossOrgTx,
     member: &Member,
+    claim: Option<&Claim>,
     event: &QueryEvent,
     state: &str,
-    seq: i64,
     emitted: Option<&str>,
     start: Option<&str>,
 ) -> Result<Value, sqlx::Error> {
     let q = &event.query;
     let mut tags = q.tags.clone();
-    if let Some(source) = statement_source(tx, member, event).await? {
+    if claim.is_some() {
+        tags.clear();
+    } else if let Some(source) = statement_source(tx, member, event).await? {
         tags.insert("source".to_owned(), source);
     }
     let mut row = json!({
@@ -1026,13 +1093,19 @@ async fn history_row(
         "ended_at": emitted,
         "member_id": member.member_id,
         "state": state,
-        "seq": seq,
+        "seq": event_seq(event),
         "ended_by": "engine",
         "principal_id": q.principal,
         "actor_id": q.delegated_by,
         "trace_id": q.trace_id,
         "tags": tags,
     });
+    if claim.is_some()
+        && let Value::Object(row) = &mut row
+    {
+        row.insert("reported_by".to_owned(), json!(BY_COMPUTE));
+        row.insert("claimed_tags".to_owned(), json!(q.tags));
+    }
     let (usage, more) = match &event.body {
         Body::Finished {
             usage,
@@ -1051,7 +1124,7 @@ async fn history_row(
         Body::Cancelled { reason, usage } => (
             usage,
             json!({
-                "cancel_reason": reason,
+                "cancel_reason": engine_reason(reason),
                 "statement_class": usage.statement_class,
                 "result_cache_hit": usage.result_cache_hit,
             }),
@@ -1065,6 +1138,17 @@ async fn history_row(
         row.extend(usage);
     }
     Ok(scrub(row))
+}
+
+/// The reason of an engine's cancel. Only the platform says that a budget ended a statement, so an engine's own
+/// `budget` is no reason here.
+fn engine_reason<T: serde::Serialize>(reason: &T) -> Value {
+    let reason = json!(reason);
+    if reason == "budget" {
+        Value::Null
+    } else {
+        reason
+    }
 }
 
 fn usage_columns(u: &UsageRecord) -> Value {
@@ -1167,6 +1251,7 @@ mod tests {
             platform_ended: false,
             started: true,
             member: true,
+            claimed: false,
         }
     }
 

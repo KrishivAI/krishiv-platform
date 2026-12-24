@@ -310,6 +310,30 @@ test("the Source filter finds what the agent ran", async ({ page }) => {
   expect(listCalls(stubs).some((p) => p.get("source") === "agent")).toBe(true);
 });
 
+/** A query a registered compute told of itself; the person cannot manage that compute, so its text is not sent. */
+const REPORTED = queryRow({
+  query_id: "q_reported",
+  state: "cancelled",
+  statement_text: null,
+  submitted_at: "2026-11-28T16:00:00Z",
+  ended_at: "2026-11-28T16:00:02Z",
+  reported_by: "compute",
+  statement_hidden: true,
+});
+
+test("the Recorded by filter finds what computes reported, marked and without Run again", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/queries", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [REPORTED] } },
+  });
+  await page.getByLabel("Recorded by").selectOption({ label: "The compute itself" });
+  await expect.poll(() => listCalls(stubs).some((p) => p.get("reported_by") === "compute")).toBe(true);
+  // Such a query has no person the platform knows.
+  await expect(page.getByLabel("Person")).toBeDisabled();
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid).toContainText("Reported by the compute");
+  await expect(grid.getByRole("button", { name: /Run again/ })).toHaveCount(0);
+});
+
 test("an address with filters opens the same list", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries?person=everyone&status=failed&compute=etl-m", MONITOR);
   await expect(page.getByLabel("Person")).toHaveValue("everyone");
@@ -387,6 +411,18 @@ test.describe("the Query page", () => {
     await expect(panel).toContainText("INSUFFICIENT_PERMISSIONS");
     await expect(panel).not.toContainText("Where");
     await expect(panel.getByText("Why can't I?")).toHaveCount(0);
+  });
+
+  test("a query its compute reported is marked, and says why its text is missing", async ({ page }) => {
+    await open(page, "/w/acme/queries/q_7f3a91", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {
+        json: { ...QUERY_RECORD, reported_by: "compute", statement_hidden: true, statement_text: null },
+      },
+    });
+    await expect(page.getByText("Reported by the compute", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Profile" }).focus();
+    await page.keyboard.press("End");
+    await expect(page.getByRole("tabpanel")).toContainText("Only people who can manage the compute see its text.");
   });
 
   test("an id the person may not see is one not-found page", async ({ page }) => {

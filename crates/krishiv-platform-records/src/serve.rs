@@ -53,6 +53,8 @@ pub struct IngestTotals {
     pub batches: u64,
     /// Batches refused whole (`krishiv_ingest_refused_batches_total`).
     pub refused: u64,
+    /// Reports whose token was not taken (`krishiv_report_refused_tokens_total`).
+    pub refused_tokens: u64,
     /// Records that changed a live or history row (`krishiv_ingest_applied_records_total`).
     pub applied: u64,
     /// Records at or below the stored position (`krishiv_ingest_duplicate_records_total`).
@@ -78,7 +80,7 @@ pub struct IngestTotals {
 }
 
 impl IngestTotals {
-    fn add(&mut self, w: &Written) {
+    pub(crate) fn add(&mut self, w: &Written) {
         self.batches += 1;
         self.applied += w.applied;
         self.duplicates += w.counts.duplicates;
@@ -105,7 +107,7 @@ impl IngestCounters {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn update(&self, f: impl FnOnce(&mut IngestTotals)) {
+    pub(crate) fn update(&self, f: impl FnOnce(&mut IngestTotals)) {
         f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
@@ -131,6 +133,11 @@ impl IngestService {
             oldest: Arc::new(Mutex::new(None)),
             counters,
         }
+    }
+
+    /// The store it writes to.
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
     }
 
     /// The counters.
@@ -233,7 +240,7 @@ impl IngestService {
 }
 
 /// The API's answer to an ingest refusal.
-fn api_error(error: IngestError) -> ApiError {
+pub(crate) fn api_error(error: IngestError) -> ApiError {
     match error {
         IngestError::Refused(r @ Refusal::OtherMember { .. }) => ApiError::new(
             ErrorCode::PermissionDenied,

@@ -149,6 +149,8 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::report_expire::ReportExpire;
+use krishiv_platform_records::report_route::{mount_report, report_entries};
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -714,6 +716,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(alert_rule_entries());
     entries.extend(audit_entries());
+    entries.extend(report_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
@@ -1091,6 +1094,10 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
+    // One records ingest for the members that post over HTTP, the collectors this process runs and the engines of
+    // registered computes.
+    let ingest = IngestService::new(store.clone(), Arc::default());
+    let router = mount_report(router, &ingest)?;
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     let job_loops = match (&config.computes, &authority) {
@@ -1279,8 +1286,6 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         None => public_router,
     };
 
-    // One records ingest for the members that post over HTTP and the collectors this process runs.
-    let ingest = IngestService::new(store.clone(), Arc::default());
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
     let compute_internal = match config.compute_internal {
@@ -1584,6 +1589,7 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(ReportExpire::default()) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {

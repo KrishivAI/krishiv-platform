@@ -19,6 +19,7 @@ mod id;
 pub mod log;
 mod money;
 pub mod names;
+pub mod opaque;
 mod page;
 mod parameter;
 mod principal;
@@ -39,7 +40,7 @@ pub use id::{
     ContextItemId, CredentialId, DashboardId, FileId, FileWriteHandleId, GrantId, ID_ALPHABET,
     ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, KernelId, McpClientId,
     NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
-    ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId, SavedQueryId,
+    ProjectDeploymentId, ProjectPlanId, ProposalId, ReportTokenId, RunId, SandboxId, SavedQueryId,
     ServicePrincipalId, SessionId, StatementId, TableId, TagAssignmentId, TagId, TeamId, TokenId,
     TriggerId, TrustRuleId, VolumeId, WebhookId, WorkspaceId, has_id_form,
 };

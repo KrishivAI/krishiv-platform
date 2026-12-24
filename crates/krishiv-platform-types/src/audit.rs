@@ -349,6 +349,14 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action(
+        "compute.report_token_create",
+        &["create_compute_report_token"],
+    ),
+    action(
+        "compute.report_token_revoke",
+        &["revoke_compute_report_token"],
+    ),
     starting("compute.resize", &["resize_compute"], "compute.resize"),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {

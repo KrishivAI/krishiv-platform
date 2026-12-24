@@ -27,6 +27,10 @@ export type QuerySummary = {
   source_name: string | null;
   person: string;
   mine: boolean;
+  /** The compute itself reported it: nothing of it is checked by the platform. */
+  reported: boolean;
+  /** The text is kept from the caller, who may not manage the compute that reported it. */
+  text_hidden: boolean;
   submitted_at: string | null;
   started_at: string | null;
   ended_at: string | null;
@@ -67,6 +71,8 @@ export function summaryOf(
     source: (SOURCE_SET.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,
     person: r.principal_name ?? r.principal_id ?? "",
+    reported: r.reported_by === "compute",
+    text_hidden: r.statement_hidden,
     mine: me !== undefined && (r.principal_id === me || r.actor_id === me),
     submitted_at: r.submitted_at ?? null,
     started_at: r.started_at ?? null,
@@ -93,6 +99,8 @@ export const SOURCES = [
   "bi_tool",
   "agent",
 ] as const satisfies readonly QuerySource[];
+/** Who wrote the record: the platform, or the compute itself. */
+export const REPORTERS = ["platform", "compute"] as const;
 export const TIMES = ["1h", "24h", "7d", "30d"] as const;
 export type TimeWindow = (typeof TIMES)[number];
 
@@ -111,10 +119,18 @@ export type Filters = {
   status: QueryState | "";
   compute: string;
   source: (typeof SOURCES)[number] | "";
+  reported: (typeof REPORTERS)[number] | "";
   time: TimeWindow;
 };
 
-export const DEFAULT_FILTERS: Readonly<Filters> = { person: "me", status: "", compute: "", source: "", time: "24h" };
+export const DEFAULT_FILTERS: Readonly<Filters> = {
+  person: "me",
+  status: "",
+  compute: "",
+  source: "",
+  reported: "",
+  time: "24h",
+};
 
 const pick = <T extends string>(value: string | null, allowed: readonly T[], fallback: T): T =>
   allowed.includes(value as T) ? (value as T) : fallback;
@@ -126,6 +142,7 @@ export function parseFilters(params: Pick<URLSearchParams, "get">, canEveryone: 
     status: pick(params.get("status"), STATES, ""),
     compute: params.get("compute") ?? "",
     source: pick(params.get("source"), SOURCES, ""),
+    reported: pick(params.get("reported"), REPORTERS, ""),
     time: pick(params.get("time"), TIMES, "24h"),
   };
 }
@@ -133,24 +150,35 @@ export function parseFilters(params: Pick<URLSearchParams, "get">, canEveryone: 
 /** The address's query for `f` (`?status=failed&compute=etl-m`): only what differs from the defaults. */
 export function filterSearch(f: Filters): string {
   const p = new URLSearchParams();
-  for (const k of ["person", "status", "compute", "source", "time"] as const)
+  for (const k of ["person", "status", "compute", "source", "reported", "time"] as const)
     if (f[k] !== DEFAULT_FILTERS[k]) p.set(k, f[k]);
   const s = p.toString();
   return s ? `?${s}` : "";
 }
 
-type ListParams = { person?: string; status?: QueryState; compute?: string; source?: QuerySource; from?: string };
+type ListParams = {
+  person?: string;
+  status?: QueryState;
+  compute?: string;
+  source?: QuerySource;
+  reported_by?: Filters["reported"];
+  from?: string;
+};
 
 /** Who and where, as ids: the caller's principal id ("me") and the address's compute (a name) as its id. */
 export type FilterIds = { me: string | undefined; compute: string | undefined };
 
-/** The server takes one state or none (both phases); a state of the other phase is not asked for. */
+/**
+ * The server takes one state or none (both phases); a state of the other phase is not asked for. A record a compute
+ * reported names no person the platform knows, so the person is not asked for with it.
+ */
 function common(f: Filters, ids: FilterIds, states: readonly QueryState[]): ListParams {
   return {
-    ...(f.person === "me" && ids.me ? { person: ids.me } : {}),
+    ...(f.person === "me" && ids.me && f.reported !== "compute" ? { person: ids.me } : {}),
     ...(f.status && states.includes(f.status) ? { status: f.status } : {}),
     ...(f.compute ? { compute: ids.compute ?? f.compute } : {}),
     ...(f.source ? { source: f.source } : {}),
+    ...(f.reported ? { reported_by: f.reported } : {}),
   };
 }
 

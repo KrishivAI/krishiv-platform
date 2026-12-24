@@ -47,7 +47,7 @@ macro_rules! tables {
 }
 
 /// The tables that locate no file, each before the tables it refers to.
-const ROWS: [(&str, &str); 71] = tables![
+const ROWS: [(&str, &str); 74] = tables![
     "notebook_presence",
     "notebook_kernels" whole,
     "notebook_sessions" whole,
@@ -59,6 +59,9 @@ const ROWS: [(&str, &str); 71] = tables![
     "compute_intervals",
     "compute_members",
     "compute_policies",
+    "compute_report_positions",
+    "compute_report_state",
+    "compute_report_tokens" whole,
     "compute_wakes",
     "agent_workspace_limits",
     "workspace_agent_settings",

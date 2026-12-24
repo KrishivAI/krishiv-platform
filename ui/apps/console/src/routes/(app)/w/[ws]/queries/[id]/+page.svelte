@@ -123,6 +123,7 @@
         <p class="sub qy-head-line">
           <span class={badgeClass(view.tone)}>{view.word}</span>
           {#if q.person}<span>{q.person}</span>{/if}
+          {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
           {#if q.source}
             {#if sourceHref}
               <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a checked path of this origin (ownPath) -->
@@ -291,7 +292,11 @@
               </ul>
             {/if}
           {:else}
-            <pre class="qy-sql">{q.text ?? ""}</pre>
+            {#if q.text_hidden}
+              <p class="qy-quiet">{m.textHidden()}</p>
+            {:else}
+              <pre class="qy-sql">{q.text ?? ""}</pre>
+            {/if}
           {/if}
         </div>
       </div>

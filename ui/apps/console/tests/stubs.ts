@@ -277,6 +277,7 @@ export const USAGE = {
   job_attribution: { task_kinds: [] as string[] },
   other_keys: [] as string[],
   not_metered_computes: [] as { id: string; name: string }[],
+  reported_by_computes: [] as { id: string; name: string; queries: number; cpu_ns: number }[],
   cores_missing_sizes: [] as string[],
   cost_missing_sizes: [] as string[],
   totals: {
@@ -1506,6 +1507,8 @@ export const queryRow = (
     rows_read: null,
     bytes_scanned: null,
     error_class: null,
+    reported_by: "platform",
+    statement_hidden: false,
     ...over,
   };
   return { ...r, id: [r.compute_id, r.session_id, r.query_id].join("/") };
@@ -1625,6 +1628,7 @@ export function queryList(
         (!status || r.state === status) &&
         (!params.get("compute") || r.compute_id === params.get("compute")) &&
         (!params.get("source") || r.source === params.get("source")) &&
+        (!params.get("reported_by") || r.reported_by === params.get("reported_by")) &&
         (!from || at(r) >= Date.parse(from)),
     )
     .sort((a, b) => Number(b.phase === "live") - Number(a.phase === "live"));
