@@ -292,6 +292,7 @@ pub async fn level(
 /// The database failed.
 pub async fn granted_folders(
     conn: &mut PgConnection,
+    workspace_id: Uuid,
     volume_id: Uuid,
     principal_id: Uuid,
     verb: &str,
@@ -299,7 +300,8 @@ pub async fn granted_folders(
     let under = format!("{volume_id}/");
     let objects: Vec<String> = sqlx::query_scalar(
         "SELECT object_id FROM grants \
-         WHERE object_type = 'volume_path' AND starts_with(object_id, $1) AND verb IN (upper($3), 'MANAGE') \
+         WHERE workspace_id = $4 AND object_type = 'volume_path' AND starts_with(object_id, $1) \
+           AND verb IN (upper($3), 'MANAGE') \
            AND (grantee_id = $2 \
                 OR grantee_id IN (SELECT team_id FROM team_members WHERE principal_id = $2)) \
          GROUP BY object_id ORDER BY object_id COLLATE \"C\"",
@@ -307,6 +309,7 @@ pub async fn granted_folders(
     .bind(&under)
     .bind(principal_id)
     .bind(verb)
+    .bind(workspace_id)
     .fetch_all(conn)
     .await?;
     Ok(objects

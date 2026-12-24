@@ -176,7 +176,8 @@ async fn folder_grants(
         .workspace(caller.org_id, workspace.as_uuid())
         .await
         .map_err(unanswered)?;
-    let folders = granted_folders(&mut tx, volume.as_uuid(), caller.principal_id, verb)
+    let (ws, vol) = (workspace.as_uuid(), volume.as_uuid());
+    let folders = granted_folders(&mut tx, ws, vol, caller.principal_id, verb)
         .await
         .map_err(|e| unanswered(StoreError::Database(e)))?;
     tx.commit().await.map_err(unanswered)?;

@@ -261,19 +261,24 @@ impl ObjectPath for VolumePathObject {
     ) -> ListedFuture<'a> {
         Box::pin(async move {
             let folders: Vec<_> = ids.iter().map(|id| folder_of(id).ok()).collect();
+            // In the stored (lower-case) form, as `removable` renders it: a grant matches no other.
             let volumes: Vec<String> = folders
                 .iter()
-                .map(|f| f.as_ref().map_or_else(String::new, |f| f.0.to_owned()))
+                .map(|f| {
+                    let id = f.as_ref().and_then(|f| Uuid::parse_str(f.0).ok());
+                    id.map_or_else(String::new, |id| id.to_string())
+                })
                 .collect();
             let found = self.volumes.listed(store, org, workspace, &volumes).await?;
             Ok(folders
                 .into_iter()
+                .zip(volumes)
                 .zip(found)
-                .map(|(folder, volume)| {
-                    let ((id, prefix), mut volume) = folder.zip(volume)?;
+                .map(|((folder, id), volume)| {
+                    let ((_, prefix), mut volume) = folder.zip(volume)?;
                     volume
                         .path
-                        .extend(folder_nodes(id, &prefix).map(|node| Named {
+                        .extend(folder_nodes(&id, &prefix).map(|node| Named {
                             wire: node.id.clone(),
                             node,
                         }));

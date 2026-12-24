@@ -572,6 +572,9 @@ pub async fn path_of_upload(
 /// Sends declared part `part` through the backend itself (a store with no URLs of its own: the folder store),
 /// after checking what its URL would sign: the body is the part's declared size and SHA-256.
 ///
+/// The caller decides who may write: a route that serves this must first ask whether the caller writes the path of the
+/// upload ([`path_of_upload`]), as the other upload routes do, so that a folder grant holds here too.
+///
 /// # Errors
 /// As [`part_url`], but for [`StorageError::Unsupported`]; [`PlanError::PartMismatch`] for other bytes.
 pub async fn put_part<B: StorageBackend>(

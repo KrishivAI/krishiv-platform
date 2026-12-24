@@ -304,9 +304,15 @@ impl<B: StorageBackend> Files<B> {
                 .workspace(caller.org_id, workspace_id)
                 .await
                 .map_err(failed)?;
-            let granted = files::granted_folders(&mut tx, volume_id, caller.principal_id, "read")
-                .await
-                .map_err(failed)?;
+            let granted = files::granted_folders(
+                &mut tx,
+                workspace_id,
+                volume_id,
+                caller.principal_id,
+                "read",
+            )
+            .await
+            .map_err(failed)?;
             tx.commit().await.map_err(failed)?;
             let mut held: Vec<String> = Vec::new();
             for folder in granted {
