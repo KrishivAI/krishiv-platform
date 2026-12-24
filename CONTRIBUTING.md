@@ -163,8 +163,9 @@ yourself.
 - One change per pull request. CI prints its size (counted changed lines: test code at half weight; lock files and
   generated files are not counted) and nothing fails on it, but a smaller change is reviewed faster.
 - Open the pull request as a draft while you work: on a draft CI runs only the fast checks (fmt, lints, secrets,
-  private terms, PR policy) and its `gates-ready` stays red; the whole gate runs when you mark it ready for review
-  and on every push after that.
+  private terms, PR policy, and the UI's lints, types and unit tests when `ui/` changed) and its `gates-ready` stays red.
+  The whole gate, the benchmarks, the kind smoke test and the gVisor sandbox tests run when you mark it ready for
+  review and on every push after that. A workflow you add for pull requests follows the same rule.
 - Tests come with the change, and docs are updated in the same pull request.
 - A new migration (`crates/krishiv-platform-store/migrations/`) has a version later than the newest on `main`, a version no
   other migration has, and starts with `SET lock_timeout = '5s';` (a `-- no-transaction` file for `CREATE INDEX
