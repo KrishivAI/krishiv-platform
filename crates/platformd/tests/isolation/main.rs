@@ -89,6 +89,7 @@ mod organization;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -162,6 +163,7 @@ const AREAS: &[&[(&str, Class)]] = &[
     platform::CLASSES,
     projects::CLASSES,
     records::CLASSES,
+    sandboxes::CLASSES,
 ];
 
 /// Every class of [`AREAS`].

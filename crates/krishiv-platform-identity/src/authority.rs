@@ -93,6 +93,8 @@ pub const STATEMENTS_ROLE: &str = "operator";
 pub const CREATE_ACTION: &str = "install_authority.create";
 /// The role of the program certificate the statement routes present (`/api/v1` statements and the MCP route).
 pub const ROLE_STATEMENTS: &str = "statements";
+/// The role of the program certificate the sandbox manager presents to the agents of sandboxes.
+pub const ROLE_SANDBOX_CONTROL: &str = "sandbox-control";
 /// The group the platform principal impersonates on a member's engine (CS13 (2)).
 pub const STATEMENTS_GROUP: &str = "krishiv-platform-statements";
 /// The group of a statement that may write (see the module docs for the sessions it is for).

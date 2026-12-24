@@ -37,8 +37,8 @@ use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
     HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, ProjectDeploymentId, ProposalId, RunId, SavedQueryId, ServicePrincipalId,
-    SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    PlatformId, ProjectDeploymentId, ProposalId, RunId, SandboxId, SavedQueryId,
+    ServicePrincipalId, SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -118,6 +118,8 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     ],
     // Records.
     &[("record", "audit_record"), ("rule", "alert_rule")],
+    // Sandboxes.
+    &[("sandbox", "sandbox")],
 ];
 
 /// Writes the records of refused calls ([the module](self)). Cheap to clone.
@@ -410,6 +412,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "proposal" => id::<ProposalId>(text),
         "provider" => id::<OidcProviderId>(text),
         "run" => id::<RunId>(text),
+        "sandbox" => id::<SandboxId>(text),
         "saved_query" => id::<SavedQueryId>(text),
         // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.
         "rule" => text

@@ -109,6 +109,7 @@ fn config(
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        sandboxes: None,
         authority_dir: Some(base.join("authority")),
         admission: Admission::default(),
         jobs: JobSettings::default(),

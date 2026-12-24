@@ -121,6 +121,24 @@ impl AllowedHost {
             port: None,
         }
     }
+
+    /// The host written as `text`: an exact name in lower case, with `:port` for one port over TLS. `None` for
+    /// anything else: a wildcard, an address, a scheme, a path.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (name, port) = match text.split_once(':') {
+            Some((name, port)) => {
+                let digits = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+                let port = port.parse::<u16>().ok().filter(|p| digits && *p != 0)?;
+                (name, Some(port))
+            }
+            None => (text, None),
+        };
+        is_host_name(name).then(|| Self {
+            name: name.to_owned(),
+            port,
+        })
+    }
 }
 
 /// What a sandbox may reach outside its [in-cell endpoints](InCellEndpoint).
@@ -803,6 +821,38 @@ mod tests {
         let mut twice = session();
         twice.mounts.push(twice.mounts[0].clone());
         assert!(matches!(twice.validate(), Err(SpecProblem::Mount(_))));
+    }
+
+    #[test]
+    fn a_host_is_written_as_its_name_and_perhaps_a_port() {
+        assert_eq!(
+            AllowedHost::parse("pypi.org"),
+            Some(AllowedHost::web("pypi.org"))
+        );
+        assert_eq!(
+            AllowedHost::parse("db.example:5432"),
+            Some(AllowedHost {
+                name: "db.example".to_owned(),
+                port: Some(5432),
+            })
+        );
+        for bad in [
+            "",
+            "*.pypi.org",
+            "PyPI.org",
+            "https://pypi.org",
+            "pypi.org/simple",
+            "pypi.org:",
+            "pypi.org:0",
+            "pypi.org:+443",
+            "pypi.org:65536",
+            "pypi.org:443:1",
+            "10.0.0.1",
+            "10.0.0.1:443",
+            "::1",
+        ] {
+            assert_eq!(AllowedHost::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

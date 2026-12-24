@@ -2668,6 +2668,70 @@ class RunRequest(TypedDict):
     wait_timeout: NotRequired[Union[int, None]]
 
 
+class Sandbox(TypedDict):
+    """One sandbox: an isolated place where a person's code runs."""
+
+    compute_id: NotRequired[Union[str, None]]
+    cpu_millis: Required[int]
+    created_at: Required[str]
+    disk_bytes: Required[int]
+    end: NotRequired[Union["SandboxEnd", None]]
+    finished_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    last_activity_at: NotRequired[Union[str, None]]
+    memory_bytes: Required[int]
+    owner: Required["SandboxPrincipal"]
+    problem: NotRequired[Union["SandboxTrouble", None]]
+    profile: Required[str]
+    requested_by: Required["SandboxFor"]
+    state: Required[str]
+    state_since: Required[str]
+    stop_reason: NotRequired[Union[str, None]]
+
+
+class SandboxEnd(TypedDict):
+    """How a sandbox's code ended."""
+
+    kind: Required[str]
+    value: NotRequired[Union[int, None]]
+
+
+class SandboxFor(TypedDict):
+    """What a sandbox was made for."""
+
+    attempt: NotRequired[Union[int, None]]
+    job_id: NotRequired[Union[str, None]]
+    kind: Required[str]
+    repair_pass: NotRequired[Union[int, None]]
+    run_id: NotRequired[Union[str, None]]
+    session_id: NotRequired[Union[str, None]]
+    task: NotRequired[Union[str, None]]
+
+
+class SandboxList(TypedDict):
+    """One page of a workspace's sandboxes."""
+
+    items: Required[list["Sandbox"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class SandboxPrincipal(TypedDict):
+    """Whose rights a sandbox's code has."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+SandboxTrouble = TypedDict(
+    "SandboxTrouble",
+    {
+        "class": "Required[str]",
+        "message": "Required[str]",
+    },
+)
+
+
 class SavedQuery(TypedDict):
     """A saved query definition."""
 
@@ -3871,6 +3935,12 @@ __all__ = [
     "RunEvent",
     "RunJob",
     "RunRequest",
+    "Sandbox",
+    "SandboxEnd",
+    "SandboxFor",
+    "SandboxList",
+    "SandboxPrincipal",
+    "SandboxTrouble",
     "SavedQuery",
     "SavedQueryObject",
     "SavedQueryVersion",
@@ -4113,6 +4183,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_run_logs": ("GET", "/api/v1/w/{ws}/runs/{run}/logs"),
+    "get_sandbox": ("GET", "/api/v1/w/{ws}/sandboxes/{sandbox}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -4183,6 +4254,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
     "list_run_tasks": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks"),
     "list_runs": ("GET", "/api/v1/w/{ws}/runs"),
+    "list_sandboxes": ("GET", "/api/v1/w/{ws}/sandboxes"),
     "list_saved_queries": ("GET", "/api/v1/w/{ws}/saved-queries"),
     "list_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
@@ -4268,6 +4340,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:upload"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),

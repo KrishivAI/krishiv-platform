@@ -56,6 +56,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         console_url: "https://console.krishiv.test".to_owned(),
         programs_socket: None,
         compute_internal: None,
+        sandboxes: None,
         authority_dir: None,
         computes: None,
         storage_root: None,
