@@ -56,6 +56,16 @@ most 5 minutes (the window in which the statement may still be submitted), and a
 A restart or a resize holds its turn until the old server has finished its queries and the new one runs, so a few long
 drains can keep other starts waiting.
 
+The same file sets how long the logs of the jobs' runs are kept:
+
+```toml
+[jobs]
+log_retention_days = 30       # the days a run's logs are kept after it ended (1 to 3650)
+```
+
+Older logs are deleted within about an hour; the run itself stays in the job's history. The logs of an organization with
+a legal hold stay while the hold does.
+
 Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
 range, and its log says which.
 
@@ -89,6 +99,25 @@ organization and of the workspace `default`.
 
 **The old account stays, and 0.1 cannot remove it.** Someone who has its passkey can still sign in, without the
 password. If the passkey was stolen and not just lost, stop the install (`./krishiv stop`).
+
+## Storage keys from AWS STS
+
+With `KRISHIV_OBJECT_STORE_KEY_MODE=sts` and the `aws` dialect, each upload or download URL is signed with a key cut
+from the role in `KRISHIV_OBJECT_STORE_STS_ROLE_ARN`. A cut narrows that role to one place, and can never add to it, so
+the role itself must allow all of these:
+
+| Actions | Resource |
+|---|---|
+| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts` | `arn:aws:s3:::<bucket>/*` |
+| `s3:ListBucket` | `arn:aws:s3:::<bucket>` |
+
+The server must also be able to take the role: its own key's user needs `sts:AssumeRole` on the role, and the role's
+trust policy must admit that user. Without both, every upload and download answers
+`503 KRISHIV_STORAGE_KEYS_NOT_READY`. Only roles of the `aws` partition are accepted, not those of `aws-cn` or
+`aws-us-gov`.
+
+Without `s3:ListMultipartUploadParts`, resuming an upload fails with `403`. The `aws` dialect has not been run against
+AWS.
 
 ## What this form does not do
 

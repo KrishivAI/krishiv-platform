@@ -62,6 +62,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/dispatch.rs",
         "AssertSqlSafe",
     ),
+    // The statement token exchange (C-6) is called by a member with no organization in hand: the verified assertion
+    // names the statement, whose row tells the organization, so the row is read and the record written in it as the
+    // cross-organization role.
+    (
+        "crates/platformd/src/statement_exchange.rs",
+        ".cross_organization()",
+    ),
     // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
     // holder's settings.
     (
@@ -111,6 +118,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
     (
         "crates/platformd/src/webhook_sender.rs",
+        ".cross_organization()",
+    ),
+    // Test code only: the unit tests of the run-log retention step open the transaction the housekeeping loop hands the
+    // step in production. The step itself (`retention.rs`) opens none.
+    (
+        "crates/platformd/src/task_logs/tests.rs",
         ".cross_organization()",
     ),
     // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and

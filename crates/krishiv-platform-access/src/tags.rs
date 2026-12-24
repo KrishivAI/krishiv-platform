@@ -11,10 +11,14 @@
 //! **Assignments** (design section 2) are handled in [`crate::tag_assignment_routes`]: putting a tag on an object
 //! or a column, or taking it off, needs `WRITE` on the tag and `MANAGE` on the object; the tag's assignment list
 //! needs `USE` on the tag and holds only the objects the caller sees.
+//!
+//! **Policies** (design section 4, row ID2-4) are handled in [`crate::policy_routes`]: a mask for the columns that
+//! carry the tag, or a row filter for the tables that do. Making or deleting one needs `MANAGE` on the tag, seeing
+//! them `USE`.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
-use krishiv_platform_types::{PageToken, PrincipalRef, TagAssignmentId};
+use krishiv_platform_types::{PageToken, PrincipalRef, TagAssignmentId, TagPolicyId};
 use serde::{Deserialize, Serialize};
 
 const WS_USE: Credential = Credential::Needs {
@@ -68,8 +72,8 @@ pub struct NewTag {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TagPatch {
-    /// Every allowed value after the call. A value in use by an assignment cannot be removed, and a
-    /// tag that is assigned without a value cannot be given its first values (`409`).
+    /// Every allowed value after the call. A value in use by an assignment, a grant or a policy cannot be removed,
+    /// and a tag that is assigned without a value cannot be given its first values (`409`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub allowed_values: Option<Vec<String>>,
@@ -140,9 +144,9 @@ pub static TAG_UPDATE: RouteEntry = RouteEntry::new(
 .records_own_denials()
 .doc(Doc {
     operation_id: "update_tag",
-    summary: "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment \
-              uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. \
-              `If-Match` takes the `version` the change is based on.",
+    summary: "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value that an \
+              assignment, a grant or a policy uses, or giving the first values to a tag assigned without one, is \
+              `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on.",
     request: Some(schema::<TagPatch>),
     answers: &[
         Answer::json(200, "The tag.", schema::<Tag>),
@@ -158,12 +162,17 @@ pub static TAG_DELETE: RouteEntry = RouteEntry::new(
     Audit::Action("tag.delete"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .records_own_denials()
 .doc(Doc {
     operation_id: "delete_tag",
-    summary: "Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it.",
+    summary: "Deletes a tag with its assignments, grants and policies, in one change; needs `MANAGE` on it. `If-Match` takes \
+              the `version` the caller read.",
     request: None,
-    answers: &[Answer::empty(204, "Deleted.")],
+    answers: &[
+        Answer::empty(204, "Deleted."),
+        Answer::empty(412, "The tag changed since the version in `If-Match`."),
+    ],
 });
 
 /// A tag on an object or one of its columns.
@@ -280,8 +289,113 @@ pub static TAG_ASSIGNMENTS: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "One page.", schema::<TagAssignmentPage>)],
 });
 
+/// What a tag's policy does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TagPolicyKind {
+    /// Shows a value in place of a column's.
+    Mask,
+    /// Decides which rows of a table are shown.
+    RowFilter,
+}
+
+/// A policy of a tag: what a compute shows of what carries it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TagPolicy {
+    /// The policy's id (`tgp_…`).
+    pub id: TagPolicyId,
+    /// The tag (`tag_…`).
+    pub tag: String,
+    /// The tag's key.
+    pub key: String,
+    /// The value it is for; absent when it is for every value, and for a tag that takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub value: Option<String>,
+    /// A mask or a row filter.
+    pub kind: TagPolicyKind,
+    /// Its SQL.
+    pub expression: String,
+    /// The teams it does not apply to; one deleted since is left out.
+    pub except_teams: Vec<PrincipalRef>,
+    /// Who made it.
+    pub created_by: PrincipalRef,
+    /// When.
+    #[schema(format = DateTime)]
+    pub created_at: String,
+}
+
+/// The body of `POST /api/v1/w/{ws}/tags/{tag}/policies`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewTagPolicy {
+    /// One of the tag's allowed values; absent for every value, and for a tag that takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub value: Option<String>,
+    /// A mask or a row filter.
+    pub kind: TagPolicyKind,
+    /// SQL of at most 4,000 characters, checked when it is saved: literals, operators, `CASE`, `CAST` and the
+    /// deterministic built-in functions. A mask names the column's value `col` and gives the value to show; a row
+    /// filter is a condition over the table's columns, and a row is shown when it is true. `:groups` is the list
+    /// of the reader's teams. Subqueries, other tables, windows and aggregates are refused.
+    pub expression: String,
+    /// The teams it does not apply to (`team_…`), at most 100; none by default.
+    #[serde(default)]
+    pub except_teams: Vec<String>,
+}
+
+/// `GET /api/v1/w/{ws}/tags/{tag}/policies`.
+pub static TAG_POLICIES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tags/{tag}/policies",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["created_at", "id"])
+.doc(Doc {
+    operation_id: "list_tag_policies",
+    summary: "The masks and row filters of a tag; needs `USE` on the tag.",
+    request: None,
+    answers: &[Answer::json(200, "One page.", page_of::<TagPolicy>)],
+});
+
+/// `POST /api/v1/w/{ws}/tags/{tag}/policies`.
+pub static TAG_POLICY_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/tags/{tag}/policies",
+    WS_USE,
+    Audit::Action("policy.create"),
+)
+.phase(2)
+.records_own_denials()
+.doc(Doc {
+    operation_id: "create_tag_policy",
+    summary: "Gives a tag a mask for the columns that carry it, or a row filter for the tables that do; needs \
+              `MANAGE` on the tag. A table that a policy applies to is read through a compute only.",
+    request: Some(schema::<NewTagPolicy>),
+    answers: &[Answer::json(201, "The policy.", schema::<TagPolicy>)],
+});
+
+/// `DELETE /api/v1/w/{ws}/tags/{tag}/policies/{id}`.
+pub static TAG_POLICY_DELETE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/tags/{tag}/policies/{id}",
+    WS_USE,
+    Audit::Action("policy.delete"),
+)
+.phase(2)
+.records_own_denials()
+.doc(Doc {
+    operation_id: "delete_tag_policy",
+    summary: "Deletes a policy of a tag; needs `MANAGE` on the tag.",
+    request: None,
+    answers: &[Answer::empty(204, "Deleted.")],
+});
+
 /// The tag entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 8] {
+pub(crate) fn entries() -> [&'static RouteEntry; 11] {
     [
         &TAGS,
         &TAG_CREATE,
@@ -291,5 +405,8 @@ pub(crate) fn entries() -> [&'static RouteEntry; 8] {
         &TAG_ASSIGN,
         &TAG_UNASSIGN,
         &TAG_ASSIGNMENTS,
+        &TAG_POLICIES,
+        &TAG_POLICY_CREATE,
+        &TAG_POLICY_DELETE,
     ]
 }

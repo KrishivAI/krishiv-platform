@@ -37,10 +37,11 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PersonId, PlatformId as _, TeamId, WorkspaceId};
 use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
-use platformd::object_store::ObjectStoreConfig;
+use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::serve::{
     CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
 };
+use platformd::settings_file::JobSettings;
 use sqlx::{Connection as _, Executor as _, PgConnection};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -74,6 +75,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -476,6 +478,7 @@ async fn serves_a_console_directory_and_refuses_a_broken_one() -> TestResult {
         bucket: "krishiv".to_owned(),
         make_bucket: false,
         region: "us-east-1".to_owned(),
+        keys: StoreKeys::Static,
         access_key_id: "id".to_owned(),
         secret_access_key: "secret".to_owned(),
     });
@@ -2565,6 +2568,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2674,6 +2678,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            statements: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2746,6 +2751,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         user_id: &user,
         groups: STATEMENT_GROUPS,
         mode: krishiv_platform_engine_client::SessionMode::Read,
+        assertion: None,
         observed: None,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;

@@ -18,8 +18,8 @@ use uuid::Uuid;
 /// a new one needs no change here.
 ///
 /// "Starts with" is a range in byte order (`0` is the character after `/`, `>` the one after `=`), which the indexes
-/// `grants_by_object` and `grant_versions_by_object` answer; a purge of many objects would otherwise read the
-/// workspace's grants for each.
+/// `grants_by_object` and `grant_versions_by_object` answer (`tag_assignments_by_object` finds the tags); a purge of
+/// many objects would otherwise read the workspace's grants for each.
 ///
 /// Runs under the settings of `org` and `workspace`, in the transaction that deletes the securable's own row.
 ///
@@ -32,6 +32,7 @@ pub async fn purge_grants(
     id: Uuid,
 ) -> Result<(), StoreError> {
     for sql in [
+        "DELETE FROM certifications WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
         "DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 \
            AND (object_id COLLATE \"C\" = $3 \
                 OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0') \

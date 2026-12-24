@@ -37,6 +37,7 @@ use krishiv_platform_types::{
 };
 use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
+use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -181,6 +182,7 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            jobs: JobSettings::default(),
         };
         let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;
@@ -553,7 +555,12 @@ impl Run<'_> {
             | AuditRecords::ReadOfOthers
             | AuditRecords::EachObject
             | AuditRecords::AcceptAndEnd { .. } => {
-                vec![(action.to_owned(), outcome.to_owned())]
+                let mut records = vec![(action.to_owned(), outcome.to_owned())];
+                // An accept applies the change in the same call, and says how that went on a record of its own.
+                if action == "proposal.accept" && outcome == "allowed" {
+                    records.push(("proposal.apply".to_owned(), outcome.to_owned()));
+                }
+                records
             }
         };
         if !good || left != expected {
