@@ -20,6 +20,7 @@ use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::reaper::{Gone, Reaper, Taken};
 use krishiv_platform_jobs::sql_task::{Left, SqlRunner, SqlTask, Timing};
 use krishiv_platform_jobs::sweeper::Sweeper;
+use krishiv_platform_jobs::task_log::LogKey;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
@@ -27,6 +28,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
+#[path = "common/logs.rs"]
+mod logs;
 #[path = "common/run.rs"]
 mod run;
 
@@ -184,6 +187,7 @@ fn task<'a>(db: &'a TestDb, engine: &'a Fake) -> SqlTask<'a> {
         executor: executor(db),
         sessions: engine,
         timing: timing(),
+        logs: None,
     }
 }
 
@@ -249,6 +253,7 @@ fn runner(db: &TestDb, engine: &Arc<Fake>) -> SqlRunner {
         sessions: Arc::clone(engine) as Arc<dyn TaskSessions>,
         timing: timing(),
         metrics: Arc::new(Metrics::new()),
+        logs: None,
     }
 }
 
@@ -429,6 +434,52 @@ async fn a_statement_whose_end_is_not_known_gets_no_retry_and_is_named() -> Test
         ]
     );
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_log_has_the_statements_and_why_the_task_failed() -> TestResult {
+    let (db, _) = run(json!([statements("a", &["A", "FAIL", "C"])])).await?;
+    let (engine, logs) = (Fake::default(), logs::MemoryLogs::default());
+    let a = claim_one(&db).await?;
+    let task = SqlTask {
+        logs: Some(&logs),
+        ..task(&db, &engine)
+    };
+    assert_eq!(task.run(&a).await, Left::Ended);
+    let key = LogKey {
+        holder: a.holder,
+        attempt: a.attempt.clone(),
+    };
+    let lines = logs
+        .text(&key)
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let said: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            let part = |name: &str| l[name].as_str().unwrap_or("-").to_owned();
+            format!(
+                "{} {} {} | {} | {}",
+                part("level"),
+                l["statement"],
+                part("sql"),
+                part("message"),
+                part("error_class")
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "info 1 A | the statement starts | -",
+            "info 1 - | the statement finished | -",
+            "info 2 FAIL | the statement starts | -",
+            "error null - | why | DIVIDE_BY_ZERO",
+        ]
+    );
+    assert!(lines[..3].iter().all(|l| l["query_id"].is_string()));
     Ok(())
 }
 
