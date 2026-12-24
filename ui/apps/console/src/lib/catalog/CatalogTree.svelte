@@ -37,12 +37,39 @@
     return root ? [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')] : [];
   }
 
+  const rowOf = (key: string | undefined): HTMLElement | undefined =>
+    key === undefined ? undefined : (root?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined);
+
+  /** The line whose button was pressed last, and the row above it: what it asked for may take the line away. */
+  let pressed: { li: HTMLElement; key: string; before: string | undefined } | undefined;
+
+  // The line itself takes the focus: its button is disabled while the next page is read.
+  function onclick(e: MouseEvent): void {
+    const li = (e.target as Element).closest("button")?.closest<HTMLElement>(".k-tree-note");
+    if (!li) return;
+    const items = visible();
+    // While the tree has no row the line has no key, and the first row to come takes its place.
+    const key = li.dataset.key ?? "";
+    pressed = { li, key, before: items[items.indexOf(li) - 1]?.dataset.key };
+    tree.active = key;
+    li.focus();
+  }
+
   // Until a row is chosen, or when the chosen row closes away, the first row takes Tab focus. `tree.rows` re-runs
   // this when a level's rows arrive or go, and `tree.notes` when a line with a button does.
   $effect(() => {
     void tree.rows;
     void tree.notes;
-    if (tree.active === undefined || !root?.querySelector(`[data-key="${CSS.escape(tree.active)}"]`)) {
+    // A pressed line that is gone hands its place to the line that replaced it, else to the row above it.
+    const held = pressed && !pressed.li.isConnected && tree.active === pressed.key ? pressed : undefined;
+    const same = rowOf(held?.key);
+    const next = held && (same ?? rowOf(held.before) ?? visible()[0]);
+    if (held && next) {
+      pressed = same ? { ...held, li: same } : undefined;
+      tree.active = next.dataset.key;
+      if (document.activeElement === document.body) next.focus();
+    }
+    if (!rowOf(tree.active)) {
       const first = visible()[0]?.dataset.key;
       if (first !== undefined && first !== tree.active) tree.active = first;
     }
@@ -68,7 +95,7 @@
     else if (action.kind === "insert") onInsert(li.dataset.insert ?? "");
     tree.active = key;
     await tick();
-    root?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+    rowOf(key)?.focus();
   }
 </script>
 
@@ -146,6 +173,7 @@
   role={tree.rows > 0 ? "tree" : "group"}
   aria-label={m.catalogTreeLabel()}
   bind:this={root}
+  {onclick}
   {onkeydown}
 >
   <TreeLevel level={1} query={() => catalogsQuery(ws)}>

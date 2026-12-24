@@ -5,6 +5,7 @@
      as from the Queries page (the record's text is masked, so it is never run from here). Nothing shows without one,
      or when the history cannot be read. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
@@ -45,6 +46,15 @@
     },
   }));
   const text = createMutation(() => ({ mutationFn: (q: QueryRecord) => onText(q) }));
+  // What an earlier query's buttons answered says nothing of another query or workspace.
+  const shown = $derived(`${ws} ${r?.query_id ?? ""}`);
+  $effect(() => {
+    void shown;
+    untrack(() => {
+      show.reset();
+      text.reset();
+    });
+  });
   const gone = $derived(show.error instanceof ApiError && show.error.status === 404);
 </script>
 

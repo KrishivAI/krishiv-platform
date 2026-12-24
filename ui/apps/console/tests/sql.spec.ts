@@ -545,6 +545,27 @@ test("a last query whose result is gone says so and still offers its text", asyn
   await expect(last.getByRole("button", { name: "Open its text" })).toBeEnabled();
 });
 
+test("a newer last query does not keep what the one before it answered", async ({ page }) => {
+  const live = lastRow({ phase: "live", source: "other", state: "running" });
+  await open(page, {}, lastList(live));
+  await page.route(
+    (url) => url.pathname === `${WS}/statements/st-1`,
+    (route) => route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+  );
+  const last = page.getByRole("region", { name: "Your last query here" });
+  await last.getByRole("button", { name: "Show its result" }).click();
+  await expect(last.getByRole("alert")).toBeVisible();
+  // A live query is read again while it runs, so the next read brings the newer one.
+  const newer = lastRow({ query_id: "q_newer", statement_id: "st-2", statement_text: "SELECT 2" });
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    (route) => route.fulfill({ json: { items: [newer], next_page_token: null } }),
+  );
+  await expect(last).toContainText("SELECT 2", { timeout: 20_000 });
+  await expect(last.getByRole("alert")).toHaveCount(0);
+  await expect(last.getByRole("button", { name: "Show its result" })).toBeEnabled();
+});
+
 test("an expired result of the last query offers its text, never a run of the masked text", async ({ page }) => {
   const calls = await open(
     page,
@@ -602,8 +623,34 @@ test("Show more is a row of the catalog tree: the arrow keys reach it and Enter 
   await page.keyboard.press("Enter");
   await expect(tree.getByRole("treeitem", { name: /^west/ })).toBeVisible();
   await expect(more).toHaveCount(0);
-  // The tree keeps one Tab stop after the row that held it is gone.
+  // The row above takes the focus and the one Tab stop of the row that is gone.
+  await expect(tree.getByRole("treeitem", { name: /^east/ })).toBeFocused();
   await expect(tree.locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1);
+});
+
+test("the focus stays in the catalog tree when Retry reads the page that failed", async ({ page }) => {
+  const schema = (name: string) => ({ ...(SCHEMAS.cat_main as { items: Json[] }).items[0], id: `sch_${name}`, name });
+  let refuse = true;
+  await open(page);
+  await page.route(
+    (url) => url.pathname === `${WS}/catalogs/cat_main/schemas`,
+    (route) => {
+      if (!new URL(route.request().url()).searchParams.get("page_token"))
+        return route.fulfill({ json: { items: [schema("east")], next_page_token: "p2" } });
+      if (refuse) return route.fulfill({ status: 403, json: { error: { code: "KRISHIV_FORBIDDEN", message: "no" } } });
+      return route.fulfill({ json: { items: [schema("west")] } });
+    },
+  );
+  const tree = page.getByRole("tree");
+  await tree.getByRole("treeitem", { name: /^main/ }).first().focus();
+  await page.keyboard.press("ArrowRight");
+  await tree.getByRole("button", { name: "Show more" }).click();
+  const retry = tree.getByRole("treeitem", { name: /Retry/ });
+  await expect(retry).toBeFocused();
+  refuse = false;
+  await page.keyboard.press("Enter");
+  await expect(tree.getByRole("treeitem", { name: /^west/ })).toBeVisible();
+  await expect(tree.getByRole("treeitem", { name: /^east/ })).toBeFocused();
 });
 
 test("without a last query, or when the history cannot be read, the empty panel stays as it is", async ({ page }) => {

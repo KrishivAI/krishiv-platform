@@ -61,8 +61,8 @@ statement's steps with their times and figures. A failed statement shows its err
 line and column to go to.
 
 A query goes on when you leave the page. When you come back, the results area offers your last query of the past 24
-hours: **Show its result** while the result is kept, or **Open its text**. The text has its values masked, so put the
-values back before you run it.
+hours: **Show its result** while the result is kept, or **Open its text**, which opens it as a new file. The text has
+its values masked, so put the values back before you run it.
 
 ## Queries
 
