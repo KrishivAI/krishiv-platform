@@ -273,6 +273,7 @@ impl BudgetWatch {
         for crossing in &looked.found.crossings {
             let about = About {
                 month,
+                over: month != today.first_of_month(),
                 found: &looked.found,
                 missing: &looked.missing,
             };
@@ -539,6 +540,8 @@ async fn used(tx: &mut TenantTx, key: Key, month: Date) -> Result<BTreeSet<Alert
 /// The month an alert is about and what was found in it.
 struct About<'a> {
     month: Date,
+    /// Whether the month has ended.
+    over: bool,
     found: &'a Evaluation,
     missing: &'a BTreeSet<String>,
 }
@@ -608,13 +611,22 @@ fn data(
     let scope = BudgetScope::stored(&held.dimension, &held.value)?;
     let budget = BudgetId::from_uuid(key.id).to_string();
     let unit = held.unit_words();
-    let then = if held.cancels {
-        "Running console and agent queries are stopped soon. Queries of notebooks and other clients are not."
-    } else {
-        "Nothing was stopped."
+    let spending = about.found.spending;
+    let used_up = spending.is_some_and(|s| s.spent >= stop::amount(held));
+    let then = match (held.cancels, about.over, used_up) {
+        (false, ..) => "Nothing was stopped.",
+        // The month before still sends its alerts, and a stop is only for the month of now.
+        (true, true, _) => "That month is over, so nothing is stopped for it now.",
+        (true, false, true) => {
+            "Running console and agent queries are stopped soon. Queries of notebooks and other clients are not."
+        }
+        // An alert below the amount: the stop comes only with the whole of it.
+        (true, false, false) => {
+            "Nothing is stopped yet. When the whole amount is used, running console and agent queries are stopped; \
+             queries of notebooks and other clients are not."
+        }
     };
     let month = about.month.strftime("%Y-%m").to_string();
-    let spending = about.found.spending;
     let spent = spending.map(|s| s.spent / HOUR);
     let forecast = spending.and_then(|s| s.forecast);
     let shown = spent.unwrap_or(0);

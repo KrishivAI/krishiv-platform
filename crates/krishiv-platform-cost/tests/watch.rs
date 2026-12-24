@@ -529,6 +529,32 @@ async fn a_budget_that_only_alerts_never_stops_anything() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_alert_says_that_queries_are_stopped_only_once_the_whole_amount_is_used() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.cancels().await?;
+    f.set("UPDATE budgets SET thresholds = '{50,100}', forecast = false, anomaly = false WHERE id = $1")
+        .await?;
+    // 60 of 100: the alert of 50% stops nothing.
+    f.ran("2026-12-08", "S", 10, 6).await?;
+    f.evaluate("2026-12-10").await?;
+    // 120 of 100.
+    f.ran("2026-12-09", "S", 10, 6).await?;
+    f.evaluate("2026-12-10").await?;
+    let texts: Vec<String> = f
+        .events()
+        .await?
+        .iter()
+        .map(|(_, _, data)| data["text"].to_string())
+        .collect();
+    let [half, whole] = texts.as_slice() else {
+        return Err(format!("two events: {texts:?}").into());
+    };
+    assert!(half.contains("Nothing is stopped yet."), "{half}");
+    assert!(whole.contains("are stopped soon."), "{whole}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_stop_is_confirmed_by_a_second_evaluation_minutes_later() -> TestResult {
     let f = Fixture::new("workspace", "", "core_hours").await?;
     f.cancels().await?;
@@ -649,6 +675,12 @@ async fn the_month_before_alerts_but_stops_nothing() -> TestResult {
     f.ran("2026-11-30", "S", 4, 30).await?;
     assert_eq!(f.evaluate("2026-12-02").await?, 1);
     assert_eq!(f.sent().await?, ["budget.threshold_crossed"]);
+    let events = f.events().await?;
+    let [(_, _, data)] = events.as_slice() else {
+        return Err(format!("one event: {events:?}").into());
+    };
+    let text = data["text"].to_string();
+    assert!(text.contains("nothing is stopped for it now"), "{text}");
     assert_eq!(f.stop().await?, None);
     Ok(())
 }

@@ -1051,7 +1051,8 @@ async fn history_row(
         Body::Cancelled { reason, usage } => (
             usage,
             json!({
-                "cancel_reason": reason,
+                // Only the platform says that a budget stopped a query (`query_history_rewrite` keeps that reason).
+                "cancel_reason": reason.as_deref().filter(|r| *r != "budget"),
                 "statement_class": usage.statement_class,
                 "result_cache_hit": usage.result_cache_hit,
             }),

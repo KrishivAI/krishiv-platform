@@ -298,7 +298,7 @@ async fn running(
 }
 
 /// The amount on the scale of [`Spending`].
-fn amount(held: &Held) -> u64 {
+pub(crate) fn amount(held: &Held) -> u64 {
     held.amount.unsigned_abs().saturating_mul(HOUR)
 }
 
