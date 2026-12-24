@@ -357,15 +357,32 @@ mod tests {
 
     #[tokio::test]
     async fn the_file_root_passes_the_root_key_suite() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
-        create_root_key_file(&a)?;
-        let old = create_root_key_file(&b)?;
-        let root = FileRoot::open(&a, std::slice::from_ref(&b))?;
+        // The files are made and read on a blocking thread, as `FileRoot::open` asks of its callers in a runtime.
+        let (root, old) = tokio::task::spawn_blocking(two_roots).await??;
         root_key_suite(&root, Uuid::from_u128(7), Some(&old)).await?;
         let unknown = RootKeyRef::parse("file:rk_0000000000").ok_or("ref")?;
         root_key_suite(&root, Uuid::from_u128(7), Some(&unknown)).await?;
         assert_eq!(root.refs().count(), 2);
+        Ok(())
+    }
+
+    /// A root over two new files, and the second one's reference.
+    fn two_roots() -> Result<(FileRoot, RootKeyRef), RootFileError> {
+        let dir = tempfile::tempdir().map_err(|source| RootFileError::Io {
+            path: std::env::temp_dir(),
+            source,
+        })?;
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        create_root_key_file(&a)?;
+        let old = create_root_key_file(&b)?;
+        Ok((FileRoot::open(&a, std::slice::from_ref(&b))?, old))
+    }
+
+    #[test]
+    fn one_file_twice_is_refused() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let a = dir.path().join("a");
+        create_root_key_file(&a)?;
         assert!(matches!(
             FileRoot::open(&a, std::slice::from_ref(&a)),
             Err(RootFileError::DuplicateId(_))
