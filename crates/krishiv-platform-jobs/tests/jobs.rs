@@ -24,6 +24,7 @@ use krishiv_platform_api::placement::{
 use krishiv_platform_api::volumes::{NoVolumes, VolumeFuture, VolumeReader, WatchedVolume};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::OWNED_KINDS;
+use krishiv_platform_jobs::backfill::{self, backfill_entries, mount_backfills};
 use krishiv_platform_jobs::feed::FeedHold;
 use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
@@ -144,6 +145,7 @@ fn app_with(
     let mut entries = job_entries();
     entries.extend(run_entries());
     entries.extend(fire_entries());
+    entries.extend(backfill_entries());
     let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
@@ -160,6 +162,7 @@ fn app_with(
     )
     .with_volumes(volumes);
     let router = mount_fires(mount_runs(mount_jobs(router, &jobs)?, &jobs)?, &jobs)?;
+    let router = mount_backfills(router, &jobs)?;
     Ok(router.finish((), FrameConfig::default())?)
 }
 
@@ -1535,6 +1538,7 @@ fn the_documents_name_every_query_parameter() -> Result<(), Box<dyn Error>> {
             "get /jobs/fires/preview count integer",
             "get /jobs/fires/preview expression! string",
             "get /jobs/fires/preview time_zone! string",
+            "get /runs backfill string",
             "get /runs job string",
             "get /runs state string",
             "get /runs trigger string",
@@ -2937,5 +2941,169 @@ async fn the_longest_file_interval_leaves_a_stop_time_to_read() -> Result<(), Bo
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
     job["definition"]["triggers"][0]["min_interval_seconds"] = json!(43_200);
     created(&owner, &jobs, job).await?;
+    Ok(())
+}
+
+/// Three whole days of a job whose cron fires at 02:00 in Europe/Berlin.
+fn three_days() -> Value {
+    json!({"start": "2026-03-01T00:00:00+01:00", "end": "2026-03-04T00:00:00+01:00"})
+}
+
+/// The runs of a backfill, oldest step first, as (id, state, `run.date`).
+async fn backfill_runs(
+    app: &Router,
+    ws: &str,
+    backfill: &str,
+) -> Result<Vec<(String, String, String)>, Box<dyn Error>> {
+    let uri = format!("/api/v1/w/{ws}/runs?backfill={backfill}");
+    let answer = send(app, "GET", &uri, None, None).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let text = |run: &Value, field: &str| run[field].as_str().unwrap_or_default().to_owned();
+    let mut runs: Vec<(String, String, String)> = answer.body["items"]
+        .as_array()
+        .ok_or("no items")?
+        .iter()
+        .map(|run| {
+            let date = text(&run["parameters"], "run.date");
+            (text(run, "id"), text(run, "state"), date)
+        })
+        .collect();
+    runs.sort_by(|a, b| a.2.cmp(&b.2));
+    Ok(runs)
+}
+
+#[tokio::test]
+async fn a_backfill_runs_each_step_and_finishes() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let start = format!("{jobs_uri}/Nightly:backfill");
+
+    let mut dry = three_days();
+    dry["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(dry), None).await?;
+    assert_eq!(plan.status, StatusCode::OK, "{}", plan.body);
+    assert_eq!(plan.body["steps_total"], 3, "{}", plan.body);
+    assert_eq!(plan.body["runs"], 3, "{}", plan.body);
+    assert_eq!(count(&f, "runs").await?, 0);
+    assert_eq!(count(&f, "backfills").await?, 0);
+
+    let accepted = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    let list = send(
+        &app,
+        "GET",
+        &format!("{jobs_uri}/Nightly/backfills"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let id = list.body["items"][0]["id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned();
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+
+    // Two at a time by default: the third waits for a free place.
+    let first = backfill_runs(&app, &f.ws, &id).await?;
+    let dates: Vec<&str> = first.iter().map(|run| run.2.as_str()).collect();
+    assert_eq!(dates, ["2026-03-01", "2026-03-02"]);
+    backfill::pass(&f.db.store).await?;
+    assert_eq!(backfill_runs(&app, &f.ws, &id).await?.len(), 2);
+
+    for (run, _, _) in &first {
+        end_run(&f, run, "succeeded", "now()").await?;
+    }
+    backfill::pass(&f.db.store).await?;
+    let all = backfill_runs(&app, &f.ws, &id).await?;
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[2].2, "2026-03-03");
+    let running = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(running.body["state"], "running", "{}", running.body);
+
+    end_run(&f, &all[2].0, "succeeded", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let done = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(done.body["state"], "finished", "{}", done.body);
+    assert_eq!(done.body["runs"]["succeeded"], 3, "{}", done.body);
+    assert!(done.body["ended_at"].is_string(), "{}", done.body);
+
+    // A second backfill of the range finds every step done.
+    let mut again = three_days();
+    again["skip_succeeded"] = json!(true);
+    again["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(again), None).await?;
+    assert_eq!(plan.body["succeeded_steps"], 3, "{}", plan.body);
+    assert_eq!(plan.body["runs"], 0, "{}", plan.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_a_backfill_ends_its_queued_runs_and_starts_no_more()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let accepted = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    let list = send(
+        &app,
+        "GET",
+        &format!("{jobs_uri}/Nightly/backfills"),
+        None,
+        None,
+    )
+    .await?;
+    let id = list.body["items"][0]["id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned();
+
+    let cancel = format!("/api/v1/w/{}/backfills/{id}:cancel", f.ws);
+    let cancelled = send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(cancelled.status, StatusCode::OK, "{}", cancelled.body);
+    assert_eq!(cancelled.body["state"], "stopped", "{}", cancelled.body);
+    assert_eq!(cancelled.body["runs"]["cancelled"], 2, "{}", cancelled.body);
+    backfill::pass(&f.db.store).await?;
+    assert_eq!(count(&f, "runs").await?, 2);
+
+    // Cancelling an ended backfill changes nothing.
+    let again = send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["state"], "stopped", "{}", again.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backfill_refuses_a_bad_range_and_an_unknown_id() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let day = "2026-03-01T00:00:00Z";
+    for body in [
+        json!({}),
+        json!({"start": day, "end": day}),
+        json!({"start": "yesterday", "end": day}),
+        json!({"start": day, "end": "2026-03-02T00:00:00Z", "max_concurrency": 51}),
+        json!({"start": day, "end": "2026-03-02T00:00:00Z", "step": "often"}),
+    ] {
+        let answer = send(&app, "POST", &start, Some(body.clone()), None).await?;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {}",
+            answer.body
+        );
+    }
+    let unknown = format!("/api/v1/w/{}/backfills/nothing", f.ws);
+    let answer = send(&app, "GET", &unknown, None, None).await?;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(count(&f, "backfills").await?, 0);
     Ok(())
 }

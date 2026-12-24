@@ -33,6 +33,7 @@ use krishiv_platform_store::listen::Wakes;
 use krishiv_platform_store::outbox::STAMPED;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::ApiError;
 use tokio::sync::watch;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval, sleep, timeout};
@@ -188,6 +189,8 @@ pub enum Report<'a> {
     Waiting(&'a StoreError),
     /// The event triggers' lag was not read; the metric keeps its last number.
     Lag(&'a StoreError),
+    /// The backfills' pass failed.
+    Backfill(&'a ApiError),
     /// A lease was not given back at the stop; it lapses.
     GiveBack(&'a AttemptKey, &'a StoreError),
 }
@@ -342,6 +345,9 @@ impl Loops {
                 Err(error) => Err(error),
             };
             (self.observe)(Report::Trigger(&pass));
+            if let Err(e) = crate::backfill::pass(&self.store).await {
+                (self.observe)(Report::Backfill(&e));
+            }
             tokio::select! {
                 biased;
                 () = &mut stop => return,

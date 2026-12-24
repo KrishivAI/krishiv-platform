@@ -35,7 +35,8 @@ use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, JobId, Page, PageSize, PageToken, PlatformId, RunId, VolumeId, WorkspaceId,
+    ApiError, BackfillId, ErrorCode, JobId, Page, PageSize, PageToken, PlatformId, RunId, VolumeId,
+    WorkspaceId,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -140,7 +141,10 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["queued_at, newest first", "id"])
-.query(&[QueryParam::optional("job", "Only this job's runs: `job_…`.")])
+.query(&[
+    QueryParam::optional("job", "Only this job's runs: `job_…`."),
+    QueryParam::optional("backfill", "Only this backfill's runs: `bf_…`."),
+])
 .text_query(&[
     TextParam {
         name: "state",
@@ -157,7 +161,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 ])
 .doc(Doc {
     operation_id: "list_runs",
-    summary: "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
+    summary: "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`, `backfill` (a `bf_…` id).",
     request: None,
     answers: &[Answer::json(200, "One page of runs.", page_of::<Run>)],
 });
@@ -242,6 +246,7 @@ struct RunsQuery {
     job: Option<String>,
     state: Option<String>,
     trigger: Option<String>,
+    backfill: Option<String>,
 }
 
 /// A run's sub-list query.
@@ -528,7 +533,8 @@ impl Jobs {
         .map_err(sql_error)?;
             // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
             let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+                "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE} \
+                 AND trigger_kind <> 'backfill'"
             )))
             .bind(row.id)
             .fetch_one(&mut **tx)
@@ -762,6 +768,15 @@ impl Jobs {
                     .map_err(|_| bad_field("job", "is a `job_` id"))
             })
             .transpose()?;
+        let backfill = query
+            .backfill
+            .as_deref()
+            .map(|text| {
+                text.parse::<BackfillId>()
+                    .map(|id| id.as_uuid())
+                    .map_err(|_| bad_field("backfill", "is a `bf_` id"))
+            })
+            .transpose()?;
         if let Some(state) = query.state.as_deref()
             && RunState::parse(state).is_none()
         {
@@ -805,6 +820,9 @@ impl Jobs {
         if query.trigger.is_some() {
             text.push_str(&format!(" AND r.trigger_kind = ${}", next()));
         }
+        if backfill.is_some() {
+            text.push_str(&format!(" AND r.backfill_id = ${}", next()));
+        }
         if after.is_some() {
             let (a, b) = (next(), next());
             text.push_str(&format!(
@@ -827,6 +845,9 @@ impl Jobs {
         }
         if let Some(trigger) = &query.trigger {
             sql = sql.bind(trigger);
+        }
+        if let Some(backfill) = backfill {
+            sql = sql.bind(backfill);
         }
         if let Some((micros, id)) = after {
             sql = sql.bind(micros).bind(id);

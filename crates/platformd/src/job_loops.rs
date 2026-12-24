@@ -175,6 +175,7 @@ fn observe() -> Observe {
         Report::Owed(e) => log_error("job_owed_failed", None, e),
         Report::Waiting(e) => log_error("job_waiting_failed", None, e),
         Report::Lag(e) => log_error("job_trigger_lag_failed", None, e),
+        Report::Backfill(e) => log_error("job_backfill_failed", None, e),
     })
 }
 

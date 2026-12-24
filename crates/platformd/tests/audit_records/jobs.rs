@@ -3,20 +3,23 @@
 
 //! Jobs and their runs.
 
+use krishiv_platform_types::{BackfillId, PlatformId};
 use serde_json::{Value, json};
 
 use super::{Area, Run, TestResult, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "jobs",
-    operations: 8,
+    operations: 10,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[],
 };
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 3] = [
+const WITHOUT_FAILED: [&str; 4] = [
+    // `404` for a backfill that is not there; else only an error of ours: an ended backfill answers as it is.
+    "cancel_backfill",
     // `404` for a run that is not there; else only an error of ours: a run that is over answers as it is.
     "cancel_run",
     // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
@@ -47,6 +50,16 @@ pub(crate) async fn walk(run: &mut Run<'_>) -> TestResult {
     run.made("repair_run", to(&id)).await?;
     // Nothing is deleted while a run is not over.
     run.made("cancel_run", to(&id)).await?;
+    let range = json!({"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"});
+    run.fails("backfill_job", with("daily", json!({}))).await?;
+    run.made("backfill_job", with("daily", range)).await?;
+    let mut admin = run.w.db.connect_admin().await?;
+    let backfill: uuid::Uuid = sqlx::query_scalar("SELECT id FROM backfills WHERE org_id = $1")
+        .bind(run.w.org)
+        .fetch_one(&mut admin)
+        .await?;
+    let backfill = BackfillId::from_uuid(backfill).to_string();
+    run.made("cancel_backfill", to(&backfill)).await?;
     run.fails("delete_job", stale("daily", Value::Null)).await?;
     run.made("delete_job", to("daily")).await?;
     Ok(())

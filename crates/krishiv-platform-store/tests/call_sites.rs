@@ -61,6 +61,20 @@ const ALLOWED: &[(&str, &str)] = &[
         ".cross_organization()",
     ),
     ("crates/krishiv-platform-jobs/src/feed.rs", "AssertSqlSafe"),
+    // The jobs backfill pass finds the unfinished backfills of every organization and advances each under its
+    // tenant's settings.
+    (
+        "crates/krishiv-platform-jobs/src/backfill/advance.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/backfill/advance.rs",
+        "AssertSqlSafe",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/backfill.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs Dispatch loop finds the ready attempts of every organization with no
     // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
     (

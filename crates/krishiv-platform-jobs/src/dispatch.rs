@@ -70,7 +70,7 @@ fn held_by() -> String {
         "(SELECT o.id FROM runs o \
           WHERE r.overlap_outcome = 'queued' AND r.state IN ('queued', 'waiting') \
             AND o.org_id = r.org_id AND o.workspace_id = r.workspace_id AND o.job_id = r.job_id \
-            AND o.state IN {ACTIVE} AND (o.queued_at, o.id) < (r.queued_at, r.id) \
+            AND o.trigger_kind <> 'backfill' AND o.state IN {ACTIVE} AND (o.queued_at, o.id) < (r.queued_at, r.id) \
           ORDER BY o.queued_at, o.id LIMIT 1)"
     )
 }

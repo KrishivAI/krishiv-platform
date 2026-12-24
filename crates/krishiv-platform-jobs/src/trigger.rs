@@ -551,7 +551,8 @@ impl JobOf {
     ) -> Result<(Option<&'static str>, Option<&'static str>), StoreError> {
         let counts = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) AS active, count(*) FILTER (WHERE state IN ('queued', 'waiting') AND overlap_outcome = 'queued') AS waiting \
-             FROM runs WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE}"
+             FROM runs WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE} \
+               AND trigger_kind <> 'backfill'"
         )))
         .bind(key.job_id)
         .bind(key.org_id)
@@ -574,7 +575,7 @@ impl JobOf {
                 let full = stopping
                     && sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
                         "SELECT count(*) FROM runs WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 \
-                         AND state IN {ACTIVE}"
+                         AND state IN {ACTIVE} AND trigger_kind <> 'backfill'"
                     )))
                     .bind(key.job_id)
                     .bind(key.org_id)
@@ -604,7 +605,7 @@ impl JobOf {
         // The lock order: runs by id, then their attempts. The state is read again under the lock.
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id, state, trigger_kind FROM runs WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE} \
-             ORDER BY id FOR UPDATE"
+             AND trigger_kind <> 'backfill' ORDER BY id FOR UPDATE"
         )))
         .bind(key.job_id)
         .bind(key.org_id)

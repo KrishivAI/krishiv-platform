@@ -44,6 +44,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/alert-rules",
   "POST /api/v1/w/{ws}/alerts",
   "POST /api/v1/w/{ws}/alerts/{alert}:evaluate",
+  "POST /api/v1/w/{ws}/backfills/{backfill}:cancel",
   "POST /api/v1/w/{ws}/branches",
   "POST /api/v1/w/{ws}/budgets",
   "POST /api/v1/w/{ws}/catalogs",

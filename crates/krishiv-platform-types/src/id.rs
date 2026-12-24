@@ -349,6 +349,8 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A backfill of a job.
+    BackfillId => "bf", "backfill";
 }
 
 #[cfg(test)]

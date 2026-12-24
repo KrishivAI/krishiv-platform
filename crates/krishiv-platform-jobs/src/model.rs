@@ -182,6 +182,8 @@ text_enum! {
         JobFinished => "job_finished",
         /// A `file_arrived` trigger.
         FileArrived => "file_arrived",
+        /// A step of a backfill.
+        Backfill => "backfill",
     }
 }
 
