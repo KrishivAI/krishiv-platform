@@ -1,3 +1,7 @@
+---
+description: "Every metric platformd and krishiv-dataplane serve, with its type, labels and meaning."
+---
+
 # Platform metrics
 
 Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` serves them

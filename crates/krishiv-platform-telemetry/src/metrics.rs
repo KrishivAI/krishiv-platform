@@ -906,7 +906,9 @@ fn number(out: &mut String, name: &str, labels: &str, value: u64) {
 #[must_use]
 pub fn reference() -> String {
     let mut out = String::from(
-        "# Platform metrics\n\n\
+        "---\n\
+         description: \"Every metric platformd and krishiv-dataplane serve, with its type, labels and meaning.\"\n---\n\n\
+         # Platform metrics\n\n\
          Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` \
          serves them\nin Prometheus text at `GET /metrics` on its ops listener, and `krishiv-dataplane` those of its own \
          requests;\n`krishiv-router` has no ops listener and serves none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
