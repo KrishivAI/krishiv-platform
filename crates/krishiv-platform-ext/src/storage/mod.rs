@@ -535,7 +535,8 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
 ///
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
-/// client key above volume roots or inside a volume's reserved folders.
+/// client key above volume roots, inside a volume's reserved folders or in a workspace's `_staging/`, and for an
+/// [`Caller::Ingest`] key on anything but one load attempt's folder.
 pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
     if !request.mode.allowed_from(request.caller) {
         return Err(StorageError::ModeRefused {
@@ -543,11 +544,27 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
             caller: request.caller,
         });
     }
-    if request.caller != Caller::Client {
-        return Ok(());
+    let place = request.prefix.place();
+    let refused = match request.caller {
+        Caller::Client => client_refused(request, place),
+        // Its two modes, `stage` and `read`, are both for one attempt's whole folder and nothing else.
+        Caller::Ingest => place != Place::LoadAttempt,
+        _ => false,
+    };
+    if refused {
+        Err(StorageError::ReservedPrefix {
+            prefix: request.prefix.to_string(),
+            mode: request.mode,
+        })
+    } else {
+        Ok(())
     }
-    let refused = match request.prefix.place() {
-        Place::AboveVolumes => true,
+}
+
+/// Whether a client's key is refused for the place it names.
+fn client_refused(request: &KeyRequest, place: Place) -> bool {
+    match place {
+        Place::AboveVolumes | Place::LoadStaging | Place::LoadAttempt => true,
         Place::VolumeReserved(folder) => {
             request.prefix.is_folder()
                 || !match request.mode {
@@ -557,13 +574,5 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
                 }
         }
         Place::VolumeRoot | Place::Other => false,
-    };
-    if refused {
-        Err(StorageError::ReservedPrefix {
-            prefix: request.prefix.to_string(),
-            mode: request.mode,
-        })
-    } else {
-        Ok(())
     }
 }

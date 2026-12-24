@@ -39,6 +39,7 @@ use krishiv_platform_catalog::vended_keys::KeyRecords;
 use krishiv_platform_catalog::volumes::copy_loop::{CopyLoop, CopyPass, Failure};
 use krishiv_platform_catalog::volumes::copy_mark::CopyKeys;
 use krishiv_platform_catalog::volumes::copy_worker::CopyError;
+use krishiv_platform_catalog::volumes::credentials_route::ClientKeys;
 use krishiv_platform_catalog::volumes::handles::HandleError;
 use krishiv_platform_catalog::volumes::load_copy::LoadCopyError;
 use krishiv_platform_catalog::volumes::load_sweep::{self, LoadPass, LoadSweep, UnsweptLoads};
@@ -65,6 +66,7 @@ use crate::object_store::{
 };
 use crate::s3_transport::StoreTransport;
 use crate::serve::{ServeConfig, ServeError, log, step};
+use crate::volume_access::volume_check;
 
 /// The waits between two tries to make the bucket, or to probe the STS: the first, doubled up to the second.
 const STORE_WAITS: (Duration, Duration) = (Duration::from_secs(1), Duration::from_mins(1));
@@ -176,7 +178,7 @@ impl VolumeStore {
                 let to_make = make.then(|| files.clone());
                 let backend = Arc::new(StaticBackend::new(*files));
                 let (router, work) =
-                    BucketWork::over(backend, to_make, scratch, keys, router, store)?;
+                    BucketWork::over(backend, to_make, scratch, keys, router, store, None)?;
                 (router, VolumeCopies::Bucket(Box::new(work)))
             }
             Self::Bucket {
@@ -186,6 +188,12 @@ impl VolumeStore {
                 scratch,
             } => {
                 let to_make = make.then(|| files.clone());
+                let client = ClientKeys {
+                    holds: Arc::new(volume_check(store)),
+                    endpoint: files.public_address(),
+                    region: files.region().to_owned(),
+                    bucket: files.bucket().to_owned(),
+                };
                 let records = KeyRecords::start(store.clone());
                 let backend = StsBackend::with_recorder(
                     *files,
@@ -200,14 +208,14 @@ impl VolumeStore {
                 let backend = Arc::new(backend);
                 let unprobed = Some(Arc::clone(&backend));
                 let (router, work) =
-                    BucketWork::over(backend, to_make, scratch, keys, router, store)?;
+                    BucketWork::over(backend, to_make, scratch, keys, router, store, Some(client))?;
                 let work = Box::new(work);
                 (router, VolumeCopies::StsBucket { work, unprobed })
             }
             Self::Folder { backend, scratch } => {
                 let backend = Arc::new(backend);
                 let loads = Box::new(load_sweep(&backend, scratch, store));
-                let (router, copies) = over(backend, keys, router, store)?;
+                let (router, copies) = over(backend, keys, router, store, None)?;
                 (
                     router,
                     VolumeCopies::Folder {
@@ -259,12 +267,17 @@ fn over<S, B>(
     keys: CopyKeys,
     router: ApiRouter<S>,
     store: &Store,
+    client: Option<ClientKeys>,
 ) -> Result<(ApiRouter<S>, CopyLoop<B>), ServeError>
 where
     S: Clone + Send + Sync + 'static,
     B: StorageBackend + 'static,
 {
-    let router = mount_files(router, &Files::new(store.clone(), Arc::clone(&backend)))?;
+    let mut files = Files::new(store.clone(), Arc::clone(&backend));
+    if let Some(client) = client {
+        files = files.with_keys(client);
+    }
+    let router = mount_files(router, &files)?;
     let copies = CopyLoop::new(
         store.clone(),
         Arc::new(SystemClock),
@@ -312,6 +325,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
         keys: CopyKeys,
         router: ApiRouter<S>,
         store: &Store,
+        client: Option<ClientKeys>,
     ) -> Result<(ApiRouter<S>, Self), ServeError> {
         let sweep = UploadSweep::new(
             store.clone(),
@@ -326,7 +340,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             Uuid::new_v4(),
         );
         let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
-        let (router, copies) = over(backend, keys, router, store)?;
+        let (router, copies) = over(backend, keys, router, store, client)?;
         let work = Self {
             copies,
             sweep,

@@ -191,6 +191,13 @@ impl<T: S3Transport> S3Store<T> {
         self
     }
 
+    /// The address pre-signed URLs are at (`http(s)://host[:port]`), or `None` without one.
+    #[must_use]
+    pub fn public_address(&self) -> Option<String> {
+        let endpoint = self.public_endpoint.as_ref()?;
+        Some(format!("{}://{}", endpoint.scheme, endpoint.host))
+    }
+
     /// The same store with another [`CopyGuard`] (the default lists the target first).
     #[must_use]
     pub fn with_copy_guard(mut self, guard: CopyGuard) -> Self {
