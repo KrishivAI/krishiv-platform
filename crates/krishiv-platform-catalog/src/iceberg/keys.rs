@@ -35,11 +35,13 @@ use krishiv_platform_types::log::Cause;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::iceberg::address::namespace_from_path;
+use crate::iceberg::address::namespace_of_table;
 use crate::iceberg::cap::Cap;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Object, Verb};
-use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, caller, open_any, path};
+use crate::iceberg::routes::{
+    Asked, Call, Caught, IcebergState, Want, caller, open_any, open_any_for, path,
+};
 use crate::iceberg::store::TableRow;
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::{LoadCredentialsResponse, StorageCredential};
@@ -357,9 +359,16 @@ async fn credentials(
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace, name) = path(names)?;
     let access = asked_access(headers)?;
-    let mut scope = open_any(state, caller, &cap, &prefix).await?;
-    let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
-    let table = scope.table(&schema, &name).await?;
+    let want = Want {
+        state,
+        support_id,
+        act: Act::LoadTable,
+        verb: access.verb(),
+    };
+    let scope = open_any_for(&want, caller, &cap, &prefix).await?;
+    let namespace = namespace_of_table(&namespace, &name)?;
+    let (scope, schema) = scope.schema_for(&want, &namespace).await?;
+    let (scope, table) = scope.table_for(&want, &schema, &name).await?;
     let subject = Subject::table(&scope.catalog, &schema, &table);
     let object = Object::Table {
         catalog: &scope.catalog,
