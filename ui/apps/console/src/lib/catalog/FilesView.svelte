@@ -19,6 +19,8 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import { loadableName } from "./newtable.ts";
+  import { TABLE_LOADS_SERVED } from "./served.ts";
   import {
     cleanPrefix,
     crumbs,
@@ -36,16 +38,21 @@
     ws,
     vol,
     name,
+    fullName,
     versioned,
   }: {
     ws: string;
     vol: string;
     name: string;
+    /** The volume's dotted name, which Table from a file takes. */
+    fullName: string;
     /** Whether the volume keeps versions of its files. */
     versioned: boolean;
   } = $props();
 
   const client = useQueryClient();
+  const tablePage = (path: string) =>
+    `/w/${encodeURIComponent(ws)}/catalog/__new-table?${new URLSearchParams({ volume: fullName, path }).toString()}`;
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
   const list = createInfiniteQuery(() => filesQuery(ws, vol, prefix));
   const level = $derived(levelOf(list.data?.pages ?? [], prefix));
@@ -325,6 +332,17 @@
                   >
                     {m.filesDownloadShort()}
                   </button>
+                  {#if TABLE_LOADS_SERVED && loadableName(name)}
+                    <!-- eslint-disable svelte/no-navigation-without-resolve -- the page's address, built above -->
+                    <a
+                      class="k-btn k-btn--sm k-btn--ghost"
+                      href={tablePage(f.path)}
+                      aria-label={m.filesToTableOf({ name })}
+                    >
+                      {m.filesToTable()}
+                    </a>
+                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                  {/if}
                   <button
                     class="k-btn k-btn--sm k-btn--ghost"
                     type="button"

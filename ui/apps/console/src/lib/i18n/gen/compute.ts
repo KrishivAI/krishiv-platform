@@ -20,6 +20,9 @@ export const minutes = (values: { count: number }): string => plural("compute", 
 export const hours = (values: { count: number }): string => plural("compute", "hours", {"one":"{count} hour","other":"{count} hours"} as { other: string }, values);
 export const durationHm = (values: { h: string | number; min: string | number }): string => msg("compute", "durationHm", "{h} h {min} min", values);
 export const minutesLong = (values: { count: number }): string => plural("compute", "minutesLong", {"one":"{count} minute","other":"{count} minutes"} as { other: string }, values);
+export const stopsWhenIdle = (): string => msg("compute", "stopsWhenIdle", "Stops when idle");
+export const idleAfterLong = (values: { duration: string | number }): string => msg("compute", "idleAfterLong", "after {duration} without a query", values);
+export const idleNeverLong = (): string => msg("compute", "idleNeverLong", "Never: it runs, and costs, until someone stops it");
 export const healthNotChecked = (): string => msg("compute", "healthNotChecked", "not checked yet");
 export const healthDns = (): string => msg("compute", "healthDns", "its name does not resolve");
 export const healthConnectionRefused = (): string => msg("compute", "healthConnectionRefused", "connection refused");

@@ -41,12 +41,15 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::admission::Admission;
-use crate::claims::{KILL_REFUSED, MemberRow, RECENT, STOP_SENT, Snapshot, StartCause, TIMER};
+use crate::claims::{KILL_REFUSED, MemberRow, STOP_SENT, Snapshot, StartCause, TIMER};
 use crate::compute_state::DesiredState;
-use crate::member::{MemberState, StateReason};
+use crate::member::MemberState;
 use crate::operations::{OperationEnd, OperationKind, PendingOperation};
 use crate::replace::Step;
 use crate::upgrade;
+
+mod failures;
+use failures::{backoff, crash_chain, user_waits, writer_losses};
 
 /// How soon a compute with a member in motion (pending, starting, draining) is due again.
 pub const IN_MOTION: SignedDuration = SignedDuration::from_secs(1);
@@ -57,6 +60,11 @@ pub const DELETE_BOUND: SignedDuration = SignedDuration::from_hours(1);
 /// How long after a member ended its object's removal keeps the compute in motion (due every [`IN_MOTION`]); a
 /// delete still failing after that is retried on the loop's timer, not every second for the whole bound.
 pub const REMOVE_PROMPTLY: SignedDuration = SignedDuration::from_mins(1);
+
+/// How long after its drain grace a member whose kill the backend keeps refusing (`KILL_REFUSED`) still holds a
+/// restart's or resize's start slot. Past it the compute gives the slot back to the start queue, so an old member
+/// that never drains cannot hold one forever; its replacement queues again once the member has ended.
+pub const REFUSED_SLOT_BOUND: SignedDuration = SignedDuration::from_mins(5);
 
 /// How old a member's compute-internal token is when the pass renews it.
 pub const TOKEN_RENEW_AFTER: SignedDuration = SignedDuration::from_mins(5);
@@ -154,6 +162,10 @@ pub enum Action {
     /// reload is a `SIGHUP`, which ends a process with no handler yet). Planned after [`Action::RenewToken`]: a
     /// renewal of both writes the token file twice, once in months.
     RenewTrust(Uuid),
+    /// Write the compute's resource-group document to the member when it does not hold it (T8 RT2-c): beside the
+    /// `Observe` of every `running` member with an object, after [`Action::RenewTrust`]. The pass compares the
+    /// document's version with [`MemberRow::groups_version`] first, so a member that holds it costs no call.
+    ApplyGroups(Uuid),
     /// The member did not become ready within the start timeout: `StartTimedOut`, and its object is stopped.
     TimeOut(Uuid),
     /// Stop a member. `drain` for a running one (`draining`, then the backend's graceful stop with the grace period,
@@ -225,104 +237,6 @@ pub struct Plan {
     /// Whether a start is planned or comes after the drain of the member it replaces: the compute keeps its entry in
     /// the queue of starts, its slot with it.
     pub keeps_slot: bool,
-}
-
-/// Whether the member failed waiting for a user of `compute.local_users`: a timed-out wait, or a start that
-/// found the range used up with no user being freed. Neither is a crash.
-fn waited_out(m: &MemberRow) -> bool {
-    m.state == MemberState::Failed
-        && m.state_reason.as_deref() == Some(StateReason::LocalUsersExhausted.as_str())
-}
-
-/// A member ended by its log writer's loss.
-fn writer_lost(m: &MemberRow) -> bool {
-    m.state == MemberState::Failed
-        && m.state_reason.as_deref() == Some(StateReason::LogWriterLost.as_str())
-}
-
-/// When the newest member ended by its writer's loss: how many of the compute's members did so within [`RECENT`]
-/// since the newest start the restart policy did not make itself (at least the newest, not only trailing ones).
-/// As the crash count, it starts again at a person's `:start`, which lifts the `CrashLoop` (Fable 11fded480 nit).
-fn writer_losses(members: &[MemberRow], now: Timestamp) -> Option<usize> {
-    if !members.last().is_some_and(writer_lost) {
-        return None;
-    }
-    let recent = recent(members, now);
-    let from = recent
-        .iter()
-        .rposition(|m| {
-            !matches!(
-                m.start_cause,
-                StartCause::CrashRestart | StartCause::PlatformReplace
-            )
-        })
-        .unwrap_or(0);
-    Some(
-        recent[from..]
-            .iter()
-            .filter(|m| writer_lost(m))
-            .count()
-            .max(1),
-    )
-}
-
-/// The live members and those that ended within [`RECENT`], oldest first: the snapshot also reads older final
-/// members whose object or user is still to be removed.
-fn recent(members: &[MemberRow], now: Timestamp) -> Vec<&MemberRow> {
-    let since = now.checked_sub(RECENT).unwrap_or(Timestamp::MIN);
-    members
-        .iter()
-        .filter(|m| m.state.is_live() || m.updated_at >= since)
-        .collect()
-}
-
-/// When the newest member failed waiting for a user, at any age (the snapshot always reads the newest): its cause
-/// (a start made again keeps it), how many waits in a row ended so within [`RECENT`] (at least the newest), and
-/// when the newest ended.
-fn user_waits(members: &[MemberRow], now: Timestamp) -> Option<(StartCause, usize, Timestamp)> {
-    let newest = members.last()?;
-    if !waited_out(newest) {
-        return None;
-    }
-    let waits = recent(members, now)
-        .iter()
-        .rev()
-        .take_while(|m| waited_out(m))
-        .count()
-        .max(1);
-    Some((newest.start_cause, waits, newest.updated_at))
-}
-
-/// The crash backoff's wait before the start after `n` failures (the last one past the list).
-fn backoff(policy: &Policy, n: usize) -> SignedDuration {
-    policy
-        .crash_backoff
-        .get(n)
-        .or(policy.crash_backoff.last())
-        .copied()
-        .unwrap_or(SignedDuration::ZERO)
-}
-
-/// The trailing crash restarts of a compute with no live member: how many crash restarts followed the last
-/// member that was not one, and when the newest member ended. `None` when the newest member did not fail.
-///
-/// Only members that are live or ended within [`RECENT`] count, and a member that failed waiting for a user or
-/// ended by its log writer's loss is left out ([`user_waits`] bounds it, [`writer_losses`] bounds it).
-fn crash_chain(members: &[MemberRow], now: Timestamp) -> Option<(usize, Timestamp)> {
-    let members: Vec<&MemberRow> = recent(members, now)
-        .into_iter()
-        .filter(|m| !waited_out(m) && !writer_lost(m))
-        .collect();
-    let newest = members.last()?;
-    if newest.state != MemberState::Failed {
-        return None;
-    }
-    let restarts = members
-        .iter()
-        .rev()
-        .take_while(|m| m.state == MemberState::Failed && m.start_cause == StartCause::CrashRestart)
-        .count();
-    Some((restarts, newest.updated_at))
 }
 
 fn after(at: Timestamp, by: SignedDuration) -> Timestamp {
@@ -444,6 +358,9 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
             && matches!(m.state, MemberState::Running | MemberState::Draining)
         {
             actions.push(Action::RenewTrust(m.id));
+            if m.state == MemberState::Running {
+                actions.push(Action::ApplyGroups(m.id));
+            }
         }
     }
 
@@ -491,7 +408,7 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         }
         (Step::Abandon { member }, _) => {
             actions.retain(|a| {
-                !matches!(a, Action::Launch(id) | Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) | Action::TimeOut(id) if *id == member)
+                !matches!(a, Action::Launch(id) | Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) | Action::ApplyGroups(id) | Action::TimeOut(id) if *id == member)
             });
             actions.push(Action::Stop {
                 member,
@@ -630,7 +547,22 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     {
         queued_due = queued_due.min(in_motion);
     }
-    let keeps_slot = (run && resizing && !serving)
+    // A member whose kill is refused for good holds the start slot only for a bound past its grace.
+    let refused_until = |m: &MemberRow| {
+        (m.state == MemberState::Draining && m.state_reason.as_deref() == Some(KILL_REFUSED))
+            .then(|| after(after(m.updated_at, policy.drain_grace), REFUSED_SLOT_BOUND))
+    };
+    let stuck = live
+        .iter()
+        .all(|m| refused_until(m).is_some_and(|until| until <= now));
+    if run && resizing && !serving && !stuck {
+        for until in live.iter().filter_map(|m| refused_until(m)) {
+            if until > now {
+                next_due = next_due.min(until);
+            }
+        }
+    }
+    let keeps_slot = (run && resizing && !serving && !stuck)
         || actions
             .iter()
             .any(|a| matches!(a, Action::Insert { .. } | Action::StartBeside));
@@ -696,7 +628,8 @@ fn operation_end(
 mod tests {
     use super::*;
     use crate::backend::ClientEndpoints;
-    use crate::claims::ComputeRow;
+    use crate::claims::{ComputeRow, RECENT};
+    use crate::member::StateReason;
     use crate::settings::Profile;
 
     fn at(s: i64) -> Timestamp {
@@ -733,6 +666,7 @@ mod tests {
             address: None,
             engine_version: None,
             backend_ref: None,
+            act_as_path: crate::customer_code::ActAsPath::MemberToken,
             client_endpoints: ClientEndpoints::default(),
             started_at: Some(at(0)),
             ready_at: None,
@@ -740,6 +674,7 @@ mod tests {
             idle_since: None,
             token_minted_at: None,
             trust_version: None,
+            groups_version: None,
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,
@@ -799,13 +734,18 @@ mod tests {
             Action::Observe(id),
             Action::RenewToken(id),
             Action::RenewTrust(id),
+            Action::ApplyGroups(id),
         ];
         // No mint time yet: the first pass after the start.
         assert_eq!(planned(&m, 1), both);
         m.token_minted_at = Some(at(1));
         assert_eq!(
             planned(&m, 300),
-            [Action::Observe(id), Action::RenewTrust(id)]
+            [
+                Action::Observe(id),
+                Action::RenewTrust(id),
+                Action::ApplyGroups(id)
+            ]
         );
         assert_eq!(planned(&m, 301), both);
         // A draining member's queries still use the token; one about to be stopped, or with no object, does not.
@@ -820,7 +760,15 @@ mod tests {
             at(301),
             &Policy::default(),
         );
-        assert_eq!(p.actions, both);
+        // A draining member keeps its groups: no query of it waits for a new one.
+        assert_eq!(
+            p.actions,
+            [
+                Action::Observe(id),
+                Action::RenewToken(id),
+                Action::RenewTrust(id)
+            ]
+        );
         // A starting member renews its token but keeps the material its create wrote until it runs.
         let starting = MemberRow {
             state: MemberState::Starting,
@@ -1491,6 +1439,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_old_member_whose_kill_is_refused_gives_up_the_start_slot_after_a_bound() {
+        let policy = Policy::default();
+        let mut old = member(1, MemberState::Draining, StartCause::Start, 0);
+        old.accepts_new = false;
+        old.state_reason = Some(KILL_REFUSED.to_owned());
+        for s in [
+            with_slot(resized(vec![old.clone()], Some(StartCause::Resize))),
+            with_slot(snap(RUN, vec![old.clone()], Some(StartCause::Restart))),
+        ] {
+            let grace_end = after(at(0), policy.drain_grace);
+            let bound = after(grace_end, REFUSED_SLOT_BOUND);
+            // Within the grace, and past it until the bound, the drain holds the slot; a pass is due at the bound.
+            for now in [
+                at(1),
+                grace_end,
+                after(bound, SignedDuration::from_secs(-1)),
+            ] {
+                let p = plan(&s, now, &policy);
+                assert!(p.keeps_slot, "{now}");
+                assert!(p.next_due <= bound, "{now}");
+            }
+            // At the bound the slot goes back to the queue; the member is still observed.
+            let p = plan(&s, bound, &policy);
+            assert!(!p.keeps_slot);
+            assert!(p.actions.contains(&Action::Observe(old.id)));
+            // A stopping member that is not refused keeps it: only a refused kill is bounded.
+            let mut stopping = s.clone();
+            stopping.members[0].state_reason = Some(STOP_SENT.to_owned());
+            assert!(plan(&stopping, bound, &policy).keeps_slot);
+        }
+    }
+
     /// A compute resized to `large` whose members are `members`, `asked` pending.
     fn resized(members: Vec<MemberRow>, asked: Option<StartCause>) -> Snapshot {
         let mut s = snap(RUN, members, asked);
@@ -1537,6 +1518,35 @@ mod tests {
             p.actions
         );
         assert!(p.actions.contains(&Action::Observe(id)), "{:?}", p.actions);
+    }
+
+    #[test]
+    fn a_superseded_member_is_stopped_and_nothing_else_of_the_pass_touches_it() {
+        let router = Policy {
+            router_on: true,
+            ..Policy::default()
+        };
+        // Started beside for a size the compute no longer wants, and already running.
+        let mut beside = member(1, MemberState::Running, StartCause::Upgrade, 0);
+        beside.accepts_new = false;
+        beside.backend_ref = Some(crate::backend::BackendRef::from_object(
+            serde_json::Map::new(),
+        ));
+        let id = beside.id;
+        let p = plan(&resized(vec![beside], None), at(1), &router);
+        // Nothing serves, so the ordinary start follows with a new member; the old one gets its stop alone.
+        assert_eq!(
+            p.actions,
+            [
+                Action::Stop {
+                    member: id,
+                    drain: false
+                },
+                Action::Insert {
+                    cause: StartCause::Start
+                }
+            ]
+        );
     }
 
     #[test]

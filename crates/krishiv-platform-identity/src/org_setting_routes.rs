@@ -12,6 +12,11 @@
 //! | `sign_in.methods` | `password_and_second_step`, `passkey_only` or `oidc_only` | `password_and_second_step` | sign-in, invitations, people (section 6a rule 3) |
 //! | `session.idle_minutes` | minutes, 15 to 43,200 (30 days) | 720 (12 hours) | [`crate::session`] |
 //! | `token.max_days` | days, 1 to 365 | 365 | tokens (section 3), `GET /api/v1/me` |
+//! | `analytics.events` | `off` or `on` | `off` | [`krishiv_platform_api::analytics_switch`] (product analytics) |
+//! | `analytics.retention_days` | days, 7 to 395 | 90 | the event retention job (0.2.1); no reader yet |
+//!
+//! **Turning `analytics.events` off** stops new events within [`krishiv_platform_api::analytics_switch::ANALYTICS_SWITCH_TTL`];
+//! events already queued are still written. Staged event files are kept until the retention job exists.
 //!
 //! **A session's longest life** is [`crate::session::MAX_DAYS`] (7 days) whatever `session.idle_minutes` is, so a
 //! value over 10,080 minutes acts as 7 days.
@@ -44,6 +49,7 @@ use axum::extract::{FromRef, Path, State};
 use axum::http::HeaderMap;
 use axum::http::header::IF_MATCH;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::analytics_switch::ANALYTICS_EVENTS;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry};
 use krishiv_platform_store::records::audit::Object;
@@ -68,12 +74,23 @@ pub const SIGN_IN_METHODS: &str = "sign_in.methods";
 pub const SESSION_IDLE_MINUTES: &str = "session.idle_minutes";
 /// The key of the longest token lifetime, in days.
 pub const TOKEN_MAX_DAYS: &str = "token.max_days";
+/// The key of the days product events are kept.
+pub const ANALYTICS_RETENTION_DAYS: &str = "analytics.retention_days";
 
 /// The keys served, in the order of the module doc.
-pub const KEYS: [&str; 3] = [SIGN_IN_METHODS, SESSION_IDLE_MINUTES, TOKEN_MAX_DAYS];
+pub const KEYS: [&str; 5] = [
+    SIGN_IN_METHODS,
+    SESSION_IDLE_MINUTES,
+    TOKEN_MAX_DAYS,
+    ANALYTICS_EVENTS,
+    ANALYTICS_RETENTION_DAYS,
+];
 
 /// The values of `sign_in.methods`; the first is the default.
 pub const METHODS: [&str; 3] = ["password_and_second_step", "passkey_only", "oidc_only"];
+
+/// The values of `analytics.events`; the first is the default.
+pub const SWITCH: [&str; 2] = ["off", "on"];
 
 /// The idle minutes when the setting is not set (12 hours).
 pub const DEFAULT_IDLE_MINUTES: i64 = 720;
@@ -83,6 +100,12 @@ pub const IDLE_MINUTES: (i64, i64) = (15, 43_200);
 
 /// The range of `token.max_days`; the default is its top.
 pub const TOKEN_DAYS: (i64, i64) = (1, 365);
+
+/// The days product events are kept when `analytics.retention_days` is not set.
+pub const DEFAULT_RETENTION_DAYS: i64 = 90;
+
+/// The range of `analytics.retention_days`.
+pub const RETENTION_DAYS: (i64, i64) = (7, 395);
 
 /// The entries this module mounts.
 #[must_use]
@@ -110,6 +133,8 @@ fn default_of(key: &str) -> Value {
     match key {
         SESSION_IDLE_MINUTES => json!(DEFAULT_IDLE_MINUTES),
         TOKEN_MAX_DAYS => json!(TOKEN_DAYS.1),
+        ANALYTICS_EVENTS => json!(SWITCH[0]),
+        ANALYTICS_RETENTION_DAYS => json!(DEFAULT_RETENTION_DAYS),
         _ => json!(METHODS[0]),
     }
 }
@@ -123,14 +148,15 @@ fn key_of(path: Result<Path<String>, PathRejection>) -> Result<&'static str, Htt
 
 /// What is wrong with `value` as the value of `key`, if anything.
 fn problem(key: &str, value: &Value) -> Option<String> {
+    let one_of = |allowed: &[&str]| match value.as_str() {
+        Some(v) if allowed.contains(&v) => None,
+        _ => Some(format!("must be one of {}", allowed.join(", "))),
+    };
     let range = match key {
-        SIGN_IN_METHODS => {
-            return match value.as_str() {
-                Some(m) if METHODS.contains(&m) => None,
-                _ => Some(format!("must be one of {}", METHODS.join(", "))),
-            };
-        }
+        SIGN_IN_METHODS => return one_of(&METHODS),
+        ANALYTICS_EVENTS => return one_of(&SWITCH),
         SESSION_IDLE_MINUTES => IDLE_MINUTES,
+        ANALYTICS_RETENTION_DAYS => RETENTION_DAYS,
         _ => TOKEN_DAYS,
     };
     match value.as_i64() {
@@ -386,6 +412,15 @@ mod tests {
         assert!(problem(TOKEN_MAX_DAYS, &json!(0)).is_some());
         assert!(problem(TOKEN_MAX_DAYS, &json!(366)).is_some());
         assert!(problem(TOKEN_MAX_DAYS, &json!("30")).is_some());
+    }
+
+    #[test]
+    fn the_analytics_switch_is_off_unless_set_and_takes_on() {
+        assert_eq!(default_of(ANALYTICS_EVENTS), json!("off"));
+        assert!(problem(ANALYTICS_EVENTS, &json!("on")).is_none());
+        assert!(problem(ANALYTICS_EVENTS, &json!("off")).is_none());
+        assert!(problem(ANALYTICS_EVENTS, &json!("yes")).is_some());
+        assert!(problem(ANALYTICS_EVENTS, &json!(true)).is_some());
     }
 
     #[test]

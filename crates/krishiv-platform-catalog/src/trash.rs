@@ -13,8 +13,10 @@
 //! **Locks go in one order** in every drop and undrop: the catalog, the schemas by id, the objects by id, then the
 //! hooks' rows (`grant_versions`, `grants`). An undrop reads its row's parent without a lock, locks the parent
 //! (`FOR SHARE`: it cannot be dropped before the undrop commits), then the row, and checks the row again. The purge
-//! takes each row with `SKIP LOCKED` just before it deletes it, so it waits for no drop, undrop or grant and is in
-//! no deadlock with one; a row it passes over is taken by a later run.
+//! takes each row with `SKIP LOCKED` just before it deletes it, so it waits for no drop, undrop or grant on
+//! that row; a row it passes over is taken by a later run. Its hooks do wait: they delete the object's tag assignments
+//! without the lock a tag's `DELETE` holds, so the two can deadlock. The step that loses is rolled back whole, and a
+//! later run takes its rows again.
 //!
 //! The purge ([`TrashPurge`], housekeeping work `catalog.trash_purge`) deletes the due rows one organization and
 //! workspace at a time under that workspace's settings, through the tables' `tenancy` policy. Rows without files
@@ -1122,7 +1124,7 @@ impl TrashPurge {
 
     /// Locks the row `id` of [`take_sql!`]'s table under the settings already made, and answers whether the purge has
     /// it: `false` when it is no longer in the trash and due, or when another transaction holds it (a later run takes
-    /// it). It never waits, so the purge is in no deadlock. `FOR UPDATE` needs the cross-organization role's
+    /// it). It never waits; the hooks that follow it can (module doc). `FOR UPDATE` needs the cross-organization role's
     /// `UPDATE (updated_at)` grant on the three tables.
     async fn take(
         tx: &mut CrossOrgTx,

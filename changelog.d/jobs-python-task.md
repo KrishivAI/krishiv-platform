@@ -1,0 +1,1 @@
+- Added: the runner of `python` job tasks, one sandbox per attempt (not yet used by `platformd serve`; a definition with a `python` task is still refused).

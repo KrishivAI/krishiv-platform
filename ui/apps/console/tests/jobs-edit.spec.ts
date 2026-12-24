@@ -5,6 +5,7 @@
 // server's problems at their fields, and an edit that sends only what changed with `If-Match`.
 import { expect, test, type Page } from "@playwright/test";
 import { DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -274,6 +275,7 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   await page.getByLabel("Retries").first().fill("2");
   await page.getByRole("button", { name: "Save a new version" }).click();
   const dialog = page.getByRole("dialog", { name: "Run this job as you?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("This job runs as Priya Shah.");
 
   overrides["PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats"] = {

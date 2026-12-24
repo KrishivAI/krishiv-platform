@@ -111,7 +111,7 @@ test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page
   ).toBe(true);
 
   await page.getByRole("button", { name: "Run now" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(page.getByRole("status").filter({ hasText: "queued" })).toHaveText("Run run_213 queued.");
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"));
   expect(post?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
 
@@ -197,6 +197,27 @@ test("a failed run names its failing task and error first; each attempt links it
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
 });
 
+test("a run's cost: shown with its unit once the server sends one, 0 included, and left out before", async ({
+  page,
+}) => {
+  const RUN = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212";
+  const url = "/w/acme/jobs/daily_device_stats/runs/run_212";
+  const cost = page.locator(".jb-facts").getByText(/^Cost /);
+  const overrides: Overrides = { [RUN]: { json: fullRun(212, "failed", { cost: 12_345 }) } };
+  await open(page, url, overrides);
+  await expect(cost).toHaveText("Cost 12,345, at today's rates, in the smallest unit of your operator's currency");
+  overrides[RUN] = { json: fullRun(212, "failed", { cost: 0 }) };
+  await page.reload();
+  await expect(cost).toContainText("Cost 0,");
+  // A size without a rate (null), and a server that has no such field: no figure rather than a wrong one.
+  for (const none of [{ cost: null }, {}]) {
+    overrides[RUN] = { json: fullRun(212, "failed", none) };
+    await page.reload();
+    await expect(page.locator(".jb-facts")).toContainText("Took ");
+    await expect(cost).toHaveCount(0);
+  }
+});
+
 test("a running run: how long it has run, Cancel moves it to cancelling", async ({ page }) => {
   const running = fullRun(213, "running", { ended_at: null, started_at: "2026-11-28T17:40:00Z" });
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_213", {
@@ -209,7 +230,7 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
   await expect(page.getByRole("region", { name: "What failed" })).toHaveCount(0);
   await expect(page.getByText("Took 1 min 0 s")).toBeVisible();
   await page.getByRole("button", { name: "Cancel run" }).click();
-  await expect(page.getByRole("status")).toContainText("Cancel asked");
+  await expect(page.getByRole("status").filter({ hasText: "Cancel asked" })).toBeVisible();
   await expect(page.locator(".k-page-head")).toContainText("Cancelling");
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
   expect(
@@ -267,12 +288,12 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
       },
     },
     [`POST ${API}/runs/run_212:repair`]: {
-      status: 409,
+      status: 403,
       json: {
         error: {
-          code: "conflict",
+          code: "quota_exceeded",
           message: "This run was repaired 20 times.",
-          error_class: "KRISHIV_JOB_LIMIT_EXCEEDED",
+          class: "KRISHIV_JOB_LIMIT_EXCEEDED",
           support_id: "s-2",
         },
       },
@@ -290,12 +311,45 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
   expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
 });
 
-test("Repair again after an answer that did not come sends the same key", async ({ page }) => {
+test("Repair of a run already repaired with a newer version still offers the version it started with", async ({
+  page,
+}) => {
+  const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
+  const changed = { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } };
+  const made = { created_at: "2026-11-20T02:00:00Z", created_by: ASHA };
+  const repaired = fullRun(212, "failed", { job_version: 4, first_job_version: 3, repair_pass: 1 });
   const stubs = await open(page, RUN_PAGE, {
-    [`POST ${API}/runs/run_212:repair`]: {
-      status: 503,
-      json: { error: { code: "unavailable", message: "Try again." } },
+    [`GET ${API}/runs/run_212`]: { json: repaired },
+    [`GET ${API}/jobs/job_daily_device_stats`]: { json: changed },
+    [`GET ${API}/jobs/job_daily_device_stats/versions`]: {
+      json: {
+        items: [
+          { number: 4, definition: changed.definition, ...made },
+          { number: 3, definition: DAILY.definition, ...made },
+        ],
+      },
     },
+    [`POST ${API}/runs/run_212:repair`]: { json: { ...repaired, job_version: 3, state: "queued", repair_pass: 2 } },
+  });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const items = dialog.getByRole("region", { name: "Tasks that will run" }).getByRole("listitem");
+  await expect(items).toHaveCount(3);
+  await dialog.getByRole("radio", { name: "Version 3, the one this run started with" }).check();
+  await expect(items).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Run 2 tasks" }).click();
+  await expect(dialog).toBeHidden();
+  expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
+});
+
+test("Repair again after an answer that did not come sends the same key until it is done", async ({ page }) => {
+  // No answer, then the first try still runs, then the server answers what that try did.
+  const stubs = await open(page, RUN_PAGE, {
+    [`POST ${API}/runs/run_212:repair`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 409, json: { error: { code: "conflict", message: "The first request still runs." } } },
+      { json: fullRun(212, "queued", { repair_pass: 1 }) },
+    ],
   });
   const keys = () =>
     stubs.sent
@@ -308,9 +362,42 @@ test("Repair again after an answer that did not come sends the same key", async 
   await expect(dialog).toContainText("The run was not repaired");
   await expect.poll(() => keys().length).toBe(1);
   await go.click();
-  await expect.poll(() => keys().length).toBe(2);
+  await expect(dialog).toContainText("The first request still runs.");
+  await go.click();
+  await expect(dialog).toBeHidden();
+  expect(keys()).toHaveLength(3);
   expect(keys()[0]).toBeTruthy();
-  expect(keys()[1]).toBe(keys()[0]);
+  expect(new Set(keys()).size).toBe(1);
+});
+
+test("Repair after a repair whose answer was lost, but which ran, is a new repair", async ({ page }) => {
+  const stubs = await open(page, RUN_PAGE, {
+    // The lost repair ran and failed again: the run shows its pass once the page asks again.
+    [`GET ${API}/runs/run_212`]: [
+      { json: fullRun(212, "failed") },
+      { json: fullRun(212, "failed", { repair_pass: 1 }) },
+    ],
+    [`POST ${API}/runs/run_212:repair`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { json: fullRun(212, "queued", { repair_pass: 2 }) },
+    ],
+  });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const go = dialog.getByRole("button", { name: "Run 2 tasks" });
+  await go.click();
+  await expect(dialog).toContainText("The run was not repaired");
+  // Back to the tab a minute later: what is stale is read again.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Repair pass 1", { exact: true })).toBeAttached();
+  await go.click();
+  await expect(dialog).toBeHidden();
+  const keys = stubs.sent
+    .filter((s) => s.method === "POST" && s.path === `${API}/runs/run_212:repair`)
+    .map((s) => s.request.headers()["idempotency-key"]);
+  expect(keys).toHaveLength(2);
+  expect(new Set(keys).size).toBe(2);
 });
 
 const SESSION_OPEN = {
@@ -547,7 +634,7 @@ test("Backfill: a refused range says why under the dates; wrong fields ask nothi
     ...DETAIL,
     [BACKFILL]: {
       status: 400,
-      json: { error: { code: "invalid_argument", message, error_class: "KRISHIV_JOB_BACKFILL_TOO_LARGE" } },
+      json: { error: { code: "invalid_argument", message, class: "KRISHIV_JOB_BACKFILL_TOO_LARGE" } },
     },
     [BACKFILLS]: { json: { items: [] } },
   };
@@ -841,7 +928,7 @@ test("a job's page keeps its width when Run now asks for parameters", async ({ p
   await expect(form).toBeVisible();
   expect(await width(".k-page")).toBe(1320);
   await form.getByRole("button", { name: "Start the run" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(page.getByRole("status").filter({ hasText: "queued" })).toHaveText("Run run_213 queued.");
   expect(await width("p.k-callout")).toBe(await width(".k-page-head"));
 });
 
@@ -869,7 +956,7 @@ test("a job named with slashes opens by its id; Run now asks for its parameters 
   await expect(form.getByLabel("region")).toHaveValue("eu");
   await form.getByLabel("day").fill("2026-11-27");
   await form.getByRole("button", { name: "Start the run" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(page.getByRole("status").filter({ hasText: "queued" })).toHaveText("Run run_213 queued.");
   await expect(form).toHaveCount(0);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":run"));
   expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27" } });

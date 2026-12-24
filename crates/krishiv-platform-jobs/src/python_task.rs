@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The Python task: one attempt, run by one sandbox of profile `task`.
+//!
+//! [`PythonTask::run`] takes a claim of Dispatch or a take-over of the Reaper and goes on until the attempt ended or
+//! this copy must let go of it:
+//! - **The id before the call.** The sandbox's id is stored on the attempt, under the fence, before the sandbox is asked
+//!   for. A copy that takes the attempt over finds the id and follows that sandbox; it asks for one only when none
+//!   exists under the id.
+//! - **The lease.** As a SQL task's ([`crate::sql_task`]). The sandbox is kept while this copy follows it; one nobody
+//!   keeps ends by its own lease.
+//! - **The end.** Exit 0 is success. A sandbox that never started is [`End::Lost`], repeated for free. One that ran and
+//!   left no exit code is a failure: what the code did is not known.
+//! - **No two runners.** Before an end that a retry may follow, and before a cancel is recorded, the sandbox is stopped
+//!   and waited for, at most [`Timing::close`].
+//!
+//! What runs in the sandbox (its image, command, environment and the run-as token) is not this crate's: the composition
+//! gives a [`TaskLaunch`].
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use krishiv_platform_api::sandboxes::{
+    CreateSandbox, KEEP_EVERY, RequestedBy, SandboxFuture, SandboxKey, SandboxOwner,
+    SandboxService, SandboxState, SandboxView, StopReason,
+};
+use krishiv_platform_sandbox_backend::{Image, Mount, Profile, SandboxSize};
+use krishiv_platform_store::Store;
+use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, JobId, OrgId, PersonId, PlatformId, RunId, SandboxId, Secret,
+    ServicePrincipalId, WorkspaceId,
+};
+use krishiv_sandbox_protocol::{End as ProcessEnd, FileName};
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+
+use crate::dispatch::Claim;
+use crate::executor::{Ended, Executor, Started};
+use crate::held::{Held, Stop, now};
+use crate::loops::{RunnerFuture, TaskRunner};
+use crate::model::TaskKind;
+use crate::outcome::{End, Failure};
+use crate::reaper::Work;
+use crate::scheduler::{AttemptKey, Holder};
+use crate::sql_task::{DEFAULT_TIMEOUT, Left, TASK_TIMEOUT, Timing};
+
+/// The task's code did not exit with 0.
+pub const TASK_FAILED: &str = "KRISHIV_JOB_TASK_FAILED";
+/// The task's sandbox did not start, or is gone without saying how the code ended.
+pub const SANDBOX_LOST: &str = "KRISHIV_JOB_SANDBOX_LOST";
+/// The task's sandbox may not run.
+pub const SANDBOX_REFUSED: &str = "KRISHIV_JOB_SANDBOX_REFUSED";
+
+/// The attempt a sandbox is to run.
+#[derive(Debug, Clone)]
+pub struct LaunchRequest {
+    /// The attempt's org.
+    pub org_id: Uuid,
+    /// Its workspace.
+    pub workspace_id: Uuid,
+    /// The attempt.
+    pub attempt: AttemptKey,
+    /// The compute the code's session goes to.
+    pub compute_id: Uuid,
+    /// Who the code runs as.
+    pub run_as: Uuid,
+    /// The task's file in the workspace.
+    pub file: String,
+    /// The run's parameters.
+    pub parameters: BTreeMap<String, String>,
+    /// What is left of the task's timeout.
+    pub time_left: Duration,
+}
+
+/// What runs in an attempt's sandbox: the parts of [`CreateSandbox`] the jobs module does not decide.
+#[derive(Debug)]
+pub struct Launch {
+    /// Its CPU, memory and disk.
+    pub size: SandboxSize,
+    /// The image.
+    pub image: Option<Image>,
+    /// The command.
+    pub command: Option<Vec<String>>,
+    /// The environment; never a secret.
+    pub env: BTreeMap<String, String>,
+    /// The files mounted.
+    pub mounts: Vec<Mount>,
+    /// The secrets given as files, the run-as token among them.
+    pub secret_files: BTreeMap<FileName, Secret>,
+}
+
+/// Says what runs in an attempt's sandbox. It is asked only when no sandbox exists for the attempt.
+pub trait TaskLaunch: Send + Sync + 'static {
+    /// The launch of `request`.
+    ///
+    /// # Errors
+    /// `unavailable`, `internal` and `rate_limited` are asked again; any other fails the attempt.
+    fn launch<'a>(&'a self, request: &'a LaunchRequest) -> SandboxFuture<'a, Launch>;
+}
+
+/// Runs the Python attempts of one copy.
+#[derive(Clone, Copy)]
+pub struct PythonTask<'a> {
+    /// The copy's fenced writes.
+    pub executor: Executor<'a>,
+    /// The sandbox manager.
+    pub sandboxes: &'a dyn SandboxService,
+    /// What runs in them.
+    pub launch: &'a dyn TaskLaunch,
+    /// The lease's times; [`Timing::retry`] is also the time between two looks at the sandbox.
+    pub timing: Timing,
+    /// The time between two keeps of the sandbox.
+    pub keep_every: Duration,
+}
+
+impl fmt::Debug for PythonTask<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PythonTask")
+            .field("timing", &self.timing)
+            .field("keep_every", &self.keep_every)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PythonTask<'_> {
+    /// Runs the attempt of `claim`.
+    pub async fn run(&self, claim: &Claim) -> Left {
+        let mut attempt = Attempt {
+            task: self,
+            claim,
+            held: Held::new(self.executor, claim, self.timing),
+            sandbox: None,
+        };
+        let end = match attempt.drive().await {
+            Ok(never) => match never {},
+            Err(Stop::End(end, _)) => end,
+            Err(Stop::Left(left)) => return left,
+        };
+        attempt.end(&end).await
+    }
+}
+
+/// Runs the Python attempts the loops hand to one copy.
+#[derive(Clone)]
+pub struct PythonRunner {
+    /// The store.
+    pub store: Store,
+    /// The copy of the loops it runs for ([`crate::loops::Loops::copy`]).
+    pub copy: Uuid,
+    /// The sandbox manager.
+    pub sandboxes: Arc<dyn SandboxService>,
+    /// What runs in the sandboxes.
+    pub launch: Arc<dyn TaskLaunch>,
+    /// The lease's times.
+    pub timing: Timing,
+    /// The time between two keeps of a sandbox.
+    pub keep_every: Duration,
+    /// Counts the runs that end and the leases this copy loses.
+    pub metrics: Arc<Metrics>,
+}
+
+impl PythonRunner {
+    /// A runner with the default times.
+    pub fn new(
+        store: Store,
+        copy: Uuid,
+        sandboxes: Arc<dyn SandboxService>,
+        launch: Arc<dyn TaskLaunch>,
+        metrics: Arc<Metrics>,
+    ) -> Self {
+        Self {
+            store,
+            copy,
+            sandboxes,
+            launch,
+            timing: Timing::default(),
+            keep_every: KEEP_EVERY,
+            metrics,
+        }
+    }
+}
+
+impl fmt::Debug for PythonRunner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PythonRunner")
+            .field("copy", &self.copy)
+            .field("timing", &self.timing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TaskRunner for PythonRunner {
+    fn kind(&self) -> TaskKind {
+        TaskKind::Python
+    }
+
+    fn run<'a>(&'a self, claim: &'a Claim) -> RunnerFuture<'a, ()> {
+        Box::pin(async move {
+            let task = PythonTask {
+                executor: Executor {
+                    store: &self.store,
+                    copy: self.copy,
+                    metrics: &self.metrics,
+                },
+                sandboxes: &*self.sandboxes,
+                launch: &*self.launch,
+                timing: self.timing,
+                keep_every: self.keep_every,
+            };
+            match task.run(claim).await {
+                Left::Ended => {}
+                Left::TakenOver | Left::NotRenewed => self.metrics.job_lease_lost(),
+            }
+        })
+    }
+
+    fn stop<'a>(
+        &'a self,
+        holder: &'a Holder,
+        work: &'a Work,
+        _budget: Duration,
+    ) -> RunnerFuture<'a, bool> {
+        Box::pin(async move {
+            let Some(reference) = &work.executor_ref else {
+                return true;
+            };
+            // Not an id of a sandbox: none was ever asked for under it.
+            let Ok(id) = reference.parse::<SandboxId>() else {
+                return true;
+            };
+            gone(&*self.sandboxes, key(holder, id), StopReason::Owner).await
+        })
+    }
+}
+
+/// Stops the sandbox of `key`; whether it has ended for good.
+async fn gone(sandboxes: &dyn SandboxService, key: SandboxKey, reason: StopReason) -> bool {
+    match sandboxes.get(key).await {
+        Ok(view) if view.state.is_final() => true,
+        Ok(_) => {
+            // What fails here is repeated by the next look.
+            let _ = sandboxes.stop(key, reason).await;
+            false
+        }
+        Err(e) => e.code() == ErrorCode::NotFound,
+    }
+}
+
+fn key(holder: &Holder, id: SandboxId) -> SandboxKey {
+    SandboxKey {
+        org: OrgId::from_uuid(holder.org_id),
+        workspace: WorkspaceId::from_uuid(holder.workspace_id),
+        id,
+    }
+}
+
+/// One attempt while this copy drives it.
+struct Attempt<'a> {
+    task: &'a PythonTask<'a>,
+    claim: &'a Claim,
+    held: Held<'a>,
+    /// The sandbox stored on the attempt.
+    sandbox: Option<SandboxId>,
+}
+
+impl Attempt<'_> {
+    /// Runs until something stops the attempt.
+    async fn drive(&mut self) -> Result<Infallible, Stop> {
+        let (executor, claim) = (self.task.executor, self.claim);
+        let started = self.held.stored(|| executor.started(claim)).await?;
+        // Known before the fence is asked: an earlier holder may have left a sandbox, and a cancel stops it.
+        let stored = started
+            .executor_ref
+            .as_deref()
+            .and_then(|r| r.parse::<SandboxId>().ok());
+        self.sandbox = stored;
+        self.held.hold(None).await?;
+        if started.deleted {
+            return Err(End::Cancelled.into());
+        }
+        let time_left = started
+            .timeout
+            .unwrap_or(DEFAULT_TIMEOUT)
+            .saturating_sub(started.running_for);
+        self.held.deadline = Some(started.asked + time_left);
+        let id = match stored {
+            Some(id) => id,
+            None => {
+                let reference = SandboxId::from_uuid(Uuid::now_v7()).to_string();
+                let kept = self
+                    .held
+                    .stored(|| executor.placed(claim, &reference))
+                    .await?;
+                let Some(kept) = kept else {
+                    return Err(Stop::Left(Left::TakenOver));
+                };
+                let Ok(id) = kept.parse::<SandboxId>() else {
+                    return Err(failed(SANDBOX_LOST, "the attempt's sandbox id is not one").into());
+                };
+                self.sandbox = Some(id);
+                id
+            }
+        };
+        let key = key(&claim.holder, id);
+        // A fresh id has no sandbox; a stored one may have none, when its holder stopped before it asked.
+        let view = match stored {
+            Some(_) => self.look(key).await?,
+            None => None,
+        };
+        let mut view = match view {
+            Some(view) => view,
+            None => self.create(key, &started).await?,
+        };
+        // A sandbox taken over may be near the end of its own lease: it is kept at once.
+        let mut kept = stored.map_or_else(now, |_| Duration::ZERO);
+        loop {
+            if let Some(end) = outcome(&view) {
+                return Err(end.into());
+            }
+            let retry = self.task.timing.retry;
+            self.held.renewing(sleep(retry)).await?;
+            if kept + self.task.keep_every <= now() {
+                kept = now();
+                // A keep that fails shows in the next look.
+                let _ = self.held.renewing(self.task.sandboxes.keep(key)).await?;
+            }
+            view = match self.look(key).await? {
+                Some(view) => view,
+                None => return Err(failed(SANDBOX_LOST, "the task's sandbox is gone").into()),
+            };
+        }
+    }
+
+    /// The sandbox as it is; `None` when there is none. Asked again while the manager cannot answer.
+    async fn look(&mut self, key: SandboxKey) -> Result<Option<SandboxView>, Stop> {
+        loop {
+            match self.held.renewing(self.task.sandboxes.get(key)).await? {
+                Ok(view) => return Ok(Some(view)),
+                Err(e) if e.code() == ErrorCode::NotFound => return Ok(None),
+                Err(e) => self.again(&e).await?,
+            }
+        }
+    }
+
+    /// Waits after an error that may pass; any other ends the attempt.
+    async fn again(&mut self, error: &ApiError) -> Result<(), Stop> {
+        if !matches!(
+            error.code(),
+            ErrorCode::Unavailable | ErrorCode::Internal | ErrorCode::RateLimited
+        ) {
+            return Err(failed(SANDBOX_REFUSED, error.message()).into());
+        }
+        let retry = self.task.timing.retry;
+        self.held.renewing(sleep(retry)).await
+    }
+
+    /// Asks for the attempt's sandbox.
+    async fn create(&mut self, key: SandboxKey, started: &Started) -> Result<SandboxView, Stop> {
+        let claim = self.claim;
+        let Some(file) = started.file.clone() else {
+            return Err(failed(TASK_FAILED, "the task names no file").into());
+        };
+        let left = |deadline: Option<Duration>| {
+            deadline.map_or(DEFAULT_TIMEOUT, |d| d.saturating_sub(now()))
+        };
+        let mut request = LaunchRequest {
+            org_id: claim.holder.org_id,
+            workspace_id: claim.holder.workspace_id,
+            attempt: claim.attempt.clone(),
+            compute_id: claim.compute_id,
+            run_as: started.run_as,
+            file,
+            parameters: started.parameters.clone(),
+            time_left: left(self.held.deadline),
+        };
+        loop {
+            request.time_left = left(self.held.deadline);
+            let launch = self
+                .held
+                .renewing(self.task.launch.launch(&request))
+                .await?;
+            let launch = match launch {
+                Ok(launch) => launch,
+                Err(e) => {
+                    self.again(&e).await?;
+                    continue;
+                }
+            };
+            let create = CreateSandbox {
+                id: key.id,
+                org: key.org,
+                workspace: key.workspace,
+                owner: if started.service {
+                    SandboxOwner::ServicePrincipal(ServicePrincipalId::from_uuid(started.run_as))
+                } else {
+                    SandboxOwner::Person(PersonId::from_uuid(started.run_as))
+                },
+                compute: Some(ComputeId::from_uuid(claim.compute_id)),
+                requested_by: RequestedBy::Run {
+                    job: JobId::from_uuid(started.job_id),
+                    run: RunId::from_uuid(claim.attempt.run_id),
+                    task: claim.attempt.task_key.clone(),
+                    repair_pass: claim.attempt.repair_pass,
+                    attempt: claim.attempt.attempt,
+                },
+                profile: Profile::Task,
+                size: launch.size,
+                image: launch.image,
+                command: launch.command,
+                env: launch.env,
+                mounts: launch.mounts,
+                secret_files: launch.secret_files,
+                deadline: Some(left(self.held.deadline)),
+            };
+            match self
+                .held
+                .renewing(self.task.sandboxes.create(create))
+                .await?
+            {
+                Ok(view) => return Ok(view),
+                Err(e) => self.again(&e).await?,
+            }
+        }
+    }
+
+    /// Waits until the sandbox has ended, however long that takes: an end written while the code still runs would let
+    /// a retry run next to it. The lease is renewed meanwhile, so no other copy acts, and the run's cancel changes
+    /// nothing here.
+    async fn destroy(&mut self, key: SandboxKey, reason: StopReason) -> Result<(), Stop> {
+        self.held.deadline = None;
+        loop {
+            let call = gone(self.task.sandboxes, key, reason);
+            match self
+                .held
+                .renewing(timeout(self.task.timing.close, call))
+                .await
+            {
+                Ok(Ok(true)) => return Ok(()),
+                Err(Stop::Left(left)) => return Err(Stop::Left(left)),
+                Ok(_) | Err(Stop::End(..)) => {}
+            }
+            match self.held.renewing(sleep(self.task.timing.retry)).await {
+                Err(Stop::Left(left)) => return Err(Stop::Left(left)),
+                Ok(()) | Err(Stop::End(..)) => {}
+            }
+        }
+    }
+
+    /// Stops what still runs and writes the attempt's end.
+    async fn end(&mut self, end: &End) -> Left {
+        let (executor, claim) = (self.task.executor, self.claim);
+        let key = self.sandbox.map(|id| key(&claim.holder, id));
+        if let Some(key) = key
+            && *end != End::Succeeded
+        {
+            let reason = match end {
+                End::TimedOut(_) => StopReason::Deadline,
+                _ => StopReason::Owner,
+            };
+            if let Err(Stop::Left(left)) = self.destroy(key, reason).await {
+                return left;
+            }
+        }
+        match self.held.stored(|| executor.finish(claim, end, None)).await {
+            Ok(Ended::Written) => {}
+            Ok(Ended::TakenOver) => return Left::TakenOver,
+            Err(_) => return Left::NotRenewed,
+        }
+        if let Some(key) = key
+            && *end == End::Succeeded
+        {
+            // What fails here ends by the sandbox's own lease.
+            let _ = timeout(
+                self.task.timing.close,
+                self.task.sandboxes.stop(key, StopReason::Owner),
+            )
+            .await;
+        }
+        Left::Ended
+    }
+}
+
+fn failed(class: &str, message: &str) -> End {
+    End::Failed(Failure {
+        class: class.to_owned(),
+        message: message.to_owned(),
+    })
+}
+
+/// How the attempt ended, when the sandbox says it.
+fn outcome(view: &SandboxView) -> Option<End> {
+    let problem = view.problem.as_ref().map(|p| p.message.as_str());
+    let timed_out = || {
+        End::TimedOut(Failure {
+            class: TASK_TIMEOUT.to_owned(),
+            message: "the task ran longer than its timeout".to_owned(),
+        })
+    };
+    if view.state == SandboxState::Refused {
+        return Some(failed(
+            SANDBOX_REFUSED,
+            problem.unwrap_or("the task's sandbox may not run"),
+        ));
+    }
+    if view.stop == Some(StopReason::Deadline) {
+        return Some(timed_out());
+    }
+    if let Some(end) = view.end {
+        return Some(match end {
+            ProcessEnd::Exited(0) => End::Succeeded,
+            ProcessEnd::Exited(code) => {
+                failed(TASK_FAILED, &format!("the task exited with {code}"))
+            }
+            ProcessEnd::Signalled(signal) => failed(
+                TASK_FAILED,
+                &format!("the task was ended by signal {signal}"),
+            ),
+            ProcessEnd::OutOfMemory => failed(TASK_FAILED, "the task ran out of memory"),
+            ProcessEnd::Deadline => timed_out(),
+            ProcessEnd::Unknown => failed(TASK_FAILED, "how the task ended is not known"),
+        });
+    }
+    if view.state != SandboxState::Destroyed {
+        return None;
+    }
+    Some(match problem {
+        Some(problem) => End::Lost(Failure {
+            class: SANDBOX_LOST.to_owned(),
+            message: problem.to_owned(),
+        }),
+        None => failed(
+            SANDBOX_LOST,
+            "the task's sandbox is gone and its exit code is not known",
+        ),
+    })
+}
