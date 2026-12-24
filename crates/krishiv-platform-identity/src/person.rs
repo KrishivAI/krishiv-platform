@@ -15,7 +15,7 @@
 
 use krishiv_platform_api::IfMatch;
 use krishiv_platform_store::owned::{self, Owned, OwnedKind};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -49,6 +49,10 @@ pub enum Refused {
     /// The person is the organization's last active admin (`409 last_admin`).
     #[error("the person is the last organization admin")]
     LastAdmin,
+    /// The person holds `org_admin` and, active again, would have no way to sign in under the organization's
+    /// `sign_in.methods` (`409 admins_would_lose_access`): their id and name.
+    #[error("the person would be an organization admin with no way to sign in")]
+    NoWayIn(Uuid, String),
     /// `reassign_to` names the person being deactivated (`400 reassign_self`).
     #[error("the new owner is the person being deactivated")]
     ReassignSelf,
@@ -420,22 +424,44 @@ async fn new_owner(
     })
 }
 
-/// Whether deactivating `person` would leave the organization with no active admin. The admin bindings are locked
-/// first (`FOR UPDATE`, in principal order, as `access`'s role change takes them), then the states are read in a
-/// statement of their own, so a deactivation or role change that committed while this one waited is seen.
+/// Locks the organization's admin bindings (`FOR UPDATE`, in principal order, as `access`'s role change takes them).
+/// That change goes on to the person's row, so a caller that needs both takes these first.
+async fn lock_admin_bindings(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT principal_id FROM org_role_bindings WHERE org_id = $1 AND role = 'org_admin' \
+         ORDER BY principal_id FOR UPDATE",
+    )
+    .bind(org_id)
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Whether `person` holds `org_admin`; the caller holds [`lock_admin_bindings`].
+async fn is_admin(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    person: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM org_role_bindings \
+                        WHERE org_id = $1 AND principal_id = $2 AND role = 'org_admin')",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_one(conn)
+    .await
+}
+
+/// Whether deactivating `person` would leave the organization with no active admin. The caller holds
+/// [`lock_admin_bindings`]; the bindings and states are read in statements of their own, so a deactivation or role
+/// change that committed while the caller waited is seen.
 async fn last_admin(
     conn: &mut PgConnection,
     org_id: Uuid,
     person: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let admins: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT principal_id FROM org_role_bindings WHERE org_id = $1 AND role = 'org_admin' \
-         ORDER BY principal_id FOR UPDATE",
-    )
-    .bind(org_id)
-    .fetch_all(&mut *conn)
-    .await?;
-    if !admins.contains(&person) {
+    if !is_admin(conn, org_id, person).await? {
         return Ok(false);
     }
     let others: i64 = sqlx::query_scalar(
@@ -490,9 +516,10 @@ async fn not_member(
 /// already is not changed again, but a `reassign_to` still moves what they own. `actor` is who did it. The agents
 /// nobody answers for then are suspended (`agent::person_left`); reactivating the person does not resume them.
 ///
-/// With a `reassign_to` that parses, the person's row and the new owner's are held `FOR NO KEY UPDATE` first, in
-/// id order in one statement, so two crossed reassigns (X to Y, Y to X) queue instead of deadlocking: the second
-/// then reads its new owner `deactivated` ([`Refused::ReassignInactive`]). Then the admin bindings, then the rows of
+/// The admin bindings are locked first, as a role change takes them before the person's row
+/// (`lock_admin_bindings`). With a `reassign_to` that parses, the person's row and the new owner's are then held
+/// `FOR NO KEY UPDATE`, in id order in one statement, so two crossed reassigns (X to Y, Y to X) queue instead of
+/// deadlocking: the second then reads its new owner `deactivated` ([`Refused::ReassignInactive`]). Then the rows of
 /// the person's teams (`agent::lock_teams`) before anything is written, as a resume takes them. The person's
 /// sessions, sign-ins and tokens are deleted before the owned objects are read, and the record lists what
 /// [`owned::reassign`] moved (`RETURNING`), not what was read.
@@ -507,6 +534,7 @@ pub async fn deactivate(
     actor: Uuid,
     reassign_to: Option<&str>,
 ) -> Result<Result<Deactivated, Refused>, StoreError> {
+    lock_admin_bindings(tx, org_id).await?;
     if let Some((other, _)) = reassign_to.and_then(parse_target) {
         sqlx::query(
             "SELECT id FROM principals WHERE org_id = $1 AND id IN ($2, $3) ORDER BY id FOR NO KEY UPDATE",
@@ -640,6 +668,10 @@ async fn set_state(
 /// address another person took while they were deactivated is [`Refused::AddressTaken`] (the one-address rule,
 /// D 6).
 ///
+/// A person who kept `org_admin` and would be `active` with no way to sign in under `sign_in.methods` is
+/// [`Refused::NoWayIn`], as a new admin binding is. The locks are the ones that grant takes, in its order: the admin
+/// bindings, then [`ways_in::lock_person`]'s, so neither misses the other or a change of the setting.
+///
 /// # Errors
 /// A database refusal.
 pub async fn reactivate(
@@ -648,6 +680,8 @@ pub async fn reactivate(
     id: Uuid,
     actor: Uuid,
 ) -> Result<Result<(String, bool), Refused>, StoreError> {
+    lock_admin_bindings(tx, org_id).await?;
+    ways_in::lock_person(tx, org_id, id).await?;
     let Some((state, name, _)) = locked(tx, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));
     };
@@ -675,6 +709,14 @@ pub async fn reactivate(
             return Ok(Err(Refused::AddressTaken));
         }
         other => other?,
+    }
+    // After the state is set: `without` counts active people only, so one who is `pending` again passes.
+    if is_admin(tx, org_id, id).await? {
+        let methods = ways_in::methods(tx, org_id).await?;
+        let without = ways_in::without(tx, org_id, &methods, Some(id)).await?;
+        if let Some((id, name)) = without.into_iter().next() {
+            return Ok(Err(Refused::NoWayIn(id, name)));
+        }
     }
     principal_state::announce(tx, org_id, id, actor, change).await?;
     Ok(Ok((name, true)))

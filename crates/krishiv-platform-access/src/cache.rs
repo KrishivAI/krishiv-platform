@@ -8,9 +8,10 @@
 //! [`Verb::Manage`] and [`Cache::put`] keeps nothing for it.
 //!
 //! **What an event drops** ([`Cache::on_event`], *mine; the drop is a superset, never finer than the event can
-//! name): `grant.changed`, `grant.revoked`, `membership.ended`, `role.changed`, `tag.assignment_changed` and
-//! `tag.deleted` (a grant on a tag reads what carries it) drop every entry of the event's workspace, or of the organization when the event names none; `team.member_removed` drops the organization's (a
-//! team holds grants in any workspace); `principal.state_changed` drops every entry of its subject, the principal,
+//! name): `grant.changed`, `grant.revoked`, `membership.ended`, `role.changed`, `policy.created`,
+//! `policy.deleted`, `tag.assignment_changed` and `tag.deleted` (a grant on a tag reads what carries it) drop every
+//! entry of the event's workspace, or of the organization when the event names none; `team.member_removed` drops the
+//! organization's (a team holds grants in any workspace); `principal.state_changed` drops every entry of its subject, the principal,
 //! in every workspace. Any other kind drops nothing. A reader told to reload (the outbox's `Read::Reload`: it may
 //! have missed events) calls [`Cache::clear`]. An event that adds a right (`grant.changed` included) also drops,
 //! so a new grant is seen at once on a replica that got the event and within [`TTL`] on one that did not.
@@ -212,6 +213,8 @@ impl Cache {
             | "grant.revoked"
             | "membership.ended"
             | "role.changed"
+            | "policy.created"
+            | "policy.deleted"
             | "tag.assignment_changed"
             | "tag.deleted" => match event.workspace_id {
                 Some(workspace) => {
@@ -536,6 +539,8 @@ mod tests {
             "grant.revoked",
             "membership.ended",
             "role.changed",
+            "policy.created",
+            "policy.deleted",
             "tag.assignment_changed",
             "tag.deleted",
         ] {

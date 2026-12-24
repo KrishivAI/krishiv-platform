@@ -1,0 +1,130 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- Approvals: what agents asked for in this workspace, as waiting, decided and expired. A row leads to the proposal's
+     own page, where its payload is: nothing is approved from a list that does not show it. -->
+<script lang="ts">
+  import "#lib/approvals/approvals.css";
+  import "#lib/people/people.css";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createInfiniteQuery } from "@tanstack/svelte-query";
+  import { getLive } from "#lib/api/live.svelte.ts";
+  import { LISTS, listOf, listWord, plainText, stateAt, stateView, whoText, type List } from "#lib/approvals/model.ts";
+  import { PROPOSAL_EVENTS, proposalsQuery } from "#lib/approvals/queries.ts";
+  import { badgeClass } from "#lib/computes/model.ts";
+  import * as m from "#lib/i18n/gen/approvals.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { startedText } from "#lib/queries/model.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
+
+  /** Pages read without being asked while the chosen list is empty: the newest 500 proposals. */
+  const PAGES_ALONE = 5;
+
+  const ws = $derived(page.params.ws ?? "");
+  const list = createInfiniteQuery(() => proposalsQuery(ws));
+  $effect(() => getLive()?.watch(PROPOSAL_EVENTS));
+
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 15_000);
+    return () => clearInterval(timer);
+  });
+
+  let chosen = $state<List>("waiting");
+  const all = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
+  const shown = $derived(all.filter((p) => listOf(p, now) === chosen));
+
+  // A page of the answer can hold nothing this person may see, or nothing of the chosen list, and still not be the last.
+  $effect(() => {
+    const read = list.data?.pages.length ?? 0;
+    if (shown.length === 0 && read > 0 && read < PAGES_ALONE && list.hasNextPage && !list.isFetching && !list.isError)
+      void list.fetchNextPage();
+  });
+  const reading = $derived(
+    list.isPending || (shown.length === 0 && list.isFetchingNextPage && (list.data?.pages.length ?? 0) < PAGES_ALONE),
+  );
+
+  const at = (iso: string): string => startedText(iso, now, locale());
+  function emptyText(which: List): { title: string; body: string } {
+    if (list.hasNextPage) return { title: m.noneReadTitle(), body: m.noneReadBody() };
+    if (which === "waiting") return { title: m.emptyWaitingTitle(), body: m.emptyWaitingBody() };
+    if (which === "decided") return { title: m.emptyDecidedTitle(), body: m.emptyDecidedBody() };
+    return { title: m.emptyExpiredTitle(), body: m.emptyExpiredBody() };
+  }
+</script>
+
+<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<div class="k-page">
+  <div class="k-page-head">
+    <div>
+      <h1>{m.title()}</h1>
+      <p class="sub">{m.intro()}</p>
+    </div>
+  </div>
+
+  <div class="p-filters">
+    <div class="p-chips" role="group" aria-label={m.filterLabel()}>
+      {#each LISTS as which (which)}
+        <button class="k-chip" type="button" aria-pressed={chosen === which} onclick={() => (chosen = which)}>
+          {listWord(which)}
+        </button>
+      {/each}
+    </div>
+  </div>
+
+  {#if reading}
+    <Loading lines={4} />
+  {:else if list.isError && !list.isFetchNextPageError && all.length === 0}
+    <ErrorState error={list.error} read onRetry={() => list.refetch()} />
+  {:else}
+    {#if shown.length === 0}
+      {@const empty = emptyText(chosen)}
+      <Empty title={empty.title} body={empty.body} icon="check" />
+    {:else}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={listWord(chosen)}>
+        <table class="k-grid k-grid--cards">
+          <thead>
+            <tr>
+              <th>{m.colChange()}</th>
+              <th>{m.colAgent()}</th>
+              <th>{m.colObject()}</th>
+              <th>{m.colState()}</th>
+              <th>{m.colFiled()}</th>
+              <th>{m.colExpires()}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each shown as p (p.id)}
+              {@const view = stateView(stateAt(p, now))}
+              <tr>
+                <td class="lead ap-change" data-label={m.colChange()}>
+                  <a class="mono" href={resolve("/(app)/w/[ws]/approvals/[proposal]", { ws, proposal: p.id })}>
+                    {p.target}
+                  </a>
+                  <span class="ap-words">{m.agentSays({ summary: plainText(p.summary) })}</span>
+                </td>
+                <td class="ap-id" data-label={m.colAgent()}>{whoText(p.proposer)}</td>
+                <td class="ap-id" data-label={m.colObject()}>
+                  <span>{p.object_type} <span class="mono">{p.object_id}</span></span>
+                </td>
+                <td data-label={m.colState()}><span class={badgeClass(view.tone)}>{view.word}</span></td>
+                <td class="ap-time" data-label={m.colFiled()}>
+                  <time datetime={p.created_at}>{at(p.created_at)}</time>
+                </td>
+                <td class="ap-time" data-label={m.colExpires()}>
+                  <time datetime={p.expires_at}>{at(p.expires_at)}</time>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+    <More {list} label={m.more()} />
+  {/if}
+</div>

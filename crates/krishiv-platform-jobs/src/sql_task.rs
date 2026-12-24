@@ -47,6 +47,7 @@ use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
 use crate::reaper::Work;
 use crate::scheduler::{Holder, LEASE, RENEW_EVERY};
+use crate::task_log::{Line, LogKey, LogStore, TaskLog};
 
 /// The engine no longer has the attempt's session.
 pub const SESSION_LOST: &str = "KRISHIV_JOB_SESSION_LOST";
@@ -101,20 +102,32 @@ pub struct SqlTask<'a> {
     pub sessions: &'a dyn TaskSessions,
     /// The lease's times.
     pub timing: Timing,
+    /// Where the attempt's log goes; none is kept without it.
+    pub logs: Option<&'a dyn LogStore>,
 }
 
 impl SqlTask<'_> {
     /// Runs the attempt of `claim` from its first statement with no recorded outcome.
     pub async fn run(&self, claim: &Claim) -> Left {
+        let key = LogKey {
+            holder: claim.holder,
+            attempt: claim.attempt.clone(),
+        };
+        let log = TaskLog::new(self.logs, key);
         let mut attempt = Attempt {
             task: self,
+            log: &log,
             claim,
             held: Held::new(self.executor, claim, self.timing),
             session: None,
             in_flight: None,
         };
-        match attempt.statements().await {
-            Stop::End(end, statement) => attempt.end(&end, statement.as_ref()).await,
+        match log.beside(attempt.statements()).await {
+            Stop::End(end, statement) => {
+                // Not longer than a part of the lease: the end is written while the attempt is still this copy's.
+                log.close(&end, self.timing.lease / 4).await;
+                attempt.end(&end, statement.as_ref()).await
+            }
             Stop::Left(left) => left,
         }
     }
@@ -131,6 +144,8 @@ pub struct SqlRunner {
     pub sessions: Arc<dyn TaskSessions>,
     /// The lease's times.
     pub timing: Timing,
+    /// Where the attempts' logs go; none is kept without it.
+    pub logs: Option<Arc<dyn LogStore>>,
     /// Counts the runs that end and the leases this copy loses.
     pub metrics: Arc<Metrics>,
 }
@@ -165,6 +180,7 @@ impl TaskRunner for SqlRunner {
                 executor: self.executor(),
                 sessions: &*self.sessions,
                 timing: self.timing,
+                logs: self.logs.as_deref(),
             };
             match task.run(claim).await {
                 Left::Ended => {}
@@ -215,6 +231,7 @@ impl TaskRunner for SqlRunner {
 /// One attempt while this copy drives it.
 struct Attempt<'a> {
     task: &'a SqlTask<'a>,
+    log: &'a TaskLog<'a>,
     claim: &'a Claim,
     held: Held<'a>,
     session: Option<TaskSession>,
@@ -293,6 +310,19 @@ impl Attempt<'_> {
             };
             self.held.hold(Some(&statement)).await?;
             self.in_flight = Some(statement.query_id.clone());
+            let line = Line {
+                level: "info",
+                message: if sent.load(Ordering::Relaxed) {
+                    "the statement was sent before; its query is followed"
+                } else {
+                    "the statement starts"
+                },
+                statement: Some(index + 1),
+                query_id: Some(&statement.query_id),
+                sql: Some(sql),
+                error_class: None,
+            };
+            self.log.line(&line);
             let answer = self
                 .engine(
                     || {
@@ -309,7 +339,11 @@ impl Attempt<'_> {
                 .await?;
             self.in_flight = None;
             match answer {
-                EngineAnswer::Done => {}
+                EngineAnswer::Done => self.log.line(&Line {
+                    message: "the statement finished",
+                    sql: None,
+                    ..line
+                }),
                 EngineAnswer::Failed { class, message } => {
                     let failed = Statement {
                         error_class: Some(class.clone()),

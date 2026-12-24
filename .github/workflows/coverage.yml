@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # The full coverage run of main: every test of the workspace, the slow database
-# and compute binaries included, under cargo-llvm-cov and nextest, with this run's own Postgres and MinIO (the
+# and compute binaries included, under cargo-llvm-cov and nextest, with this run's own Postgres, MinIO and Keycloak (the
 # `test-services` action `ci.yml`'s `rust` job also uses). It reports; it fails no pull request. The lcov file and a
 # per-file summary are artifacts, and the lcov file goes to Codecov (informational, `codecov.yml`).
 # Its own workflow, not a job of nightly.yml: nightly.yml calls ci.yml, whose jobs do not collect coverage, and an
@@ -111,6 +111,9 @@ jobs:
       - name: remove the MinIO container
         if: always()
         run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+      - name: remove the Keycloak container
+        if: always()
+        run: if [ -n "${KEYCLOAK_CONTAINER:-}" ]; then docker rm -f "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true; fi
 
   # Codecov and the failure issue, on a hosted runner: it downloads the lcov file and runs no code of the workspace.
   report:

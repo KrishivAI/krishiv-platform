@@ -109,10 +109,10 @@ export type TokenTexts = {
 };
 
 /** Every page (1,000 each, the most a page holds): a holder's tokens are few, and a revoke must find any. */
-async function everyPage(
-  read: (query: { page_size: number; page_token?: string }) => Promise<{ items: Token[]; next_page_token?: string }>,
-): Promise<Token[]> {
-  const items: Token[] = [];
+export async function everyPage<T>(
+  read: (query: { page_size: number; page_token?: string }) => Promise<{ items: T[]; next_page_token?: string }>,
+): Promise<T[]> {
+  const items: T[] = [];
   let page_token: string | undefined;
   do {
     const page = await read({ page_size: 1000, page_token });

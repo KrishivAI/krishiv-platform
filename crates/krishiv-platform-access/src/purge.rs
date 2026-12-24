@@ -32,6 +32,7 @@ pub async fn purge_grants(
     id: Uuid,
 ) -> Result<(), StoreError> {
     for sql in [
+        "DELETE FROM certifications WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
         "DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 \
            AND (object_id COLLATE \"C\" = $3 \
                 OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0') \

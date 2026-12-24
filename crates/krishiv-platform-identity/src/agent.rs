@@ -1142,7 +1142,7 @@ pub async fn create_credential(
     }))
 }
 
-/// Revokes a credential of the agent; `false` for no live one of that id.
+/// Revokes a credential of the agent and ends its tokens; `false` for no live one of that id.
 ///
 /// # Errors
 /// The database.
@@ -1163,7 +1163,25 @@ pub async fn delete_credential(
     .execute(&mut *conn)
     .await?
     .rows_affected();
-    Ok(gone > 0)
+    if gone == 0 {
+        return Ok(false);
+    }
+    let saved = workspace_setting(conn).await?;
+    for workspace in workspaces(conn, org_id).await? {
+        set_workspace(conn, &workspace.to_string()).await?;
+        sqlx::query(
+            "DELETE FROM mcp_token_ids \
+             WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3 AND client_id = $4",
+        )
+        .bind(org_id)
+        .bind(workspace)
+        .bind(agent.as_uuid())
+        .bind(id.to_string())
+        .execute(&mut *conn)
+        .await?;
+    }
+    set_workspace(conn, &saved).await?;
+    Ok(true)
 }
 
 /// Locks `workspace`'s permission version: every change of its roles waits here.

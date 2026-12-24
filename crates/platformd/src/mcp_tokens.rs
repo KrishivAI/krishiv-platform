@@ -21,7 +21,7 @@ use krishiv_platform_mcp::token::{TokenRefused, TokenVerifier, VerifiedToken};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::{
-    OrgId, PersonId, PlatformId as _, PrincipalKind, PrincipalRef, WorkspaceId,
+    OrgId, PersonId, PlatformId as _, PrincipalKind, PrincipalRef, ServicePrincipalId, WorkspaceId,
 };
 
 use crate::serve::log;
@@ -41,21 +41,20 @@ impl McpTokens {
         Self { keys, store, clock }
     }
 
-    /// The workspace's name and whether it has MCP on, when the token is live.
-    async fn live(&self, claims: &McpClaims) -> Result<Option<(String, bool)>, StoreError> {
+    /// The workspace's name, whether it has MCP on and the principal's kind, when the token is live.
+    async fn live(&self, claims: &McpClaims) -> Result<Option<(String, bool, String)>, StoreError> {
         let mut tx = self
             .store
             .workspace(claims.org_id, claims.workspace_id)
             .await?;
-        // Only persons hold one so far; an agent's token is another kind of principal and comes with agents.
         let found = sqlx::query_as(
-            "SELECT w.name, coalesce(s.mcp_enabled, true) FROM mcp_token_ids t \
+            "SELECT w.name, coalesce(s.mcp_enabled, true), p.kind FROM mcp_token_ids t \
              JOIN principals p ON p.org_id = t.org_id AND p.id = t.principal_id \
              JOIN workspaces w ON w.org_id = t.org_id AND w.id = t.workspace_id \
              LEFT JOIN workspace_agent_settings s \
                ON s.org_id = t.org_id AND s.workspace_id = t.workspace_id \
              WHERE t.org_id = $1 AND t.workspace_id = $2 AND t.jti = $3 AND t.principal_id = $4 \
-               AND t.client_id = $5 AND t.expires_at > now() AND p.kind = 'person' \
+               AND t.client_id = $5 AND t.expires_at > now() AND p.kind IN ('person', 'agent') \
                AND p.state = 'active' AND w.deleted_at IS NULL",
         )
         .bind(claims.org_id)
@@ -79,7 +78,7 @@ impl TokenVerifier for McpTokens {
         // Another token of the same key (a compute's member's) has other claims.
         let claims: McpClaims =
             serde_json::from_value(claims).map_err(|_| TokenRefused::Invalid)?;
-        let (workspace_name, enabled) = self
+        let (workspace_name, enabled, kind) = self
             .live(&claims)
             .await
             .map_err(|e| {
@@ -90,15 +89,23 @@ impl TokenVerifier for McpTokens {
         if !enabled {
             return Err(TokenRefused::Off);
         }
+        let (kind, id) = if kind == "agent" {
+            let id = ServicePrincipalId::from_uuid(claims.sub);
+            (PrincipalKind::Agent, id.to_string())
+        } else {
+            let id = PersonId::from_uuid(claims.sub);
+            (PrincipalKind::Person, id.to_string())
+        };
+        let principal = PrincipalRef {
+            kind,
+            id,
+            name: None,
+        };
         Ok(VerifiedToken {
             org_id: OrgId::from_uuid(claims.org_id).to_string(),
             workspace_id: WorkspaceId::from_uuid(claims.workspace_id).to_string(),
             workspace_name,
-            principal: PrincipalRef {
-                kind: PrincipalKind::Person,
-                id: PersonId::from_uuid(claims.sub).to_string(),
-                name: None,
-            },
+            principal,
             client_id: claims.client_id.to_string(),
             jti: claims.jti,
             audience: claims.aud,

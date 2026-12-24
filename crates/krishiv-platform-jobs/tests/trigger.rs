@@ -10,7 +10,7 @@ use krishiv_platform_jobs::model::RunState;
 use krishiv_platform_jobs::trigger::{self, TriggerKey};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PlatformId, RunId, TriggerId};
+use krishiv_platform_types::{PersonId, PlatformId, RunId, ServicePrincipalId, TriggerId};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -164,6 +164,14 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
     let early = trigger::pass(&db.store, &metrics, "2026-12-01T00:59:59Z".parse()?).await?;
     assert!(early.fired.is_empty() && early.failed.is_empty());
 
+    // The job of `a` runs as a service principal; that of `b` as a principal without a row.
+    exec(
+        &db,
+        &a,
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, run_as_principal, 'service', 'Loader', 'loader' FROM jobs",
+    )
+    .await?;
     let now: Timestamp = "2026-12-01T01:00:00.7Z".parse()?;
     let (one, two) = tokio::join!(
         trigger::pass(&db.store, &metrics, now),
@@ -254,8 +262,8 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
     let mut conn = db.connect_admin().await?;
     for w in [&a, &b] {
         let mut tx = db.store.workspace(w.org, w.ws).await?;
-        let (run, trigger): (Uuid, Uuid) = sqlx::query_as(
-            "SELECT r.id, t.id FROM runs r JOIN job_triggers t ON t.id = r.trigger_id",
+        let (run, trigger, run_as): (Uuid, Uuid, Uuid) = sqlx::query_as(
+            "SELECT r.id, t.id, r.run_as_principal FROM runs r JOIN job_triggers t ON t.id = r.trigger_id",
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -263,13 +271,19 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
         let (run, trigger) = (RunId::from_uuid(run), TriggerId::from_uuid(trigger));
         let records: Vec<String> = sqlx::query_scalar(
             "SELECT concat_ws(' ', action, outcome, object_kind, details->>'actor', details->>'trigger', \
-                              details->>'run_id', details->>'trigger_id', principal_id) \
+                              details->>'run_id', details->>'trigger_id', principal_kind, principal_id, \
+                              principal_name) \
              FROM audit_records WHERE workspace_id = $1",
         )
         .bind(w.ws)
         .fetch_all(&mut conn)
         .await?;
-        let want = format!("job.run allowed job scheduler cron {run} {trigger}");
+        let principal = if w.ws == a.ws {
+            format!("service {} Loader", ServicePrincipalId::from_uuid(run_as))
+        } else {
+            format!("person {}", PersonId::from_uuid(run_as))
+        };
+        let want = format!("job.run allowed job scheduler cron {run} {trigger} {principal}");
         assert_eq!(records, [want]);
     }
     Ok(())

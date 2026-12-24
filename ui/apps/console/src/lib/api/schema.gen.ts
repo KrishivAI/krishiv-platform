@@ -6,6 +6,91 @@
  */
 
 export interface paths {
+  "/api/v1/w/{ws}/proposals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the workspace's proposals, newest first: the ones the caller filed, and the ones whose verb they hold on the object. A page can hold fewer proposals than asked for, or none, and still name a next page. */
+    get: operations["list_proposals"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Reads a proposal with its payload in full: what a person decides on. */
+    get: operations["get_proposal"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}:accept": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Accepts an open proposal and applies its change as the caller, who must be a person. The answer is `applied`, or `failed` with the error's class. */
+    post: operations["accept_proposal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}:reject": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Rejects an open proposal. The caller must be a person. */
+    post: operations["reject_proposal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/proposals/{proposal}:withdraw": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Takes back a proposal that is still open. Only its proposer can. */
+    post: operations["withdraw_proposal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/version": {
     parameters: {
       query?: never;
@@ -3457,6 +3542,40 @@ export interface paths {
     patch: operations["update_compute_policy"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/table-loads": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    post: operations["load_table"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/table-loads/{operation}/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    get: operations["get_table_load_preview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/notebook-sessions/{session}": {
     parameters: {
       query?: never;
@@ -3714,6 +3833,113 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/service-principals/{service_principal}/trust-rules": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A service principal's trust rules, oldest first, with who made them and when an exchange last used them. */
+    get: operations["list_trust_rules"];
+    put?: never;
+    /** Makes a trust rule: what a GitHub Actions, GitLab CI or Kubernetes token must show to be exchanged for a token of this service principal. A console session only; another issuer than github.com's or gitlab.com's, a Kubernetes rule and a rule without an end need an organization admin. At most 20 per service principal. */
+    post: operations["create_trust_rule"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Deletes a trust rule and the tokens it issued. */
+    delete: operations["delete_trust_rule"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's governed tags the caller may use, by key. */
+    get: operations["list_tags"];
+    put?: never;
+    /** Makes a governed tag, owned by the caller; needs `CREATE TAG` on the workspace. A key in use is `409 KRISHIV_TAG_EXISTS`. */
+    post: operations["create_tag"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tags/{tag}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One governed tag; needs `USE` on it. `ETag` is the `version`. */
+    get: operations["get_tag"];
+    put?: never;
+    post?: never;
+    /** Deletes a tag with its assignments and grants, in one change; needs `MANAGE` on it. */
+    delete: operations["delete_tag"];
+    options?: never;
+    head?: never;
+    /** Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`. `If-Match` takes the `version` the change is based on. */
+    patch: operations["update_tag"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Puts a tag on an object or one of its columns, or changes its value there; needs `WRITE` on the tag and `MANAGE` on the object. */
+    put: operations["assign_tag"];
+    post?: never;
+    /** Takes a tag off an object or one of its columns; needs `WRITE` on the tag and `MANAGE` on the object. */
+    delete: operations["unassign_tag"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tags/{tag}/assignments": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The objects and columns a tag is on; needs `USE` on the tag. Objects the caller cannot see are left out. */
+    get: operations["list_tag_assignments"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/system/backup-schedule": {
     parameters: {
       query?: never;
@@ -3806,6 +4032,77 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description A proposal as a list shows it. */
+    Proposal: {
+      /**
+       * Format: date-time
+       * @description When it was filed.
+       */
+      created_at: string;
+      decided_by?: components["schemas"]["PrincipalRef"] | null;
+      /** @description Of a failed one, the error's class. */
+      error_class?: string | null;
+      /**
+       * Format: date-time
+       * @description When it stops waiting.
+       */
+      expires_at: string;
+      /** @description `prp_...`. */
+      id: components["schemas"]["ProposalId"];
+      /** @description What it changes. */
+      kind: components["schemas"]["ProposalKind"];
+      /** @description That object's id. */
+      object_id: string;
+      /** @description The object it changes. */
+      object_type: string;
+      /** @description Who filed it. */
+      proposer: components["schemas"]["PrincipalRef"];
+      /** @description Where it stands. */
+      state: components["schemas"]["ProposalState"];
+      /** @description Its one line, in the proposer's words: it may say something else than `target`. */
+      summary: string;
+      /**
+       * @description The operation's id of an `api` proposal, the file's id of a `diff`: what is done, derived by the platform. A page
+       *     shows it before the summary.
+       */
+      target: string;
+      /** @description The verb the approver must hold on it. */
+      verb: string;
+    };
+    /**
+     * @description A proposal id.
+     * @example prp_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    ProposalId: string;
+    /** @description What a proposal changes. Another kind is refused with `KRISHIV_PROPOSAL_KIND_NOT_AVAILABLE`. */
+    ProposalKind: ("api" | "diff") | string;
+    /** @description Where a proposal stands. */
+    ProposalState:
+      ("open" | "approved" | "applying" | "applied" | "failed" | "rejected" | "withdrawn" | "expired") | string;
+    /** @description `GET /w/{ws}/proposals/{proposal}`: with everything the person decides on. */
+    ProposalDetail: components["schemas"]["Proposal"] & {
+      /** @description What it would do, in full. */
+      payload: components["schemas"]["ProposalPayload"];
+    };
+    /** @description What a proposal would do. Never summarized: a page that cannot show it offers no "accept". */
+    ProposalPayload:
+      | {
+          /** @description Path parameters and body. */
+          arguments: unknown;
+          held: "here" | string;
+        }
+      | {
+          /**
+           * Format: int64
+           * @description Its size.
+           */
+          bytes: number;
+          held: "storage" | string;
+          /** @description Where. */
+          object: string;
+          /** @description The SHA-256 of what will be applied, in hexadecimal. */
+          sha256: string;
+        };
     /** @description One change between two versions. */
     Change: {
       /** @description The newer version's value, any JSON value; absent where there is none, and for a text with `lines`. */
@@ -8484,6 +8781,51 @@ export interface components {
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
     };
+    /** @description How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    TableLoadFormat:
+      | {
+          /** @enum {string} */
+          type: "csv";
+          header?: boolean;
+          separator?: string;
+          /** @enum {string} */
+          encoding?: "utf8" | "latin1" | "utf16";
+          multi_line?: boolean;
+        }
+      | {
+          /** @enum {string} */
+          type: "json";
+          multi_line?: boolean;
+        }
+      | {
+          /** @enum {string} */
+          type: "parquet";
+        };
+    TableLoadColumn: {
+      name: string;
+      /** @description string, bigint, int, double, boolean, date, timestamp or decimal(p,s). */
+      type: string;
+      /** @enum {string} */
+      misfit?: "fail" | "empty";
+    };
+    TableLoadRequest: {
+      /** @description The compute's name. */
+      compute: string;
+      source: {
+        volume: string;
+        path: string;
+        version: string;
+      };
+      format: components["schemas"]["TableLoadFormat"];
+      /** @enum {string} */
+      mode: "preview" | "create" | "append";
+      target?: {
+        catalog: string;
+        schema: string;
+        table: string;
+      };
+      columns?: components["schemas"]["TableLoadColumn"][];
+    };
     GitCopyList: {
       copies: components["schemas"]["GitCopy"][];
     };
@@ -8586,6 +8928,209 @@ export interface components {
       next_page_token?: components["schemas"]["PageToken"];
       /** @description True when the scan stopped before the end: there is more than the pages hold. */
       truncated?: boolean;
+    };
+    /** @description One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees. */
+    TagAssignmentPage: {
+      /** @description The assignments, by `(assigned_at, id)`. */
+      items: components["schemas"]["TagAssignment"][];
+      /** @description The token for the next page; absent on the last, and when `truncated`. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The scan stopped at its bound (1,000 assignments) before the page was full: the list ends here. */
+      truncated?: boolean;
+    };
+    /** @description A tag on an object or one of its columns. */
+    TagAssignment: {
+      /**
+       * Format: date-time
+       * @description When.
+       */
+      assigned_at: string;
+      /** @description Who assigned it (last). */
+      assigned_by: components["schemas"]["PrincipalRef"];
+      /** @description The column the tag is on; absent for the object itself. */
+      column?: string;
+      /** @description The assignment's id (`tga_…`); a change of value keeps it. */
+      id: components["schemas"]["TagAssignmentId"];
+      /** @description The tag's key. */
+      key: string;
+      /** @description The object's name; given in a list. */
+      name?: string;
+      /** @description The object, as `<kind>/<id>`. */
+      object: string;
+      /** @description The tag (`tag_…`). */
+      tag: string;
+      /** @description The value; absent for a tag that takes none. */
+      value?: string;
+    };
+    /**
+     * @description A tag assignment id.
+     * @example tga_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    TagAssignmentId: string;
+    /** @description The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`. */
+    TagAssignmentBody: {
+      /** @description A column of the table or view (1 to 255 characters); absent for the object itself. */
+      column?: string;
+      /** @description One of the tag's allowed values; absent for a tag that has none, required for one that has some. */
+      value?: string;
+    };
+    /** @description A governed tag. */
+    Tag: {
+      /** @description The values an assignment may name; empty when the tag takes no value. */
+      allowed_values: string[];
+      /**
+       * Format: date-time
+       * @description When it was made.
+       */
+      created_at: string;
+      /** @description Who made it. */
+      created_by: components["schemas"]["PrincipalRef"];
+      /** @description Free text. */
+      description?: string;
+      /** @description The tag's id (`tag_…`). */
+      id: string;
+      /** @description Its key, as it was written (NFC); unique in the workspace without regard to case. */
+      key: string;
+      /** @description Its owner, who holds `MANAGE` on it. */
+      owner: components["schemas"]["PrincipalRef"];
+      /**
+       * Format: date-time
+       * @description When it last changed.
+       */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description Its version, which each change raises: the `ETag`, for `If-Match`.
+       */
+      version: number;
+    };
+    /** @description The body of `PATCH /api/v1/w/{ws}/tags/{tag}`: the fields to change; an absent one is kept. */
+    TagPatch: {
+      /**
+       * @description Every allowed value after the call. A value in use by an assignment cannot be removed, and a
+       *     tag that is assigned without a value cannot be given its first values (`409`).
+       */
+      allowed_values?: string[];
+      /** @description The new description; an empty string removes it. */
+      description?: string;
+    };
+    /** @description The body of `POST /api/v1/w/{ws}/tags`. */
+    NewTag: {
+      /** @description The values an assignment may name (at most 100, each 1 to 255 characters, no two alike); none by default. */
+      allowed_values?: string[];
+      /** @description Free text, at most 2,000 characters. */
+      description?: string;
+      /** @description The key: 1 to 255 characters, no control character, `=` or `/`, no space at either end. */
+      key: string;
+    };
+    /** @description A trust rule just made. */
+    CreatedTrustRule: {
+      /** @description The rule. */
+      rule: components["schemas"]["TrustRule"];
+      /**
+       * @description What the maker should know: for a GitHub rule on `environment`, that the environment needs deployment
+       *     branch rules.
+       */
+      warning?: string;
+    };
+    /** @description A trust rule as a list shows it. */
+    TrustRule: {
+      /**
+       * @description The claims the outside token must show, as exact strings; GitLab's protected claims included where the
+       *     rule had them added.
+       */
+      claims: {
+        [key: string]: string;
+      };
+      /**
+       * Format: date-time
+       * @description When it was made (RFC 3339).
+       */
+      created_at: string;
+      /** @description The person who made it; no name once that person is gone. */
+      created_by: components["schemas"]["PrincipalRef"];
+      /**
+       * Format: date-time
+       * @description When it ends (RFC 3339); absent for a rule without an end.
+       */
+      expires_at?: string;
+      /** @description Its id. */
+      id: components["schemas"]["TrustRuleId"];
+      /** @description The outside token's `iss`. */
+      issuer: string;
+      /** @description The rule carries its own pasted keys (never shown back). */
+      keys_pasted: boolean;
+      /**
+       * Format: date-time
+       * @description When an exchange last used it (RFC 3339).
+       */
+      last_used_at?: string;
+      /** @description Who issues the outside token. */
+      provider: components["schemas"]["TrustProvider"];
+      /** @description The most an issued token may do. */
+      scope: components["schemas"]["TokenScope"];
+      /**
+       * Format: int32
+       * @description An issued token's life in minutes.
+       */
+      token_minutes: number;
+      /** @description The workspaces an issued token is limited to; empty for every workspace. */
+      workspaces: components["schemas"]["WorkspaceId"][];
+    };
+    /** @description Who issues the outside token. */
+    TrustProvider: ("github" | "gitlab" | "kubernetes") | string;
+    /**
+     * @description A trust rule id.
+     * @example trl_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    TrustRuleId: string;
+    /** @description The body that makes a trust rule. */
+    NewTrustRule: {
+      /** @description The claims the outside token must show, all of them, as exact strings. */
+      claims: {
+        [key: string]: string;
+      };
+      /**
+       * Format: date-time
+       * @description When the rule ends (RFC 3339), at most the organization's `token.max_days` on; that longest lifetime when
+       *     absent.
+       */
+      expires_at?: string;
+      /**
+       * @description The outside token's `iss`: GitHub's always; `https://gitlab.com` for `gitlab` when absent; required for
+       *     `kubernetes`. An issuer other than github.com's or gitlab.com's needs an organization admin.
+       */
+      issuer?: string;
+      /**
+       * @description `kubernetes` only: the issuer's public keys as a JWK set (`{"keys": [...]}`), for a cluster whose discovery
+       *     the platform cannot reach. At most 16 KiB and 10 keys, RS256 (2048 to 8192 bits) or ES256, no private
+       *     member. They verify this rule's tokens only.
+       */
+      keys?: {
+        [key: string]: unknown;
+      };
+      /** @description The rule has no end; an organization admin only, and not with `expires_at`. */
+      never_expires?: boolean;
+      /**
+       * @description Who issues the outside token.
+       * @enum {string}
+       */
+      provider: "github" | "gitlab" | "kubernetes";
+      /**
+       * @description The most an issued token may do; `read` when absent.
+       * @enum {string}
+       */
+      scope?: "read" | "run" | "write";
+      /**
+       * Format: int32
+       * @description An issued token's life in minutes, 5 to 60; 15 when absent.
+       */
+      token_minutes?: number;
+      /**
+       * @description The workspaces an issued token is limited to; empty or absent for every workspace the service principal may
+       *     use.
+       */
+      workspaces?: components["schemas"]["WorkspaceId"][];
     };
     /** @description One backup of the install. */
     Backup: {
@@ -8742,6 +9287,219 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  list_proposals: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposals. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Proposal"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_proposal: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProposalDetail"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  accept_proposal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Proposal"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  reject_proposal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Proposal"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  withdraw_proposal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        proposal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The proposal. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Proposal"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   version: {
     parameters: {
       query?: never;
@@ -19402,6 +20160,77 @@ export interface operations {
       };
     };
   };
+  load_table: {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TableLoadRequest"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_table_load_preview: {
+    parameters: {
+      query?: {
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        operation: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultPage"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   get_notebook_session: {
     parameters: {
       query?: never;
@@ -20048,6 +20877,502 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_trust_rules: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        service_principal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["TrustRule"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_trust_rule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        service_principal: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewTrustRule"];
+      };
+    };
+    responses: {
+      /** @description The rule. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CreatedTrustRule"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_trust_rule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        service_principal: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        rule: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_tags: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order key, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Tag"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_tag: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewTag"];
+      };
+    };
+    responses: {
+      /** @description The tag. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Tag"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_tag: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The tag. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Tag"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_tag: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_tag: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TagPatch"];
+      };
+    };
+    responses: {
+      /** @description The tag. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Tag"];
+        };
+      };
+      /** @description The tag changed since the version in `If-Match`. */
+      412: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  assign_tag: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TagAssignmentBody"];
+      };
+    };
+    responses: {
+      /** @description The assignment. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TagAssignment"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  unassign_tag: {
+    parameters: {
+      query?: {
+        /** @description The column the tag is on; absent for the object itself. */
+        column?: string;
+      };
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_tag_assignments: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order assigned_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TagAssignmentPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

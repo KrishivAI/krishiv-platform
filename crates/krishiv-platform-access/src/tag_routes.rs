@@ -17,13 +17,13 @@
 //! the privilege the caller lacked (`CREATE TAG` or `MANAGE`); the access check records the hidden `404`.
 //!
 //! A `PATCH` locks the tag row first, so it and an assignment (which takes the row `FOR SHARE`, [`crate::tag_assignment_routes`]) are
-//! ordered: removing a value that an assignment names, or giving the first values to a tag that is assigned without
+//! ordered: removing a value that an assignment or a policy names, or giving the first values to a tag that is assigned without
 //! one, is `409 KRISHIV_TAG_VALUE_IN_USE`, with the count. A `PATCH` that changes nothing writes nothing more.
 //! `If-Match` is checked against the locked row, before the values are: a stale one is `412` and changes nothing, so
 //! of two people who save the values they read at the same moment the second is told.
 //!
-//! A `DELETE` takes the tag's assignments (the foreign key cascades) and its grants ([`purge_grants`]) with its
-//! row, in one transaction. No `grant.*` record or event is written. What carried the tag may have been read through
+//! A `DELETE` takes the tag's assignments and policies (the foreign keys cascade) and its grants ([`purge_grants`])
+//! with its row, in one transaction. No `grant.*` record or event is written. What carried the tag may have been read through
 //! it, so the workspace's permission version rises and a `tag.deleted` event drops the cached decisions. The
 //! `tag.delete` record carries the counts. `If-Match` is checked against the locked row, as for a `PATCH`: a stale
 //! one is `412` and deletes nothing. An assignment or a grant does not raise the tag's version.
@@ -74,6 +74,7 @@ use crate::purge::purge_grants;
 use crate::read::{decide_many_in, lock_permissions, lock_principal};
 use crate::tags::{self, NewTag, Tag, TagPatch};
 use crate::write::tag_event;
+use crate::{certification_routes, certifications};
 
 /// The class of a `POST` whose key another tag of the workspace has.
 pub const TAG_EXISTS: &str = "KRISHIV_TAG_EXISTS";
@@ -100,7 +101,7 @@ macro_rules! columns {
 }
 
 /// A tag row: id, key, allowed values, description, owner, maker, made, changed, version.
-type Row = (
+pub(crate) type Row = (
     Uuid,
     String,
     Vec<String>,
@@ -136,9 +137,9 @@ pub struct TagRoutes {
 /// `?page_size=&page_token=`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ListQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+pub(crate) struct ListQuery {
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 fn bad_token() -> ApiError {
@@ -219,6 +220,9 @@ fn checked_key(key: &str) -> Result<String, ApiError> {
     }
     if name_key(&key).is_empty() {
         return Err(bad("has no character a key compares by"));
+    }
+    if certifications::is_reserved(&key) {
+        return Err(bad("starts with 'krishiv.', which is reserved"));
     }
     Ok(key)
 }
@@ -357,6 +361,8 @@ impl TagRoutes {
     ) -> Result<Response, ApiError> {
         let size = usize::try_from(PageSize::new(query.page_size)?.get()).unwrap_or(usize::MAX);
         let filters = page::filters_of(raw);
+        // Listed before anyone certifies, so that the right to certify can be granted.
+        certification_routes::ensure_certification_tag(self, caller, workspace).await?;
         let mut after = match &query.page_token {
             None => None,
             Some(token) => {
@@ -537,7 +543,7 @@ impl TagRoutes {
 
     /// Takes the locks of a change to the tag `wire` and decides `MANAGE` on it: the tag's row, locked, when the
     /// caller may change it. A refusal is recorded here.
-    async fn managed(
+    pub(crate) async fn managed(
         &self,
         mut tx: TenantTx,
         caller: Caller,
@@ -572,6 +578,9 @@ impl TagRoutes {
         let row = read_row(&mut tx, tag, true)
             .await?
             .ok_or_else(ApiError::not_found)?;
+        if certifications::is_reserved(&row.1) {
+            return Err(certifications::reserved());
+        }
         Ok((tx, row))
     }
 
@@ -659,12 +668,14 @@ impl TagRoutes {
             Ok(()) => delete_tag(attempt.tx(), caller.org_id, workspace, row.0).await,
             Err(error) => Err(error),
         };
-        let (assignments, grants) = made.as_ref().map_or((0, 0), |counts| *counts);
+        let (assignments, grants, policies) = made.as_ref().map_or((0, 0, 0), |counts| *counts);
         let (assignments, grants) = (assignments.to_string(), grants.to_string());
+        let policies = policies.to_string();
         let details = [
             ("key", row.1.as_str()),
             ("assignments", assignments.as_str()),
             ("grants", grants.as_str()),
+            ("policies", policies.as_str()),
         ];
         // What a delete took along: a refused one took nothing, and a zero would read as a count.
         let details = if made.is_ok() {
@@ -751,7 +762,11 @@ async fn next_rows(
 }
 
 /// The tag `id`'s row, `FOR UPDATE` when `lock`.
-async fn read_row(tx: &mut TenantTx, id: Uuid, lock: bool) -> Result<Option<Row>, ApiError> {
+pub(crate) async fn read_row(
+    tx: &mut TenantTx,
+    id: Uuid,
+    lock: bool,
+) -> Result<Option<Row>, ApiError> {
     const READ: &str = concat!("SELECT ", columns!(), " FROM tags WHERE id = $1");
     const LOCK: &str = concat!("SELECT ", columns!(), " FROM tags WHERE id = $1 FOR UPDATE");
     sqlx::query_as(if lock { LOCK } else { READ })
@@ -914,6 +929,22 @@ async fn update_tag(
             .with_class(TAG_VALUE_IN_USE, None)
             .with_hint("Remove those grants first."));
         }
+        let policies: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM tag_policies WHERE tag_id = $1 AND value = ANY($2)",
+        )
+        .bind(row.0)
+        .bind(&dropped)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?;
+        if policies > 0 {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                format!("{policies} policies name a value the change removes."),
+            )
+            .with_class(TAG_VALUE_IN_USE, None)
+            .with_hint("Delete those policies first."));
+        }
     }
     if values == row.2.as_slice() && description == row.3.as_deref() {
         return answers(tx, vec![row.clone()])
@@ -940,13 +971,13 @@ async fn update_tag(
         .ok_or_else(|| failure(&StoreError::Schema("a tag has no answer".to_owned())))
 }
 
-/// Deletes the locked tag `id` with its assignments and grants; the counts of both.
+/// Deletes the locked tag `id` with its assignments, grants and policies; the counts of the three.
 async fn delete_tag(
     tx: &mut TenantTx,
     org: Uuid,
     workspace: Uuid,
     id: Uuid,
-) -> Result<(i64, i64), ApiError> {
+) -> Result<(i64, i64, i64), ApiError> {
     let assignments: i64 =
         sqlx::query_scalar("SELECT count(*) FROM tag_assignments WHERE tag_id = $1")
             .bind(id)
@@ -961,6 +992,11 @@ async fn delete_tag(
     .fetch_one(&mut **tx)
     .await
     .map_err(db)?;
+    let policies: i64 = sqlx::query_scalar("SELECT count(*) FROM tag_policies WHERE tag_id = $1")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?;
     purge_grants(tx, org, workspace, id)
         .await
         .map_err(|e| failure(&e))?;
@@ -969,7 +1005,7 @@ async fn delete_tag(
         .execute(&mut **tx)
         .await
         .map_err(db)?;
-    Ok((assignments, grants))
+    Ok((assignments, grants, policies))
 }
 
 /// The kind `tag` for the grant routes: a tag of the route's workspace by its `tag_…` id, or one of its values as

@@ -45,6 +45,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
+use platformd::settings_file::JobSettings;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -58,14 +59,14 @@ const CONSOLE_URL: &str = "https://console.krishiv.test";
 
 /// The operations of one area. A new operation gets its line in the file of its area.
 struct Area {
-    /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
-    /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
-    /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
-    /// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
-    /// device request that was never begun, and a token that a console session does not have. The volume file routes are
-    /// not mounted in this World, so their 404s are the router's own and prove nothing about access: their refusals, with
-    /// an own-volume positive control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and
-    /// `audit_records/`.)
+    /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no
+    /// workspace, and the admin of both the workspace and the organization, whose status shows that the request itself
+    /// was good. (An admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or
+    /// removed. Their 409 is the state of what the walk planted. Their 503 is the log store that this World does not
+    /// have. A 400 or 404 for all four is a route of the caller's own: a passkey or a device request that was never
+    /// begun, and a token that a console session does not have. The volume file routes are not mounted in this World,
+    /// so their 404s are the router's own and prove nothing about access: their refusals, with an own-volume positive
+    /// control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and `audit_records/`.)
     answers: &'static [(&'static str, [u16; 4])],
     /// The lists that answer these callers (by their place in [`Area::answers`]) with nothing, and the admin with
     /// something.
@@ -163,6 +164,7 @@ impl World {
             authority_dir: None,
             computes: None,
             admission: Admission::default(),
+            jobs: JobSettings::default(),
             storage_root: None,
             samples_dir: None,
             egress: Egress::default(),
@@ -440,9 +442,10 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.
     all.sort_by_key(|(id, e)| {
-        // A tag is taken off its object while both are there.
-        let removes =
-            (e.method.as_str() == "DELETE" && *id != "unassign_tag") || id.starts_with("purge");
+        // A tag is taken off its object while both are there, and a policy off its tag.
+        let removes = (e.method.as_str() == "DELETE"
+            && !["unassign_tag", "delete_tag_policy"].contains(id))
+            || id.starts_with("purge");
         (*id == "revoke_my_sessions", removes, *id)
     });
     // These three change nothing but what is their own, so they walk at the same time. The admin, who changes and

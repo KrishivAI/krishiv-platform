@@ -4,10 +4,10 @@
 //! What the MCP read tools answer from: the query history, the computes and the context items of the
 //! platform's store.
 //!
-//! The call names the person and the workspace of a live MCP token. The answer holds only what that person may see with
-//! the same routes of the API: their rights are read again here, at each call. A person who is no longer in the
-//! workspace, neither as a member nor through a role, gets the answer of a workspace that never was, although their token
-//! is still live.
+//! The call names the principal, a person or an agent, and the workspace of a live MCP token. The answer holds only
+//! what that principal may see with the same routes of the API: their rights are read again here, at each call. One who
+//! is no longer in the workspace, neither as a member nor through a role, gets the answer of a workspace that never
+//! was, although their token is still live.
 
 use std::sync::Arc;
 
@@ -63,10 +63,10 @@ impl StoreReads {
         let org_id = uuid_of::<OrgId>(&request.org_id).ok_or_else(ApiError::not_found)?;
         let workspace =
             uuid_of::<WorkspaceId>(&request.workspace_id).ok_or_else(ApiError::not_found)?;
-        let Some((principal_id, "person", ..)) = principal_row(&request.principal) else {
+        let Some((principal_id, "person" | "agent", ..)) = principal_row(&request.principal) else {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
-                "The read tools run for a person only on this server.",
+                "The read tools run for a person or an agent only on this server.",
             ));
         };
         let caller = Caller {
@@ -201,7 +201,7 @@ fn compute(compute: &Compute) -> Map<String, Value> {
     .collect()
 }
 
-/// What one `run_query` call of this person may use, whatever the size of the compute.
+/// What one `run_query` call of this principal may use, whatever the size of the compute.
 fn limits() -> Value {
     json!({
         "max_rows": DEFAULT_MAX_ROWS,

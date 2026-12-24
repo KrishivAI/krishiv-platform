@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Table from a file: the statements the page shows and sends, the
-// column types it offers, and the check of the first 1,000 rows against a chosen type. No DOM, no calls. The page
-// writes one ordinary statement on the person's compute: `SELECT * FROM read_files(...) LIMIT 1000` to
-// preview, then `CREATE TABLE ... AS`, `INSERT INTO ... BY NAME` or `CREATE OR REPLACE TABLE ... AS` with the same
-// `read_files(...)`. Nothing is coerced silently: a type that turns sampled values into NULL is a choice the person
-// makes, and the cast it writes (`try_cast`, `try_to_date`) is the one that choice names.
-import { qualified, quotePart } from "./names.ts";
+// Table from a file: the parts of the load request (`POST table-loads`), the column types the page offers, and the
+// check of the first 1,000 rows against a chosen type. No DOM, no calls. The page writes no SQL: it names the file,
+// how it is read, and each column's type, and the server loads it. Nothing is coerced silently: a type that turns
+// sampled values into NULL is a choice the person makes, sent as that column's `misfit`.
+import type { components } from "../api/schema.gen.ts";
+
+type Schemas = components["schemas"];
+export type LoadFormat = Schemas["TableLoadFormat"];
+export type LoadColumn = Schemas["TableLoadColumn"];
 
 /** Rows the preview reads. */
 export const PREVIEW_ROWS = 1000;
 
 export type FileFormat = "csv" | "json" | "parquet";
 export type Separator = "," | ";" | "\t" | "|";
-export type DatePattern = "yyyy-MM-dd" | "dd/MM/yyyy" | "MM/dd/yyyy";
 export const SEPARATORS: readonly Separator[] = [",", ";", "\t", "|"];
 export const ENCODINGS = ["UTF-8", "ISO-8859-1", "UTF-16"] as const;
-export const DATE_PATTERNS: readonly DatePattern[] = ["yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy"];
 
-/** How the file is read: `read_files`' options, plus the shape dates have, which the date casts use. */
+/** How the file is read, as the page's controls hold it. */
 export interface ReadOptions {
   format: FileFormat;
   header: boolean;
   sep: Separator;
   encoding: (typeof ENCODINGS)[number];
   multiLine: boolean;
-  dates: DatePattern;
 }
 
 /** The options a file's name suggests: `.tsv` is CSV with tabs, `.json`/`.jsonl` JSON lines, `.parquet` Parquet. */
@@ -37,7 +36,6 @@ export function optionsFor(path: string): ReadOptions {
     sep: ",",
     encoding: "UTF-8",
     multiLine: false,
-    dates: "yyyy-MM-dd",
   };
   if (ext === "tsv" || ext === "tab") return { ...base, sep: "\t" };
   if (ext === "json" || ext === "jsonl" || ext === "ndjson") return { ...base, format: "json" };
@@ -45,46 +43,32 @@ export function optionsFor(path: string): ReadOptions {
   return base;
 }
 
-/** A SQL string literal as Spark reads one (backslash escapes on): `'it\'s'`. */
-export function sqlString(text: string): string {
-  const escaped = text
-    .replaceAll("\\", "\\\\")
-    .replaceAll("'", "\\'")
-    .replaceAll("\t", "\\t")
-    .replaceAll("\n", "\\n")
-    .replaceAll("\r", "\\r");
-  return `'${escaped}'`;
-}
+/** Whether a file's name says a table can be made from it: where the Files tab offers it. */
+export const loadableName = (path: string): boolean => /\.(?:csv|tsv|tab|json|jsonl|ndjson|parquet|pq)$/i.test(path);
 
 /** A path inside a volume: no `.` or `..` part, which would name a file outside it. */
 export const insideVolume = (path: string): boolean => !path.split("/").some((part) => part === "." || part === "..");
 
-/** A volume file's path as statements name it: `/Volumes/<catalog>/<schema>/<volume>/<path>`. */
-export function volumePath(volume: readonly string[], path: string): string {
-  return `/Volumes/${[...volume, ...path.split("/").filter(Boolean)].join("/")}`;
-}
+const ENCODING_NAMES = { "UTF-8": "utf8", "ISO-8859-1": "latin1", "UTF-16": "utf16" } as const;
 
-/** `read_files('/Volumes/...', format => 'csv', header => true, sep => ',', encoding => 'UTF-8')`. */
-export function readFilesCall(path: string, options: ReadOptions): string {
-  const args = [sqlString(path), `format => ${sqlString(options.format)}`];
-  if (options.format === "csv") {
-    args.push(
-      `header => ${options.header}`,
-      `sep => ${sqlString(options.sep)}`,
-      `encoding => ${sqlString(options.encoding)}`,
-    );
-  } else if (options.format === "json") {
-    args.push(`multiLine => ${options.multiLine}`);
+/** The request's `format`: only the options that format has, since the route refuses the others. */
+export function loadFormat(options: ReadOptions): LoadFormat {
+  switch (options.format) {
+    case "csv":
+      return {
+        type: "csv",
+        header: options.header,
+        separator: options.sep,
+        encoding: ENCODING_NAMES[options.encoding],
+      };
+    case "json":
+      return { type: "json", multi_line: options.multiLine };
+    default:
+      return { type: "parquet" };
   }
-  return `read_files(${args.join(", ")})`;
 }
 
-/** Step 2's statement. */
-export function previewText(path: string, options: ReadOptions): string {
-  return `SELECT * FROM ${readFilesCall(path, options)} LIMIT ${PREVIEW_ROWS}`;
-}
-
-/** The types the column header offers, in Spark's names; the engine's own type is added when it is not here. */
+/** The types the column header offers, in Spark's names; a decimal the page proposes or the file has is added. */
 export const TYPES = ["string", "bigint", "int", "double", "boolean", "date", "timestamp"] as const;
 
 const INT = /^[+-]?(0|[1-9]\d*)$/;
@@ -106,23 +90,18 @@ function realDate(y: number, m: number, d: number): boolean {
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 
-function parsesAsDate(value: string, pattern: DatePattern): boolean {
-  const sep = pattern === "yyyy-MM-dd" ? "-" : "/";
-  const bits = value.split(sep);
+function parsesAsDate(value: string): boolean {
   // The year has four digits, the month and the day one or two: Spark refuses a longer one ("2026-0001-05").
-  const year = pattern === "yyyy-MM-dd" ? 0 : 2;
-  if (bits.length !== 3 || !bits.every((b, i) => (i === year ? /^\d{4}$/ : /^\d{1,2}$/).test(b))) return false;
-  const [a, b, c] = bits.map(Number) as [number, number, number];
-  if (pattern === "yyyy-MM-dd") return realDate(a, b, c);
-  return pattern === "dd/MM/yyyy" ? realDate(c, b, a) : realDate(c, a, b);
+  const d = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value);
+  return d !== null && realDate(Number(d[1]), Number(d[2]), Number(d[3]));
 }
 
 /**
  * Whether the text of one value reads as `type` without becoming NULL. Numbers keep no leading zero (a code such as
- * `02134` stays text); a decimal's whole digits fit its precision less its scale; dates follow `dates`. Spaces around
- * a value are skipped as `CAST` skips them, but not by `to_date` with a pattern.
+ * `02134` stays text); a decimal's whole digits fit its precision less its scale; dates are `yyyy-MM-dd`. Spaces
+ * around a value are skipped as `CAST` skips them.
  */
-export function fits(value: string, type: string, dates: DatePattern): boolean {
+export function fits(value: string, type: string): boolean {
   const v = value.trim();
   switch (type) {
     case "string":
@@ -138,7 +117,7 @@ export function fits(value: string, type: string, dates: DatePattern): boolean {
     case "boolean":
       return BOOLEAN.has(v.toLowerCase());
     case "date":
-      return parsesAsDate(dates === "yyyy-MM-dd" ? v : value, dates);
+      return parsesAsDate(v);
     case "timestamp": {
       const t = TIMESTAMP.exec(v);
       return t !== null && realDate(Number(t[1]), Number(t[2]), Number(t[3]));
@@ -159,12 +138,12 @@ export interface BadValues {
   example?: { value: string; row: number };
 }
 
-export function badValues(values: readonly (string | null)[], type: string, dates: DatePattern): BadValues {
+export function badValues(values: readonly (string | null)[], type: string): BadValues {
   let count = 0;
   let example: BadValues["example"];
   values.forEach((v, i) => {
     // A text of only spaces is not NULL: a strict `CAST` to a number or a date fails on it.
-    if (v === null || fits(v, type, dates)) return;
+    if (v === null || fits(v, type)) return;
     count += 1;
     example ??= { value: v, row: i + 1 };
   });
@@ -180,17 +159,17 @@ const SUGGEST_MISS = 0.05;
  * misses is raised to the person before anything is written. A number that the type would change without a word
  * is not proposed as one: a leading plus sign (a phone number) and more digits than a double keeps stay text.
  */
-export function suggestType(values: readonly (string | null)[], engineType: string, dates: DatePattern): string {
+export function suggestType(values: readonly (string | null)[], engineType: string): string {
   if (engineType !== "string") return engineType;
   const present = values.filter((v): v is string => v !== null && v.trim() !== "");
   if (present.length === 0 || present.some((v) => /^\s*\+/.test(v))) return engineType;
-  const share = (type: string) => present.filter((v) => fits(v, type, dates)).length / present.length;
+  const share = (type: string) => present.filter((v) => fits(v, type)).length / present.length;
   const enough = (type: string) => share(type) >= 1 - SUGGEST_MISS;
   if (enough("bigint")) return "bigint";
   if (enough("double")) {
     const decimal = decimalFor(present);
     if (decimal !== undefined && enough(decimal)) return decimal;
-    return present.filter((v) => fits(v, "double", dates)).every(keptByDouble) ? "double" : engineType;
+    return present.filter((v) => fits(v, "double")).every(keptByDouble) ? "double" : engineType;
   }
   for (const type of ["boolean", "date", "timestamp"]) if (enough(type)) return type;
   return engineType;
@@ -254,64 +233,45 @@ export function writtenType(c: ColumnPlan): string {
   return c.choice === "text" ? "string" : c.type;
 }
 
-/** The pattern written: one letter reads one or two digits (`5/1/2026`), two letters exactly two. */
-const SQL_PATTERN: Record<Exclude<DatePattern, "yyyy-MM-dd">, string> = {
-  "dd/MM/yyyy": "d/M/yyyy",
-  "MM/dd/yyyy": "M/d/yyyy",
+/** Types the engine reads and a load does not write, with the type that holds all their values. */
+const WIDER: Record<string, string> = {
+  float: "double",
+  tinyint: "int",
+  smallint: "int",
+  timestamp_ntz: "timestamp",
 };
 
-const INTEGRAL = new Set(["bigint", "int"]);
+/** The type a column gets when nobody chose one, or undefined when a load cannot write it (binary, nested). */
+export function loadType(read: string): string | undefined {
+  const type = WIDER[read] ?? read;
+  return (TYPES as readonly string[]).includes(type) || DECIMAL_TYPE.test(type) ? type : undefined;
+}
+
 const FRACTIONAL = /^(?:double|float|decimal\b)/;
-
-function columnExpr(c: ColumnPlan, dates: DatePattern): string {
-  const name = quotePart(c.name);
-  const type = writtenType(c);
-  if (type === c.read) return name;
-  const lenient = c.choice === "empty";
-  if (INTEGRAL.has(type) && FRACTIONAL.test(c.read)) {
-    // A cast cuts 1.5 to 1, where the check above calls it a value the type cannot hold: the statement does as
-    // the check says, a NULL for "empty" and an error for "stop".
-    const whole = `${name} % 1 = 0`;
-    const cast = `${lenient ? "try_cast" : "CAST"}(${name} AS ${type})`;
-    const other = lenient
-      ? ""
-      : ` WHEN ${name} IS NOT NULL THEN raise_error(${sqlString(`${c.name}: not a whole number`)})`;
-    return `CASE WHEN ${whole} THEN ${cast}${other} END AS ${name}`;
-  }
-  if (type === "date" && dates !== "yyyy-MM-dd") {
-    return `${lenient ? "try_to_date" : "to_date"}(${name}, ${sqlString(SQL_PATTERN[dates])}) AS ${name}`;
-  }
-  return `${lenient ? "try_cast" : "CAST"}(${name} AS ${type}) AS ${name}`;
-}
-
-/** `*` when every column keeps the type it was read with, otherwise each column with its cast. */
-export function selectList(columns: readonly ColumnPlan[], dates: DatePattern): string {
-  if (columns.every((c) => writtenType(c) === c.read)) return "*";
-  return columns.map((c) => columnExpr(c, dates)).join(",\n       ");
-}
-
-export type WriteMode = "create" | "append" | "replace";
+const INTEGRAL = new Set(["bigint", "int"]);
 
 /**
- * Step 3's statement, the one shown and the one sent: create, append (columns matched by name) or replace. Rows
- * past the preview are checked by the engine when it runs: a strict `CAST` fails the statement on a value that
- * does not fit, so only an "empty" choice turns values into NULL. That holds with `spark.sql.ansi.enabled` on, the
- * default; a compute with it off gives NULL for such a value past the preview.
+ * The types the page offers for a column read as `read`, with `extra` (the proposal, the current choice) added. No
+ * whole-number type for a column that has fractions: the load's cast cuts 1.5 to 1 past the preview and says nothing.
  */
-export function targetText(
-  target: readonly [string, string, string],
-  mode: WriteMode,
-  columns: readonly ColumnPlan[],
-  path: string,
-  options: ReadOptions,
-): string {
-  const name = qualified(...target);
-  const head =
-    mode === "append"
-      ? `INSERT INTO ${name} BY NAME`
-      : `${mode === "replace" ? "CREATE OR REPLACE" : "CREATE"} TABLE ${name} AS`;
-  return `${head}\nSELECT ${selectList(columns, options.dates)}\nFROM ${readFilesCall(path, options)}`;
+export function typesFor(read: string, ...extra: readonly string[]): string[] {
+  const own = loadType(read);
+  if (own === undefined) return [];
+  const offered = TYPES.filter((t) => !(FRACTIONAL.test(read) && INTEGRAL.has(t)));
+  return [...new Set([own, ...offered, ...extra])];
 }
+
+/**
+ * The request's `columns`. Every column goes with its type: `misfit` "empty" where the person chose that, otherwise
+ * "fail", so a value past the preview that does not fit stops the load. Columns a load cannot write are left out.
+ */
+export function loadColumns(columns: readonly ColumnPlan[]): LoadColumn[] {
+  return columns
+    .filter((c) => loadType(c.read) !== undefined)
+    .map((c) => ({ name: c.name, type: writtenType(c), misfit: c.choice === "empty" ? "empty" : "fail" }));
+}
+
+export type WriteMode = "create" | "append";
 
 /** A table name from a file's name: `Orders 2026.csv` gives `orders_2026`. */
 export function tableNameFor(path: string): string {

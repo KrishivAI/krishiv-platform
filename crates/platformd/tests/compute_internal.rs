@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The compute-internal listener's router (J6-E4; Postgres): a refused or missing token is `401` with its cause
-//! logged, not answered; a verified member token reaches the act-as check and the catalog; nothing outside the
-//! Iceberg root is served.
+//! logged, not answered; a verified member token reaches the act-as check and the catalog; nothing else but
+//! `access:check` (`tests/access_check.rs`) is served.
 
 use std::sync::{Arc, Mutex};
 
@@ -174,7 +174,7 @@ async fn the_stand_in_verifier_refuses_every_token_and_logs_why() -> TestResult 
         }),
         ..FrameConfig::default()
     };
-    let app = router(&w.db.store, NoVerifier, frame)?;
+    let app = router(&w.db.store, NoVerifier, frame, None)?;
     for (token, cause) in [
         (None, "no internal token"),
         (Some("good"), "the token was refused"),
@@ -205,7 +205,12 @@ async fn the_stand_in_verifier_refuses_every_token_and_logs_why() -> TestResult 
 #[tokio::test]
 async fn a_verified_compute_token_reaches_the_catalog_as_the_statements_owner() -> TestResult {
     let w = world(&[("running", Uuid::new_v4())]).await?;
-    let app = router(&w.db.store, fixed(&w, "compute"), FrameConfig::default())?;
+    let app = router(
+        &w.db.store,
+        fixed(&w, "compute"),
+        FrameConfig::default(),
+        None,
+    )?;
     let (status, body) = call(&app, Some("good"), Some(w.asha)).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     let (status, body) = call(&app, Some("good"), Some(Uuid::new_v4())).await?;
@@ -218,7 +223,12 @@ async fn a_verified_compute_token_reaches_the_catalog_as_the_statements_owner() 
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = call(&app, Some("bad"), Some(w.asha)).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
-    let collector = router(&w.db.store, fixed(&w, "collector"), FrameConfig::default())?;
+    let collector = router(
+        &w.db.store,
+        fixed(&w, "collector"),
+        FrameConfig::default(),
+        None,
+    )?;
     let (status, body) = call(&collector, Some("good"), Some(w.asha)).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     Ok(())
@@ -246,7 +256,7 @@ async fn records_ingest_takes_a_collectors_batch_and_no_compute_token() -> TestR
         ("collector", StatusCode::OK),
         ("compute", StatusCode::FORBIDDEN),
     ] {
-        let app = router(&w.db.store, fixed(&w, kind), FrameConfig::default())?;
+        let app = router(&w.db.store, fixed(&w, kind), FrameConfig::default(), None)?;
         let request = HttpRequest::builder()
             .method("POST")
             .uri("/internal/compute/v1/records:ingest")
@@ -271,7 +281,12 @@ async fn records_ingest_takes_a_collectors_batch_and_no_compute_token() -> TestR
 #[tokio::test]
 async fn nothing_outside_the_root_is_served() -> TestResult {
     let w = world(&[]).await?;
-    let app = router(&w.db.store, fixed(&w, "compute"), FrameConfig::default())?;
+    let app = router(
+        &w.db.store,
+        fixed(&w, "compute"),
+        FrameConfig::default(),
+        None,
+    )?;
     for path in [
         "/internal/compute/v1/icebergs/v1/config",
         "/internal/v1/mcp/statements",
@@ -318,7 +333,7 @@ async fn the_platform_key_set_admits_the_signers_member_token_once_published() -
     let token = signer.compute_internal_token(w.org, w.ws, w.member, SystemTime::now())?;
 
     let keys = PlatformKeys::new();
-    let app = router(&w.db.store, keys.clone(), FrameConfig::default())?;
+    let app = router(&w.db.store, keys.clone(), FrameConfig::default(), None)?;
     let loader = tokio::spawn(keys.clone().run_every(
         w.db.store.clone(),
         Duration::from_secs(3600),

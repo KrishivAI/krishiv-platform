@@ -264,18 +264,22 @@ pub struct IssuedToken {
     pub scope: Option<String>,
 }
 
-/// `POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
-/// a missing one is answered as the RFC says; a field not named here is ignored.
+/// `POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3, 4.4 and 6, RFC 8707). Every field may be missing here, so
+/// that a missing one is answered as the RFC says; a field not named here is ignored.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct McpTokenRequest {
-    /// `authorization_code` or `refresh_token`.
+    /// `authorization_code`, `refresh_token` or `client_credentials`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub grant_type: Option<String>,
-    /// The client's id, as registered.
+    /// The client's id, as registered. For `client_credentials`: the client id of an agent's credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub client_id: Option<String>,
+    /// For `client_credentials`: the secret of the agent's credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub client_secret: Option<krishiv_platform_types::Secret>,
     /// The MCP address of the workspace the token is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -307,8 +311,10 @@ pub struct McpToken {
     pub token_type: String,
     /// Seconds until the access token ends.
     pub expires_in: u64,
-    /// Buys the next pair, once.
-    pub refresh_token: krishiv_platform_types::Secret,
+    /// Buys the next pair, once. Absent for `client_credentials`: an agent asks again with its secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub refresh_token: Option<krishiv_platform_types::Secret>,
 }
 
 /// Why no token was issued (RFC 6749 section 5.2).
@@ -717,8 +723,8 @@ pub static MCP_TOKEN: RouteEntry = RouteEntry::new(
 })
 .doc(Doc {
     operation_id: "issue_mcp_token",
-    summary: "Redeems an MCP client's code, or its refresh token, for an access token of one workspace's MCP \
-              address. A refresh token is good once; a second use ends the sign-in.",
+    summary: "Redeems an MCP client's code, its refresh token or an agent's credential for an access token of one \
+              workspace's MCP address. A refresh token is good once; a second use ends the sign-in.",
     request: Some(schema::<McpTokenRequest>),
     answers: &[Answer::json(200, "The tokens.", schema::<McpToken>)],
 });

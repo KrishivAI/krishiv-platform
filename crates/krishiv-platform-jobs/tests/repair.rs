@@ -168,9 +168,17 @@ async fn a_repair_runs_what_failed_and_what_follows_it_and_keeps_the_rest() -> T
     step(&db, &[("a", End::Succeeded), ("z", End::Succeeded)]).await?;
     step(&db, &[("b", failed())]).await?;
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    let mut conn = db.connect_admin().await?;
+    sqlx::query("UPDATE runs SET logs_removed_at = now()")
+        .execute(&mut conn)
+        .await?;
 
     let body = repaired(&db, w, Value::Null).await?;
-    let mut conn = db.connect_admin().await?;
+    // The repaired run writes logs again, so they are due again once it is old.
+    let removed: Vec<bool> = sqlx::query_scalar("SELECT logs_removed_at IS NOT NULL FROM runs")
+        .fetch_all(&mut conn)
+        .await?;
+    assert_eq!(removed, [false]);
     let records: Vec<String> = sqlx::query_scalar(
         "SELECT concat_ws(' ', action, outcome, object_kind) FROM audit_records WHERE action = 'run.repair'",
     )

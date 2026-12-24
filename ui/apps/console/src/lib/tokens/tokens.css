@@ -49,3 +49,44 @@
     min-width: 9rem;
   }
 }
+/* Trust rules: every cell wraps before the table grows past the page; a claim breaks where it must. */
+@media (min-width: 768px) {
+  .t-rules th,
+  .k-grid.t-rules td.t-wrap {
+    white-space: normal;
+    min-width: 5rem;
+  }
+  .k-grid.t-rules td.t-claims {
+    min-width: 9rem;
+  }
+  /* A row of several lines keeps clear of the lines between rows. */
+  .k-grid.t-rules td {
+    padding-block: var(--space-2);
+  }
+  .t-rules .t-form-actions {
+    flex-wrap: wrap;
+  }
+}
+@media (min-width: 1280px) {
+  .t-rules .t-form-actions {
+    flex-wrap: nowrap;
+  }
+}
+.k-grid td.t-claims {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* An address has no space to break at. */
+.t-issuer {
+  overflow-wrap: anywhere;
+  font-weight: normal;
+}
+.t-claims ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A help text may hold a path or a command with no space to break at. */
+.t-form .help {
+  overflow-wrap: anywhere;
+}

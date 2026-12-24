@@ -5,9 +5,11 @@
 # (.github/scripts/k8s-smoke.sh, the same script a local kind cluster runs). GitHub-hosted only: a cluster
 # never starts on vps2's shared runners, and a fork's pull request runs here like ours.
 # Not a required check yet: it joins `gates-ready` with J20's journeys.
+# A draft pull request skips the job; marking it ready for review starts it.
 name: kubernetes
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - charts/**
       - crates/krishiv-operator/**
@@ -33,6 +35,7 @@ concurrency:
 
 jobs:
   kind-smoke:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

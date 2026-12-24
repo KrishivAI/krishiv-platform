@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Role, Verb};
 use krishiv_platform_access::grant_read::principal_refs;
 use krishiv_platform_access::grant_routes::principal_party;
+use krishiv_platform_access::policy::read::applied;
 use krishiv_platform_access::purge::direct_grants;
 use krishiv_platform_access::read::{Read, lock_permissions, lock_principal, read_workspace_in};
 use krishiv_platform_api::Caller;
@@ -60,6 +61,20 @@ impl TrashGate for TrashGrants {
         ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<BTreeMap<Uuid, i64>, StoreError>> {
         Box::pin(direct_grants(tx, caller.org_id, workspace, ids))
+    }
+
+    fn policed<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+        path: &'a [Step],
+        foreign: bool,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, StoreError>> {
+        Box::pin(async move {
+            let nodes = nodes(workspace, path, foreign);
+            applied(tx, workspace, caller.principal_id, &nodes).await
+        })
     }
 
     fn names<'a>(
@@ -127,13 +142,35 @@ pub(crate) fn node_kind(kind: SecurableKind) -> Option<NodeKind> {
     })
 }
 
+fn root(workspace: Uuid) -> Node {
+    Node {
+        kind: NodeKind::Workspace,
+        id: workspace.to_string(),
+        owner: None,
+    }
+}
+
+/// The nodes from the workspace down `steps`, without a last step whose kind the access model does not know;
+/// `foreign` says the catalog is a foreign one.
+fn nodes(workspace: Uuid, steps: &[Step], foreign: bool) -> Vec<Node> {
+    let mut nodes: Vec<Node> = std::iter::once(root(workspace))
+        .chain(steps.iter().map_while(|step| {
+            node_kind(step.kind).map(|kind| Node {
+                kind,
+                id: step.id.to_string(),
+                owner: Some(step.owner),
+            })
+        }))
+        .collect();
+    if foreign && let Some(catalog) = nodes.get_mut(1) {
+        catalog.kind = NodeKind::ForeignCatalog;
+    }
+    nodes
+}
+
 impl Rights {
     fn root(&self) -> Node {
-        Node {
-            kind: NodeKind::Workspace,
-            id: self.workspace.to_string(),
-            owner: None,
-        }
+        root(self.workspace)
     }
 
     fn decide(&self, path: &[Node], verb: Verb) -> Outcome {
@@ -142,15 +179,7 @@ impl Rights {
 
     /// The nodes from the workspace down `steps`, without a last step whose kind the access model does not know.
     fn path(&self, steps: &[Step]) -> Vec<Node> {
-        std::iter::once(self.root())
-            .chain(steps.iter().map_while(|step| {
-                node_kind(step.kind).map(|kind| Node {
-                    kind,
-                    id: step.id.to_string(),
-                    owner: Some(step.owner),
-                })
-            }))
-            .collect()
+        nodes(self.workspace, steps, false)
     }
 }
 
@@ -178,10 +207,7 @@ impl TrashRights for Rights {
     }
 
     fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool {
-        let mut nodes = self.path(path);
-        if foreign && let Some(catalog) = nodes.get_mut(1) {
-            catalog.kind = NodeKind::ForeignCatalog;
-        }
+        let nodes = nodes(self.workspace, path, foreign);
         let verb = match need {
             // The last step's kind has no word in the access model: `nodes` ends at what it lies in.
             _ if nodes.len() <= path.len() => Verb::Manage,

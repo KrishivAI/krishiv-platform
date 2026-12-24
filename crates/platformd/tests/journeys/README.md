@@ -29,7 +29,7 @@ A failing step is an issue for the owner of the PR in its row.
 | 1 | A service identity gets a token the API accepts | ID-1 |
 | 2 | The Python SDK lists the workspaces with that token | SD-1 |
 | 3 | A SQL job with a cron schedule is created through the SDK | JB-1 (passes through the API); SD-1 (the SDK) |
-| 4 | A manual run succeeds; history and logs are readable | JB-1 (the logs are not built yet) |
+| 4 | A manual run succeeds; history and logs are readable | JB-1 |
 | 5 | A failing task retries, then a repair run fixes it | JB-1 |
 | 6 | A job that keeps failing pauses itself | JB-1 (CG-2) |
 | 7 | Every run is audited as the service identity | JB-1 with ID-1 (a scheduled run is recorded as the scheduler's) |
@@ -82,6 +82,8 @@ A failing step is an issue for the owner of the PR in its row.
 | 8 | the console's run view shows the deployed job's run | JP-1 |
 | 9 | after a change and a deploy, `krishiv rollback` restores the previous definition | cli |
 | 10 | `krishiv dev` and `krishiv test` on a branch change nothing in main and the branch is deleted after | cli branches |
+
+The J-DEV steps are the command line's. The upload, a plan and the reads of a target that the commands will call run today in a test without a number (`jdev_projects_as_code.rs`).
 
 ## J14 Scheduled job (checkpoint Sat 01-16)
 

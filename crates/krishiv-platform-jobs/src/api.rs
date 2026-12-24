@@ -229,6 +229,30 @@ pub struct Attempt {
     pub ended_at: Option<String>,
 }
 
+/// One line of a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct LogLine {
+    /// The offset after it: where the next line starts.
+    pub offset: u64,
+    /// The line as it was stored, a JSON object as text.
+    pub line: String,
+}
+
+/// `GET /runs/{run}/logs` without `follow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct LogPage {
+    /// The lines, in the order of the log.
+    pub items: Vec<LogLine>,
+    /// The `after` of the next page.
+    pub next_after: u64,
+    /// The repair pass of the attempt whose log it is.
+    pub repair_pass: u32,
+    /// The attempt in the pass.
+    pub attempt: u32,
+    /// The attempt has ended and no line follows.
+    pub ended: bool,
+}
+
 /// One move in `GET /runs/{run}/events`, the run's timeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct RunEvent {

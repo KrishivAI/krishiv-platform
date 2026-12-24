@@ -18,8 +18,10 @@
 //! with `overlap_outcome = 'queued'`; Dispatch holds it back.
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_store::records::audit::{Party, PrincipalKind};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -376,6 +378,9 @@ struct JobOf {
     name: String,
     version_id: Uuid,
     run_as: Uuid,
+    /// The run-as principal's kind and name; `None` when it has no row.
+    run_as_kind: Option<String>,
+    run_as_name: Option<String>,
     definition: JobDefinition,
 }
 
@@ -383,9 +388,11 @@ impl JobOf {
     /// The job with its current version; `None` when the version is missing or this release cannot read it.
     async fn read(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<Option<Self>, StoreError> {
         let row = sqlx::query(
-            "SELECT j.name, j.run_as_principal, v.id, v.definition FROM jobs j \
+            "SELECT j.name, j.run_as_principal, v.id, v.definition, p.kind AS run_as_kind, p.name AS run_as_name \
+             FROM jobs j \
              JOIN job_versions v ON v.org_id = j.org_id AND v.workspace_id = j.workspace_id \
                                 AND v.id = j.current_version_id \
+             LEFT JOIN principals p ON p.org_id = j.org_id AND p.id = j.run_as_principal \
              WHERE j.org_id = $2 AND j.workspace_id = $3 AND j.id = $1",
         )
         .bind(key.job_id)
@@ -401,8 +408,23 @@ impl JobOf {
             name: row.try_get("name")?,
             version_id: row.try_get("id")?,
             run_as: row.try_get("run_as_principal")?,
+            run_as_kind: row.try_get("run_as_kind")?,
+            run_as_name: row.try_get("run_as_name")?,
             definition,
         }))
+    }
+
+    /// The kind of the run-as principal, and the id a record names it by.
+    fn run_as_party(&self) -> (PrincipalKind, String) {
+        let service = || ServicePrincipalId::from_uuid(self.run_as).to_string();
+        match self.run_as_kind.as_deref() {
+            Some("service") => (PrincipalKind::Service, service()),
+            Some("agent") => (PrincipalKind::Agent, service()),
+            _ => (
+                PrincipalKind::Person,
+                PersonId::from_uuid(self.run_as).to_string(),
+            ),
+        }
     }
 
     /// Inserts the run of one fire: `queued` with its root attempts, or `skipped`. `None` when this fire has its run
@@ -458,7 +480,13 @@ impl JobOf {
                 &self.definition,
             )
             .await?;
-            record::fired(tx, key, &self.name, id).await?;
+            let (kind, run_as) = self.run_as_party();
+            let run_as = Party {
+                id: &run_as,
+                name: self.run_as_name.as_deref(),
+                kind,
+            };
+            record::fired(tx, key, &self.name, run_as, id).await?;
         }
         event(tx, key, id, "run.state", detail).await?;
         Ok(Some(id))

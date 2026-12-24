@@ -1,0 +1,1 @@
+- Added: the console has a page for governed tags (a workspace's labels with a fixed list of values), and a page for each tag that lists the data it is on and puts it on, changes it or takes it off. Saving a tag keeps the values someone else added in the meantime, and does not replace a description they wrote before you have seen it.

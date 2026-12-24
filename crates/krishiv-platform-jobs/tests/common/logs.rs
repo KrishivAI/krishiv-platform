@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! A log store in memory.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, Wrote};
+
+/// Every log's chunks by their starts.
+#[derive(Debug, Default)]
+pub(crate) struct MemoryLogs(Mutex<HashMap<LogKey, BTreeMap<u64, Vec<u8>>>>);
+
+impl MemoryLogs {
+    fn lock(&self) -> MutexGuard<'_, HashMap<LogKey, BTreeMap<u64, Vec<u8>>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The whole log.
+    pub(crate) fn text(&self, key: &LogKey) -> String {
+        let bytes = self.lock().get(key).map_or_else(Vec::new, |chunks| {
+            chunks.values().flatten().copied().collect()
+        });
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+impl LogStore for MemoryLogs {
+    fn chunks<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        Box::pin(async move {
+            Ok(self.lock().get(key).map_or_else(Vec::new, |chunks| {
+                chunks
+                    .iter()
+                    .map(|(start, body)| Chunk {
+                        start: *start,
+                        size: body.len() as u64,
+                    })
+                    .collect()
+            }))
+        })
+    }
+
+    fn read<'a>(&'a self, key: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            let logs = self.lock();
+            Ok(logs
+                .get(key)
+                .and_then(|chunks| chunks.get(&start))
+                .cloned()
+                .unwrap_or_default())
+        })
+    }
+
+    fn write<'a>(&'a self, key: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async move {
+            let mut logs = self.lock();
+            let chunks = logs.entry(key.clone()).or_default();
+            if chunks.contains_key(&start) {
+                return Ok(Wrote::Exists);
+            }
+            chunks.insert(start, body);
+            Ok(Wrote::Written)
+        })
+    }
+}

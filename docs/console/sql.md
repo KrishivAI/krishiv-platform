@@ -12,6 +12,11 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 
 ## Write a query
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/console/sql/editor-dark.png">
+  <img src="../assets/console/sql/editor-light.png" alt="The SQL editor. The Catalog pane is on the left. A query that counts customers by region is above its result of five rows, and the compute picker is beside Run.">
+</picture>
+
 - `Ctrl Enter` (`Cmd Enter` on a Mac) or **Run** runs the statement. With text selected, only the selection runs.
 - The text is saved to **My files** two seconds after your last keystroke. A new query becomes `Untitled.sql`, or
   `Untitled 2.sql` and on while the name is taken.

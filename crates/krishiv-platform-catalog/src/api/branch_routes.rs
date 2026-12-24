@@ -464,6 +464,7 @@ impl BranchRoutes {
                     workspace: from.workspace,
                     action: denied.action,
                     privilege: denied.privilege,
+                    policies: &[],
                     party: &denied.party,
                     kind: denied.kind,
                     id: &denied.id,

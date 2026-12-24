@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* Approvals: the operation over the agent's own words, and the payload, which wraps so that none of it is off to the
+   side of what a person reads before approving. */
+.k-grid td.ap-change {
+  min-width: 16rem;
+}
+/* Every column stays on the screen: long names, ids and times wrap in their own cells. */
+.k-grid td.ap-change,
+.k-grid td.ap-id,
+.k-grid td.ap-time {
+  padding-block: var(--space-2);
+  white-space: normal;
+}
+.ap-words {
+  display: block;
+  color: var(--muted);
+  font-weight: normal;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ap-id {
+  overflow-wrap: anywhere;
+}
+.k-grid td.ap-id {
+  min-width: 6rem;
+}
+/* On a phone the column's name stands before the value: it keeps its width, the value wraps. */
+.k-grid td.ap-id::before {
+  flex: none;
+  overflow-wrap: normal;
+}
+.ap-payload {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* A tablet beside the icon rail. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .k-grid td.ap-change {
+    min-width: 11rem;
+  }
+}

@@ -16,6 +16,7 @@ export const SERVICE_PRINCIPAL_EVENTS = [
   "service_principal.delete",
 ] as const;
 export const SERVICE_TOKEN_EVENTS = ["token.create", "token.delete"] as const;
+export const TRUST_RULE_EVENTS = ["trust_rule.create", "trust_rule.delete"] as const;
 
 /** The ones whose name holds the search text (any case, spaces at the ends ignored). */
 export function filterByName(all: readonly ServicePrincipal[], search: string): ServicePrincipal[] {

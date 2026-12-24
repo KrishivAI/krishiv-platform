@@ -1,0 +1,1 @@
+- Fixed: Narrowing the window on the Files page no longer makes the page scroll sideways for a moment.

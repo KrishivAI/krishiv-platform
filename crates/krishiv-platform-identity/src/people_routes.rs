@@ -66,6 +66,8 @@ use crate::people::{self, After};
 use crate::person::{self, Refused};
 use crate::routes::{AuthApi, internal, store_failure};
 
+pub use krishiv_platform_store::ways_in::ADMINS_WOULD_LOSE_ACCESS;
+
 /// The class of `409` when a person who is not deactivated has the address.
 pub const PERSON_EMAIL_TAKEN: &str = "KRISHIV_PERSON_EMAIL_TAKEN";
 
@@ -204,6 +206,23 @@ fn refusal(refused: Refused) -> HttpError {
         )
         .with_class(LAST_ADMIN, None)
         .with_hint("Make another person an organization admin first."),
+        Refused::NoWayIn(id, name) => {
+            let mut facts = serde_json::Map::new();
+            facts.insert(
+                "admins".to_owned(),
+                serde_json::json!([{ "id": PersonId::from_uuid(id).to_string(), "name": name }]),
+            );
+            ApiError::new(
+                ErrorCode::Conflict,
+                "The person would be an organization admin with no way to sign in; `details.admins` names them.",
+            )
+            .with_class(ADMINS_WOULD_LOSE_ACCESS, None)
+            .with_facts(facts)
+            .with_hint(
+                "Take their organization admin role away first. Once they are active, reset their sign-in; when \
+                 they have signed in again, give the role back.",
+            )
+        }
         Refused::ReassignSelf => reassign_refused(
             REASSIGN_SELF,
             "The new owner is the person being deactivated.",
@@ -744,7 +763,8 @@ fn object_id(kind: &str, id: Uuid) -> String {
 
 /// `POST /api/v1/org/people/{person}:reactivate`: a deactivated person is `active` again ([`person::reactivate`]);
 /// their old sessions and tokens stay deleted. Any other state is answered as it is, with no record. An address
-/// another person took meanwhile is `409` [`PERSON_EMAIL_TAKEN`].
+/// another person took meanwhile is `409` [`PERSON_EMAIL_TAKEN`], and an organization admin who would have no way to
+/// sign in is `409` [`ADMINS_WOULD_LOSE_ACCESS`].
 async fn reactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,

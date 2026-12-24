@@ -1,0 +1,2 @@
+- Fixed: a catalog's, a schema's and a table's page in the console name the owner instead of showing an id.
+- Fixed: Home says at once that the sample data is loaded, with its query, instead of offering to load it again.

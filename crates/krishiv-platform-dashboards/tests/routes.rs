@@ -13,6 +13,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, Idempotency};
+use krishiv_platform_api::project_kind::ProjectKind;
 use krishiv_platform_api::statement_start::{
     StartFuture, StartStatement, StartStatements, StatementStarts,
 };
@@ -21,7 +22,10 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_dashboards::alert_api;
 use krishiv_platform_dashboards::alert_routes::mount_alerts;
+use krishiv_platform_dashboards::document::Dashboard;
+use krishiv_platform_dashboards::kinds::{AlertKind, DocumentKind};
 use krishiv_platform_dashboards::routes::{Dashboards, entries, mount};
+use krishiv_platform_dashboards::saved_query::SavedQuery;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_testkit::TestDb;
@@ -39,6 +43,8 @@ use uuid::Uuid;
 mod alerts;
 #[path = "routes/evaluate.rs"]
 mod evaluate;
+#[path = "routes/managed.rs"]
+mod managed;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -560,6 +566,42 @@ async fn a_list_pages_by_name_and_keeps_its_filters() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_export_is_a_spec_that_the_projects_check_takes_unchanged() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let queries = make(&app, &f.path("saved-queries"), "revenue", query("SELECT 1")).await?;
+    let boards = make(
+        &app,
+        &f.path("dashboards"),
+        "sales",
+        board("Sales", "revenue"),
+    )
+    .await?;
+    for (kind, uri, address) in [
+        (
+            &DocumentKind::<SavedQuery>::new() as &dyn ProjectKind,
+            format!("{}/{}", f.path("saved-queries"), queries.id()),
+            "saved_query/revenue",
+        ),
+        (
+            &DocumentKind::<Dashboard>::new(),
+            format!("{}/{}", f.path("dashboards"), boards.id()),
+            "dashboard/sales",
+        ),
+    ] {
+        let reply = get(&app, &format!("{uri}/export")).await?;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        assert_eq!(reply.body["address"], address);
+        let (_, name) = address.split_once('/').ok_or("no name")?;
+        let managed = kind
+            .check(name, &reply.body["spec"])
+            .map_err(|problems| format!("{address}: {problems:?}"))?;
+        assert_eq!(serde_json::to_value(managed)?, reply.body["spec"]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn another_persons_object_is_absent_and_a_reader_changes_nothing() -> TestResult {
     let f = Fixture::new().await?;
     let mine = app(&f, f.me, &[])?;
@@ -588,7 +630,7 @@ async fn another_persons_object_is_absent_and_a_reader_changes_nothing() -> Test
         let seen = send(&reader, method, path, body, None).await?;
         assert_eq!(seen.status, expected, "{method} {path}: {}", seen.body);
     }
-    for path in ["versions", "versions/1", "diff?from=1"] {
+    for path in ["export", "versions", "versions/1", "diff?from=1"] {
         let absent = get(&stranger, &format!("{uri}/{path}")).await?;
         assert_eq!(absent.status, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(
@@ -677,6 +719,7 @@ async fn another_workspaces_object_is_absent_to_an_admin_too() -> TestResult {
     let uri = format!("{there}/{}", made.id());
     for path in [
         uri.clone(),
+        format!("{uri}/export"),
         format!("{uri}/versions"),
         format!("{uri}/versions/1"),
     ] {

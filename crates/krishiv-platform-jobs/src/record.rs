@@ -6,8 +6,9 @@
 //! **Decisions of this module** *(mine)*: a call that changes nothing (a `PATCH` that is empty or sends the name the
 //! job has, the pause of a paused job, the cancel of a run that is over, a run asked for again under its key) leaves
 //! no record. A delete with `cancel_runs=true` leaves a `run.cancel` record of each run it cancels beside its own,
-//! tied by the support id. A repair leaves one `run.repair` record. A run the Trigger starts is recorded with `actor`
-//! `scheduler` and no principal; a skipped fire is not recorded, it is a row of the run history.
+//! tied by the support id. A repair leaves one `run.repair` record. A run the Trigger starts is recorded with the
+//! principal it runs as and `actor` `scheduler`; a skipped fire is not recorded, it is a row of the run history. What the
+//! platform does to a job or a run by itself (the pause, the cancel of a replaced run) names no principal.
 //!
 //! A refused call's record is the access check's (`krishiv_platform_api::denials`), also for a refusal of a handler here.
 //! An allowed call that then fails (a name already taken, a stale `If-Match`, a limit) leaves one `failed` record: the
@@ -18,7 +19,7 @@ use axum::Extension;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{Caller, HttpError, RouteEntry};
 use krishiv_platform_store::records::audit::{
-    AuditRecord, Change, Object, Outcome, RecordTable, write_held_record,
+    AuditRecord, Change, Object, Outcome, Party, PrincipalKind, RecordTable, write_held_record,
 };
 use krishiv_platform_store::{CrossOrgTx, StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, JobId, PlatformId, RunId, TriggerId};
@@ -147,11 +148,12 @@ pub(crate) async fn auto_paused(
     write_held_record(tx, &record).await.map(drop)
 }
 
-/// Writes the record of the run `run` that the trigger `key` started of the job named `name`.
+/// Writes the record of the run `run` that the trigger `key` started of the job named `name`, as `run_as`.
 pub(crate) async fn fired(
     tx: &mut CrossOrgTx,
     key: &TriggerKey,
     name: &str,
+    run_as: Party<'_, PrincipalKind>,
     run: Uuid,
 ) -> Result<(), StoreError> {
     let job = JobId::from_uuid(key.job_id).to_string();
@@ -169,6 +171,7 @@ pub(crate) async fn fired(
         "job.run",
         Outcome::Allowed,
     );
+    record.principal = Some(run_as);
     record.object = Some(Object {
         kind: "job",
         id: Some(&job),

@@ -3,6 +3,7 @@
 //! Jobs and their runs.
 
 use axum::http::StatusCode;
+use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, Wrote};
 use krishiv_platform_types::{JobId, PlatformId, RunId, WorkspaceId};
 use serde_json::json;
 use uuid::Uuid;
@@ -20,7 +21,31 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/runs/{run}", Class::Jobs),
     ("/api/v1/w/{ws}/runs/{run}/tasks", Class::Jobs),
     ("/api/v1/w/{ws}/runs/{run}/events", Class::Jobs),
+    ("/api/v1/w/{ws}/runs/{run}/logs", Class::Jobs),
 ];
+
+/// A log store in which every attempt's log is one line that names the attempt's workspace.
+#[derive(Debug)]
+pub(crate) struct HolderLogs;
+
+fn holder_line(key: &LogKey) -> Vec<u8> {
+    format!("in {}\n", key.holder.workspace_id).into_bytes()
+}
+
+impl LogStore for HolderLogs {
+    fn chunks<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        let size = holder_line(key).len() as u64;
+        Box::pin(async move { Ok(vec![Chunk { start: 0, size }]) })
+    }
+
+    fn read<'a>(&'a self, key: &'a LogKey, _: u64) -> LogFuture<'a, Vec<u8>> {
+        Box::pin(async move { Ok(holder_line(key)) })
+    }
+
+    fn write<'a>(&'a self, _: &'a LogKey, _: u64, _: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async { Ok(Wrote::Exists) })
+    }
+}
 
 /// Every job and run `GET`: with the caller's own workspace, job and run it answers `200` and shows nothing of the
 /// other side; with the other organization's workspace, or its job or run in the caller's own workspace, it answers
@@ -60,6 +85,7 @@ async fn the_other_organizations_jobs_and_runs_are_absent() -> TestResult {
         let query = match entry.path {
             "/api/v1/w/{ws}/jobs/fires" => "?from=2027-01-01T00:00:00Z&to=2027-01-03T00:00:00Z",
             "/api/v1/w/{ws}/jobs/fires/preview" => "?expression=0%202%20*%20*%20*&time_zone=UTC",
+            "/api/v1/w/{ws}/runs/{run}/logs" => "?task=load",
             _ => "",
         };
         let by_id = entry.path.contains("{job}") || entry.path.contains("{run}");
@@ -76,6 +102,12 @@ async fn the_other_organizations_jobs_and_runs_are_absent() -> TestResult {
             let (status, own) = w.send(me, "GET", &uri, None).await?;
             assert_eq!(status, StatusCode::OK, "GET {uri}: {own}");
             assert!(leaks(&own, other).is_empty(), "GET {uri}: {own}");
+            if entry.path.ends_with("/logs") {
+                assert!(
+                    own.to_string().contains(&me.ws.to_string()),
+                    "GET {uri}: {own}"
+                );
+            }
             assert!(!own.to_string().contains(&theirs.0), "GET {uri}: {own}");
             assert!(!own.to_string().contains(&theirs.1), "GET {uri}: {own}");
             let mut absent = vec![(
@@ -100,6 +132,6 @@ async fn the_other_organizations_jobs_and_runs_are_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 9, "the job and run GETs served");
+    assert_eq!(tested, 10, "the job and run GETs served");
     Ok(())
 }

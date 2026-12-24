@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The writer over a store in memory that fails, loses answers and is written by others.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::*;
+use crate::outcome::Failure;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[derive(Debug, Default)]
+struct Stored {
+    chunks: BTreeMap<u64, Vec<u8>>,
+    /// Stored before the test: a size without bytes.
+    before: u64,
+    /// The next calls that fail and do nothing.
+    refuses: u32,
+    /// The next writes that store and whose answer is lost.
+    silent: u32,
+    /// Written by another copy just before the next write.
+    ahead: Vec<u8>,
+    hangs: bool,
+    lists: u32,
+}
+
+#[derive(Debug, Default)]
+struct Memory(Mutex<Stored>);
+
+impl Memory {
+    fn lock(&self) -> MutexGuard<'_, Stored> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn call(&self) -> Result<MutexGuard<'_, Stored>, LogStoreError> {
+        let mut stored = self.lock();
+        if stored.refuses > 0 {
+            stored.refuses -= 1;
+            return Err(LogStoreError("refused".to_owned()));
+        }
+        Ok(stored)
+    }
+
+    fn starts(&self) -> Vec<u64> {
+        self.lock().chunks.keys().copied().collect()
+    }
+
+    /// The `message` of every stored line.
+    fn messages(&self) -> Result<Vec<String>, serde_json::Error> {
+        self.lock()
+            .chunks
+            .values()
+            .flatten()
+            .copied()
+            .collect::<Vec<u8>>()
+            .split_inclusive(|b| *b == b'\n')
+            .map(|line| {
+                serde_json::from_slice::<Value>(line)
+                    .map(|v| v["message"].as_str().unwrap_or_default().to_owned())
+            })
+            .collect()
+    }
+}
+
+impl LogStore for Memory {
+    fn chunks<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        Box::pin(async move {
+            let mut stored = self.call()?;
+            stored.lists += 1;
+            let before = (stored.before > 0).then_some(Chunk {
+                start: 0,
+                size: stored.before,
+            });
+            let written = stored.chunks.iter().map(|(start, body)| Chunk {
+                start: *start,
+                size: body.len() as u64,
+            });
+            Ok(before.into_iter().chain(written).collect())
+        })
+    }
+
+    fn read<'a>(&'a self, _: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
+        Box::pin(async move { Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default()) })
+    }
+
+    fn write<'a>(&'a self, _: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async move {
+            if self.lock().hangs {
+                std::future::pending::<()>().await;
+            }
+            let mut stored = self.call()?;
+            let ahead = std::mem::take(&mut stored.ahead);
+            if !ahead.is_empty() {
+                stored.chunks.insert(start, ahead);
+            }
+            if stored.chunks.contains_key(&start) {
+                return Ok(Wrote::Exists);
+            }
+            stored.chunks.insert(start, body);
+            if stored.silent > 0 {
+                stored.silent -= 1;
+                return Err(LogStoreError("no answer".to_owned()));
+            }
+            Ok(Wrote::Written)
+        })
+    }
+}
+
+fn log(store: &Memory) -> TaskLog<'_> {
+    let key = LogKey {
+        holder: Holder {
+            org_id: Uuid::from_u128(1),
+            workspace_id: Uuid::from_u128(2),
+        },
+        attempt: AttemptKey {
+            run_id: Uuid::from_u128(3),
+            task_key: "a".to_owned(),
+            repair_pass: 0,
+            attempt: 1,
+        },
+    };
+    TaskLog::new(Some(store), key)
+}
+
+fn info(message: &str) -> Line<'_> {
+    Line {
+        level: "info",
+        message,
+        ..Line::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lines_are_stored_while_the_task_runs_and_the_last_ones_before_its_end() -> TestResult {
+    let store = Memory::default();
+    let log = log(&store);
+    log.beside(async {
+        log.line(&info("one"));
+        sleep(FLUSH_EVERY * 3 / 2).await;
+        assert_eq!(store.messages().ok(), Some(vec!["one".to_owned()]));
+        log.line(&info("two"));
+    })
+    .await;
+    let why = Failure {
+        class: "DIVIDE_BY_ZERO".to_owned(),
+        message: "why".to_owned(),
+    };
+    log.close(&End::Failed(why), CLOSE_WITHIN).await;
+    assert_eq!(store.messages()?, ["one", "two", "why"]);
+    // The second chunk is named by the length of the first; the log was listed once.
+    let first = store.lock().chunks[&0].len() as u64;
+    assert_eq!(store.starts(), [0, first]);
+    assert_eq!(store.lock().lists, 1);
+    let last: Value = serde_json::from_slice(
+        store.lock().chunks[&first]
+            .split(|b| *b == b'\n')
+            .nth(1)
+            .ok_or("no last line")?,
+    )?;
+    assert_eq!(last["level"], "error");
+    assert_eq!(last["source"], "platform");
+    assert_eq!(last["error_class"], "DIVIDE_BY_ZERO");
+    assert!(last["time"].is_string() && last.get("sql").is_none());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_that_takes_over_goes_on_at_the_end_and_steps_behind_the_other_chunk() -> TestResult
+{
+    let store = Memory::default();
+    let first = log(&store);
+    first.line(&info("one"));
+    first.store_waiting().await?;
+    let second = log(&store);
+    second.line(&info("two"));
+    // The first copy still writes when the second one does.
+    store.lock().ahead = text(&info("late"));
+    second.store_waiting().await?;
+    assert_eq!(store.messages()?, ["one", "late", "two"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_whose_answer_is_lost_is_not_stored_twice() -> TestResult {
+    let store = Memory::default();
+    let log = log(&store);
+    log.line(&info("one"));
+    store.lock().silent = 1;
+    assert!(log.store_waiting().await.is_err());
+    // More lines came since: only they are written.
+    log.line(&info("two"));
+    log.store_waiting().await?;
+    assert_eq!(store.messages()?, ["one", "two"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_store_that_fails_or_hangs_costs_no_line_and_no_task() -> TestResult {
+    let store = Memory::default();
+    store.lock().refuses = 2;
+    let kept = log(&store);
+    let done = kept
+        .beside(async {
+            kept.line(&info("one"));
+            sleep(FLUSH_EVERY * 7 / 2).await;
+            7
+        })
+        .await;
+    assert_eq!(done, 7);
+    assert_eq!(store.messages()?, ["one"]);
+
+    store.lock().hangs = true;
+    let started = tokio::time::Instant::now();
+    kept.close(&End::Succeeded, Duration::from_secs(60)).await;
+    assert_eq!(started.elapsed(), CLOSE_WITHIN);
+    assert_eq!(store.messages()?, ["one"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn chunks_end_at_a_line_and_a_longer_line_is_cut() -> TestResult {
+    let store = Memory::default();
+    let log = log(&store);
+    let half = "x".repeat(CHUNK_BYTES * 2 / 3);
+    log.line(&info(&half));
+    log.line(&info(&half));
+    log.line(&info(&"y".repeat(CHUNK_BYTES * 3 / 2)));
+    log.store_waiting().await?;
+    let sizes: Vec<usize> = store.lock().chunks.values().map(Vec::len).collect();
+    assert_eq!(sizes.len(), 4, "{sizes:?}");
+    assert!(sizes.iter().all(|s| *s <= CHUNK_BYTES), "{sizes:?}");
+    assert_eq!(sizes[2], CHUNK_BYTES);
+    assert_eq!(store.messages()?.len(), 3);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn lines_past_what_may_wait_are_counted_in_the_log() -> TestResult {
+    let store = Memory::default();
+    let log = log(&store);
+    let long = "x".repeat(CHUNK_BYTES - 200);
+    for _ in 0..10 {
+        log.line(&info(&long));
+    }
+    log.store_waiting().await?;
+    log.line(&info("after"));
+    log.store_waiting().await?;
+    let messages = store.messages()?;
+    assert_eq!(messages.len(), 10);
+    assert_eq!(messages[8..], ["2 lines were not stored", "after"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_log_says_so_once() -> TestResult {
+    let store = Memory::default();
+    store.lock().before = LOG_BYTES - 10;
+    let first = log(&store);
+    first.line(&info("one"));
+    first.store_waiting().await?;
+    first.line(&info("two"));
+    first.close(&End::Succeeded, CLOSE_WITHIN).await;
+    // A copy that takes the attempt over finds it full.
+    let second = log(&store);
+    second.line(&info("three"));
+    second.store_waiting().await?;
+    assert_eq!(
+        store.messages()?,
+        ["the log reached its largest size; later lines are not stored"]
+    );
+    Ok(())
+}

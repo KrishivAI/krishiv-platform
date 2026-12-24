@@ -10,8 +10,10 @@ use std::sync::{Arc, Mutex};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use krishiv_platform_catalog::api::browse;
 use krishiv_platform_catalog::iceberg::address::{CatalogRef, PageToken};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
+use krishiv_platform_catalog::iceberg::gate::Children;
 use krishiv_platform_catalog::iceberg::store::{
     self, CatalogRow, LIST_ROUND, LIST_ROUNDS, SchemaRow, TableRow, WorkspaceLookup, Writer,
 };
@@ -423,7 +425,8 @@ async fn namespace_pages_count_after_the_filter_and_skip_hidden_names() -> TestR
     let visible = |s: &SchemaRow| s.name != "secret";
     let (mut seen, mut after, mut pages) = (Vec::new(), None, 0);
     loop {
-        let page = store::list_schemas(&mut tx, w.catalog, after, 2, &visible).await?;
+        let page =
+            store::list_schemas(&mut tx, w.catalog, after, 2, &Children::All, &visible).await?;
         assert!(page.items.len() <= 2);
         seen.extend(page.items.into_iter().map(|s| s.name));
         pages += 1;
@@ -434,7 +437,7 @@ async fn namespace_pages_count_after_the_filter_and_skip_hidden_names() -> TestR
     assert_eq!(seen, ["a", "b", "c", "d", "e"]);
     assert_eq!(pages, 3, "the last page holds one and ends without a token");
     // A full page with only the hidden `secret` behind it is the last one.
-    let page = store::list_schemas(&mut tx, w.catalog, None, 5, &visible).await?;
+    let page = store::list_schemas(&mut tx, w.catalog, None, 5, &Children::All, &visible).await?;
     assert_eq!((page.items.len(), page.next), (5, None));
     Ok(())
 }
@@ -459,7 +462,7 @@ async fn a_list_reads_in_bounded_rounds() -> TestResult {
 
     // One visible row in the second round is found.
     let one = |s: &SchemaRow| s.name == "s00300";
-    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &one).await?;
+    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &Children::All, &one).await?;
     assert_eq!(
         page.items
             .iter()
@@ -475,15 +478,52 @@ async fn a_list_reads_in_bounded_rounds() -> TestResult {
 
     // None visible within the bound: the page ends empty and without a token.
     let none = |_: &SchemaRow| false;
-    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &none).await?;
+    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &Children::All, &none).await?;
     assert!(page.items.is_empty() && page.next.is_none());
     assert!(page.truncated, "the cut is recorded");
+
+    // A caller who sees two rows, both behind the bound, gets them: one by its id, one as its owner.
+    let me = Uuid::new_v4();
+    sqlx::query("UPDATE schemas SET owner_id = $2 WHERE catalog_id = $1 AND name = 's01049'")
+        .bind(w.catalog)
+        .bind(me)
+        .execute(&mut *tx)
+        .await?;
+    let last: Uuid =
+        sqlx::query_scalar("SELECT id FROM schemas WHERE catalog_id = $1 AND name = 's01050'")
+            .bind(w.catalog)
+            .fetch_one(&mut *tx)
+            .await?;
+    let mine = |s: &SchemaRow| s.owner_id == me || s.id == last;
+    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &Children::All, &mine).await?;
+    assert!(page.items.is_empty() && page.truncated, "the case at hand");
+    let reads = Children::Only {
+        ids: vec![last, Uuid::new_v4()],
+        owner: me,
+    };
+    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &reads, &mine).await?;
+    let names: Vec<_> = page.items.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["s01049", "s01050"]);
+    assert_eq!((page.next, page.truncated), (None, false));
+    // Pages of them go on from the token, and `visible` still decides.
+    let page = store::list_schemas(&mut tx, w.catalog, None, 1, &reads, &mine).await?;
+    let token = page.next.ok_or("a second page")?;
+    let after = Some(PageToken::decode(&token, w.catalog)?.after);
+    let page = store::list_schemas(&mut tx, w.catalog, after, 1, &reads, &mine).await?;
+    assert_eq!(page.items.first().map(|s| s.id), Some(last));
+    assert_eq!(page.next, None);
+    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &reads, &none).await?;
+    assert!(page.items.is_empty() && !page.truncated);
+    // Nothing to read is a complete answer, not a cut one.
+    let page = store::list_schemas(&mut tx, w.catalog, None, 10, &Children::None, &all).await?;
+    assert!(page.items.is_empty() && page.next.is_none() && !page.truncated);
 
     // Every row visible: full pages, and the last one ends without a token.
     let mut after = None;
     let mut count = 0;
     loop {
-        let page = store::list_schemas(&mut tx, w.catalog, after, 1_000, &all).await?;
+        let page =
+            store::list_schemas(&mut tx, w.catalog, after, 1_000, &Children::All, &all).await?;
         assert!(!page.truncated);
         count += page.items.len();
         let Some(token) = page.next else { break };
@@ -505,7 +545,7 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
     let catalog = w.catalog("acme").await?;
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let page = store::list_tables(&mut tx, sales.id, None, None, 10, &all).await?;
+    let page = store::list_tables(&mut tx, sales.id, None, None, 10, &Children::All, &all).await?;
     let names: Vec<_> = page.items.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
@@ -514,8 +554,23 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
     );
     assert!(page.next.is_none());
     let hidden = |t: &TableRow| t.name != "ext";
-    let page = store::list_tables(&mut tx, sales.id, None, None, 10, &hidden).await?;
+    let page =
+        store::list_tables(&mut tx, sales.id, None, None, 10, &Children::All, &hidden).await?;
     assert_eq!(page.items.len(), 1);
+
+    let stranger = Uuid::new_v4();
+    for (ids, owner, listed) in [
+        (vec![external], stranger, vec!["ext"]),
+        (Vec::new(), stranger, Vec::new()),
+        (Vec::new(), w.owner, vec!["ext", "orders"]),
+    ] {
+        let reads = Children::Only { ids, owner };
+        let page = store::list_tables(&mut tx, sales.id, None, None, 10, &reads, &all).await?;
+        let names: Vec<_> = page.items.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, listed, "{reads:?}");
+    }
+    let page = store::list_tables(&mut tx, sales.id, None, None, 10, &Children::None, &all).await?;
+    assert!(page.items.is_empty() && !page.truncated);
 
     let orders = store::find_table(&mut tx, sales.id, "ORDERS")
         .await?
@@ -757,5 +812,131 @@ async fn a_managed_catalog_is_made_once_by_name_key_and_never_reserved() -> Test
         );
     }
     tx.rollback().await?;
+    Ok(())
+}
+
+/// A schema `big` with 20,000 tables, in a catalog with 20,000 more schemas.
+async fn many_rows(w: &Ws) -> Result<Uuid, Box<dyn Error>> {
+    const ROWS: i32 = 20_000;
+    let schema = namespace(w, "big").await?.id;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         SELECT $1, $2, gen_random_uuid(), $3, 's' || n, 's' || n, $4, $4 FROM generate_series(1, $5) n",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.catalog)
+    .bind(w.owner)
+    .bind(ROWS)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "WITH o AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                         owner_id, created_by) \
+                    SELECT $1, $2, gen_random_uuid(), $3, 'table', 'relation', 't' || n, 't' || n, $4, $4 \
+                    FROM generate_series(1, $5) n RETURNING id) \
+         INSERT INTO tables (org_id, workspace_id, object_id, format, location, metadata_location, managed, created_by) \
+         SELECT $1, $2, id, 'iceberg', 's3://b/' || id, 's3://b/' || id || '/m.json', true, $4 FROM o",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(w.owner)
+    .bind(ROWS)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query("ANALYZE schemas, objects, tables")
+        .execute(&mut admin)
+        .await?;
+    Ok(schema)
+}
+
+/// The lists of schemas and of a schema's objects, of the Iceberg REST catalog and of the Platform API, read a page
+/// from their index in its order: no list reads and sorts every name of its parent.
+#[tokio::test]
+async fn the_lists_are_served_in_order_by_their_indexes() -> TestResult {
+    let w = workspace().await?;
+    let schema = many_rows(&w).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    // The first page and one from the middle of the names.
+    for after in [None, Some("5")] {
+        let mut plans = Vec::new();
+        for (sql, parent, prefix, index) in [
+            (store::LIST_SCHEMAS, w.catalog, "s", "schemas_list"),
+            (store::LIST_TABLES, schema, "t", "objects_list"),
+        ] {
+            let explain = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+                .bind(parent)
+                .bind(after.map(|key| format!("{prefix}{key}")))
+                .bind(LIST_ROUND);
+            let explain = if sql == store::LIST_TABLES {
+                explain.bind(None::<Uuid>)
+            } else {
+                explain
+            };
+            let plan: Vec<String> = explain.fetch_all(&mut *tx).await?;
+            plans.push((index, plan.join("\n")));
+        }
+        for (sql, parent, prefix, index) in [
+            (browse::LIST_SCHEMAS, w.catalog, "s", "schemas_list"),
+            (browse::LIST_OBJECTS, schema, "t", "objects_list"),
+        ] {
+            let plan: Vec<String> =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+                    .bind(parent)
+                    .bind(None::<String>)
+                    .bind(after.map(|key| format!("{prefix}{key}")))
+                    .bind(after.map(|_| Uuid::nil()))
+                    .bind(1_001_i64)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            plans.push((index, plan.join("\n")));
+        }
+        for (index, plan) in plans {
+            assert!(
+                plan.contains(index),
+                "{index} is not used after {after:?}:\n{plan}"
+            );
+            assert!(!plan.contains("Sort"), "a sort after {after:?}:\n{plan}");
+        }
+    }
+    Ok(())
+}
+
+/// A list for a caller who sees few of many rows finds them by id and by owner, without reading the others.
+#[tokio::test]
+async fn a_filtered_list_reads_by_id_and_by_owner() -> TestResult {
+    let w = workspace().await?;
+    let schema = many_rows(&w).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let ids = vec![Uuid::new_v4(), Uuid::new_v4()];
+    let schemas: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN {}",
+        store::LIST_ONLY_SCHEMAS
+    )))
+    .bind(w.catalog)
+    .bind(None::<String>)
+    .bind(LIST_ROUND)
+    .bind(&ids)
+    .bind(Uuid::new_v4())
+    .fetch_all(&mut *tx)
+    .await?;
+    let tables: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN {}",
+        store::LIST_ONLY_TABLES
+    )))
+    .bind(schema)
+    .bind(None::<String>)
+    .bind(LIST_ROUND)
+    .bind(None::<Uuid>)
+    .bind(&ids)
+    .bind(Uuid::new_v4())
+    .fetch_all(&mut *tx)
+    .await?;
+    for (index, plan) in [("schemas_owner", schemas), ("objects_owner", tables)] {
+        let plan = plan.join("\n");
+        assert!(plan.contains(index), "{index} is not used:\n{plan}");
+    }
     Ok(())
 }

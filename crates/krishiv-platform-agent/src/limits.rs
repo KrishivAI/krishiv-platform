@@ -26,7 +26,7 @@ pub const AMOUNT_MAX: u64 = (1 << 53) - 1;
 pub const SECONDS_MAX: u64 = 365 * 24 * 60 * 60;
 
 /// The period of a scan budget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BudgetPeriod {
     /// An hour.
@@ -36,8 +36,8 @@ pub enum BudgetPeriod {
 }
 
 /// The limits of an agent, or a workspace's defaults. `None`: not set here.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Limits {
     /// Queries at once on one compute.
     pub max_concurrent: Option<u64>,

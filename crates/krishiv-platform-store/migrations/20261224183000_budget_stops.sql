@@ -163,7 +163,7 @@ END
 $fn$;
 
 -- A diagnosis may name a budget as its cause. The check is NOT VALID so that no partition is read under this lock;
--- 20261224110150 validates it.
+-- 20261224183100 validates it.
 ALTER TABLE query_diagnoses DROP CONSTRAINT query_diagnoses_cause_check;
 ALTER TABLE query_diagnoses
     ADD CONSTRAINT query_diagnoses_cause_check CHECK (

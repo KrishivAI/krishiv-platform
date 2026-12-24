@@ -10,6 +10,7 @@ import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
+import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
 export const ME = {
   id: "m-1",
@@ -666,6 +667,40 @@ export const SERVICE_TOKENS = {
   ],
 };
 
+/** Two rules of `ci-deploy`: a GitHub branch, used, and a cluster's workload with pasted keys and no end. */
+export const TRUST_RULES = {
+  items: [
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3ca",
+      provider: "github",
+      issuer: "https://token.actions.githubusercontent.com",
+      claims: { repository_id: "702913345", repository_owner_id: "1843201", ref: "refs/heads/main" },
+      scope: "run",
+      workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37a"],
+      token_minutes: 15,
+      expires_at: "2027-01-12T09:00:00Z" as string | undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-10-14T09:00:00Z",
+      last_used_at: "2026-11-28T02:00:00Z" as string | undefined,
+      keys_pasted: false,
+    },
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cb",
+      provider: "kubernetes",
+      issuer: "https://kubernetes.default.svc.cluster.local",
+      claims: { sub: "system:serviceaccount:etl:nightly" },
+      scope: "read",
+      workspaces: [],
+      token_minutes: 60,
+      expires_at: undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-11-02T09:00:00Z",
+      last_used_at: undefined,
+      keys_pasted: true,
+    },
+  ],
+};
+
 /** The person's credentials: a password, an authenticator app, two passkeys, eight recovery codes left. */
 export const CREDENTIALS = {
   items: [
@@ -1107,6 +1142,59 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   cat_samples: { items: [] },
 };
+
+/** The workspace's governed tags: one with a list of values, one that takes none. */
+export const TAGS = {
+  items: [
+    {
+      id: "tag_level",
+      key: "sensitivity",
+      allowed_values: ["public", "internal", "personal data"],
+      description: "How careful to be with the data.",
+      owner: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+      version: 3,
+    },
+    {
+      id: "tag_reviewed",
+      key: "reviewed",
+      allowed_values: [],
+      owner: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-02T09:00:00Z",
+      version: 1,
+    },
+  ],
+} satisfies { items: components["schemas"]["Tag"][] };
+/** Where the tag with values is: a table, and one column of another. The list gives an object's last name only. */
+export const TAGGED = {
+  items: [
+    {
+      id: "tga_order",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "table/tbl_order",
+      name: "order",
+      value: "internal",
+      assigned_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      assigned_at: "2026-11-20T09:00:00Z",
+    },
+    {
+      id: "tga_email",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "view/tbl_people",
+      name: "people",
+      column: "email",
+      value: "personal data",
+      assigned_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      assigned_at: "2026-11-21T09:00:00Z",
+    },
+  ],
+} satisfies components["schemas"]["TagAssignmentPage"];
 
 /** The workspace's compute policies: a team's, a service principal's, and one for someone who is no member. */
 export const COMPUTE_POLICIES = {
@@ -2030,6 +2118,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let quietSince = Date.now();
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
+  const decisions: Decisions = new Map();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -2131,8 +2220,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
-    // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
-    if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
+    // A service principal, its tokens and its trust rules: a delete is a 204; a name another has (any case) is a 409.
+    if (
+      method === "DELETE" &&
+      /^\/api\/v1\/org\/service-principals\/[^/]+(\/(tokens|trust-rules)\/[^/]+)?$/.test(url.pathname)
+    ) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -2183,7 +2275,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         return;
       }
     }
-    const json = answerFor(method, url, route.request());
+    const json = answerFor(method, url, route.request(), decisions);
     if (json === undefined) {
       await route.fulfill({
         status: 404,
@@ -2226,7 +2318,7 @@ function servicePrincipalConflict(method: string, path: string, request: Request
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
 }
 
-function answerFor(method: string, url: URL, request: Request): unknown {
+function answerFor(method: string, url: URL, request: Request, decisions: Decisions): unknown {
   const path = url.pathname;
   if (method === "GET") {
     switch (path) {
@@ -2280,6 +2372,12 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
+        return TAGS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level":
+        return TAGS.items[0];
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/assignments":
+        return TAGGED;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies":
         return COMPUTE_POLICIES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies/compliance":
@@ -2404,6 +2502,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
+  const proposal = proposalAnswer(method, path, decisions);
+  if (proposal) return proposal;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
@@ -2412,7 +2512,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       version: 1,
       created_at: NOW,
     };
-  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens)?$/.exec(path);
+  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens|\/trust-rules)?$/.exec(path);
   const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
   if (sp && spPath[2] === undefined && method === "GET") return sp;
   if (sp && spPath[2] === undefined && method === "PATCH")
@@ -2429,6 +2529,24 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       // Not shaped like a real token: the secret scan reads test files too.
       secret: "ksat_example_example_example",
     };
+  if (sp && spPath[2] === "/trust-rules" && method === "GET")
+    return sp.name === "ci-deploy" ? TRUST_RULES : { items: [] };
+  if (sp && spPath[2] === "/trust-rules" && method === "POST") {
+    const sent = request.postDataJSON() as { claims?: Record<string, string> };
+    const rule = {
+      ...TRUST_RULES.items[0],
+      issuer: "https://token.actions.githubusercontent.com",
+      scope: "read",
+      workspaces: [],
+      token_minutes: 15,
+      ...sent,
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cz",
+      last_used_at: undefined,
+    };
+    return sent.claims?.environment
+      ? { rule, warning: "Give the environment deployment branch rules in GitHub: the platform cannot see them." }
+      : { rule };
+  }
   const teamPath = /^\/api\/v1\/org\/teams\/([^/]+)(\/members)?$/.exec(path);
   const team = teamPath && TEAMS.items.find((t) => t.id === teamPath[1]);
   if (team && teamPath[2] === undefined && method === "GET") return team;
@@ -2490,9 +2608,12 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
+  // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
+      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+        url.searchParams.get("object") ?? "",
+      )
       ? GRANTS
       : undefined;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")

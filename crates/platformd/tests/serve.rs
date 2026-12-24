@@ -41,6 +41,7 @@ use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::serve::{
     CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
 };
+use platformd::settings_file::JobSettings;
 use sqlx::{Connection as _, Executor as _, PgConnection};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -74,6 +75,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -2012,7 +2014,7 @@ async fn a_serve_started_before_init_makes_the_authority_at_its_first_use_after(
 
     // Before `init` there is no install to name: no authority, no certificate, no record.
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_none());
+    assert!(started.statements_certificate().await?.is_none());
     assert!(!dir.exists());
     assert!(authority_rows(&db).await?.is_empty());
 
@@ -2022,12 +2024,12 @@ async fn a_serve_started_before_init_makes_the_authority_at_its_first_use_after(
 
     // The same process, no restart: the first use after `init` makes it, with one record.
     let certificate = started
-        .program_certificate()
+        .statements_certificate()
         .await?
         .ok_or("no program certificate after init")?;
     let issued = certificate.current(std::time::SystemTime::now())?;
     assert!(issued.chain_pem.contains("BEGIN CERTIFICATE"));
-    let again = started.program_certificate().await?.ok_or("kept")?;
+    let again = started.statements_certificate().await?.ok_or("kept")?;
     assert!(std::sync::Arc::ptr_eq(&certificate, &again));
     let fingerprint = certificate.authority().root_sha256()?;
     assert_eq!(
@@ -2061,7 +2063,7 @@ async fn the_install_authority_is_recorded_once_and_never_made_twice() -> TestRe
     let now = std::time::SystemTime::now();
     let (made, _) = Authority::load_or_create(&dir, &install, now)?;
     let started = start(&config).await?;
-    let certificate = started.program_certificate().await?.ok_or("none")?;
+    let certificate = started.statements_certificate().await?.ok_or("none")?;
     assert_eq!(certificate.authority().root_pem(), made.root_pem());
     drop(started);
     let created = (
@@ -2076,7 +2078,7 @@ async fn the_install_authority_is_recorded_once_and_never_made_twice() -> TestRe
     let file = dir.join("keys.json");
     let kept = std::fs::read(&file)?;
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_some());
+    assert!(started.statements_certificate().await?.is_some());
     drop(started);
     assert_eq!(std::fs::read(&file)?, kept);
     assert_eq!(authority_rows(&db).await?, vec![created.clone()]);
@@ -2246,7 +2248,7 @@ async fn the_kept_fingerprint_outlives_the_audit_record() -> TestResult {
     let install = identity.org_id.to_string();
 
     let started = start(&config).await?;
-    let certificate = started.program_certificate().await?.ok_or("none")?;
+    let certificate = started.statements_certificate().await?.ok_or("none")?;
     let fingerprint = certificate.authority().root_sha256()?;
     drop(started);
     assert_eq!(kept_fingerprint(&db).await?, Some(fingerprint.clone()));
@@ -2333,7 +2335,7 @@ async fn a_record_without_a_fingerprint_gets_one_at_the_next_start() -> TestResu
     assert_eq!(kept_fingerprint(&db).await?, None);
 
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_some());
+    assert!(started.statements_certificate().await?.is_some());
     drop(started);
     let fingerprint = made.root_sha256()?;
     assert_eq!(kept_fingerprint(&db).await?, Some(fingerprint.clone()));
@@ -2699,7 +2701,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         .to_owned();
     let started = start(&config).await?;
     let certificate = started
-        .program_certificate()
+        .statements_certificate()
         .await?
         .ok_or("no program certificate after init")?;
     let running = run(started)?;

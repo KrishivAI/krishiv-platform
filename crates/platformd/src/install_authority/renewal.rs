@@ -149,7 +149,7 @@ impl InstallAuthority {
                 // What the read left in use. The hourly work asks for a due renewal too; the directory's lock makes
                 // the second of them find nothing to do.
                 let due = self
-                    .certificate
+                    .certificates
                     .lock()
                     .await
                     .as_ref()
@@ -180,7 +180,7 @@ impl InstallAuthority {
             );
             return;
         }
-        let until = match &*self.certificate.lock().await {
+        let until = match &*self.certificates.lock().await {
             Some(held) => format!(
                 "everything works until {} (unix seconds), then no compute member starts",
                 unix_seconds(held.authority().issuers_not_after())
@@ -194,7 +194,7 @@ impl InstallAuthority {
     }
 
     /// Renews the issuing certificates when due, gives the directory's authority to the holders of the program
-    /// certificate and writes the record the state asks for. Nothing before `init`, nor before the install keeps
+    /// certificates and writes the record the state asks for. Nothing before `init`, nor before the install keeps
     /// an authority.
     ///
     /// # Errors
@@ -262,14 +262,14 @@ impl InstallAuthority {
         Ok(())
     }
 
-    /// Reads the directory and gives a renewed authority to the holders of the program certificate. Nothing before
-    /// the first [`InstallAuthority::program_certificate`].
+    /// Reads the directory and gives a renewed authority to the holders of the program certificates. Nothing before
+    /// the first [`InstallAuthority::certificates`].
     ///
     /// # Errors
     /// [`ServeError::Authority`] when the authority cannot be read; [`ServeError::AuthorityMismatch`] when it is
     /// another one than the one held.
     pub async fn refresh(&self) -> Result<(), ServeError> {
-        let Some(held) = self.certificate.lock().await.as_ref().map(Arc::clone) else {
+        let Some(held) = self.certificates.lock().await.clone() else {
             return Ok(());
         };
         let held = held.authority();
@@ -289,7 +289,7 @@ impl InstallAuthority {
         Ok(())
     }
 
-    /// Gives `authority` (the install's, its root checked) to the holders of the program certificate when its issuing
+    /// Gives `authority` (the install's, its root checked) to the holders of the program certificates when its issuing
     /// certificate is not the one they hold; then the end the held issuing certificates had.
     async fn adopt(
         &self,
@@ -298,15 +298,15 @@ impl InstallAuthority {
     ) -> Result<Option<SystemTime>, ServeError> {
         self.metrics
             .install_authority_not_after(unix_seconds(authority.issuers_not_after()));
-        let cached = self.certificate.lock().await;
-        let Some(certificate) = &*cached else {
+        let cached = self.certificates.lock().await;
+        let Some(certificates) = &*cached else {
             return Ok(None);
         };
-        let held = certificate.authority();
+        let held = certificates.authority();
         if held.program_ca_sha256()? == authority.program_ca_sha256()? {
             return Ok(None);
         }
-        certificate.adopt(Arc::clone(authority), now)?;
+        certificates.adopt(authority, now)?;
         log("install_authority", "the renewed certificates are in use");
         Ok(Some(held.issuing_not_after()))
     }

@@ -4,7 +4,7 @@
 //!
 //! They run only where a run can get a compute and a session: with the compute loop's settings and an install
 //! authority (the same two the compute loop needs). Without them nothing claims a run and it stays queued. The
-//! loops start once the program certificate exists (after `platformd admin init`), and present it to the members
+//! loops start once the statements certificate exists (after `platformd admin init`), and present it to the members
 //! as the statement routes do ([`tls_source`]).
 //!
 //! Every copy of `platformd` runs them: a claim and every write of the attempt are fenced by the copy's id and the
@@ -18,6 +18,7 @@ use krishiv_platform_jobs::dispatch::Failure;
 use krishiv_platform_jobs::loops::{Loops, Observe, Report};
 use krishiv_platform_jobs::scheduler::AttemptKey;
 use krishiv_platform_jobs::sql_task::{SqlRunner, Timing};
+use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
@@ -34,7 +35,7 @@ use crate::statement_access::DecisionStatements;
 pub(crate) struct JobLoops {
     /// The store.
     pub store: Store,
-    /// The program certificate's holder.
+    /// The holder of the certificate that runs statements.
     pub authority: Arc<InstallAuthority>,
     /// The compute manager, which a run's compute is asked of.
     pub computes: ComputeApi,
@@ -42,6 +43,8 @@ pub(crate) struct JobLoops {
     pub clock: Arc<dyn Clock>,
     /// Counts what happens.
     pub metrics: Arc<Metrics>,
+    /// Where the tasks' logs go; `None` without a store for the volumes.
+    pub logs: Option<Arc<dyn LogStore>>,
 }
 
 impl JobLoops {
@@ -49,7 +52,7 @@ impl JobLoops {
     pub(crate) async fn run(self, stop: impl Future<Output = ()> + Send) {
         tokio::pin!(stop);
         let certificate = loop {
-            match self.authority.program_certificate().await {
+            match self.authority.statements_certificate().await {
                 Ok(Some(certificate)) => break certificate,
                 // None before `init`, which the authority logs.
                 Ok(None) => {}
@@ -68,6 +71,7 @@ impl JobLoops {
             &self.clock,
             &self.metrics,
             engine,
+            self.logs,
         )
         .serve(stop)
         .await;
@@ -81,6 +85,7 @@ pub(crate) fn loops(
     clock: &Arc<dyn Clock>,
     metrics: &Arc<Metrics>,
     engine: ConnectEngine,
+    logs: Option<Arc<dyn LogStore>>,
 ) -> Loops {
     let copy = Uuid::new_v4();
     let access = DecisionStatements::new(store.clone(), Arc::clone(clock));
@@ -91,6 +96,7 @@ pub(crate) fn loops(
         sessions: Arc::new(sessions),
         timing: Timing::default(),
         metrics: Arc::clone(metrics),
+        logs,
     };
     Loops::new(
         copy,

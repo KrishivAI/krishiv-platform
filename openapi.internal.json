@@ -1,6 +1,228 @@
 {
   "components": {
     "schemas": {
+      "AccessAnswer": {
+        "description": "The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is.",
+        "properties": {
+          "actor": {
+            "description": "The OAuth client acting for it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "allowed": {
+            "description": "Whether the session may open.",
+            "type": "boolean"
+          },
+          "principal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessPrincipal",
+                "description": "Who the session runs as."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessReason",
+                "description": "Why not."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "AccessKind": {
+        "description": "How the compute proved who asks.",
+        "enum": [
+          "token",
+          "program"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "AccessPrincipal": {
+        "description": "The principal of a `program` session.",
+        "properties": {
+          "groups": {
+            "description": "Its groups; none yet.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The principal's id.",
+            "type": "string"
+          },
+          "role": {
+            "description": "Always `user`.",
+            "type": "string"
+          },
+          "tenant": {
+            "description": "The organization's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tenant",
+          "groups",
+          "role"
+        ],
+        "type": "object"
+      },
+      "AccessProgram": {
+        "additionalProperties": false,
+        "description": "The program that asks for the subject.",
+        "properties": {
+          "name": {
+            "description": "`<program>/<role>` of the certificate.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "The certificate's SHA-256 fingerprint.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "AccessReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "no_run",
+              "unknown_subject",
+              "token_not_live",
+              "actor_mismatch",
+              "program_not_allowed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a session may not open.",
+        "x-krishiv-open": true
+      },
+      "AccessRequest": {
+        "additionalProperties": false,
+        "description": "One session about to open. `actor`, `jti` and `program` are present exactly when `kind` is `program`.",
+        "properties": {
+          "actor": {
+            "description": "The OAuth client acting for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compute_id": {
+            "description": "The calling compute: `<workspace>/<compute>`.",
+            "type": "string"
+          },
+          "delegated_by": {
+            "description": "The certificate's name that acted for the subject; `token` only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "jti": {
+            "description": "The id of the token the program verified.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AccessKind",
+            "description": "How the compute proved who asks."
+          },
+          "program": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessProgram",
+                "description": "The program."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "description": "The session about to open.",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/AccessSubject",
+            "description": "Who it would run as."
+          },
+          "verb": {
+            "$ref": "#/components/schemas/AccessVerb",
+            "description": "The privilege asked about."
+          }
+        },
+        "required": [
+          "kind",
+          "compute_id",
+          "verb",
+          "session_id",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "AccessSubject": {
+        "additionalProperties": false,
+        "description": "The principal the session would run as.",
+        "properties": {
+          "method": {
+            "description": "How the compute proved it; `token` only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The principal's id.",
+            "type": "string"
+          },
+          "tenant": {
+            "description": "The tenant the compute read; it decides nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "AccessVerb": {
+        "description": "The privilege asked about.",
+        "enum": [
+          "RUN"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "ErrorBody": {
         "description": "The error object on the wire. Absent fields are left out.",
         "properties": {
@@ -550,6 +772,68 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/internal/compute/v1/access:check": {
+      "post": {
+        "operationId": "check_compute_access",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessAnswer"
+                }
+              }
+            },
+            "description": "Whether the session may open; when not, why.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether a principal may open a session on the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
     "/internal/v1/mcp/proposals": {
       "post": {
         "operationId": "mcp_propose_change",
