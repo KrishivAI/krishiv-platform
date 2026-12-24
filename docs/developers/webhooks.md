@@ -63,7 +63,7 @@ A change or a delete needs `If-Match` with the webhook's version, which is also 
 | `object.dropped`, `object.undropped`, `object.purged` | An object is dropped, restored or purged. |
 | `branch.created`, `branch.discarded` | A table branch is created or discarded. |
 | `grant.changed`, `grant.revoked` | Permissions on an object change, or a grant is removed. |
-| `role.changed` | A role assignment changes. |
+| `role.changed` | A workspace role assignment changes. |
 | `policy.created`, `policy.deleted` | A data policy is created or deleted. |
 | `tag.assignment_changed`, `tag.deleted` | A tag is put on or taken off an object, or deleted. |
 | `membership.ended` | A member leaves the workspace. |
@@ -94,7 +94,8 @@ Each delivery is a `POST` with a JSON body:
 }
 ```
 
-`data` and `actor` depend on the event type. Each attempt to deliver one event sends the same body.
+`time` is in RFC 3339 form, in UTC, and may include fractions of a second. `data` and `actor` depend on the event
+type. Each attempt to deliver one event sends the same body.
 
 | Header | Value |
 |---|---|
@@ -119,11 +120,15 @@ import time
 
 
 def verify(secret: str, timestamp: str, signature: str, body: bytes) -> bool:
-    if abs(time.time() - int(timestamp)) > 300:
+    try:
+        age = time.time() - int(timestamp)
+    except ValueError:
+        return False
+    if abs(age) > 300:
         return False
     signed = timestamp.encode() + b"." + body
     expected = "v1=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
-    return any(hmac.compare_digest(expected, part.strip()) for part in signature.split(","))
+    return any(hmac.compare_digest(expected.encode(), part.strip().encode()) for part in signature.split(","))
 ```
 
 Check the bytes as they arrived, before you parse the JSON. The five-minute limit on the timestamp is our advice for
@@ -140,6 +145,9 @@ After a failure, the server waits 10 seconds, then 30 seconds, 1 minute, 5 minut
 Every wait after that is 1 hour. Retries go on for 24 hours from the first failure since the last success, with a last
 attempt at the end of that time. Then the webhook's state becomes `failing`.
 
+An event is kept for at most 24 hours after it is recorded. One that has not been delivered by then is dropped, even
+while the webhook is active.
+
 ## States
 
 | State | Meaning |
@@ -152,7 +160,8 @@ To start a paused or failing webhook again, fix the cause and set `state` to `ac
 stopped, but the server does not hold events for a stopped webhook, so events more than an hour old may be gone.
 
 The owner is the person or service account that created the webhook. Events are sent only while the owner is an
-administrator of the workspace or of the organization. Events that happen while the owner is not are skipped. You can
+administrator of the workspace or of the organization. Events due while the owner is not an
+administrator are skipped, not held. You can
 give the webhook to another active member with `owner`.
 
 ## Deliveries
