@@ -35,7 +35,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 39] = [
+const OPERATIONS: [&str; 40] = [
     "abort_file_upload",
     "complete_file_upload",
     "create_branch",
@@ -54,6 +54,7 @@ const OPERATIONS: [&str; 39] = [
     "drop_catalog",
     "drop_object",
     "drop_schema",
+    "get_volume_credentials",
     "install_samples",
     "move_file",
     "mute_table_stats",
@@ -104,11 +105,12 @@ const CATALOG: [&str; 12] = [
 ];
 
 /// The operations on a volume's files, which have no call here: a folder install takes no upload, so there is no file
-/// to call them on. The catalog crate's route tests hold the records of their allowed and failed calls.
-const FILES: [&str; 7] = [
+/// to call them on, and gives no storage keys (`volume_files::keys` holds a key's records). The catalog crate's route tests hold the records of their allowed and failed calls.
+const FILES: [&str; 8] = [
     "abort_file_upload",
     "complete_file_upload",
     "delete_file",
+    "get_volume_credentials",
     "move_file",
     "read_file",
     "restore_file",

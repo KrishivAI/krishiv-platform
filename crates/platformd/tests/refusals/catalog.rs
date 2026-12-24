@@ -48,6 +48,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_schema", [404, 404, 404, 200]),
     ("get_storage_credential", [404, 404, 404, 404]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_volume_credentials", [404, 404, 404, 404]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
@@ -212,6 +213,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         "create_external_location" => json!({
             "name": "walked", "url": "s3://acme-data/walked", "credential_id": w.named["lake"],
         }),
+        "get_volume_credentials" => json!({"prefix": "", "mode": "read"}),
         "undrop_catalog" | "undrop_schema" | "undrop_object" => json!({}),
         _ => return None,
     })
