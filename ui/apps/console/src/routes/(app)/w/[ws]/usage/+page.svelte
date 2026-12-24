@@ -192,7 +192,11 @@
           {/if}
           {#if u.reported_by_computes.length > 0}
             <li>
-              {m.reportedLine({ names: list.format(u.reported_by_computes.map((c) => m.reportedOne({ name: c.name, count: c.queries }))) })}
+              {m.reportedLine({
+                names: list.format(
+                  u.reported_by_computes.map((c) => m.reportedOne({ name: c.name, count: c.queries })),
+                ),
+              })}
             </li>
           {/if}
           {#if view.by === "job"}

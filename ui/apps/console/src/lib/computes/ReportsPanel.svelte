@@ -58,11 +58,10 @@
 
   const revoke = createMutation(() => ({
     mutationFn: async (t: Token) => {
-      body(
-        await api.DELETE("/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}", {
-          params: { path: { ws, compute, token: t.id } },
-        }),
-      );
+      // A 204: there is no body to read, and a refusal throws.
+      await api.DELETE("/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}", {
+        params: { path: { ws, compute, token: t.id } },
+      });
     },
     onSuccess: (_: void, t: Token) => {
       if (created?.token.id === t.id) created = undefined;

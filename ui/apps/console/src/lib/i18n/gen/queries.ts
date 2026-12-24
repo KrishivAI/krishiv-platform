@@ -17,6 +17,11 @@ export const filterStatus = (): string => msg("queries", "filterStatus", "Status
 export const filterCompute = (): string => msg("queries", "filterCompute", "Compute");
 export const filterSource = (): string => msg("queries", "filterSource", "Source");
 export const filterTime = (): string => msg("queries", "filterTime", "Time");
+export const filterReported = (): string => msg("queries", "filterReported", "Recorded by");
+export const byPlatform = (): string => msg("queries", "byPlatform", "The platform");
+export const byCompute = (): string => msg("queries", "byCompute", "The compute itself");
+export const reportedMark = (): string => msg("queries", "reportedMark", "Reported by the compute");
+export const textHidden = (): string => msg("queries", "textHidden", "The compute reported this query. Only people who can manage the compute see its text.");
 export const any = (): string => msg("queries", "any", "Any");
 export const timeHour = (): string => msg("queries", "timeHour", "Last hour");
 export const timeDay = (): string => msg("queries", "timeDay", "Last 24 hours");

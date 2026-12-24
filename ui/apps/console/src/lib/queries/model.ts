@@ -161,7 +161,7 @@ type ListParams = {
   status?: QueryState;
   compute?: string;
   source?: QuerySource;
-  reported_by?: Filters["reported"];
+  reported_by?: (typeof REPORTERS)[number];
   from?: string;
 };
 

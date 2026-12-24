@@ -323,6 +323,7 @@ const REPORTED = queryRow({
 
 test("the Recorded by filter finds what computes reported, marked and without Run again", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", {
+    ...MONITOR,
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [REPORTED] } },
   });
   await page.getByLabel("Recorded by").selectOption({ label: "The compute itself" });
@@ -338,7 +339,7 @@ test("an address with filters opens the same list", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries?person=everyone&status=failed&compute=etl-m", MONITOR);
   await expect(page.getByLabel("Person")).toHaveValue("everyone");
   await expect(page.getByLabel("Status")).toHaveValue("failed");
-  await expect(page.getByRole("group", { name: "Filter queries" }).getByLabel("Compute")).toHaveValue("etl-m");
+  await expect(page.getByLabel(/^Compute/)).toHaveValue("etl-m");
   // A finished status: no live block.
   await expect(page.getByRole("heading", { name: "Running and queued" })).toHaveCount(0);
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
