@@ -1272,17 +1272,21 @@ impl Jobs {
                 .map_err(sql_error)?;
         }
         if let Some(team) = team {
-            sqlx::query("UPDATE jobs SET owner_team_id = $2 WHERE id = $1")
+            sqlx::query("UPDATE jobs SET owner_team_id = $2 WHERE id = $1 AND org_id = $3 AND workspace_id = $4")
                 .bind(row.id)
                 .bind(team)
+                .bind(caller.org_id)
+                .bind(ws)
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
         }
         if let Some(tags) = &tags {
-            sqlx::query("UPDATE jobs SET cost_tags = $2::jsonb WHERE id = $1")
+            sqlx::query("UPDATE jobs SET cost_tags = $2::jsonb WHERE id = $1 AND org_id = $3 AND workspace_id = $4")
                 .bind(row.id)
                 .bind(charge::stored(tags)?)
+                .bind(caller.org_id)
+                .bind(ws)
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;

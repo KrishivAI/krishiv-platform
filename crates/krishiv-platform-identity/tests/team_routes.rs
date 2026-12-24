@@ -932,7 +932,8 @@ async fn a_delete_takes_the_teams_memberships_grants_and_bindings_with_it() -> T
             "org_grants": "2",
             "grants": "1",
             "role_bindings": "1",
-            "workspace_memberships": "1"
+            "workspace_memberships": "1",
+            "workspace_defaults": "0"
         })]
     );
     // The events went out before the row: one per member (by id), then the state change.
@@ -1095,6 +1096,15 @@ async fn a_team_that_costs_are_charged_to_is_not_deleted() -> TestResult {
     .await?;
     let deleted = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+
+    // The default went with the team, so the workspace names no team that is gone when it is restored.
+    let mut tx = w.db.store.workspace(w.org, sales).await?;
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_settings WHERE key = 'owner_team.default'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(left, 0);
     Ok(())
 }
 

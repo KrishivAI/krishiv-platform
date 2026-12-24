@@ -120,8 +120,8 @@ async fn given(
     })
 }
 
-/// The workspace's default, locked. A default whose team is gone counts as none: the delete of a team refuses while
-/// a workspace names it, so that is a setting written past the routes.
+/// The workspace's default, locked. A default whose team is gone counts as none: the delete of a team refuses while a
+/// live workspace names it and clears the default of a deleted one, so that is a setting written past the routes.
 async fn default_team(conn: &mut PgConnection, org: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
     let Some(team) = settings::owner_team_default(conn).await? else {
         return Ok(None);

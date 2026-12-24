@@ -404,6 +404,7 @@ async fn delete(
             ("grants", removed.grants.to_string()),
             ("role_bindings", removed.role_bindings.to_string()),
             ("workspace_memberships", removed.memberships.to_string()),
+            ("workspace_defaults", removed.defaults.to_string()),
         ];
         let details: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
         record(&context, tx, &org::TEAM_DELETE, &gone, &details).await?;

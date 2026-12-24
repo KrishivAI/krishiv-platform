@@ -53,6 +53,25 @@ pub async fn owner_team_default(conn: &mut PgConnection) -> Result<Option<Uuid>,
         .transpose()
 }
 
+/// Takes away the default owner team of the transaction's workspace when it is `team`; answers whether it was. For the
+/// delete of a team, which holds the team's row, so no write of the setting that names it comes after.
+///
+/// # Errors
+/// As [`owner_team_default`].
+pub async fn clear_owner_team_default(
+    conn: &mut PgConnection,
+    team: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if owner_team_default(conn).await? != Some(team) {
+        return Ok(false);
+    }
+    let cleared = sqlx::query("DELETE FROM workspace_settings WHERE key = $1")
+        .bind(OWNER_TEAM_DEFAULT_KEY)
+        .execute(conn)
+        .await?;
+    Ok(cleared.rows_affected() > 0)
+}
+
 /// Whether the transaction's workspace wants every job to have an owner team.
 ///
 /// # Errors

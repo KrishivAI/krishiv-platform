@@ -37,7 +37,8 @@
 //! A team that costs are charged to is refused too (`409` [`Refused::Charged`]): a job names it as its owner team, or
 //! a live workspace as its default (`krishiv_platform_store::owner_team`). The answer has the counts and no names, for
 //! the admin may not see every workspace. The runs and the usage of the past keep the id and do not hold the team.
-//! The jobs of a deleted workspace count, because it can be restored with them; its default does not.
+//! The jobs of a deleted workspace count, because it can be restored with them; its default does not, and goes with
+//! the team, so a restored workspace names no team that is gone.
 //!
 //! **Locks.** A member change holds the team's row `FOR NO KEY UPDATE` (the version raise), which a grant's or a
 //! membership's foreign-key check (`FOR KEY SHARE`) does not wait on; the delete holds it `FOR UPDATE` from the
@@ -45,7 +46,7 @@
 //! [`crate::service_principal::delete`] does.
 
 use krishiv_platform_api::IfMatch;
-use krishiv_platform_store::settings::owner_team_default;
+use krishiv_platform_store::settings::{clear_owner_team_default, owner_team_default};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::names::{ResourceNameError, resource_name_key};
 use krishiv_platform_types::{
@@ -391,6 +392,8 @@ pub struct Removed {
     pub role_bindings: u64,
     /// Its `workspace_members` rows.
     pub memberships: u64,
+    /// The deleted workspaces whose `owner_team.default` it was.
+    pub defaults: u64,
 }
 
 /// Deletes a team at the `If-Match` version with its memberships, grants and bindings (see the module doc). The
@@ -483,6 +486,8 @@ pub async fn delete(
                 .await?
                 .rows_affected();
         }
+        // Only a deleted workspace still has it here ([`charged`]), or one that was restored since that count.
+        removed.defaults += u64::from(clear_owner_team_default(tx, team_id).await?);
     }
     set_workspace(tx, &saved).await?;
     let mut members = members;

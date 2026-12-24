@@ -9,16 +9,18 @@
 --
 -- A run copies both when it is inserted and holds no foreign key: a run outlives its job and its team, and a job changed
 -- after a run does not change that run.
+--
+-- The constraints are added NOT VALID, so no row is read under this file's locks; the next file validates them. The index
+-- is built in the file after that.
 SET lock_timeout = '5s';
 
 ALTER TABLE jobs
     ADD COLUMN owner_team_id uuid,
-    ADD COLUMN cost_tags jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(cost_tags) = 'object'),
-    ADD CONSTRAINT jobs_owner_team_fk FOREIGN KEY (org_id, owner_team_id) REFERENCES principals (org_id, id);
-
--- The team's delete counts the jobs a team owns.
-CREATE INDEX jobs_owner_team ON jobs (org_id, owner_team_id) WHERE owner_team_id IS NOT NULL;
+    ADD COLUMN cost_tags jsonb NOT NULL DEFAULT '{}',
+    ADD CONSTRAINT jobs_cost_tags_object CHECK (jsonb_typeof(cost_tags) = 'object') NOT VALID,
+    ADD CONSTRAINT jobs_owner_team_fk FOREIGN KEY (org_id, owner_team_id) REFERENCES principals (org_id, id) NOT VALID;
 
 ALTER TABLE runs
     ADD COLUMN owner_team_id uuid,
-    ADD COLUMN cost_tags jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(cost_tags) = 'object');
+    ADD COLUMN cost_tags jsonb NOT NULL DEFAULT '{}',
+    ADD CONSTRAINT runs_cost_tags_object CHECK (jsonb_typeof(cost_tags) = 'object') NOT VALID;
