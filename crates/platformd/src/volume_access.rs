@@ -55,14 +55,19 @@ impl PublicCheck {
     /// A check over `store`.
     #[must_use]
     pub fn new(store: &Store) -> Self {
-        let cache = Arc::new(Cache::new(Duration::ZERO));
         Self {
             store: store.clone(),
-            volumes: DecisionCheck::new(store.clone(), cache)
-                .with(VOLUME, Arc::new(VolumeResolver)),
+            volumes: volume_check(store),
             roles: RoleCheck::new(store.clone()),
         }
     }
+}
+
+/// The access module's check of the kind `volume` over `store`, keeping no decision.
+#[must_use]
+pub fn volume_check(store: &Store) -> DecisionCheck {
+    let cache = Arc::new(Cache::new(Duration::ZERO));
+    DecisionCheck::new(store.clone(), cache).with(VOLUME, Arc::new(VolumeResolver))
 }
 
 impl AccessCheck for PublicCheck {

@@ -103,7 +103,7 @@ async fn volume_with_a_file(db: &TestDb, side: &Side) -> Result<Uuid, Box<dyn Er
 
 /// The files of a volume, over the access check `serve` uses: the other organization's volume answers as an absent
 /// one does, under its own workspace and under the caller's, to a list, a read, a delete, an upload's start, the read
-/// of an open upload and a restore.
+/// of an open upload, a restore and the asking of a storage key.
 #[tokio::test]
 async fn the_other_organizations_volume_files_are_absent() -> TestResult {
     let mut w = world().await?;
@@ -164,6 +164,7 @@ async fn the_other_organizations_volume_files_are_absent() -> TestResult {
         let upload = json!({"path": "a.csv", "size": 1,
             "parts": [{"number": 1, "size": 1, "sha256": checksum::full_sha256(b"1")}]});
         let restore = json!({"version": "s1", "if_version": other.org});
+        let key = |mode: &str| json!({"prefix": "", "mode": mode});
         for (method, rest, body) in [
             ("GET", String::new(), None),
             ("GET", format!("/{name}"), None),
@@ -173,10 +174,18 @@ async fn the_other_organizations_volume_files_are_absent() -> TestResult {
             ("DELETE", format!("/{name}?if_version={}", other.org), None),
             ("POST", ":upload".to_owned(), Some(upload)),
             ("POST", format!("/{name}:restore"), Some(restore)),
+            ("POST", "/..:credentials".to_owned(), Some(key("read"))),
+            (
+                "POST",
+                "/..:credentials".to_owned(),
+                Some(key("write_files")),
+            ),
         ] {
             let mut shapes = Vec::new();
             for (ws, volume) in [(other, theirs), (me, theirs), (me, Uuid::new_v4())] {
-                let uri = format!("{}{rest}", files(ws, volume)).replace("/files/../", "/");
+                let uri = format!("{}{rest}", files(ws, volume))
+                    .replace("/files/../", "/")
+                    .replace("/files/..:", ":");
                 let (status, answer) = w.send(me, method, &uri, body.clone()).await?;
                 assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
                 assert!(leaks(&answer, other).is_empty(), "{method} {uri}: {answer}");
