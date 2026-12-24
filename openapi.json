@@ -340,6 +340,75 @@
         ],
         "type": "object"
       },
+      "AlertEventItem": {
+        "description": "`GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules.",
+        "properties": {
+          "figures": {
+            "description": "The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`).",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "fired_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          },
+          "id": {
+            "description": "The event's id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "What was found, such as `table_late`, `table_volume_drop` or `table_small_load`.",
+            "type": "string"
+          },
+          "resolved_at": {
+            "description": "When it ended, `null` while it is open.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_id": {
+            "description": "The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_name": {
+            "description": "The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_hidden": {
+            "description": "`true` when the caller may not see the subject: the event is listed without what would name it.",
+            "type": "boolean"
+          },
+          "subject_id": {
+            "description": "What the event is about, `null` when the caller may not see it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_kind": {
+            "description": "What `subject_id` names, such as `table`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "fired_at",
+          "subject_kind",
+          "subject_hidden"
+        ],
+        "type": "object"
+      },
       "AlertKind": {
         "anyOf": [
           {
@@ -23794,6 +23863,139 @@
         }
       }
     },
+    "/api/v1/w/{ws}/alert-events": {
+      "get": {
+        "operationId": "list_alert_events",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the events of this rule id; for a table's freshness and volume rules, the table's id.",
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events that are still open, or only resolved ones.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "resolved"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertEventItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/alert-rules": {
       "get": {
         "operationId": "list_alert_rules",
@@ -39901,7 +40103,7 @@
             }
           }
         },
-        "summary": "Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+        "summary": "Mutes the table's freshness and volume alerts: its open events close, and no rule looks at it until it is unmuted. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

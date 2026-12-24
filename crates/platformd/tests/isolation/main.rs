@@ -421,6 +421,23 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
+            "INSERT INTO table_quality_state (org_id, workspace_id, table_id, base_count, late_after_at) \
+             VALUES ($1, $2, $4, 1, now())",
+            vec![table],
+        ),
+        (
+            "INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits, operations) \
+             VALUES ($1, $2, $4, now(), now(), 1, ARRAY[$4::text])",
+            vec![table],
+        ),
+        (
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             VALUES ($1, $2, $4::uuid::text, 'Late', 'table_late', now(), 'table', $4::uuid::text, \
+                     jsonb_build_object('last_commit_at', $4::uuid::text))",
+            vec![table],
+        ),
+        (
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],

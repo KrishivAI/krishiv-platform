@@ -15,6 +15,7 @@ pub mod location;
 pub mod names;
 pub mod paths;
 pub mod proposals;
+pub mod quality;
 pub mod quota;
 pub mod samples;
 pub mod trash;

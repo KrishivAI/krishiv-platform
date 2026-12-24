@@ -64,6 +64,7 @@ use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+mod events;
 mod stats;
 mod writes;
 
@@ -192,6 +193,9 @@ macro_rules! objects {
         )
     };
 }
+
+/// The live objects with one of the ids `$1`.
+const OBJECTS_BY_IDS: &str = objects!("AND o.id = ANY($1)");
 
 /// One live securable with the securables it lies in.
 #[derive(sqlx::FromRow)]
@@ -1315,6 +1319,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::TABLE_STATS,
         &routes::TABLE_MUTE,
         &routes::TABLE_UNMUTE,
+        &routes::ALERT_EVENTS,
         &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
         &routes::CATALOG_DELETE,
@@ -1350,7 +1355,8 @@ fn mount_lists<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRout
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (catalogs, schemas, objects, commits, stats) = (
+    let (catalogs, schemas, objects, commits, stats, events) = (
+        browse.clone(),
         browse.clone(),
         browse.clone(),
         browse.clone(),
@@ -1425,6 +1431,21 @@ where
                     .answered(answer, &caller, workspace, id, &recorder)
                     .await
                     .map(axum::Json)
+            },
+        )?
+        .mount(
+            &routes::ALERT_EVENTS,
+            move |caller: Who,
+                  Path(ws): Path<String>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(q): ApiQuery<events::EventsQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                events
+                    .events(&caller, workspace, raw.as_deref(), q)
+                    .await
+                    .map(axum::Json)
+                    .map_err(unrecorded)
             },
         )
 }

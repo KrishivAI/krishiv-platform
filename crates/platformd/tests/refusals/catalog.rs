@@ -36,6 +36,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_schema", [404, 404, 404, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
+    ("list_alert_events", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_context_items", [200, 200, 404, 200]),

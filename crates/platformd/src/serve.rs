@@ -1596,6 +1596,7 @@ impl Started {
                 self.store.clone(),
             ))
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
+            .chain(krishiv_platform_catalog::quality::quality_work(&self.store))
             .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
                 &self.store,
             ))

@@ -1,0 +1,2 @@
+- Added: freshness and volume rules for tables: a table that is later than its own rhythm, a load that leaves far fewer rows and a load much smaller than usual open an event. `GET /api/v1/w/{ws}/alert-events` lists the events; muting a table closes them. A table's rules begin after five earlier loads, counted from the upgrade. Nothing is sent yet.
+- Upgrade: a migration adds the `table_loads` table and columns on `table_quality_state`, and lets `alert_events` hold the three kinds of event; no action is needed.

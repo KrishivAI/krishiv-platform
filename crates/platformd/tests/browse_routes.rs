@@ -900,6 +900,119 @@ async fn a_mute_takes_manage_keeps_its_first_time_and_leaves_a_record() -> TestR
 }
 
 #[tokio::test]
+async fn the_alert_events_come_newest_first_and_name_only_what_the_caller_sees() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let hidden = w.object(w.schema, "view", "relation", "v").await?;
+    w.enter().await?;
+    let add = |kind: &str, at: &str, end: &str| {
+        format!(
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, resolved_at, \
+                                       subject_kind, subject_id, figures) \
+             VALUES ($1, $2, $3::uuid::text, 'A rule', '{kind}', '{at}', {end}, 'table', $3::uuid::text, \
+                     '{{\"n\": 1}}')"
+        )
+    };
+    w.run(
+        &add(
+            "table_late",
+            "2026-01-01T00:00:00Z",
+            "'2026-01-01T01:00:00Z'",
+        ),
+        table,
+    )
+    .await?;
+    w.run(
+        &add("table_volume_drop", "2026-01-02T00:00:00Z", "NULL"),
+        table,
+    )
+    .await?;
+    // A subject that is no table the caller may see.
+    w.run(
+        &add("table_small_load", "2026-01-03T00:00:00Z", "NULL"),
+        hidden,
+    )
+    .await?;
+    w.run(
+        "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, subject_id, \
+                                   figures) \
+         VALUES ($1, $2, 'r1', 'Refusals', 'access_refused', '2026-01-04T00:00:00Z', 'principal', $3::uuid::text, '{}')",
+        w.boss,
+    )
+    .await?;
+    let kinds = |body: &Value| -> Vec<String> {
+        body["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["kind"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let all = [
+        "access_refused",
+        "table_small_load",
+        "table_volume_drop",
+        "table_late",
+    ];
+
+    // The list is every member's; what an event is about is not.
+    let seen = w.ok(w.reader, "alert-events").await?;
+    assert_eq!(kinds(&seen), all);
+    for event in seen["items"].as_array().into_iter().flatten() {
+        assert_eq!(event["subject_hidden"], true, "{event}");
+        assert_eq!(event["subject_id"], Value::Null, "{event}");
+        assert_eq!(event["figures"], Value::Null, "{event}");
+    }
+    // The rule of a table is the table; another rule's id tells nothing.
+    assert_eq!(seen["items"][0]["rule_id"], "r1");
+    assert_eq!(seen["items"][2]["rule_id"], Value::Null);
+    assert_eq!(seen["items"][2]["rule_name"], Value::Null);
+    let of_table = format!("alert-events?rule={table}");
+    assert_eq!(
+        kinds(&w.ok(w.reader, &of_table).await?),
+        Vec::<String>::new()
+    );
+
+    // Seen by a grant that does not read: named, without the numbers.
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    let seen = w.ok(w.reader, &of_table).await?;
+    assert_eq!(kinds(&seen), all[2..]);
+    assert_eq!(seen["items"][0]["subject_id"], table.to_string());
+    assert_eq!(seen["items"][0]["subject_hidden"], false);
+    assert_eq!(seen["items"][0]["figures"], Value::Null);
+    w.grant(w.reader, "READ", "table", table).await?;
+    let seen = w.ok(w.reader, &of_table).await?;
+    assert_eq!(seen["items"][0]["figures"]["n"], 1);
+    assert_eq!(seen["items"][0]["resolved_at"], Value::Null);
+    assert!(seen["items"][1]["resolved_at"].is_string());
+
+    // The filters and the pages.
+    let open = w.ok(w.boss, "alert-events?state=open").await?;
+    assert_eq!(kinds(&open), all[..3]);
+    let ended = w.ok(w.boss, "alert-events?state=resolved").await?;
+    assert_eq!(kinds(&ended), all[3..]);
+    let refused = w.get(w.boss, "alert-events?state=new").await?.0;
+    assert!((400..500).contains(&refused), "{refused}");
+    let mut paged = Vec::new();
+    let mut path = "alert-events?page_size=3".to_owned();
+    for _ in 0..3 {
+        let page = w.ok(w.reader, &path).await?;
+        paged.extend(kinds(&page));
+        let Some(token) = page["next_page_token"].as_str() else {
+            break;
+        };
+        path = format!("alert-events?page_size=3&page_token={token}");
+    }
+    assert_eq!(paged, all);
+
+    // A mute ends what is open.
+    assert_eq!(w.mute(w.boss, table, true).await?.0, 200);
+    let open = w.ok(w.boss, "alert-events?state=open").await?;
+    assert_eq!(kinds(&open), all[..2]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_comment_changes_by_version_and_leaves_a_record_and_an_event() -> TestResult {
     let w = world().await?;
     let table = w.table("2.json").await?;

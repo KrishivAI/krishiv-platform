@@ -474,6 +474,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
     INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) \
     SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits) \
+    SELECT org_id, workspace_id, id, now(), now(), 1 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
@@ -645,6 +647,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("commit_log", "org_id", "support_id = 'renamed'"),
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
     ("table_quality_state", "org_id", "muted_at = now()"),
+    ("table_loads", "org_id", "commits = 2"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
     ("branches", "org_id", "name = 'renamed'"),
     ("branch_tables", "org_id", "base_resolved = true"),

@@ -51,6 +51,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
     ("/api/v1/w/{ws}/context", Class::Workspace),
     ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
+    ("/api/v1/w/{ws}/alert-events", Class::Workspace),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
 ];
