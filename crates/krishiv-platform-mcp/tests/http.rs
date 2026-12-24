@@ -166,7 +166,8 @@ impl StatementRoute for FakeRoute {
                 "relationships": [], "terms": [], "truncated": false
             }),
             Read::ListVerifiedQueries { .. } => json!({
-                "verified_queries": [], "next_page_token": null
+                "verified_queries": [{"question": "Ann's orders?", "sql": "SELECT 1 WHERE n = 'Ann'"}],
+                "next_page_token": null
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
         };
@@ -1442,7 +1443,16 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
         let reads = h.route.reads.lock().map(|r| r.len()).unwrap_or_default();
         assert_eq!(reads, 1 + usize::from(query_history), "{setting}");
 
-        let unknown = rpc(call("no_such_tool", json!({}))).await;
+        let verified = rpc(call("list_verified_queries", json!({}))).await;
+        let sql = if setting == "on" {
+            "SELECT 1 WHERE n = 'Ann'"
+        } else {
+            "SELECT ? WHERE n = ?"
+        };
+        let content = &verified.body["result"]["structuredContent"];
+        assert_eq!(content["verified_queries"][0]["sql"], sql, "{setting}");
+        assert_eq!(verified.raw.contains("'Ann'"), setting == "on", "{setting}");
+
         assert_eq!(unknown.body["error"]["code"], -32602, "{setting}");
     }
 }

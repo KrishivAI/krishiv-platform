@@ -8,6 +8,7 @@
 pub mod config;
 pub mod errors;
 pub mod internal;
+mod mask;
 pub mod proposals;
 pub mod protocol;
 /// The secret matcher, shared with the project deployments (which refuse a secret-looking parameter).

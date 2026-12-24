@@ -116,8 +116,14 @@ mod tests {
             ),
             (r"SELECT 'it\'s', 'o''k', x", "SELECT ?, ?, x"),
             (r"SELECT r'a\', 'b'", "SELECT r?, ?"),
-            (r#"SELECT "Ann", `a ``1` FROM t"#, "SELECT ?, `a ``1` FROM t"),
-            ("SELECT 1 -- Ann\n, .5 /* a /* 2 */ b */ FROM t", "SELECT ?  \n, ?   FROM t"),
+            (
+                r#"SELECT "Ann", `a ``1` FROM t"#,
+                "SELECT ?, `a ``1` FROM t",
+            ),
+            (
+                "SELECT 1 -- Ann\n, .5 /* a /* 2 */ b */ FROM t",
+                "SELECT ?  \n, ?   FROM t",
+            ),
             ("SELECT X'0A', DATE '2020-01-01'", "SELECT X?, DATE ?"),
             ("SELECT a - b / c, 'open", "SELECT a - b / c, ?"),
         ] {

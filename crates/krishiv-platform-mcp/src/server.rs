@@ -551,7 +551,10 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         };
         match self.inner.statements.read(request).await {
             Ok(answer) => {
-                let content = Value::Object(answer.result);
+                let mut content = Value::Object(answer.result);
+                if token.data_tools != DataTools::On {
+                    crate::mask::mask_verified_queries(&mut content);
+                }
                 // Names and statements are what people of the workspace wrote, so the text has the sentence too.
                 Ok(serde_json::json!({
                     "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{content:#}")}],

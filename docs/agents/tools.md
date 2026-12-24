@@ -124,6 +124,8 @@ A workspace setting, `mcp_data_tools`, decides what callers over the platform MC
 A tool that the setting leaves out is not listed, and a direct call of it answers `KRISHIV_MCP_TOOL_DISABLED`
 without running anything. A change applies from the next request.
 
+When the value is not `on`, strings, numbers and comments in the SQL of a verified query are answered as `?`.
+
 ## Planned tools *(design)*
 
 Next, in the first release: `get_query_profile`, `sql_reference`, `list_metric_views` and `propose_change` (class
