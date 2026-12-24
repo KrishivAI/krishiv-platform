@@ -59,13 +59,6 @@ Access is only ever granted. There are no rules that deny it. A grant gives a pe
 verb on one object and on everything inside it. The [access model](../reference/identity/access.md) lists the verbs
 and roles.
 
-**Access** lists the members of the workspace and the role each has there. Only workspace admins see the page.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
-  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its Members tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
-</picture>
-
 To let someone read a table, they need two things:
 
 1. `USE` on the table's catalog and schema, so that they can get to it. `USE` on the catalog covers its schemas.
@@ -84,6 +77,11 @@ Workspace admins also have the **Access** page:
   or from a role.
 - **Explain**: why someone can or cannot do something. The answer names the grant that allows it, or what is missing.
   Asking about someone else is recorded in the audit log.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
+  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its Members tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
+</picture>
 
 ## Branches
 
