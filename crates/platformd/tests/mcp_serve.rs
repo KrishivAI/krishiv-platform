@@ -107,6 +107,7 @@ fn config(
         programs_socket: None,
         compute_internal: None,
         authority_dir: Some(base.join("authority")),
+        root_key: None,
         admission: Admission::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {

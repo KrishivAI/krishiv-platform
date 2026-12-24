@@ -9,6 +9,7 @@
 //!   check of the roots, `seal`/`open` and the housekeeping that moves keys after a rotation.
 //! - [`store`]: writing, rotating and resolving a workspace's secrets.
 //! - [`file_root`]: the root key in a file, for installs without a key service.
+//! - [`housekeeping`]: one pass of the rotations.
 //! - [`webhook`]: a webhook's generated signing secret.
 //! - [`error`]: the store's failures.
 
@@ -17,6 +18,7 @@ mod checks;
 mod envelope;
 pub mod error;
 pub mod file_root;
+pub mod housekeeping;
 pub mod keys;
 mod rewrap;
 pub mod seal;
@@ -25,6 +27,7 @@ pub mod store;
 pub mod value;
 pub mod webhook;
 
+pub use checks::{checked_roots, install_id};
 pub use error::SecretError;
 pub use keys::{ActiveKey, Secrets};
 pub use seal::{Purpose, Sealed};

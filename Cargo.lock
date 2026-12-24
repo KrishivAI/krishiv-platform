@@ -3847,6 +3847,7 @@ dependencies = [
  "krishiv-platform-outbound",
  "krishiv-platform-projects",
  "krishiv-platform-records",
+ "krishiv-platform-secrets",
  "krishiv-platform-store",
  "krishiv-platform-telemetry",
  "krishiv-platform-tenancy",

@@ -56,6 +56,9 @@ services:
       # container's loopback only, two ports each (so ten members), and read the catalogs over the compute-internal
       # listener, which is plain HTTP and refuses any other address.
       KRISHIV_AUTHORITY_DIR: /var/lib/krishiv/authority
+      # The root key of the stored secrets: `init` makes the file. Back it up apart from the database; without it no
+      # stored secret can be read again.
+      KRISHIV_ROOT_KEY_FILE: /var/lib/krishiv/root.key
       KRISHIV_LISTEN_COMPUTE_INTERNAL: 127.0.0.1:8472
       KRISHIV_COMPUTES_LOCAL_ENGINE: /usr/libexec/krishiv/krishiv
       # False until a released engine takes krishiv.server.memberId: an engine that does not know the setting refuses
