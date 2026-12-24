@@ -5,7 +5,8 @@
 //! and the callback (section 8 "OIDC": a callback with a valid `state` and no cookie, or another browser's cookie,
 //! is refused, D 5; a pending person is not bound by a token with `email_verified: false`, is bound by one with
 //! `true`, and a second subject with the same email is refused, F 19; a subject change), against a migrated database
-//! and a fake provider. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
+//! and a fake provider; the module `keycloak` runs them against a real one. Needs
+//! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
 use std::error::Error;
 use std::net::SocketAddr;
@@ -37,6 +38,9 @@ use krishiv_platform_types::{OidcProviderId, PersonId, PlatformId as _};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[path = "oidc_sign_in/keycloak.rs"]
+mod keycloak;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -117,17 +121,23 @@ impl World {
     }
 
     async fn limited(limits: SignInLimits) -> Result<Self, Box<dyn Error>> {
-        Self::built(limits, None).await
+        Self::built(limits, None, None).await
     }
 
     /// A world whose console is configured at `origin` (`AuthApi::with_origin`).
     async fn at(origin: &str) -> Result<Self, Box<dyn Error>> {
-        Self::built(SignInLimits::default(), Some(origin)).await
+        Self::built(SignInLimits::default(), Some(origin), None).await
     }
 
-    async fn built(limits: SignInLimits, origin: Option<&str>) -> Result<Self, Box<dyn Error>> {
+    /// A world whose sign-ins go through `client`, or through [`Fake`] without one.
+    async fn built(
+        limits: SignInLimits,
+        origin: Option<&str>,
+        client: Option<Arc<dyn OidcClient>>,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let fake = Arc::new(Fake::default());
+        let client = client.unwrap_or_else(|| Arc::clone(&fake) as Arc<dyn OidcClient>);
         let lines: Arc<Mutex<Vec<ErrorLine>>> = Arc::default();
         let kept = Arc::clone(&lines);
         let table =
@@ -144,7 +154,7 @@ impl World {
                     "https://krishiv.example.com",
                     "Krishiv",
                 )?)
-                .with_oidc(Arc::clone(&fake) as Arc<dyn OidcClient>)
+                .with_oidc(client)
                 .with_limits(limits)
                 // Denials are counted in this clock's minute: pinned, so a slow case never splits over two.
                 .with_clock(Arc::new(ManualClock::at(Timestamp::now()))),
@@ -318,6 +328,8 @@ impl World {
 
 /// What a `:begin` handed the browser and the provider.
 struct Begun {
+    /// The authorization address the browser is sent to.
+    url: String,
     cookie: String,
     state: String,
     nonce: String,
@@ -415,6 +427,7 @@ impl World {
             .and_then(|c| c.split(';').next())
             .ok_or("no cookie")?;
         Ok(Begun {
+            url: url.to_owned(),
             cookie: cookie.to_owned(),
             state: param(url, "state").ok_or("no state")?.to_owned(),
             nonce: param(url, "nonce").ok_or("no nonce")?.to_owned(),
