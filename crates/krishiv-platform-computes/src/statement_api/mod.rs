@@ -42,6 +42,7 @@ mod download;
 mod engine;
 mod housekeeping;
 mod mcp;
+mod one_query;
 mod params;
 mod read;
 mod refusals;
@@ -82,7 +83,8 @@ pub use engine::{
     StatementSigner, Submission, Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
-pub use mcp::{McpRefused, McpRows, McpStatement, run_read_only};
+pub use mcp::{McpRefused, McpRows, McpStatement, ReadFor, run_read_only};
+pub use one_query::is_one_query;
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
 #[cfg(feature = "bench")]
 #[doc(hidden)]
