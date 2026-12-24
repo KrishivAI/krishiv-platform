@@ -12,6 +12,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import ImpactNotice from "./ImpactNotice.svelte";
   import { CARD, type Card, edgeKey, merge, place } from "./layout.ts";
   import {
@@ -286,20 +287,24 @@
       <div class="l-fields">
         <div class="k-field">
           <label for="{uid}-what">{m.change()}</label>
-          <select id="{uid}-what" class="k-select" bind:value={what}>
-            <option value=""></option>
-            <option value="drop">{m.changeDrop()}</option>
-            <option value="rename">{m.changeRename()}</option>
-            {#if columns.length > 0}<option value="drop_column">{m.changeColumn()}</option>{/if}
-          </select>
+          <span class="k-select-wrap">
+            <select id="{uid}-what" class="k-select" bind:value={what}>
+              <option value="">{m.choose()}</option>
+              <option value="drop">{m.changeDrop()}</option>
+              <option value="rename">{m.changeRename()}</option>
+              {#if columns.length > 0}<option value="drop_column">{m.changeColumn()}</option>{/if}
+            </select><Icon name="cd" small />
+          </span>
         </div>
         {#if what === "drop_column"}
           <div class="k-field">
             <label for="{uid}-column">{m.column()}</label>
-            <select id="{uid}-column" class="k-select" bind:value={column}>
-              <option value=""></option>
-              {#each columns as c (c)}<option value={c}>{c}</option>{/each}
-            </select>
+            <span class="k-select-wrap">
+              <select id="{uid}-column" class="k-select" bind:value={column}>
+                <option value="">{m.choose()}</option>
+                {#each columns as c (c)}<option value={c}>{c}</option>{/each}
+              </select><Icon name="cd" small />
+            </span>
           </div>
         {/if}
       </div>
@@ -440,6 +445,11 @@
   }
   .l-rows .long {
     overflow-wrap: anywhere;
+  }
+  /* The column's name beside the value on a phone stays whole. */
+  .l-rows .long::before {
+    flex: none;
+    overflow-wrap: normal;
   }
   .l-steps {
     display: none;

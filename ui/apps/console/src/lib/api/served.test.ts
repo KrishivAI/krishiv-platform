@@ -89,8 +89,6 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // What changed outside a project: `projects/served.ts` keeps the page out of reach.
   "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
-  // The Lineage tab, and Rename and Drop with their notice: `catalog/served.ts` keeps them off the object's page.
-  "LI-1c": ["GET /w/{}/lineage/graph", "GET /w/{}/lineage/impact"],
 };
 
 /** What the notebook page's Git panel calls; `notebooks/served.ts` keeps it out of reach (NB2-6). */
@@ -196,7 +194,9 @@ describe("the routes the console calls", () => {
   });
 
   it("show lineage exactly when the server answers its reads", () => {
-    expect(LINEAGE_SERVED).toBe(WAITING["LI-1c"]?.every((c) => served.has(c)) ?? true);
+    const routes = ["GET /w/{}/lineage/graph", "GET /w/{}/lineage/impact"];
+    expect(routes.filter((c) => !called.has(c))).toEqual([]);
+    expect(LINEAGE_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {

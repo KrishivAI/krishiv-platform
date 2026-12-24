@@ -518,7 +518,15 @@ test.describe("Catalog explorer and object pages", () => {
     expect(
       stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order"),
     ).toHaveLength(1);
-    await expect(page.getByRole("tab")).toHaveText(["Columns", "Sample", "Details", "History", "Branches", "Grants"]);
+    await expect(page.getByRole("tab")).toHaveText([
+      "Columns",
+      "Sample",
+      "Details",
+      "History",
+      "Branches",
+      "Lineage",
+      "Grants",
+    ]);
   });
 
   test("Columns: name, type, comment, nulls; a masked column says 'masked for you' and never shows values", async ({
@@ -2601,7 +2609,7 @@ test.describe("A metric view's page", () => {
 
   test("Definition comes first: measures, dimensions, source, filter and YAML", async ({ page }) => {
     await open(page, PAGE, METRIC_VIEW_PAGE);
-    await expect(page.getByRole("tab")).toHaveText(["Definition", "Columns", "Details", "Grants"]);
+    await expect(page.getByRole("tab")).toHaveText(["Definition", "Columns", "Details", "Lineage", "Grants"]);
     const panel = page.getByRole("tabpanel", { name: "Definition" });
     const measures = panel.getByRole("table", { name: "Measures" }).getByRole("row");
     await expect(measures).toHaveCount(3);
@@ -2667,7 +2675,7 @@ test.describe("A metric view's page", () => {
         },
       },
     });
-    await expect(page.getByRole("tab")).toHaveText(["Definition", "Details", "Grants"]);
+    await expect(page.getByRole("tab")).toHaveText(["Definition", "Details", "Lineage", "Grants"]);
     const panel = page.getByRole("tabpanel");
     await expect(panel.getByRole("listitem")).toHaveText(["2 measures", "1 dimension"]);
     await expect(panel).toContainText("You need READ on this metric view to see its definition.");

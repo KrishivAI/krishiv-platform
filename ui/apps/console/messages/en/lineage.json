@@ -35,6 +35,7 @@
   "check": "Check a change",
   "checkIntro": "See what a change of this object would affect before you make it.",
   "change": "Change",
+  "choose": "Choose…",
   "changeDrop": "Drop it",
   "changeRename": "Rename it",
   "changeColumn": "Drop a column",

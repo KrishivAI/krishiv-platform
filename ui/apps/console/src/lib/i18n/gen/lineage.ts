@@ -42,6 +42,7 @@ export const kindVolume = (): string => msg("lineage", "kindVolume", "Volume");
 export const check = (): string => msg("lineage", "check", "Check a change");
 export const checkIntro = (): string => msg("lineage", "checkIntro", "See what a change of this object would affect before you make it.");
 export const change = (): string => msg("lineage", "change", "Change");
+export const choose = (): string => msg("lineage", "choose", "Choose…");
 export const changeDrop = (): string => msg("lineage", "changeDrop", "Drop it");
 export const changeRename = (): string => msg("lineage", "changeRename", "Rename it");
 export const changeColumn = (): string => msg("lineage", "changeColumn", "Drop a column");

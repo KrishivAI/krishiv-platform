@@ -180,14 +180,14 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 18,
+    controls: 20,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
     path: "/w/acme/catalog/main/sales/sales_metrics",
     ready: "main.sales.sales_metrics",
     longReady: "main.sales.sales_metrics",
-    controls: 20,
+    controls: 22,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
@@ -292,7 +292,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 27,
+    controls: 29,
     part: "[role=tabpanel] form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -307,7 +307,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 24,
+    controls: 26,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {

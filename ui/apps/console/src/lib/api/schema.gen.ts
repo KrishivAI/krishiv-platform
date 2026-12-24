@@ -1819,7 +1819,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** What a node reads from and what reads it, as far as the caller may see. Draft shape: not yet in openapi.json. */
+    /** What a node reads from and what reads it, as far as the caller may see. */
     get: operations["getLineageGraph"];
     put?: never;
     post?: never;
@@ -1836,7 +1836,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. Draft shape: not yet in openapi.json. */
+    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. */
     get: operations["getLineageImpact"];
     put?: never;
     post?: never;

@@ -29,6 +29,7 @@ An object opens on these tabs. Each kind of object has only the tabs that apply 
 | Details | every object | What is recorded about the object |
 | History | tables | Each commit, newest first: what was done, by whom, and the snapshot |
 | Branches | managed Iceberg tables | The branches of this table, see [Branches](#branches) |
+| Lineage | tables, views, metric views | What the object is made from and what is made from it, see [Lineage](#lineage) |
 | Grants | every object | Who has access, see [Give access](#give-access) |
 
 You can edit an object's comment if you own the object or have `MANAGE` on it. If someone else changed the object
@@ -47,6 +48,21 @@ A metric view defines measures, such as revenue, and the dimensions to group the
 
 You need `READ` on the metric view to see its definition. Without it, the tab shows only how many dimensions and
 measures there are. To query the metric view, you also need access to read its source.
+
+### Lineage
+
+The **Lineage** tab shows the objects this one is made from and the objects made from it, as a graph and as a table
+with the same content. Choose **+** on a card to see one step more. On a phone only the table is shown.
+
+- The tab names what is recorded, such as notebooks and SQL, and since when, and what is not recorded. An object with no
+  lineage may still be in use by something that is not recorded.
+- You see only objects you may see. A connection that runs through others says "Through objects you cannot see".
+- **Check a change** lists what dropping or renaming the object, or dropping one of its columns, would affect. It
+  changes nothing.
+
+**Rename** and **Drop** on the page of a table, view or metric view show the same list before they go ahead. If the
+list cannot be read, the console says so and you can go on without it. What can be undone is under
+[Bring back something that was dropped](#bring-back-something-that-was-dropped).
 
 ### Go back to an earlier snapshot
 

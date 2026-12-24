@@ -9995,7 +9995,7 @@
     "/api/v1/w/{ws}/lineage/graph": {
       "get": {
         "operationId": "getLineageGraph",
-        "summary": "What a node reads from and what reads it, as far as the caller may see. Draft shape: not yet in openapi.json.",
+        "summary": "What a node reads from and what reads it, as far as the caller may see.",
         "parameters": [
           {
             "name": "ws",
@@ -10070,7 +10070,7 @@
     "/api/v1/w/{ws}/lineage/impact": {
       "get": {
         "operationId": "getLineageImpact",
-        "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change. Draft shape: not yet in openapi.json.",
+        "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change.",
         "parameters": [
           {
             "name": "ws",
