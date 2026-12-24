@@ -11,7 +11,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request as HttpRequest, StatusCode, header};
 use krishiv_platform_api::FrameConfig;
-use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, VerifyToken};
+use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, Program, VerifyToken};
 use krishiv_platform_identity::authority::{Authority, ROLE_STATEMENTS};
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -346,8 +346,12 @@ async fn this_installs_statements_certificate_acts_for_a_principal() -> TestResu
     let authority = InstallAuthority::new(w.db.store.clone(), dir, Arc::new(Metrics::new()));
     let app = w.app("compute", Some(Arc::new(authority)))?;
     let by = |name: String| with(w.token(w.asha, "mtls"), "delegated_by", json!(name));
-    let own = ask(&app, &by(made.program_uri(ROLE_STATEMENTS))).await;
-    let other = ask(&app, &by(made.program_uri("status"))).await;
+    let own = ask(
+        &app,
+        &by(made.program_uri(Program::Platformd, ROLE_STATEMENTS)),
+    )
+    .await;
+    let other = ask(&app, &by(made.program_uri(Program::Platformd, "status"))).await;
     tokio::fs::remove_dir_all(&base).await?;
     assert_eq!(own?, (StatusCode::OK, json!({ "allowed": true })));
     assert_eq!(other?, refused("unknown_subject"));

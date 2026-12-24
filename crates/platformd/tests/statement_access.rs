@@ -24,6 +24,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PersonId, PlatformId, WorkspaceId};
 use platformd::serve::{ServeConfig, start};
+use platformd::settings_file::JobSettings;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -61,6 +62,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

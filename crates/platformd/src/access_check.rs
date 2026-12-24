@@ -260,7 +260,10 @@ impl SessionAccess {
                 _ => Cause::new("the install authority cannot be read"),
             })
         })?;
-        Ok(certificate.map(|c| c.authority().program_uri(ROLE_STATEMENTS)))
+        Ok(certificate.map(|c| {
+            c.authority()
+                .program_uri(Program::Platformd, ROLE_STATEMENTS)
+        }))
     }
 
     async fn check(
