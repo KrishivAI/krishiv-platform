@@ -445,8 +445,16 @@ fn fixtures() -> Vec<(By, String, String)> {
             "usage_late_record(): definer true",
         ),
         owner(
+            "ALTER FUNCTION lineage_mark_views(uuid,uuid,uuid[],text) SECURITY DEFINER",
+            "lineage_mark_views(uuid,uuid,uuid[],text): definer true",
+        ),
+        owner(
+            "GRANT EXECUTE ON FUNCTION lineage_mark_views(uuid,uuid,uuid[],text) TO krishiv_platform_xorg",
+            "lineage_mark_views(uuid,uuid,uuid[],text): definer false",
+        ),
+        owner(
             "DROP FUNCTION setup_link_redeem(bytea)",
-            "setup_link_redeem(bytea): a listed definer function is missing",
+            "setup_link_redeem(bytea): a listed function is missing",
         ),
         // A key that carries the tenancy columns but pairs them with the target's other columns.
         owner(

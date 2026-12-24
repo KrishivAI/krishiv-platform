@@ -42,6 +42,8 @@ pub enum AccessMode {
     NetRestore,
     /// The meter mapping's confirming listing (cloud).
     PurgedCheck,
+    /// Create-only puts under one load attempt's staging folder; no get, no list, no delete (a sandbox's key).
+    Stage,
 }
 
 /// Who asks for a key (isolation test 11: each internal mode is bound to one `platformd` path).
@@ -63,11 +65,14 @@ pub enum Caller {
     CopyWorker,
     /// The Git module on behalf of a Git task sandbox.
     GitModule,
+    /// `platformd`'s ingestion path: a load attempt's staging folder, for the sandbox that writes it and the
+    /// compute that reads it afterwards.
+    Ingest,
 }
 
 impl Caller {
     /// Every caller.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Client,
         Self::CommitPath,
         Self::Housekeeping,
@@ -76,12 +81,13 @@ impl Caller {
         Self::RestorePath,
         Self::CopyWorker,
         Self::GitModule,
+        Self::Ingest,
     ];
 }
 
 impl AccessMode {
     /// Every mode.1's order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Read,
         Self::Write,
         Self::WriteFiles,
@@ -95,6 +101,7 @@ impl AccessMode {
         Self::PurgeOrg,
         Self::NetRestore,
         Self::PurgedCheck,
+        Self::Stage,
     ];
 
     /// The mode's name, as requests and the key's record (`vended_keys.mode`) write it.
@@ -114,6 +121,7 @@ impl AccessMode {
             Self::PurgeOrg => "purge_org",
             Self::NetRestore => "net_restore",
             Self::PurgedCheck => "purged_check",
+            Self::Stage => "stage",
         }
     }
 
@@ -130,11 +138,12 @@ impl AccessMode {
     /// Whether `caller` may ask for this mode (test 11). also gives `read` to the restore path and the Git
     /// module for one exact key, and `maintain` to the Git module for one copy's `conflicts/<operation id>/`
     /// folder; those bindings come with their shape checks in ST-T15g, so until then `read` is the client's
-    /// alone and `maintain` housekeeping's.
+    /// and the ingestion path's (which [`check_caller`](super::check_caller) holds to one load attempt's folder)
+    /// and `maintain` housekeeping's.
     #[must_use]
     pub fn allowed_from(self, caller: Caller) -> bool {
         match self {
-            Self::Read => caller == Caller::Client,
+            Self::Read => matches!(caller, Caller::Client | Caller::Ingest),
             Self::Write | Self::WriteFiles | Self::DeleteFiles => caller == Caller::Client,
             Self::FileCopy => caller == Caller::CopyWorker,
             Self::VersionCopy => caller == Caller::RestorePath,
@@ -144,6 +153,7 @@ impl AccessMode {
             Self::Keeper | Self::PurgeOrg => caller == Caller::Housekeeping,
             Self::NetRestore => caller == Caller::StaffAction,
             Self::PurgedCheck => caller == Caller::MeterMapping,
+            Self::Stage => caller == Caller::Ingest,
         }
     }
 }
@@ -152,7 +162,7 @@ impl AccessMode {
 mod tests {
     use super::{AccessMode, Caller};
 
-    const CALLERS: [Caller; 8] = [
+    const CALLERS: [Caller; 9] = [
         Caller::Client,
         Caller::CommitPath,
         Caller::Housekeeping,
@@ -161,6 +171,7 @@ mod tests {
         Caller::RestorePath,
         Caller::CopyWorker,
         Caller::GitModule,
+        Caller::Ingest,
     ];
 
     #[test]
@@ -182,7 +193,7 @@ mod tests {
         for caller in CALLERS {
             assert_eq!(
                 AccessMode::Read.allowed_from(caller),
-                caller == Caller::Client,
+                matches!(caller, Caller::Client | Caller::Ingest),
                 "{caller:?}"
             );
             assert_eq!(
@@ -220,6 +231,7 @@ mod tests {
             (AccessMode::VersionCopy, Caller::RestorePath),
             (AccessMode::FileCopy, Caller::CopyWorker),
             (AccessMode::GitSides, Caller::GitModule),
+            (AccessMode::Stage, Caller::Ingest),
         ];
         for (mode, only) in bound {
             for caller in CALLERS {

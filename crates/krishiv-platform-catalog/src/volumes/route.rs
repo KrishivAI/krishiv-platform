@@ -49,12 +49,14 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::volumes::api::{DeleteAnswer, FileEntry, FileList, FileRead};
+use crate::volumes::credentials_route::ClientKeys;
 use crate::volumes::files::{self, File};
 use crate::volumes::handles::{self, HandleError};
 use crate::volumes::upload_route::uploader_of;
 use crate::volumes::upload_route::{self, NO_PUBLIC_ADDRESS_HINT, storage_refusal};
 use crate::volumes::{
-    FilePath, VolumePathError, move_route, records, restore_route, versions_route,
+    FilePath, VolumePathError, credentials_route, move_route, records, restore_route,
+    versions_route,
 };
 
 /// The error class of a read from a store that gives no URLs (a folder).
@@ -170,6 +172,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     all.push(&versions_route::LIST_FILE_VERSIONS);
     all.push(&restore_route::RESTORE_FILE);
     all.push(&move_route::MOVE_FILE);
+    all.push(&credentials_route::CUT_CREDENTIALS);
     all
 }
 
@@ -219,6 +222,8 @@ struct ToRead {
 pub struct Files<B> {
     pub(crate) store: Store,
     pub(crate) backend: Arc<B>,
+    /// What the credentials route needs beside the store; without it the route gives no key.
+    pub(crate) keys: Option<ClientKeys>,
 }
 
 impl<B> Clone for Files<B> {
@@ -226,6 +231,7 @@ impl<B> Clone for Files<B> {
         Self {
             store: self.store.clone(),
             backend: Arc::clone(&self.backend),
+            keys: self.keys.clone(),
         }
     }
 }
@@ -234,7 +240,18 @@ impl<B: StorageBackend> Files<B> {
     /// The routes over `store` and `backend`.
     #[must_use]
     pub const fn new(store: Store, backend: Arc<B>) -> Self {
-        Self { store, backend }
+        Self {
+            store,
+            backend,
+            keys: None,
+        }
+    }
+
+    /// The same routes, giving clients keys of the store ([`credentials_route`]).
+    #[must_use]
+    pub fn with_keys(mut self, keys: ClientKeys) -> Self {
+        self.keys = Some(keys);
+        self
     }
 
     async fn list(
@@ -404,6 +421,12 @@ impl<B: StorageBackend> Files<B> {
                 )
                 .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
                 .with_hint(NO_PUBLIC_ADDRESS_HINT),
+                StorageError::PatternInPath { .. } => ApiError::new(
+                    ErrorCode::NotReady,
+                    "This install's object store gives no download URL for a path with `*`, `?` or `${` in it.",
+                )
+                .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
+                .with_hint("Move the file to a path without them, then read it there."),
                 e => storage_refusal(&e),
             })?;
         let of = records::Of {
@@ -544,7 +567,7 @@ pub(crate) async fn principals(
 }
 
 /// A `principals` row as answers name it: an agent's id is a service principal's (`sp_...`), its kind its own.
-fn principal(id: Uuid, kind: &str, name: String) -> Result<PrincipalRef, StoreError> {
+pub(crate) fn principal(id: Uuid, kind: &str, name: String) -> Result<PrincipalRef, StoreError> {
     let service = || ServicePrincipalId::from_uuid(id).to_string();
     let (kind, id) = match kind {
         "person" => (PrincipalKind::Person, PersonId::from_uuid(id).to_string()),
@@ -584,9 +607,14 @@ pub(crate) fn refused(message: &str, field: &str, problem: &str) -> ApiError {
 
 /// The `400` of a path no volume holds.
 pub(crate) fn path_refusal(error: &VolumePathError) -> ApiError {
+    field_path_refusal("path", error)
+}
+
+/// [`path_refusal`] for a path the request names `field`.
+pub(crate) fn field_path_refusal(field: &str, error: &VolumePathError) -> ApiError {
     let refusal = refused(
         "The file's path is not one a volume holds.",
-        "path",
+        field,
         &error.to_string(),
     );
     match error.class() {
@@ -614,6 +642,7 @@ where
     let router = versions_route::mount(router, files)?;
     let router = restore_route::mount(router, files)?;
     let router = move_route::mount(router, files)?;
+    let router = credentials_route::mount(router, files)?;
     let (files, reads, deletes) = (files.clone(), files.clone(), files.clone());
     let router = router.mount(
         &DELETE_FILE,

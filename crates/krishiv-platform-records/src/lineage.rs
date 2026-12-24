@@ -122,18 +122,18 @@ struct EventHead<'a> {
 
 /// A node as it is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct StoredNode {
+pub(crate) struct StoredNode {
     /// Its identity: `<kind>:<id>[:<sha256 of the text>][@<branch>]`.
-    node: String,
-    kind: &'static str,
-    id: Option<Uuid>,
+    pub(crate) node: String,
+    pub(crate) kind: &'static str,
+    pub(crate) id: Option<Uuid>,
     branch: Option<Uuid>,
     text: Option<String>,
     name: Option<String>,
 }
 
 impl StoredNode {
-    fn new(node: &LineageNode) -> Self {
+    pub(crate) fn new(node: &LineageNode) -> Self {
         let (kind, id, text) = match &node.object {
             LineageObject::Table { object_id } => ("table", Some(*object_id), None),
             LineageObject::Volume {
@@ -335,7 +335,7 @@ fn principal_kind(kind: LineagePrincipalKind) -> &'static str {
     }
 }
 
-fn database_error(error: sqlx::Error) -> ApiError {
+pub(crate) fn database_error(error: sqlx::Error) -> ApiError {
     store_error(StoreError::from(error))
 }
 

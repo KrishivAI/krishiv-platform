@@ -346,6 +346,55 @@ async fn volume_modes_keep_off_staging_and_versions() -> Result<(), Error> {
     Ok(())
 }
 
+/// A `stage` key puts new files under its one load attempt and does nothing else, there or anywhere. (Create-only
+/// is the `aws` dialect's: MinIO's policy cannot ask it, see `policy`'s module doc.)
+#[tokio::test]
+async fn a_stage_key_only_puts_under_its_attempt() -> Result<(), Error> {
+    const LOADS: &str = "o/o1/w/w1/_staging/loads";
+    let minio = Minio::new().await?;
+    seed(&minio).await?;
+    let own = format!("{LOADS}/op1/1");
+    let elsewhere = [
+        format!("{LOADS}/op1/2"),
+        format!("{LOADS}/op1/10"),
+        format!("{LOADS}/op2/1"),
+        T1.to_owned(),
+        V1.to_owned(),
+        format!("{V1}/.staging"),
+    ];
+    for folder in &elsewhere {
+        minio.put(&format!("{folder}/f"), b"theirs").await?;
+    }
+    let sts = minio.sts_backend()?;
+    let key = cut(&sts, AccessMode::Stage, Caller::Ingest, &own).await?;
+    let file = format!("{own}/f");
+    status("put own", minio.put_with(&key, &file, b"n").await?, 200)?;
+    for folder in elsewhere.iter().chain([&own]) {
+        let file = format!("{folder}/f");
+        if *folder != own {
+            let put = minio.put_with(&key, &format!("{folder}/n"), b"n").await?;
+            status(&format!("put {folder}"), put, 403)?;
+            status(
+                &format!("overwrite {folder}"),
+                minio.put_with(&key, &file, b"n").await?,
+                403,
+            )?;
+        }
+        status(&format!("get {folder}"), minio.get(&key, &file).await?, 403)?;
+        status(
+            &format!("delete {folder}"),
+            minio.delete(&key, &file).await?,
+            403,
+        )?;
+        status(
+            &format!("list {folder}"),
+            minio.list(&key, &format!("{folder}/")).await?,
+            403,
+        )?;
+    }
+    Ok(())
+}
+
 /// Test 7: an expired key is refused. Keys live at least 900 s (MinIO's STS floor too), so this waits that long:
 /// run with `--run-ignored only` (nightly).
 #[tokio::test]

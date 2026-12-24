@@ -15,6 +15,7 @@ axum = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-identity = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde = { workspace = true }

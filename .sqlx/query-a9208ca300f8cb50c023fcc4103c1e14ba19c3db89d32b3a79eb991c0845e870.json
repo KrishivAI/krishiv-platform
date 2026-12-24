@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE lineage_views\n         SET incomplete = $4, reason = $5, view_version = $6, analysed_at = clock_timestamp(),\n             next_attempt_at = clock_timestamp() + make_interval(secs => $7)\n         WHERE org_id = $1 AND workspace_id = $2 AND view_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a9208ca300f8cb50c023fcc4103c1e14ba19c3db89d32b3a79eb991c0845e870"
+}

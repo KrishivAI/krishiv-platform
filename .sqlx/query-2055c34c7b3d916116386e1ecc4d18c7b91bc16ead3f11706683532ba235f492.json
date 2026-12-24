@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind,\n                                         source_id, source_catalog, source_schema, source_object, incomplete)\n         SELECT $1, $2, $3, $4, e.node, e.kind, e.id, e.catalog, e.schema, e.object, $5\n         FROM unnest($6::text[], $7::text[], $8::uuid[], $9::text[], $10::text[], $11::text[])\n              AS e (node, kind, id, catalog, schema, object)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Bool",
+        "TextArray",
+        "TextArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2055c34c7b3d916116386e1ecc4d18c7b91bc16ead3f11706683532ba235f492"
+}

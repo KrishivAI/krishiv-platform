@@ -123,6 +123,10 @@ pub enum Place {
     VolumeRoot,
     /// Inside a volume's `.staging/` or `.versions/` folder (the folder itself, a folder in it, or a key in it).
     VolumeReserved(Reserved),
+    /// A workspace's `_staging/` (the folder itself, a folder or a key in it), except one attempt's own folder.
+    LoadStaging,
+    /// One load attempt's own folder, `o/<org>/w/<workspace>/_staging/loads/<operation>/<attempt>/`.
+    LoadAttempt,
     /// Anywhere else: tables (`c/<catalog>/t/<id>/`, `users/<principal>/t/<id>/`), folders and files inside a
     /// volume (a user folder named `v/` or `.staging/` deeper in a volume included), paths outside the layout.
     Other,
@@ -136,6 +140,19 @@ pub enum Reserved {
     /// `.versions/`: kept versions, written only by the copy worker and the keeper.
     Versions,
 }
+
+/// A load attempt's folder, component by component; `None` is an id. The first five are the workspace's
+/// `_staging/`, which no client key reaches.
+const LOAD_ATTEMPT: [Option<&str>; 8] = [
+    Some("o"),
+    None,
+    Some("w"),
+    None,
+    Some("_staging"),
+    Some("loads"),
+    None,
+    None,
+];
 
 /// The three volume shapes, component by component; `None` is an id.
 const VOLUME_LAYOUTS: [&[Option<&str>]; 3] = [
@@ -175,6 +192,14 @@ impl Prefix {
                 .take(upto)
                 .all(|(part, want)| want.is_none_or(|w| *part == w))
         };
+        // `…/_staging` with no `/` is an object of that name, not the folder.
+        if fits(&LOAD_ATTEMPT, 5) && (n > 5 || (n == 5 && self.is_folder())) {
+            return if n == LOAD_ATTEMPT.len() && self.is_folder() && fits(&LOAD_ATTEMPT, n) {
+                Place::LoadAttempt
+            } else {
+                Place::LoadStaging
+            };
+        }
         // The shapes differ at the fifth component (`v`, `c`, `users`), so at most one shape fits a path that
         // reaches it; a shorter path is a folder above all three or none.
         for layout in VOLUME_LAYOUTS {
@@ -230,6 +255,39 @@ mod tests {
 
     use super::{MAX_PREFIX_BYTES, Prefix};
     use crate::storage::StorageError;
+
+    #[test]
+    fn load_staging_is_a_place_of_its_own() {
+        use super::Place;
+        let folder = |p: &str| Prefix::folder(p).unwrap().place();
+        let key = |p: &str| Prefix::key(p).unwrap().place();
+        assert_eq!(folder("o/a/w/b/_staging/loads/op/1/"), Place::LoadAttempt);
+        for inside in [
+            "o/a/w/b/_staging/",
+            "o/a/w/b/_staging/loads/",
+            "o/a/w/b/_staging/loads/op/",
+            "o/a/w/b/_staging/loads/op/1/deeper/",
+            "o/a/w/b/_staging/other/op/1/",
+        ] {
+            assert_eq!(folder(inside), Place::LoadStaging, "{inside}");
+        }
+        for inside in [
+            "o/a/w/b/_staging/loads/op/1",
+            "o/a/w/b/_staging/loads/op/1/part-0",
+            "o/a/w/b/_staging/f",
+        ] {
+            assert_eq!(key(inside), Place::LoadStaging, "{inside}");
+        }
+        assert_eq!(key("o/a/w/b/_staging"), Place::Other);
+        for elsewhere in [
+            "o/a/w/b/v/vol/_staging/loads/op/1/",
+            "o/a/w/b/c/cat/t/tbl/_staging/",
+            "o/a/w/b/_staging2/loads/op/1/",
+            "_staging/loads/op/1/",
+        ] {
+            assert_eq!(folder(elsewhere), Place::Other, "{elsewhere}");
+        }
+    }
 
     #[test]
     fn the_volume_layout_is_read_by_position() {

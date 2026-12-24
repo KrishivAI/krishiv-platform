@@ -565,7 +565,7 @@ fn held(target: &Target) -> HeldOperation {
         org_id: Uuid::nil(),
         workspace_id: Uuid::nil(),
         id: Uuid::now_v7(),
-        mcp: false,
+        one_call: false,
         compute_id: Uuid::nil(),
         member_id: Some(target.member_id),
         address: Some(target.address.clone()),

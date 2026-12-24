@@ -46,6 +46,9 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+#[path = "volume_files/keys.rs"]
+mod keys;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// An install whose admin owns a volume and has a token.
