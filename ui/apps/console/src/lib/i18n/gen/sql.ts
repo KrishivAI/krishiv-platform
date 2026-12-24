@@ -15,6 +15,8 @@ export const runSelection = (): string => msg("sql", "runSelection", "Run select
 export const runKey = (): string => msg("sql", "runKey", "Ctrl ↵");
 export const cancel = (): string => msg("sql", "cancel", "Cancel");
 export const cancelling = (): string => msg("sql", "cancelling", "Cancelling");
+export const queryTag = (): string => msg("sql", "queryTag", "Query tag");
+export const queryTagHint = (): string => msg("sql", "queryTagHint", "Shown in the query list; usage and cost can be grouped by it.");
 export const priceLine = (values: { price: string | number }): string => msg("sql", "priceLine", "{price} an hour while running", values);
 export const noComputeTitle = (): string => msg("sql", "noComputeTitle", "No compute to run on");
 export const noComputeBody = (): string => msg("sql", "noComputeBody", "You can read and edit SQL here, but no compute in this workspace is shared with you. Ask an admin for a compute.");

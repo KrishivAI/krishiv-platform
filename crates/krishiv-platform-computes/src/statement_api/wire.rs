@@ -32,6 +32,11 @@ pub struct RunRequest {
     /// with `parameters`.
     #[serde(default)]
     pub positional_parameters: Option<Vec<Value>>,
+    /// The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no
+    /// control characters.
+    #[serde(default)]
+    #[schema(min_length = 1, max_length = 128)]
+    pub query_tag: Option<String>,
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
@@ -49,6 +54,7 @@ impl std::fmt::Debug for RunRequest {
                 "positional_parameters",
                 &self.positional_parameters.as_ref().map(Vec::len),
             )
+            .field("query_tag", &self.query_tag)
             .field("wait_timeout", &self.wait_timeout)
             .finish()
     }

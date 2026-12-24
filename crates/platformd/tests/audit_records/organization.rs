@@ -150,12 +150,12 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("retry_workspace", to(home)).await?;
     run.made(
         "set_workspace_setting",
-        with("run_code", json!({"value": true})),
+        with("schema.personal_quota_bytes", json!({"value": 1000})),
     )
     .await?;
     run.fails(
         "set_workspace_setting",
-        stale("run_code", json!({"value": false})),
+        stale("schema.personal_quota_bytes", json!({"value": 2000})),
     )
     .await?;
     Ok(())

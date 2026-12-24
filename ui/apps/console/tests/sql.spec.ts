@@ -96,6 +96,24 @@ async function typeSql(page: Page, text: string) {
   await page.keyboard.insertText(text);
 }
 
+test("a query tag is sent with the run, and a blank one is not", async ({ page }) => {
+  const calls = await open(page);
+  const toolbar = page.getByRole("toolbar", { name: "Query actions" });
+  const run = toolbar.getByRole("button", { name: /^Run/ });
+  await typeSql(page, "SELECT 1");
+  await page.getByRole("textbox", { name: "Query tag" }).fill(" nightly ");
+  await fitsEverywhere(page, toolbar);
+  await run.click();
+  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Query tag" }).fill("  ");
+  await run.click();
+  await expect.poll(() => calls.filter((c) => c.method === "POST").length).toBe(2);
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+    { text: "SELECT 1", compute: "default", wait_timeout: 0, query_tag: "nightly" },
+    { text: "SELECT 1", compute: "default", wait_timeout: 0 },
+  ]);
+});
+
 test("a query runs on the picked compute and its rows show in the grid", async ({ page }) => {
   const calls = await open(page);
   await expect(

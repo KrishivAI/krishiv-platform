@@ -60,7 +60,6 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     [
       { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
-      { key: "results.download_max_rows", value: 500_000, version: 4 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 

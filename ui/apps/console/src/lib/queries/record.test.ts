@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { type QueryRecord, ranOn } from "./record.ts";
+import { detailOf, type QueryRecord, ranOn } from "./record.ts";
 
 const computes = [
   { id: "cmp_01jde6x3rgf8xsrbaebxn7q37a", name: "default" },
@@ -19,5 +19,12 @@ describe("the compute a record ran on (rc.1 audit: 'compute gone' while running)
     expect(ranOn(computes, record("0193b1c2-0000-7000-8000-000000000001", "gone"))).toBeUndefined();
     expect(ranOn(computes, record("0193b1c2-0000-7000-8000-000000000001", null))).toBeUndefined();
     expect(ranOn(computes, undefined)).toBeUndefined();
+  });
+});
+
+describe("a query's tag", () => {
+  it("is the record's, or none", () => {
+    expect(detailOf({ ...record("c"), query_tag: "nightly" }).query_tag).toBe("nightly");
+    expect(detailOf(record("c")).query_tag).toBeNull();
   });
 });

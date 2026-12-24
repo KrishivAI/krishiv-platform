@@ -154,6 +154,7 @@ fn new_statement(k: &ComputeKey, key: &str, hash: u8, created_at: Timestamp) -> 
         operation_id: Uuid::new_v4(),
         idempotency_key: key.to_owned(),
         request_hash: [hash; 32],
+        query_tag: None,
         created_at,
     }
 }
@@ -1370,6 +1371,7 @@ struct History {
     principal_name: Option<String>,
     principal_kind: Option<String>,
     source: Option<String>,
+    query_tag: Option<String>,
     wall_ns: Option<i64>,
 }
 
@@ -1385,7 +1387,7 @@ async fn history_of(
     let mut admin = db.connect_admin().await?;
     let rows: Vec<History> = sqlx::query_as(
         "SELECT state, error_class, ended_by, seq, member_id, compute_name, principal_id, principal_name, \
-                principal_kind, tags->>'source' AS source, wall_ns \
+                principal_kind, tags->>'source' AS source, tags->>'query_tag' AS query_tag, wall_ns \
          FROM query_history WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND session_id = $4 \
            AND query_id = $5",
     )
@@ -1438,7 +1440,10 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
     let o = owner(&k, ada);
     let m = member(&db, &k, "running").await?;
     let t0 = at(0)?;
-    let s = new_statement(&k, "h", 1, t0);
+    let s = NewStatement {
+        query_tag: Some("nightly".to_owned()),
+        ..new_statement(&k, "h", 1, t0)
+    };
     statements::insert(&db.store, &o, &s).await?;
     assert!(statements::submitted(&db.store, &o, s.id, m, None, t0).await?);
     let t1 = t0.checked_add(SignedDuration::from_millis(1500))?;
@@ -1457,6 +1462,7 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
             principal_name: Some("Ada".to_owned()),
             principal_kind: Some("person".to_owned()),
             source: Some("sql_editor".to_owned()),
+            query_tag: Some("nightly".to_owned()),
             wall_ns: Some(1_500_000_000),
         }]
     );
@@ -1525,9 +1531,13 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
     let (rows, _) = history_of(&db, &k, &mcp).await?;
     assert_eq!(
         rows.iter()
-            .map(|r| (r.state.as_str(), r.source.as_deref()))
+            .map(|r| (
+                r.state.as_str(),
+                r.source.as_deref(),
+                r.query_tag.as_deref()
+            ))
             .collect::<Vec<_>>(),
-        [("cancelled", Some("agent"))]
+        [("cancelled", Some("agent"), None)]
     );
 
     // An answer to the submit ends a pending row that named its member: that query reached the engine.

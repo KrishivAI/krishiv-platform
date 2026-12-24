@@ -6250,6 +6250,11 @@ export interface components {
         [key: string]: unknown;
       };
       wait_timeout?: number;
+      /**
+       * @description The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no
+       *     control characters.
+       */
+      query_tag?: string | null;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -6413,6 +6418,11 @@ export interface components {
       principal_name?: string | null;
       /** @description The engine's query id. */
       query_id: string;
+      /**
+       * @description The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has
+       *     ended.
+       */
+      query_tag?: string | null;
       /**
        * Format: int64
        * @description Nanoseconds queued.

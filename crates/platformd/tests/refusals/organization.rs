@@ -84,7 +84,7 @@ fn trust_rule() -> Value {
 
 /// Makes what the paths of this area name.
 pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
-    w.name("key", "run_code");
+    w.name("key", "schema.personal_quota_bytes");
     let dropped = w
             .plant(
                 "WITH label AS (INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', 'dropped') RETURNING label) \
@@ -163,7 +163,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
 /// See [`Area::body`].
 fn body(w: &World, operation: &str) -> Option<Value> {
     Some(match operation {
-        "set_workspace_setting" => json!({"value": true}),
+        "set_workspace_setting" => json!({"value": 1000}),
         "set_org_setting" => json!({"value": 60}),
         "add_person" => json!({"name": "New", "email": "new@example.com"}),
         "create_oidc_provider" => json!({

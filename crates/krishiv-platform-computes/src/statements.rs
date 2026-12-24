@@ -228,6 +228,8 @@ pub struct NewStatement {
     pub idempotency_key: String,
     /// SHA-256 of the request as the route canonicalises it.
     pub request_hash: [u8; 32],
+    /// The query's tag, one [`is_value`](krishiv_platform_store::cost_tags::is_value) takes.
+    pub query_tag: Option<String>,
     /// The caller's clock at the commit: the resubmit window's start.
     pub created_at: Timestamp,
 }
@@ -565,9 +567,9 @@ pub async fn insert(
     let done = sqlx::query!(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
                                          session_id, operation_id, idempotency_key, request_hash, created_at, \
-                                         updated_at, expires_at) \
+                                         updated_at, expires_at, query_tag) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
-                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0)) \
+                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0), $14) \
          ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
         owner.org_id,
         owner.workspace_id,
@@ -582,6 +584,7 @@ pub async fn insert(
         &s.request_hash[..],
         s.created_at.as_microsecond(),
         expires.as_microsecond(),
+        s.query_tag.as_deref(),
     )
     .execute(&mut *tx)
     .await?;

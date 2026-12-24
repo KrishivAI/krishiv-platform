@@ -1035,6 +1035,43 @@ async fn parameters_reach_the_submit_and_are_part_of_the_request() -> TestResult
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_query_tag_is_kept_and_is_part_of_the_request() -> TestResult {
+    let w = World::new("stmtapitag").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let with = |tag: Value| json!({"text": "SELECT 1", "compute": "etl", "query_tag": tag});
+
+    let (status, first) = w.run(with(json!("nightly")), Some("t")).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let mut admin = w.db.connect_admin().await?;
+    let kept: Vec<Option<String>> = sqlx::query_scalar("SELECT query_tag FROM console_statements")
+        .fetch_all(&mut admin)
+        .await?;
+    assert_eq!(kept, [Some("nightly".to_owned())]);
+
+    // Under one key the same tag is the same statement, and another tag, or none, is another request.
+    let (status, again) = w.run(with(json!("nightly")), Some("t")).await?;
+    assert_eq!(
+        (status, id_of(&again)?),
+        (StatusCode::OK, id_of(&first)?),
+        "{again}"
+    );
+    for tag in [json!("weekly"), Value::Null] {
+        let (status, other) = w.run(with(tag), Some("t")).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{other}");
+        assert_eq!(other["error"]["code"], "idempotency_mismatch");
+    }
+
+    for tag in [String::new(), "x".repeat(129), "a\nb".to_owned()] {
+        let (status, body) = w.run(with(json!(tag)), None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{tag:?}: {body}");
+        let message = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("query_tag"), "{body}");
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refusals_before_any_row() -> TestResult {
     let w = World::new("stmtapiref").await?;
     serving(&w).await?;

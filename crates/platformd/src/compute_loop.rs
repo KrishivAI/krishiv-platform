@@ -40,6 +40,7 @@ use krishiv_platform_compute_kubernetes::backend::{
 use krishiv_platform_compute_kubernetes::cluster::KubeApi;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::{ComputeBackend, EngineArtifact, InstallId, MemberId};
+use krishiv_platform_computes::engine::{EngineCatalog, Version};
 use krishiv_platform_computes::local::{AdminProbe, LocalBackend, LocalConfig, ReadyProbe};
 use krishiv_platform_computes::pass::Executor;
 use krishiv_platform_computes::reconcile::Policy;
@@ -326,6 +327,20 @@ impl Computes {
             Self::Local(_) => LOCAL_ENGINE,
             Self::Kubernetes(_) => KUBERNETES_NAMESPACE,
         }
+    }
+
+    /// The engine settings a compute may have: those that resolve to the one installed engine, which every member runs.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] when the configured version is not `MAJOR.MINOR.PATCH[-PRE]`.
+    pub fn engines(&self) -> Result<EngineCatalog, ServeError> {
+        let name = match self {
+            Self::Local(_) => LOCAL_ENGINE_VERSION,
+            Self::Kubernetes(_) => KUBERNETES_ENGINE_VERSION,
+        };
+        Version::parse(&self.engine().version)
+            .map(EngineCatalog::installed)
+            .map_err(|e| ServeError::Config(format!("{name}: {e}")))
     }
 
     fn engine(&self) -> &MemberEngine {
@@ -830,6 +845,42 @@ mod tests {
         ]);
         assert!(Computes::from_vars(&vars(&both)).is_err(), "two backends");
         assert_eq!(Computes::from_vars(&vars(&[])).ok(), Some(None));
+        Ok(())
+    }
+
+    #[test]
+    fn the_engine_settings_are_those_of_the_installed_version() -> Result<(), String> {
+        let image = format!("registry.example/krishiv@sha256:{}", "a".repeat(64));
+        let made = |version: &'static str| {
+            let kube = Computes::from_vars(&vars(&[
+                (KUBERNETES_NAMESPACE, "krishiv-computes"),
+                (KUBERNETES_IMAGE, image.as_str()),
+                (KUBERNETES_ENGINE_VERSION, version),
+                (KUBERNETES_ENGINE_MEMBER_ID, "true"),
+            ]));
+            let local = Computes::from_vars(&vars(&[
+                (LOCAL_ENGINE, "/bin/krishiv"),
+                (LOCAL_ENGINE_VERSION, version),
+                (LOCAL_ROOT, "/var/lib/platformd/computes"),
+                (LOCAL_PORTS, "20000-20099"),
+                (LOCAL_ENGINE_MEMBER_ID, "false"),
+            ]));
+            [
+                (KUBERNETES_ENGINE_VERSION, kube),
+                (LOCAL_ENGINE_VERSION, local),
+            ]
+        };
+        for (name, computes) in made("0.3.1") {
+            let computes = computes.map_err(|e| e.to_string())?.ok_or(name)?;
+            let engines = computes.engines().map_err(|e| e.to_string())?;
+            let allowed: Vec<_> = engines.allowed().iter().map(ToString::to_string).collect();
+            assert_eq!(allowed, ["0.3.1"], "{name}");
+        }
+        for (name, computes) in made("newest") {
+            let computes = computes.map_err(|e| e.to_string())?.ok_or(name)?;
+            let error = computes.engines().err().ok_or(name)?.to_string();
+            assert!(error.contains(name), "{error}");
+        }
         Ok(())
     }
 

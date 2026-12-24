@@ -269,6 +269,7 @@
                     {listText(q.text) || q.id}
                   </a>
                   <span class="qy-meta">{metaLine(q)}</span>
+                  {#if q.query_tag}<span class="qy-meta qy-tag">{m.taggedAs({ tag: q.query_tag })}</span>{/if}
                   {#if q.state === "running"}
                     <span class="qy-meta">{m.elapsedLine({ elapsed: elapsed(q) })}</span>
                   {:else}
@@ -337,6 +338,7 @@
                       <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
                         {listText(q.text) || q.id}
                       </a>
+                      {#if q.query_tag}<span class="qy-meta qy-tag">{m.taggedAs({ tag: q.query_tag })}</span>{/if}
                       {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
                     </td>
                     <td class="c-opt" data-label={m.colSource()}>{sourceText(q.source, q.source_name)}</td>

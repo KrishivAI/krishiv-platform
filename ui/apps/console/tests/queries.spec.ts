@@ -7,6 +7,7 @@
 // for the engine's GetQuery route (the page says profiles are not shown yet).
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, ME, NOW, QUERIES, QUERY_RECORD, queryList, queryRow, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const MONITOR = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } },
@@ -148,6 +149,41 @@ async function myFiles(page: Page, taken: readonly string[] = []) {
   );
   return puts;
 }
+
+test("a query's page shows its tag, and a query without one shows none", async ({ page }) => {
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  await page.clock.setFixedTime(new Date(NOW));
+  const at = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1";
+  await stubApi(page, { [at]: { json: { ...cx, query_tag: "nightly" } } });
+  await page.goto("/w/acme/queries/q_cx1");
+  await expect(page.getByText("Tag: nightly")).toBeVisible();
+  await stubApi(page, { [at]: { json: cx } });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByText(/^Tag:/)).toHaveCount(0);
+});
+
+test("a query's tag shows in the list and on its page, and the longest one fits every screen", async ({ page }) => {
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  // The longest a tag can be, with no place to break at.
+  const tag = "nightly_".repeat(16);
+  const tagged = { ...cx, query_tag: tag };
+  const running = { ...QUERIES.find((r) => r.query_id === "q_run1"), query_tag: tag };
+  await page.clock.setFixedTime(new Date(NOW));
+  await stubApi(page, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": {
+      json: { items: [running, tagged], next_page_token: null },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: tagged },
+  });
+  await page.goto("/w/acme/queries");
+  // The running one in the live list, the finished one in the table.
+  await expect(page.getByText(`Tag: ${tag}`)).toHaveCount(2);
+  await fitsEverywhere(page, page.locator(".k-page"));
+  await page.goto("/w/acme/queries/q_cx1");
+  await expect(page.getByText(`Tag: ${tag}`)).toBeVisible();
+  await fitsEverywhere(page, page.locator(".k-page"));
+});
 
 test("run again opens a cancelled query's text in the SQL editor, never runs the masked text", async ({ page }) => {
   const text = "DELETE FROM main.ops.readings WHERE day < ?";

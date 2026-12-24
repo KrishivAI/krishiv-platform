@@ -163,7 +163,7 @@ const PAGES: {
     controls: 1,
     overrides: { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } },
   },
-  { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 23 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
   { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {

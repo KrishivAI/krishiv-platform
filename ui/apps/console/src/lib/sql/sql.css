@@ -105,6 +105,9 @@
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
+.sqlx-bar .sqlx-tag {
+  width: 140px;
+}
 .sqlx-bar .cost {
   color: var(--muted);
   font-size: 13px;
