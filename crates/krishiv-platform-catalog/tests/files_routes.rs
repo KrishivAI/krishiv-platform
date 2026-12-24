@@ -99,6 +99,14 @@ impl S3Transport for Unreachable {
 
 /// [`app`] on a store that gives URLs.
 fn app_with_urls(v: &Vol) -> Result<Router, Box<dyn Error>> {
+    mounted(
+        router(v, "read", &vol_id(v))?,
+        v,
+        StaticBackend::new(s3_store()?),
+    )
+}
+
+fn s3_store() -> Result<S3Store<Unreachable>, Box<dyn Error>> {
     let key = VendedKey {
         access_key_id: "AKID".to_owned(),
         secret_access_key: "secret".to_owned(),
@@ -106,8 +114,7 @@ fn app_with_urls(v: &Vol) -> Result<Router, Box<dyn Error>> {
         expires_at: None,
     };
     let at = "http://files.example.com";
-    let store = S3Store::new(Unreachable, at, "us-east-1", "lake", "", key)?;
-    mounted(router(v, "read", &vol_id(v))?, v, StaticBackend::new(store))
+    Ok(S3Store::new(Unreachable, at, "us-east-1", "lake", "", key)?)
 }
 
 async fn get(
@@ -396,6 +403,29 @@ async fn a_read_waits_two_seconds_for_a_copy_then_names_the_staged_object() -> T
     let url = body["url"].as_str().unwrap_or_default();
     let staged = "http://files.example.com/lake/w/v/1/.staging/";
     assert!(url.starts_with(staged), "{url}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_that_gives_no_url_refuses_a_read_before_the_wait_for_a_copy() -> TestResult {
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    let vol = vol_id(&v);
+    let no_address = StaticBackend::new(s3_store()?.without_public_endpoint());
+    let no_address = mounted(router(&v, "read", &vol)?, &v, no_address)?;
+    for (store, app) in [("folder", app(&v, &vol)?), ("no address", no_address)] {
+        let started = Instant::now();
+        let (status, body) = get(&app, v.ws, &vol, "/raw%2Fa.csv").await?;
+        let took = started.elapsed();
+        assert_eq!(status, StatusCode::CONFLICT, "{store}: {body}");
+        assert_eq!(
+            body["error"]["class"], "KRISHIV_FILE_URL_UNAVAILABLE",
+            "{store}"
+        );
+        // The waits alone take 2 s.
+        assert!(took < Duration::from_secs(2), "{store}: {took:?}");
+    }
     Ok(())
 }
 

@@ -1225,6 +1225,10 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         self.store.upload_start(&vended, key).await
     }
 
+    fn gives_read_urls(&self, key: &Prefix) -> Result<(), StorageError> {
+        self.store.gives_urls(key)
+    }
+
     async fn read_url(
         &self,
         request: &KeyRequest,
