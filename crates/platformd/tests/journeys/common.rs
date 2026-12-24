@@ -449,6 +449,20 @@ impl Install {
         self.send(method, path, body, &with).await
     }
 
+    /// A `PUT` of bytes, such as a project's bundle, with a bearer token.
+    pub(crate) async fn put_bytes(
+        &self,
+        token: &str,
+        path: &str,
+        content_type: &str,
+        body: &[u8],
+    ) -> Result<Answer, Box<dyn Error>> {
+        let bearer = format!("Bearer {token}");
+        let with = [(header::AUTHORIZATION, bearer.as_str())];
+        self.exchange(Method::PUT, path, content_type, body.to_vec().into(), &with)
+            .await
+    }
+
     async fn send(
         &self,
         method: Method,
@@ -456,16 +470,29 @@ impl Install {
         body: Option<&Value>,
         with: &[(HeaderName, &str)],
     ) -> Result<Answer, Box<dyn Error>> {
+        let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+        self.exchange(method, path, "application/json", body, with)
+            .await
+    }
+
+    async fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        content_type: &str,
+        body: Body,
+        with: &[(HeaderName, &str)],
+    ) -> Result<Answer, Box<dyn Error>> {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, "localhost")
-            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_TYPE, content_type)
             .header("Idempotency-Key", Uuid::new_v4().to_string());
         for (name, value) in with {
             request = request.header(name, *value);
         }
-        let request = request.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
+        let request = request.body(body)?;
         let stream = TcpStream::connect(self.public).await?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
