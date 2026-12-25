@@ -27,7 +27,7 @@ test("the menu shows only what the capability report names and this build has a 
   ]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "New" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Query", "Table from a file"]);
 });
 
 test("/ opens the workspace used last", async ({ page }) => {
