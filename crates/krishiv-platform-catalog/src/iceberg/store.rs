@@ -430,7 +430,7 @@ pub const LIST_SCHEMAS: &str = list_schemas_sql!("");
 pub const LIST_ONLY_SCHEMAS: &str = list_schemas_sql!("AND (id = ANY($4) OR owner_id = $5)");
 
 /// What a list binds for [`Children::Only`].
-pub(crate) fn only(reads: &Children) -> Option<(Vec<Uuid>, Uuid)> {
+pub(crate) fn only(reads: &Children) -> Option<(Vec<Uuid>, Option<Uuid>)> {
     match reads {
         Children::Only { ids, owner } => Some((ids.clone(), *owner)),
         Children::All | Children::None => None,

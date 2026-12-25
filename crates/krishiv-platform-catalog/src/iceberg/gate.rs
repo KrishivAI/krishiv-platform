@@ -91,8 +91,8 @@ pub enum Children {
     Only {
         /// The ids.
         ids: Vec<Uuid>,
-        /// The caller.
-        owner: Uuid,
+        /// The caller; `None` for an agent, which sees nothing for owning it.
+        owner: Option<Uuid>,
     },
     /// No row: the caller sees nothing below the object.
     None,

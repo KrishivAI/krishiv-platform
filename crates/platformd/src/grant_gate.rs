@@ -394,7 +394,7 @@ mod tests {
             v.children(schema()),
             Children::Only {
                 ids: vec![r.table.id],
-                owner: me,
+                owner: Some(me),
             }
         );
         assert!(
