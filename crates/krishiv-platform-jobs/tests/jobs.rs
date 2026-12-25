@@ -6,8 +6,8 @@
 //! a taken name, another run-as, a job someone else owns: absent to read, `403` to change for a reader).
 
 use std::error::Error;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -2504,10 +2504,11 @@ async fn a_stamped_event_wakes_the_trigger_loop_and_one_not_read_is_its_lag()
     Ok(())
 }
 
-/// One volume, `/Volumes/c/s/v`, that its asker reads while `open`.
+/// One volume, `/Volumes/c/s/v`, that its asker reads while `open`, except the `barred` principal.
 struct OneVolume {
     id: Uuid,
     open: AtomicBool,
+    barred: OnceLock<Uuid>,
 }
 
 impl OneVolume {
@@ -2515,6 +2516,7 @@ impl OneVolume {
         Arc::new(Self {
             id: Uuid::now_v7(),
             open: AtomicBool::new(true),
+            barred: OnceLock::new(),
         })
     }
 }
@@ -2536,8 +2538,15 @@ impl VolumeReader for OneVolume {
         Box::pin(async move { Ok(found) })
     }
 
-    fn may_read<'a>(&'a self, _: &'a Caller, _: Uuid, volume_id: Uuid) -> VolumeFuture<'a, bool> {
-        let readable = volume_id == self.id && self.open.load(Ordering::SeqCst);
+    fn may_read<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _: Uuid,
+        volume_id: Uuid,
+    ) -> VolumeFuture<'a, bool> {
+        let readable = volume_id == self.id
+            && self.open.load(Ordering::SeqCst)
+            && self.barred.get() != Some(&caller.principal_id);
         Box::pin(async move { Ok(readable) })
     }
 }
@@ -2668,6 +2677,35 @@ async fn the_right_to_read_the_volume_is_asked_at_the_save_and_at_every_fire()
     assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
     // Skipped, and no file is named.
     assert_eq!(texts(&f, FILE_RUNS).await?, ["skipped volume_not_readable"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_joins_no_queued_run_whose_principal_may_not_read_the_volume()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let holds: &'static [&'static str] = &["read", "write", "run"];
+    let writer = app_with(&f, &f.other, holds, None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+    written(&f, &mut relay, volumes.id, "a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+
+    // The job now runs as one who may read; the run that waits still runs as one who may not.
+    let them = PersonId::from_uuid(f.other.principal_id).to_string();
+    let path = format!("{jobs}/load");
+    let taken = send(&writer, "PATCH", &path, Some(json!({"run_as": them})), None).await?;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    let _ = volumes.barred.set(f.owner.principal_id);
+    written(&f, &mut relay, volumes.id, "b.csv").await?;
+    file_pass(&f, &volumes).await?;
+    assert_eq!(
+        texts(&f, FILE_RUNS).await?,
+        [r#"queued ["a.csv"]"#, "skipped volume_not_readable"]
+    );
     Ok(())
 }
 

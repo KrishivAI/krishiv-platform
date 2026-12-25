@@ -326,7 +326,8 @@ pub static JOBS_TRIGGER_LAG: MetricDef = MetricDef {
     kind: MetricKind::Gauge,
     labels: &[],
     help: "Seconds since the oldest event that a job's event trigger has still to read; 0 when every one is read. Every \
-           copy that runs the scheduler reports the whole install's number: take one copy's, not the sum.",
+           copy that runs the scheduler reports the whole install's number: take one copy's, not the sum. A copy that \
+           cannot read it keeps its last value.",
 };
 
 /// Leases a copy lost.

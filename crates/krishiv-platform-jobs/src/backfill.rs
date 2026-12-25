@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Backfills: one run of a job for each step of a time range. These are the routes; [`advance`] starts the runs.
+//! Backfills: one run of a job for each step of a time range. These are the routes; `advance` starts the runs.
 //!
 //! As with runs, a backfill is read by the job's owner or by a caller who holds READ on the workspace's jobs, and the
 //! backfill of a deleted job through the workspace grant only. A hidden backfill answers `404` like a missing one.

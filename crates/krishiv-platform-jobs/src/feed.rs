@@ -556,12 +556,20 @@ async fn start_files(
     if came.is_empty() && more == 0 {
         changed |= pending.take().is_some();
     } else {
-        let queued = queued_run(tx, key).await?.is_some();
+        let queued = queued_run(tx, key).await?.map(|q| q.run_as);
         // The interval first, so an unreadable volume is not asked about, or written down, at every pass.
-        if queued || !too_soon(tx, key, watching.interval).await? {
-            // Asked at every start, for the principal the run would act as: the right may be gone since the save.
+        if queued.is_some() || !too_soon(tx, key, watching.interval).await? {
+            // Asked at every start, for the principal the run would act as: the right may be gone since the save. A
+            // run that waits keeps the principal it was made with, which the job may no longer have: both are asked.
             let readable = match &watching.volume {
-                Some(volume) => may_read(volumes, tx, key, volume).await?,
+                Some(volume) => {
+                    let run_as = job_of(tx, key).await?.run_as;
+                    may_read(volumes, key, volume, run_as).await?
+                        && match queued.filter(|q| *q != run_as) {
+                            Some(q) => may_read(volumes, key, volume, q).await?,
+                            None => true,
+                        }
+                }
                 None => true,
             };
             if readable {
@@ -645,12 +653,12 @@ async fn start(
     Ok(())
 }
 
-/// Whether the principal the job runs as may read the watched volume.
+/// Whether `principal` may read the watched volume.
 async fn may_read(
     volumes: &dyn VolumeReader,
-    tx: &mut CrossOrgTx,
     key: &TriggerKey,
     volume: &str,
+    principal: Uuid,
 ) -> Result<bool, StoreError> {
     let unreadable = || {
         StoreError::Refused(format!(
@@ -661,7 +669,7 @@ async fn may_read(
     let volume = volume.parse::<VolumeId>().map_err(|_| unreadable())?;
     let caller = Caller {
         org_id: key.org_id,
-        principal_id: job_of(tx, key).await?.run_as,
+        principal_id: principal,
     };
     volumes
         .may_read(&caller, key.workspace_id, volume.as_uuid())
@@ -696,14 +704,18 @@ async fn job_of(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<JobOf, StoreErr
     })
 }
 
+/// A trigger's run that has not started.
+struct Queued {
+    id: Uuid,
+    trigger_ref: Option<Value>,
+    run_as: Uuid,
+}
+
 /// The trigger's run that has not started, locked: the lock waits for a Dispatch that is about to start it, and the
 /// state is read again under it.
-async fn queued_run(
-    tx: &mut CrossOrgTx,
-    key: &TriggerKey,
-) -> Result<Option<(Uuid, Option<Value>)>, StoreError> {
+async fn queued_run(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<Option<Queued>, StoreError> {
     let row = sqlx::query(
-        "SELECT id, trigger_ref FROM runs \
+        "SELECT id, trigger_ref, run_as_principal FROM runs \
          WHERE job_id = $1 AND trigger_id = $2 AND state IN ('queued', 'waiting') AND repair_pass = 0 \
          ORDER BY id LIMIT 1 FOR UPDATE",
     )
@@ -711,8 +723,14 @@ async fn queued_run(
     .bind(key.trigger_id)
     .fetch_optional(&mut **tx)
     .await?;
-    row.map(|row| Ok((row.try_get("id")?, row.try_get("trigger_ref")?)))
-        .transpose()
+    row.map(|row| {
+        Ok(Queued {
+            id: row.try_get("id")?,
+            trigger_ref: row.try_get("trigger_ref")?,
+            run_as: row.try_get("run_as_principal")?,
+        })
+    })
+    .transpose()
 }
 
 /// Adds what `refer` adds to the trigger's run that has not started; `None` when there is none.
@@ -721,7 +739,12 @@ async fn join(
     key: &TriggerKey,
     refer: impl Fn(Option<&Value>) -> Value,
 ) -> Result<Option<Uuid>, StoreError> {
-    let Some((run, before)) = queued_run(tx, key).await? else {
+    let Some(Queued {
+        id: run,
+        trigger_ref: before,
+        ..
+    }) = queued_run(tx, key).await?
+    else {
         return Ok(None);
     };
     sqlx::query("UPDATE runs SET trigger_ref = $2 WHERE id = $1")
