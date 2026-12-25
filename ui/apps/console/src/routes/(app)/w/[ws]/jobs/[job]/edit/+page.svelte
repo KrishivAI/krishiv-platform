@@ -19,7 +19,6 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { jobForm, patchOf, type JobFormValues } from "#lib/jobs/form.ts";
-  import JobForm from "#lib/jobs/JobForm.svelte";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { jobQuery } from "#lib/jobs/queries.ts";
@@ -27,6 +26,7 @@
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
@@ -126,18 +126,24 @@
       </p>
     {/if}
     <fieldset class="jb-readonly" disabled={isManaged(before)}>
-      <JobForm
-        bind:values
-        {ws}
-        editing={true}
-        busy={save.isPending}
-        error={conflict !== undefined || askOpen ? null : save.error}
-        onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
-      >
-        {#snippet cancel()}
-          <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
+      <Lazy load={() => import("#lib/jobs/JobForm.svelte")} loading={Loading}>
+        {#snippet children(Form)}
+          {#if values}
+            <Form
+              bind:values
+              {ws}
+              editing={true}
+              busy={save.isPending}
+              error={conflict !== undefined || askOpen ? null : save.error}
+              onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
+            >
+              {#snippet cancel()}
+                <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
+              {/snippet}
+            </Form>
+          {/if}
         {/snippet}
-      </JobForm>
+      </Lazy>
     </fieldset>
   {/if}
 </div>

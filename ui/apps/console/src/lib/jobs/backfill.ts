@@ -4,7 +4,7 @@
 // one has come.
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { LIVE_POLL_MS } from "#lib/queries/model.ts";
+import { LIVE_POLL_MS } from "#lib/live.ts";
 import { jobKeys } from "./keys.ts";
 import { runStateView, type Job, type Run } from "./model.ts";
 import { dateIn, dayStart } from "./schedule.ts";

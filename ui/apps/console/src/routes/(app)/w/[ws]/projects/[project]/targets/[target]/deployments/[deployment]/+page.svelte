@@ -12,7 +12,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/deployment.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -28,7 +28,7 @@
   } from "#lib/projects/model.ts";
   import { bundleOf, deploymentQuery } from "#lib/projects/queries.ts";
   import { actionText, jobOf, resourceView } from "#lib/projects/resources.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";

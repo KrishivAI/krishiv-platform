@@ -3,12 +3,12 @@
 <!-- What differs between two runs (Compare runs): one sentence, the runs side by side and the tasks (only what
      differs, unless asked) and the changed parts of the definition. -->
 <script lang="ts">
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
   import * as cm from "#lib/i18n/gen/jobs-comparison.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/live.ts";
   import { factsOf, taskChanged, taskDiffers, type ComparedAttempt, type Comparison, type Facts } from "./compare.ts";
   import DefinitionDiff from "./DefinitionDiff.svelte";
   import { attemptStateView, runStateView, runTook, type Run } from "./model.ts";

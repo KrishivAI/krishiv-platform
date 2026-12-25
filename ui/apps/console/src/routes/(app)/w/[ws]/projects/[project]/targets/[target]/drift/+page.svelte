@@ -18,7 +18,7 @@
   import { driftRows, valueTexts } from "#lib/projects/drift.ts";
   import { applying, personSearch, shortVersion } from "#lib/projects/model.ts";
   import { driftQuery, type Drift } from "#lib/projects/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -86,7 +86,7 @@
     {#if rows.length === 0}
       <Empty title={m.noneTitle()} body={m.noneBody()} icon="check" />
     {:else}
-      <p class="summary">{m.summary({ count: answer.items.length })}</p>
+      <p class="summary">{m.summary({ count: answer.items.length })} {m.next()}</p>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tableLabel()}>
         <table class="k-grid k-grid--cards pj-drift">

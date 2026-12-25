@@ -12,7 +12,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as sm from "#lib/i18n/gen/jobs-schedule.ts";

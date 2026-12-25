@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("drift", { "en-XA": () => import("./drift.en-XA.json") });
 
 export const title = (): string => msg("drift", "title", "Changes outside the project");
-export const help = (): string => msg("drift", "help", "The server compares what was last deployed with what is in the workspace now, each time you check. The next deployment can undo a change. To keep it, put it in the project's files, then make a plan to see what the deployment would do.");
+export const help = (): string => msg("drift", "help", "The server compares what was last deployed with what is in the workspace now, each time you check.");
 export const checkAgain = (): string => msg("drift", "checkAgain", "Check again");
 export const checked = (): string => msg("drift", "checked", "Checked");
 export const against = (): string => msg("drift", "against", "Compared with");
@@ -18,6 +18,7 @@ export const noneTitle = (): string => msg("drift", "noneTitle", "No changes out
 export const noneBody = (): string => msg("drift", "noneBody", "What the last deployment set is still as it left it.");
 export const tableLabel = (): string => msg("drift", "tableLabel", "Objects changed outside the project");
 export const summary = (values: { count: number }): string => plural("drift", "summary", {"one":"{count} object was changed outside the project.","other":"{count} objects were changed outside the project."} as { other: string }, values);
+export const next = (): string => msg("drift", "next", "The next deployment can undo a change. To keep it, put it in the project's files, then make a plan to see what the deployment would do.");
 export const colObject = (): string => msg("drift", "colObject", "Object");
 export const colField = (): string => msg("drift", "colField", "Field");
 export const colDeployed = (): string => msg("drift", "colDeployed", "As deployed");

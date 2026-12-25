@@ -540,6 +540,8 @@ test("Replay from a task: what runs and what keeps its result, then a link to th
 });
 
 test("the open Repair and Replay dialogs fit every screen size, light and dark", async ({ page }) => {
+  // Three dialogs, each in both themes at every size with axe: more than one test's usual time.
+  test.setTimeout(120_000);
   const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
   const changed = { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } };
   await open(page, RUN_PAGE, {

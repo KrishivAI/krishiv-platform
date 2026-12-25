@@ -1,6 +1,6 @@
 {
   "title": "Changes outside the project",
-  "help": "The server compares what was last deployed with what is in the workspace now, each time you check. The next deployment can undo a change. To keep it, put it in the project's files, then make a plan to see what the deployment would do.",
+  "help": "The server compares what was last deployed with what is in the workspace now, each time you check.",
   "checkAgain": "Check again",
   "checked": "Checked",
   "against": "Compared with",
@@ -14,6 +14,7 @@
     "one": "{count} object was changed outside the project.",
     "other": "{count} objects were changed outside the project."
   },
+  "next": "The next deployment can undo a change. To keep it, put it in the project's files, then make a plan to see what the deployment would do.",
   "colObject": "Object",
   "colField": "Field",
   "colDeployed": "As deployed",

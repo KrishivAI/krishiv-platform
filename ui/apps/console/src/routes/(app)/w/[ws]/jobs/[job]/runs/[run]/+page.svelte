@@ -12,14 +12,14 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { principalText, runStateView, runTook, triggerKindText, waitReasonText, type Run } from "#lib/jobs/model.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/live.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { pairSearch } from "#lib/jobs/pair.ts";
   import Empty from "#lib/states/Empty.svelte";

@@ -3,12 +3,12 @@
 <!-- The Runs tab of a job: its runs, newest first. The page reads them, for its own head; this shows them. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { runStateView, runTook, triggerKindText, type Run } from "#lib/jobs/model.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/live.ts";
   import Empty from "#lib/states/Empty.svelte";
 
   let {

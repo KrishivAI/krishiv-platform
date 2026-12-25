@@ -552,6 +552,28 @@ async function screenProblems(page: Page): Promise<string[]> {
   });
 }
 
+type Violation = Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"][number];
+
+/** Axe's findings as text. axe measures the part of a control that shows, so one half under a form's sticky bar of
+ *  buttons is too small where the page happens to be scrolled: each is measured again in the middle of the screen,
+ *  where nothing covers it, and stays a finding when it is too small there too. */
+async function violations(page: Page, found: Violation[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const v of found) {
+    for (const n of v.nodes) {
+      const target = n.target.join(" ");
+      if (v.id === "target-size") {
+        await page.locator(target).evaluate((el) => el.scrollIntoView({ block: "center" }));
+        const again = await new AxeBuilder({ page }).include(target).withRules(["target-size"]).analyze();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        if (again.violations.length === 0) continue;
+      }
+      out.push(`${v.id}: ${target}`);
+    }
+  }
+  return out;
+}
+
 for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
   for (const theme of THEMES) {
     // Loaded once as a phone and once as a desktop (some pages choose what is open when they load), then resized.
@@ -586,9 +608,7 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
           const axe = await new AxeBuilder({ page })
             .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
             .analyze();
-          expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual(
-            [],
-          );
+          expect(await violations(page, axe.violations)).toEqual([]);
           if (width === 390) {
             const small = await page.evaluate((min) => {
               const out: string[] = [];
@@ -680,12 +700,16 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         return el ? (window as unknown as RingWindow).__ring(el) : [];
       }, String(i));
       await page.keyboard.press("Tab");
-      // A date field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
+      // A date or time field is one control with a stop for each of its parts (month, day, hour, ...): go on to the next control.
       for (let part = 0; part < 8 && i > 0; part++) {
         const inside = await page.evaluate(
           (at) => {
             const el = document.activeElement;
-            return el instanceof HTMLInputElement && el.type === "datetime-local" && el.dataset.kbIndex === at;
+            return (
+              el instanceof HTMLInputElement &&
+              (el.type === "datetime-local" || el.type === "time") &&
+              el.dataset.kbIndex === at
+            );
           },
           String(i - 1),
         );

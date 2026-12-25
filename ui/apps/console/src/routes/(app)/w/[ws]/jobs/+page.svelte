@@ -10,7 +10,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -28,7 +28,7 @@
     type Job,
   } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
