@@ -3,14 +3,15 @@
 //! `reportMetrics`: `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics`. An engine says what a scan it
 //! planned was like, and the numbers are added to the table's row of the day (`table_scan_stats`).
 //!
-//! The call needs what `loadTable` needs, `READ` on the table, and that is decided before the report is looked at.
+//! The call needs `READ` on the table, and that is decided before the report is looked at. Unlike `loadTable`, it takes
+//! the report of a caller to whom a row filter or a column mask applies: the answer hands out nothing of the table.
 //! Only five numbers are read. The filter, the field names and the metadata of a report can hold values of the table,
 //! so they are not stored, not logged and in no refusal's text. A commit's report is checked and not stored: the
 //! commit itself already wrote its numbers. A report type this version does not know is taken without a look, as a
 //! newer client may send one.
 //!
 //! The numbers are the client's word, so they are statistics and never billing, quota or access input. A report that
-//! would wait on another one's row for more than [`LOCK_WAIT`] is dropped: a client does not wait for statistics.
+//! would wait on another one's row for more than `LOCK_WAIT` is dropped: a client does not wait for statistics.
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
