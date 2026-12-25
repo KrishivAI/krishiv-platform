@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_outbound::Egress;
@@ -65,6 +66,7 @@ fn config(db: &TestDb, root_key: RootKeyFiles) -> ServeConfig {
         jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
+        limits: RequestLimits::default(),
     }
 }
 

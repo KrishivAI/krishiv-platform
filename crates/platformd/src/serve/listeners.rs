@@ -1,12 +1,72 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The checks of a listener's address: loopback or not, and the refusal of plain HTTP on any other address.
+//! The checks of the listeners' settings: which addresses a plain-HTTP listener may bind, the public listener's
+//! forwarded-address rule, and the object store's address in the console's policy header.
 
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroUsize;
+
+use axum::http::HeaderName;
+use krishiv_platform_api::console::Console;
+use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 
 use super::{
-    CONTAINER_PUBLISHED_ON_LOOPBACK, LISTEN_MAPPED_ADDRESS, PUBLIC_BIND_NEEDS_TLS, ServeError, log,
+    CONTAINER_PUBLISHED_ON_LOOPBACK, LISTEN_MAPPED_ADDRESS, PUBLIC_BIND_NEEDS_TLS,
+    PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, ServeError, log,
 };
+
+/// The public listener's forwarded-address rule from [`PUBLIC_TRUSTED_PROXIES`], [`PUBLIC_FORWARDED_HEADER`] and
+/// [`PUBLIC_TRUSTED_NETWORKS`].
+pub(super) fn forwarded(
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<Forwarded>, ServeError> {
+    let trusted = match var(PUBLIC_TRUSTED_PROXIES) {
+        None => 0,
+        Some(text) => text.trim().parse::<usize>().map_err(|e| {
+            ServeError::Config(format!(
+                "{PUBLIC_TRUSTED_PROXIES}: `{text}` is not a count of proxies: {e}"
+            ))
+        })?,
+    };
+    let header = var(PUBLIC_FORWARDED_HEADER);
+    let networks = var(PUBLIC_TRUSTED_NETWORKS);
+    let Some(trusted) = NonZeroUsize::new(trusted) else {
+        // A header or networks without proxies would be ignored: say so rather than serve the proxy's address for
+        // every caller.
+        return match (header, networks) {
+            (Some(_), _) => Err(ServeError::Config(format!(
+                "{PUBLIC_FORWARDED_HEADER} is set but {PUBLIC_TRUSTED_PROXIES} is not above 0"
+            ))),
+            (None, Some(_)) => Err(ServeError::Config(format!(
+                "{PUBLIC_TRUSTED_NETWORKS} is set but {PUBLIC_TRUSTED_PROXIES} is not above 0"
+            ))),
+            (None, None) => Ok(None),
+        };
+    };
+    let networks = networks
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .filter(|n| !n.trim().is_empty())
+        .map(|n| {
+            n.parse::<ProxyNetwork>()
+                .map_err(|e| ServeError::Config(format!("{PUBLIC_TRUSTED_NETWORKS}: {e}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if networks.is_empty() {
+        // Without them every request would be refused, or (the old rule) a direct caller chooses its address.
+        return Err(ServeError::Config(format!(
+            "{PUBLIC_TRUSTED_PROXIES} is above 0 but {PUBLIC_TRUSTED_NETWORKS} names no network"
+        )));
+    }
+    let text = header.unwrap_or_else(|| Forwarded::DEFAULT_HEADER.to_owned());
+    let name = HeaderName::try_from(text.trim().to_ascii_lowercase()).map_err(|e| {
+        ServeError::Config(format!(
+            "{PUBLIC_FORWARDED_HEADER}: `{text}` is not a header name: {e}"
+        ))
+    })?;
+    Ok(Some(Forwarded::new(name, trusted, networks)))
+}
 
 /// Whether [`CONTAINER_PUBLISHED_ON_LOOPBACK`] is on: `1`; unset or empty is off.
 ///
@@ -69,4 +129,20 @@ pub fn check_plain_listener(
         "{PUBLIC_BIND_NEEDS_TLS}: {name}: `{addr}` is not a loopback address (127.0.0.0/8, ::1), and this listener \
          speaks plain HTTP: no TLS certificate and key are configured"
     )))
+}
+
+/// The object store's address for the console's `connect-src`, or `None` with a log line when the policy header cannot
+/// name its host: the store works for the server, so `serve` starts, and only uploads from the browser do not.
+pub(super) fn browser_origin(endpoint: &str) -> Option<&str> {
+    let known = Console::can_connect_to(endpoint);
+    if !known {
+        log(
+            "console",
+            &format!(
+                "{}: the browser cannot upload to `{endpoint}`: the policy header cannot name it",
+                crate::object_store::URL
+            ),
+        );
+    }
+    known.then_some(endpoint)
 }

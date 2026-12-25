@@ -2,10 +2,31 @@
 // Copyright 2026 Krishiv AI
 //! The module routes the public router mounts.
 
+use krishiv_platform_api::limits::{Limits, RequestLimits, mount_limits};
 use krishiv_platform_api::{ApiRouter, RouteEntry};
+use krishiv_platform_store::Store;
 
 use super::ServeError;
 use crate::mounts;
+
+/// Sets the request points (PL3) when the admin turned them on, then mounts the frame's own routes. Call it before any
+/// other mount, so every route has the points.
+pub(super) fn frame_routes(
+    router: ApiRouter<mounts::PublicState>,
+    store: &Store,
+    limits: RequestLimits,
+) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
+    let router = if limits.enabled {
+        router.limits(Limits::new(store.clone(), limits))
+    } else {
+        router
+    };
+    let router = router
+        .mount_version()?
+        .mount_audit_actions()?
+        .mount_product_events()?;
+    Ok(mount_limits(router)?)
+}
 
 /// Mounts the identity module's routes.
 pub(super) fn identity_routes(
