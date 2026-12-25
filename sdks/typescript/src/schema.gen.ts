@@ -6933,7 +6933,7 @@ export interface components {
             };
             /**
              * @description The `fingerprint` of the plan the decisions were made on. The deploy is refused when the pipeline is another one
-             *     by now.
+             *     by now. It is needed with `decisions`.
              */
             fingerprint?: string | null;
             /** @description Why, for the audit log: at most 1,024 characters. */
