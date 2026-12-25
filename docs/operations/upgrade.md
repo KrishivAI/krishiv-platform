@@ -127,19 +127,34 @@ Workspaces that were deleted and are past their grace period are purged once the
 
 ## Going back
 
-Restore the backup. **Everything done since the backup is lost.** These commands empty the three data volumes before
-filling them, so check first that the three files are in the backup:
-
-```sh
-ls -l ~/krishiv-backup/*.tar.gz
-```
+Restore the backup. **Everything done since the backup is lost.** The second command first reads all three archives to
+the end, and only then empties the three data volumes and fills them. If an archive is missing or damaged, it stops with
+an error before it changes anything: do not go on to the third step, because the volumes still hold the newer version's
+data.
 
 ```sh
 docker compose stop
-for v in platformd postgres minio; do
-  docker run --rm -v "krishiv_krishiv-$v":/data -v ~/krishiv-backup:/backup:ro debian:stable-slim \
-    sh -ec "test -s /backup/$v.tar.gz; tar -tzf /backup/$v.tar.gz >/dev/null; find /data -mindepth 1 -delete; tar -C /data --numeric-owner -xzf /backup/$v.tar.gz"
-done
+```
+
+```sh
+docker run --rm -v ~/krishiv-backup:/backup:ro \
+  -v krishiv_krishiv-platformd:/data/platformd \
+  -v krishiv_krishiv-postgres:/data/postgres \
+  -v krishiv_krishiv-minio:/data/minio \
+  debian:stable-slim sh -ec '
+    for v in platformd postgres minio; do
+      tar -tzf /backup/$v.tar.gz >/dev/null
+    done
+    for v in platformd postgres minio; do
+      find /data/$v -mindepth 1 -delete
+      tar -C /data/$v --numeric-owner -xzf /backup/$v.tar.gz
+    done
+    echo restored'
+```
+
+When it has printed `restored`, put the old Compose file back and start:
+
+```sh
 cp ~/krishiv-backup/install/compose.yml .
 docker compose up -d --wait
 ```
