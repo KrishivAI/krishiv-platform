@@ -3,7 +3,7 @@
 //! Literals of the SQL a context tool answers, hidden from a caller whose workspace keeps row values back.
 //!
 //! This is not a SQL parser. It hides every quoted string (a double-quoted name too), every number and every comment.
-//! Where it cannot tell where a literal ends (a backslash, `$$`, an unclosed quote, name or comment) it hides the
+//! Where it cannot tell where a literal ends (a backslash, a `$`, an unclosed quote, name or comment) it hides the
 //! whole statement, because the SQL of a verified query is stored as written and dialects read those differently.
 
 use serde_json::Value;
@@ -32,7 +32,7 @@ fn mask_literals(sql: &str) -> String {
 
 /// `None` when the end of a literal is in doubt.
 fn try_mask(sql: &str) -> Option<String> {
-    if sql.contains('\\') || sql.contains("$$") {
+    if sql.contains('\\') || sql.contains('$') {
         return None;
     }
     let mut out = String::with_capacity(sql.len());
@@ -132,6 +132,7 @@ mod tests {
             ("SELECT 1 -- note \\\nit's\n, 'Ann'", "?"),
             (r"SELECT 'C:\' AS p, 'Ann'", "?"),
             ("SELECT $$Ann$$", "?"),
+            ("SELECT $a$Ann$a$", "?"),
             ("SELECT 'Ann', 'open", "?"),
             ("SELECT `x, 'Ann', 42 FROM t", "?"),
             ("SELECT 1 /* Ann", "?"),
