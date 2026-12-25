@@ -452,6 +452,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         columns: &[
             "cancel_requested_at",
             "overlap_outcome",
+            "trigger_ref",
             "state",
             "wait_reason",
             "wait_holder",
@@ -460,7 +461,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "compute_rule",
             "started_at",
         ],
-        why: "the Trigger loop: overlap replace; Dispatch: the run starts or waits",
+        why: "the Trigger loop: overlap replace, an event joining a queued run; Dispatch: the run starts or waits",
     },
     XorgColumnGrant {
         table: "task_attempts",

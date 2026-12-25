@@ -39,24 +39,27 @@ use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
+use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, RouteEntry, VersionField, store_error, time_text,
 };
 use krishiv_platform_store::records::audit::{Change, Object};
-use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_store::{Store, TenantTx, outbox};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId, PlatformId,
-    RunId, ServicePrincipalId, WorkspaceId, has_id_form,
+    ApiError, BackfillId, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId,
+    PlatformId, RunId, ServicePrincipalId, VolumeId, WorkspaceId, has_id_form,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row as _;
 use uuid::Uuid;
+
+use crate::backfill::{CANCEL_BACKFILL, advance};
 
 use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob, RunBrief, run_state_text};
 use crate::cron::Schedule;
@@ -237,6 +240,7 @@ pub fn job_entries() -> Vec<&'static RouteEntry> {
 pub struct Jobs {
     pub(crate) store: Store,
     holds: Arc<dyn HoldsCheck>,
+    pub(crate) volumes: Arc<dyn VolumeReader>,
     pub(crate) metrics: Arc<Metrics>,
 }
 
@@ -575,7 +579,10 @@ fn next_fire(trigger: &TriggerDefinition, now: jiff::Timestamp) -> Result<Option
         expression,
         time_zone,
         ..
-    } = trigger;
+    } = trigger
+    else {
+        return Ok(None);
+    };
     let schedule = Schedule::parse(expression, time_zone)
         .map_err(|_| internal("a saved trigger's schedule does not parse"))?;
     Ok(schedule.next_after(now).map(|fire| fire.at.as_second()))
@@ -619,6 +626,14 @@ impl Target {
         Ok(Self(found.map(|(id, name)| {
             (JobId::from_uuid(id).to_string(), name)
         })))
+    }
+
+    /// This target, or the job `id` named `name` when the job is no longer there.
+    pub(crate) fn or_deleted(self, id: Uuid, name: String) -> Self {
+        Self(
+            self.0
+                .or_else(|| Some((JobId::from_uuid(id).to_string(), name))),
+        )
     }
 
     /// Empty for no such job: the change then answers `404`, which leaves no record.
@@ -705,6 +720,24 @@ fn principal_uuid(text: &str) -> Option<Uuid> {
         .ok()
 }
 
+/// A trigger a save replaces: its id, the job it follows, its place in the events, its definition and when it last read
+/// (as the database writes it).
+type Followed = (
+    Uuid,
+    Option<Uuid>,
+    Option<i64>,
+    Value,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<Value>,
+    bool,
+    Option<String>,
+);
+
+/// What a `file_arrived` trigger watches: the volume (`vol_…`) and the folder inside it.
+type Watched = (String, String);
+
 impl Jobs {
     /// Over `store`; `holds` answers whether a caller holds a verb on jobs in a workspace, and `metrics` counts the
     /// runs a request ends.
@@ -713,8 +746,16 @@ impl Jobs {
         Self {
             store,
             holds,
+            volumes: Arc::new(NoVolumes),
             metrics,
         }
+    }
+
+    /// Answers who may read a volume. Without it a `file_arrived` trigger cannot be saved.
+    #[must_use]
+    pub fn with_volumes(mut self, volumes: Arc<dyn VolumeReader>) -> Self {
+        self.volumes = volumes;
+        self
     }
 
     /// Whether `caller` holds `verb` on jobs of workspace `ws` beyond their own.
@@ -840,46 +881,266 @@ impl Jobs {
         Ok(())
     }
 
-    /// Replaces the job's triggers by `definition`'s; enabled, each with its next fire, unless the job is paused.
-    async fn set_triggers(
+    /// The jobs that `definition`'s `job_finished` triggers follow, in the order of its triggers (`None` for the other
+    /// kinds). The caller reads each, and none of them follows `job`, at any distance: such jobs would start each other
+    /// for ever.
+    ///
+    /// A `job` that the saved triggers have already is not looked up again: after a rename its name may be another job's
+    /// or nobody's, and who edits the rest of the job need not read it. It is when that job is deleted.
+    async fn upstreams(
+        &self,
         tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
         job: Uuid,
         definition: &JobDefinition,
+    ) -> Result<Vec<Option<Uuid>>, ApiError> {
+        let saved: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT t.spec->>'job', t.upstream_job_id FROM job_triggers t JOIN jobs j ON j.id = t.upstream_job_id \
+             WHERE t.job_id = $1",
+        )
+        .bind(job)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        let mut found = Vec::with_capacity(definition.triggers.len());
+        let mut locked = false;
+        for (i, trigger) in definition.triggers.iter().enumerate() {
+            let TriggerDefinition::JobFinished { job: name, .. } = trigger else {
+                found.push(None);
+                continue;
+            };
+            if let Some((_, upstream)) = saved.iter().find(|(text, _)| text == name) {
+                found.push(Some(*upstream));
+                continue;
+            }
+            let refused = |class, problem: &str| {
+                let field = FieldProblem {
+                    field: format!("/definition/triggers/{i}/job"),
+                    problem: problem.to_owned(),
+                };
+                ApiError::invalid_fields("The job's definition cannot be saved.", vec![field])
+                    .with_class(class, None)
+            };
+            if !locked {
+                // Two saves at once could each miss the other's half of a cycle.
+                sqlx::query(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('job_follows:' || $1::text, 0))",
+                )
+                .bind(ws)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+                locked = true;
+            }
+            let row = match Self::find(tx, name, false).await? {
+                Some(row) if self.may(caller, "read", ws, row.owner).await? => row,
+                _ => {
+                    return Err(refused(
+                        KRISHIV_JOB_DEFINITION_INVALID,
+                        "names a job of this workspace that you can read",
+                    ));
+                }
+            };
+            let cycle: bool = sqlx::query_scalar(
+                "WITH RECURSIVE follows(id) AS ( \
+                     SELECT $1::uuid \
+                     UNION SELECT t.upstream_job_id FROM job_triggers t JOIN follows f ON t.job_id = f.id \
+                     WHERE t.upstream_job_id IS NOT NULL) \
+                 SELECT EXISTS (SELECT 1 FROM follows WHERE id = $2)",
+            )
+            .bind(row.id)
+            .bind(job)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+            if cycle {
+                return Err(refused(
+                    KRISHIV_JOB_CYCLE,
+                    "names this job, or a job that runs after it: they would start each other for ever",
+                ));
+            }
+            found.push(Some(row.id));
+        }
+        Ok(found)
+    }
+
+    /// What `definition`'s `file_arrived` triggers watch, in the order of its triggers: `None` for the other kinds and
+    /// for a volume that is not there or the caller may not read. The caller reads each volume, at every save; a path
+    /// that the saved triggers of `job` have already keeps its volume, also after the volume is renamed.
+    ///
+    /// Before the save's transaction: the volumes open their own, and many saves that each hold one connection while
+    /// they wait for a second would wait for each other.
+    async fn watched(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        job: Option<&str>,
+        definition: &JobDefinition,
+    ) -> Result<Vec<Option<Watched>>, ApiError> {
+        let is_files = |t: &TriggerDefinition| matches!(t, TriggerDefinition::FileArrived { .. });
+        if !definition.triggers.iter().any(is_files) {
+            return Ok(definition.triggers.iter().map(|_| None).collect());
+        }
+        let mut saved: Vec<(String, String, String)> = Vec::new();
+        if let Some(job) = job {
+            let mut tx = self
+                .store
+                .workspace(caller.org_id, ws)
+                .await
+                .map_err(store_error)?;
+            if let Some(row) = Self::find(&mut tx, job, false).await? {
+                saved = sqlx::query_as(
+                    "SELECT spec->>'path', volume_ref, volume_prefix FROM job_triggers \
+                     WHERE job_id = $1 AND volume_ref IS NOT NULL",
+                )
+                .bind(row.id)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(sql_error)?;
+            }
+            tx.rollback().await.map_err(store_error)?;
+        }
+        let mut found = Vec::with_capacity(definition.triggers.len());
+        for trigger in &definition.triggers {
+            let TriggerDefinition::FileArrived { path, .. } = trigger else {
+                found.push(None);
+                continue;
+            };
+            found.push(match saved.iter().find(|(text, ..)| text == path) {
+                Some((_, volume, prefix)) => {
+                    let id = volume
+                        .parse::<VolumeId>()
+                        .map_err(|_| internal("a stored volume id does not read"))?;
+                    self.volumes
+                        .may_read(caller, ws, id.as_uuid())
+                        .await?
+                        .then(|| (volume.clone(), prefix.clone()))
+                }
+                None => self
+                    .volumes
+                    .resolve(caller, ws, path)
+                    .await?
+                    .map(|v| (VolumeId::from_uuid(v.volume_id).to_string(), v.prefix)),
+            });
+        }
+        Ok(found)
+    }
+
+    /// Replaces the job's triggers by `definition`'s; enabled, each with its next fire or its place in the events,
+    /// unless the job is paused. A trigger that follows the same job as before keeps its row and its place, so a save
+    /// loses no event and the run it has queued is still its own.
+    async fn set_triggers(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        job: Uuid,
+        (definition, watched): (&JobDefinition, Vec<Option<Watched>>),
         paused: bool,
     ) -> Result<(), ApiError> {
-        sqlx::query("DELETE FROM job_triggers WHERE job_id = $1")
+        // One answer for a volume that is not there and one the caller may not read.
+        let unwatched =
+            definition.triggers.iter().zip(&watched).position(|(t, w)| {
+                matches!(t, TriggerDefinition::FileArrived { .. }) && w.is_none()
+            });
+        if let Some(i) = unwatched {
+            let field = FieldProblem {
+                field: format!("/definition/triggers/{i}/path"),
+                problem: "names a volume of this workspace that you can read".to_owned(),
+            };
+            return Err(ApiError::invalid_fields(
+                "The job's definition cannot be saved.",
+                vec![field],
+            )
+            .with_class(KRISHIV_JOB_DEFINITION_INVALID, None));
+        }
+        let upstreams = self.upstreams(tx, caller, ws, job, definition).await?;
+        // The Trigger's lock order: a fire that runs now ends first, and its place is read after it.
+        sqlx::query("SELECT 1 FROM job_triggers WHERE job_id = $1 ORDER BY id FOR UPDATE")
             .bind(job)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
+        let mut followed: Vec<Followed> = sqlx::query_as(
+            "DELETE FROM job_triggers WHERE job_id = $1 \
+             RETURNING id, upstream_job_id, feed_position, spec, feed_read_at::text, volume_ref, volume_prefix, \
+                       feed_pending, feed_volume_closed, feed_lost_before::text",
+        )
+        .bind(job)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        followed.sort_unstable_by_key(|(id, ..)| *id);
         let now = database_now(tx).await?;
-        for trigger in &definition.triggers {
-            let kind = match trigger {
-                TriggerDefinition::Cron { .. } => "cron",
+        let mut saved = Vec::with_capacity(definition.triggers.len());
+        for ((trigger, upstream), watched) in definition.triggers.iter().zip(upstreams).zip(watched)
+        {
+            let spec = serde_json::to_value(trigger)
+                .map_err(|_| internal("a trigger does not serialize"))?;
+            saved.push((trigger, upstream, watched, spec, None::<Followed>));
+        }
+        // All equal specs take their rows first, then the changed ones what is left of the same folder or job: a trigger
+        // put in front of another does not take its place and waiting files.
+        for equal in [true, false] {
+            for (_, upstream, watched, spec, kept) in &mut saved {
+                if kept.is_some() {
+                    continue;
+                }
+                let same = |f: &Followed| {
+                    upstream.is_some_and(|u| f.1 == Some(u))
+                        || watched.as_ref().is_some_and(|(v, p)| {
+                            f.5.as_ref() == Some(v) && f.6.as_ref() == Some(p)
+                        })
+                };
+                *kept = followed
+                    .iter()
+                    .position(|f| same(f) && (!equal || f.3 == *spec))
+                    .map(|at| followed.remove(at));
+            }
+        }
+        for (trigger, upstream, watched, spec, kept) in saved {
+            let reads_events = upstream.is_some() || watched.is_some();
+            let position = match &kept {
+                _ if !reads_events || paused => None,
+                Some((_, _, Some(position), ..)) => Some(*position),
+                _ => Some(outbox::start_position(tx).await.map_err(store_error)?),
             };
             let next = if paused {
                 None
             } else {
                 next_fire(trigger, now)?
             };
-            let spec = serde_json::to_value(trigger)
-                .map_err(|_| internal("a trigger does not serialize"))?;
+            // With other states than before, what ended until now was not waited for, so it is not missed either.
+            let read_at = kept.as_ref().filter(|f| f.3 == spec).map(|f| f.4.as_str());
+            // What waits for a run stays with the trigger, unless it stops reading.
+            let waiting = kept.as_ref().filter(|_| position.is_some());
             sqlx::query(
                 "INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, enabled, created_by, \
-                                           next_fire_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint))",
+                                           next_fire_at, upstream_job_id, feed_position, feed_read_at, \
+                                           volume_ref, volume_prefix, feed_pending, feed_volume_closed, \
+                                           feed_lost_before) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint), $10, $11, \
+                         coalesce($12::text::timestamptz, clock_timestamp()), $13, $14, $15, $16, \
+                         $17::text::timestamptz)",
             )
             .bind(caller.org_id)
             .bind(ws)
-            .bind(Uuid::now_v7())
+            .bind(kept.as_ref().map_or_else(Uuid::now_v7, |f| f.0))
             .bind(job)
-            .bind(kind)
+            .bind(trigger.kind())
             .bind(spec)
             .bind(!paused)
             .bind(caller.principal_id)
             .bind(next)
+            .bind(upstream)
+            .bind(position)
+            .bind(read_at)
+            .bind(watched.as_ref().map(|(volume, _)| volume))
+            .bind(watched.as_ref().map(|(_, prefix)| prefix))
+            .bind(waiting.and_then(|f| f.7.as_ref()))
+            .bind(waiting.is_some_and(|f| f.8))
+            .bind(waiting.and_then(|f| f.9.as_deref()))
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -887,14 +1148,14 @@ impl Jobs {
         Ok(())
     }
 
-    /// Turns a job's triggers off, or on with their next fire from now: a resume does not catch up on the fires of
-    /// the pause.
+    /// Turns a job's triggers off, or on with their next fire from now: a resume does not catch up on the fires or the
+    /// events of the pause.
     pub(crate) async fn turn_triggers(
         tx: &mut TenantTx,
         job: Uuid,
         on: bool,
     ) -> Result<(), ApiError> {
-        let rows = sqlx::query("SELECT id, spec FROM job_triggers WHERE job_id = $1")
+        let rows = sqlx::query("SELECT id, spec FROM job_triggers WHERE job_id = $1 ORDER BY id")
             .bind(job)
             .fetch_all(&mut **tx)
             .await
@@ -902,22 +1163,31 @@ impl Jobs {
         let now = database_now(tx).await?;
         for row in rows {
             let id: Uuid = row.try_get("id").map_err(sql_error)?;
-            let next = if on {
+            let (next, position) = if on {
                 let spec: Value = row.try_get("spec").map_err(sql_error)?;
-                let trigger = serde_json::from_value(spec)
+                let trigger: TriggerDefinition = serde_json::from_value(spec)
                     .map_err(|_| internal("a saved trigger does not read"))?;
-                next_fire(&trigger, now)?
+                let position = match trigger {
+                    TriggerDefinition::JobFinished { .. }
+                    | TriggerDefinition::FileArrived { .. } => {
+                        Some(outbox::start_position(tx).await.map_err(store_error)?)
+                    }
+                    _ => None,
+                };
+                (next_fire(&trigger, now)?, position)
             } else {
-                None
+                (None, None)
             };
             sqlx::query(
                 "UPDATE job_triggers SET enabled = $2, next_fire_at = to_timestamp($3::bigint), \
-                                         updated_at = now() \
+                                         feed_position = $4, feed_read_at = clock_timestamp(), updated_at = now(), \
+                                         feed_pending = NULL, feed_volume_closed = false, feed_lost_before = NULL \
                  WHERE id = $1",
             )
             .bind(id)
             .bind(on)
             .bind(next)
+            .bind(position)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -939,14 +1209,22 @@ impl Jobs {
         if let Some(run_as) = &body.run_as {
             names_caller(&caller, run_as)?;
         }
+        let watched = self.watched(&caller, ws, None, &body.definition).await?;
         let tx = self
             .store
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
-        let made =
-            Self::create_in(attempt.tx(), &by, ws, (&body, &key), reservation.as_ref()).await;
+        let made = self
+            .create_in(
+                attempt.tx(),
+                &by,
+                ws,
+                (&body, &key, watched),
+                reservation.as_ref(),
+            )
+            .await;
         let object = Object {
             kind: "job",
             id: None,
@@ -958,10 +1236,11 @@ impl Jobs {
 
     /// The create, in its transaction, with its answer.
     async fn create_in(
+        &self,
         tx: &mut TenantTx,
         by: &By,
         ws: Uuid,
-        (body, key): (&CreateJob, &str),
+        (body, key, watched): (&CreateJob, &str, Vec<Option<Watched>>),
         reservation: Option<&idempotency::Reservation>,
     ) -> Result<StoredAnswer, ApiError> {
         let caller = &by.caller;
@@ -1005,7 +1284,8 @@ impl Jobs {
         .await
         .map_err(|e| taken(e, &body.name))?;
         Self::insert_version(tx, caller, ws, id, version, 1, &body.definition).await?;
-        Self::set_triggers(tx, caller, ws, id, &body.definition, false).await?;
+        self.set_triggers(tx, caller, ws, id, (&body.definition, watched), false)
+            .await?;
         let job_text = JobId::from_uuid(id).to_string();
         let row = Self::find(tx, &job_text, false)
             .await?
@@ -1151,6 +1431,10 @@ impl Jobs {
         if let Some(definition) = &patch.definition {
             checked_definition(definition)?;
         }
+        let watched = match &patch.definition {
+            Some(definition) => self.watched(&caller, ws, Some(job), definition).await?,
+            None => Vec::new(),
+        };
         let mut tx = self
             .store
             .workspace(caller.org_id, ws)
@@ -1165,7 +1449,7 @@ impl Jobs {
                 ws,
                 job,
                 if_match,
-                (&patch, key.as_deref()),
+                (&patch, key.as_deref(), watched),
             )
             .await;
         by.end(attempt, &PATCH_JOB, target.object(), made).await
@@ -1179,7 +1463,7 @@ impl Jobs {
         ws: Uuid,
         job: &str,
         if_match: &IfMatch,
-        (patch, key): (&PatchJob, Option<&str>),
+        (patch, key, watched): (&PatchJob, Option<&str>, Vec<Option<Watched>>),
     ) -> Result<Job, ApiError> {
         let caller = &by.caller;
         let row = self.readable(tx, caller, ws, job, true).await?;
@@ -1236,7 +1520,8 @@ impl Jobs {
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
-            Self::set_triggers(tx, caller, ws, row.id, definition, row.paused).await?;
+            self.set_triggers(tx, caller, ws, row.id, (definition, watched), row.paused)
+                .await?;
         }
         sqlx::query("UPDATE jobs SET version = version + 1, updated_at = now() WHERE id = $1")
             .bind(row.id)
@@ -1313,7 +1598,12 @@ impl Jobs {
         cancel_runs: bool,
     ) -> Result<Vec<RunEnd>, ApiError> {
         let caller = &by.caller;
-        let row = self.readable(tx, caller, ws, job, true).await?;
+        // Locks are taken in the order backfill, job, run, as the Trigger loop takes them.
+        let id = self.readable(tx, caller, ws, job, false).await?.id;
+        let backfills = open_backfills(tx, id).await?;
+        // By id: the name may have moved to another job, whose backfills are not locked.
+        let id = JobId::from_uuid(id).to_string();
+        let row = self.readable(tx, caller, ws, &id, true).await?;
         if !self.may(caller, "manage", ws, row.owner).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
@@ -1326,6 +1616,35 @@ impl Jobs {
                     .map_err(|_| internal("a stored number is out of range"))?,
             )
             .map_err(|HttpError(e)| e)?;
+        // One may have been made or repaired before the job was locked; none can be now. It is not locked here,
+        // since a backfill is locked before its job.
+        let now_open: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM backfills WHERE job_id = $1 AND state IN ('running', 'stopping')",
+        )
+        .bind(row.id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if now_open
+            .iter()
+            .any(|open| !backfills.iter().any(|b| b.id == *open))
+        {
+            return Err(ApiError::new(
+                ErrorCode::NotReady,
+                "A backfill of the job changed while it was being deleted.",
+            )
+            .with_hint("Delete the job again."));
+        }
+        if let Some(open) = backfills.first()
+            && !cancel_runs
+        {
+            let open = BackfillId::from_uuid(open.id);
+            return Err(ApiError::new(
+                ErrorCode::NotReady,
+                format!("The job has a backfill that is not over: {open}."),
+            )
+            .with_hint("Wait for it, cancel it, or delete with `cancel_runs=true`."));
+        }
         // The Trigger locks a trigger before the job's runs, so this does too. With both locks held, no loop and no
         // manual run (it locks the job) adds a run before the commit.
         sqlx::query("SELECT 1 FROM job_triggers WHERE job_id = $1 ORDER BY id FOR UPDATE")
@@ -1363,6 +1682,23 @@ impl Jobs {
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
+        // With the job gone, each backfill starts nothing more and ends once its runs do.
+        for backfill in backfills {
+            sqlx::query("UPDATE backfills SET state = 'stopping', force = true WHERE id = $1")
+                .bind(backfill.id)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+            advance(tx, &holder(caller, ws), actor(caller), backfill.id).await?;
+            // One already cancelled with `force` is recorded already.
+            if backfill.forced {
+                continue;
+            }
+            let backfill_id = BackfillId::from_uuid(backfill.id).to_string();
+            let details = [("backfill_id", backfill_id.as_str())];
+            by.job(tx, &CANCEL_BACKFILL, (row.id, &row.name), &[], &details)
+                .await?;
+        }
         by.job(tx, &DELETE_JOB, (row.id, &row.name), &[], &[])
             .await?;
         Ok(run_ends)
@@ -1442,6 +1778,29 @@ impl Jobs {
             None => Page::last(items),
         })
     }
+}
+
+/// A backfill that is not over.
+struct OpenBackfill {
+    id: Uuid,
+    /// Cancelled with `force` already.
+    forced: bool,
+}
+
+/// The job's backfills that are not over, locked.
+async fn open_backfills(tx: &mut TenantTx, job: Uuid) -> Result<Vec<OpenBackfill>, ApiError> {
+    let rows: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, state = 'stopping' AND force FROM backfills \
+         WHERE job_id = $1 AND state IN ('running', 'stopping') ORDER BY id FOR UPDATE",
+    )
+    .bind(job)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, forced)| OpenBackfill { id, forced })
+        .collect())
 }
 
 /// The list token's key: the last item's creation time (micros) and id.
