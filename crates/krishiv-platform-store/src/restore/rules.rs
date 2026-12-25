@@ -430,6 +430,7 @@ pub const RULES: &[TableRule] = &[
     table("system_exports", Rule::Keep),
     table("table_commit_stats", Rule::Keep),
     table("table_quality_state", Rule::Keep),
+    table("table_scan_stats", Rule::Keep),
     table("tag_assignments", Rule::Keep),
     table("tag_policies", Rule::Keep),
     table("tags", Rule::Keep),

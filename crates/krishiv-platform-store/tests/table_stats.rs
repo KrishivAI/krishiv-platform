@@ -7,7 +7,7 @@ use std::error::Error;
 
 use jiff::Timestamp;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
-use krishiv_platform_store::table_stats::StatsRetention;
+use krishiv_platform_store::table_stats::{ScanStatsRetention, StatsRetention};
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
 
@@ -167,5 +167,38 @@ async fn old_rows_are_thinned_then_removed_in_batches() -> TestResult {
     let hourly: Vec<i64> = [60, 120, 180].into_iter().chain(181..=220).collect();
     assert_eq!(of(stream), hourly);
     assert_eq!(of(quiet), (11..=40).collect::<Vec<i64>>());
+    Ok(())
+}
+
+#[tokio::test]
+async fn scan_days_past_90_are_removed_in_batches() -> TestResult {
+    let (db, org, ws) = workspace().await?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    // Two tables with a row for each of the last 100 days; one day more than 90 is kept, as days are whole.
+    sqlx::query(
+        "INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
+         SELECT $1, $2, t.id, (now() AT TIME ZONE 'UTC')::date - g, 1 \
+         FROM (SELECT gen_random_uuid() AS id FROM generate_series(1, 2)) AS t, generate_series(0, 99) AS g",
+    )
+    .bind(org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let work = ScanStatsRetention::with_batch(8);
+    let now = Timestamp::now();
+    for expected in [Step::More, Step::More, Step::Done] {
+        let mut tx = db.store.cross_organization().await?;
+        assert_eq!(work.run(&mut tx, now).await?, expected);
+        tx.commit().await?;
+    }
+    let mut tx = db.store.workspace(org, ws).await?;
+    let (rows, oldest): (i64, i32) = sqlx::query_as(
+        "SELECT count(*), max((now() AT TIME ZONE 'UTC')::date - day) FROM table_scan_stats",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!((rows, oldest), (182, 90));
     Ok(())
 }

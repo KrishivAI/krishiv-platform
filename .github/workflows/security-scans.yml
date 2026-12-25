@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
       runner:
-        description: 'the runner of the jobs, as JSON (a label or a list); empty = vps2 (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
+        description: 'the runner of the jobs, as JSON (a label or a list); empty = ubuntu-latest (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
         type: string
         default: ""
 permissions: {}
@@ -42,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   targets:
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 5
@@ -73,7 +73,7 @@ jobs:
     # one job at a time.
     needs: targets
     if: inputs.bundle != '' && needs.targets.outputs.openapi == 'true'
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
       packages: read
@@ -272,7 +272,7 @@ jobs:
     # release.yml's `images` job (the template here names placeholders, not images).
     # HIGH and CRITICAL with a fix fail; .trivyignore holds exceptions, each with its reason and review date.
     needs: targets
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 45
@@ -364,7 +364,7 @@ jobs:
     # The one result: a failed job fails; under `require` a job that did not run fails too.
     needs: [targets, live, artifacts, scorecard]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 5
@@ -390,7 +390,7 @@ jobs:
     # Only a failed nightly writes an issue, so only this job holds `issues: write`.
     needs: gate
     if: failure() && github.event_name == 'schedule'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       issues: write
     timeout-minutes: 5

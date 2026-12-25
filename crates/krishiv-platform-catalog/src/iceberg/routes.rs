@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::Extensions;
 use axum::http::header::USER_AGENT;
 use axum::http::request::Parts;
@@ -75,6 +75,7 @@ use crate::iceberg::create_table::create_table;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
 use crate::iceberg::load::load_table;
+use crate::iceberg::metrics::{MAX_REPORT, report_metrics};
 use crate::iceberg::register::register_table;
 use crate::iceberg::store::{self, CatalogRow, SchemaRow, TableRow, Writer};
 use crate::iceberg::trace::{self, Act, Subject};
@@ -349,6 +350,10 @@ pub fn routes(state: IcebergState) -> Router {
                 .post(update_table)
                 .delete(drop_table),
         )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics",
+            post(report_metrics).layer(DefaultBodyLimit::max(MAX_REPORT)),
+        )
         .route("/v1/{prefix}/tables/rename", post(rename_table))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), admit))
         .with_state(state)
@@ -465,7 +470,7 @@ pub(crate) fn json(value: impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-fn no_content() -> Response {
+pub(crate) fn no_content() -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 
