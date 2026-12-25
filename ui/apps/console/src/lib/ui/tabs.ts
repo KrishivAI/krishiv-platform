@@ -38,3 +38,23 @@ export function showCurrent(row: HTMLElement): void {
   if (at.left < around.left) row.scrollLeft -= around.left - at.left;
   else if (at.right > around.right) row.scrollLeft += at.right - around.right;
 }
+
+/**
+ * Keeps the open link of a row in view, also when another opens, a count arrives beside a name or the screen turns.
+ * Returns what ends it.
+ */
+export function followCurrent(row: HTMLElement): () => void {
+  // An observer also reports the size it first sees, so this shows the open link at the start too.
+  const sizes = new ResizeObserver(() => showCurrent(row));
+  const watch = () => {
+    sizes.disconnect();
+    for (const el of [row, ...row.children]) sizes.observe(el);
+  };
+  const links = new MutationObserver(watch);
+  links.observe(row, { childList: true, subtree: true, attributeFilter: ["aria-current"] });
+  watch();
+  return () => {
+    links.disconnect();
+    sizes.disconnect();
+  };
+}

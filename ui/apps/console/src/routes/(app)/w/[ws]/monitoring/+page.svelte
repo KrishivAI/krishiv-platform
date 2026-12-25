@@ -2,12 +2,13 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Monitoring, `/w/{ws}/monitoring` (served `GET …/health`): whether the workspace is healthy, one panel per part the
      server reports. Read every 30 s while the page is visible. A check that fails later keeps the last figures and
-     says they may be old. -->
+     says they may be old. Under them, the last weeks' failures by cause, with a read of their own. -->
 <script lang="ts">
   import "#lib/health/health.css";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { badgeClass } from "#lib/computes/model.ts";
+  import Coverage from "#lib/health/Coverage.svelte";
   import PartPanel from "#lib/health/Part.svelte";
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { healthQuery } from "#lib/health/queries.ts";
@@ -55,4 +56,5 @@
   {:else}
     <Loading stage={m.stage()} lines={4} />
   {/if}
+  {#if data || health.error}<Coverage {ws} />{/if}
 </div>

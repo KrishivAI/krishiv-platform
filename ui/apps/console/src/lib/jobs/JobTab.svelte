@@ -22,8 +22,11 @@
 
   let copied = $state(false);
   async function copy(text: string) {
-    await navigator.clipboard.writeText(text);
-    copied = true;
+    copied = false;
+    await navigator.clipboard.writeText(text).then(
+      () => (copied = true),
+      () => undefined,
+    );
   }
   function download() {
     const url = URL.createObjectURL(new Blob([definitionText(job)], { type: "application/json" }));

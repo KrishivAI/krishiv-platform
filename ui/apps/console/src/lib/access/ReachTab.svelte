@@ -16,7 +16,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import GrantDialog from "./GrantDialog.svelte";
   import GrantsTab from "./GrantsTab.svelte";
-  import { chainText, membersQuery, objectRef, VERBS } from "./model.ts";
+  import { chainText, membersQuery, objectRef, objectWord, VERBS } from "./model.ts";
 
   let {
     ws,
@@ -137,7 +137,7 @@
         {:else if ask.isSuccess && ask.variables}
           {@const asked = ask.variables}
           {@const answer = ask.data}
-          {@const what = { name: asked.name, verb: asked.verb.toLowerCase(), object: asked.object }}
+          {@const what = { name: asked.name, verb: asked.verb.toLowerCase(), object: objectWord(asked.object) }}
           <!-- The first link that is missing is what to give: without `USE` above, a grant on the object gives nothing. -->
           {@const missing = answer.chain.find((link) => link.held_by === "missing")}
           <div class="k-callout {answer.allowed ? 'k-callout--plain' : 'k-callout--warn'}" role="status">
@@ -149,7 +149,10 @@
                 {:else if answer.state}
                   {m.explainState({ name: asked.name, state: answer.state })}
                 {:else if missing}
-                  {m.explainLacks({ ...what, missing: m.link({ verb: missing.verb, object: missing.object }) })}
+                  {m.explainLacks({
+                    ...what,
+                    missing: m.link({ verb: missing.verb, object: objectWord(missing.object) }),
+                  })}
                 {:else}
                   {m.explainNo(what)}
                 {/if}
@@ -173,7 +176,7 @@
                   giveOpen = true;
                 }}
               >
-                <Icon name="plus" />{m.giveThis({ verb: toGive, object: on })}
+                <Icon name="plus" />{m.giveThis({ verb: toGive, object: objectWord(on) })}
               </button>
             </div>
           {/if}
@@ -185,7 +188,7 @@
 
 {#if object !== ""}
   <section class="stack" aria-labelledby="{id}-g">
-    <h2 id="{id}-g">{m.grantsLabel({ object })}</h2>
+    <h2 id="{id}-g">{m.grantsLabel({ object: objectWord(object) })}</h2>
     {#key `${ws} ${object}`}<GrantsTab {ws} {object} />{/key}
   </section>
 {/if}

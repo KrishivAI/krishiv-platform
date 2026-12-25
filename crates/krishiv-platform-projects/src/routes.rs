@@ -729,9 +729,12 @@ struct DeploymentsQuery {
 }
 
 fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caller
-        .map(|Extension(caller)| caller)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caller.map(|Extension(caller)| caller).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
@@ -947,5 +950,14 @@ mod tests {
         for bad in ["", "-a", "2a", "Sales", "a_b", "a.b", "é", &"a".repeat(64)] {
             assert!(!is_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_call_without_a_caller_is_told_to_sign_in() {
+        let refused = signed_in(None).err().map(|HttpError(e)| e);
+        assert_eq!(
+            refused.as_ref().map(|e| (e.code(), e.message())),
+            Some((ErrorCode::Unauthenticated, "Sign in to continue."))
+        );
     }
 }

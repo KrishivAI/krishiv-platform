@@ -70,6 +70,7 @@
   "connectionRegister": "Register a database with it",
   "connections": "Connections",
   "external": "External database",
+  "externalTag": "External",
   "dbRefresh": "Read the lists again",
   "dbRefreshed": "Lists read again at {when}.",
   "dbRefreshedRecently": "The lists were read again at {when}. A table made since then may be missing. Try again in a few seconds.",

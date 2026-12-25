@@ -39,6 +39,7 @@
     "other": "{count} requests waiting"
   },
   "help": "Help",
+  "helpNotices": "Open source notices",
   "helpSetup": "Set up with your agent",
   "helpVersions": "Krishiv Platform {platform}, API {api}",
   "theme": "Theme",
@@ -66,7 +67,7 @@
   "menuAccess": "Access",
   "viewMembers": "Members",
   "viewGrants": "Grants",
-  "viewExplain": "Explain",
+  "viewExplain": "Check access",
   "menuApprovals": "Requests",
   "menuAudit": "Audit",
   "menuUsage": "Usage",
@@ -88,5 +89,6 @@
   "crumbs": "Breadcrumb",
   "viewPeople": "People",
   "viewGroups": "Groups",
+  "viewRequests": "Requests",
   "viewReach": "Who can reach what"
 }

@@ -54,7 +54,7 @@ test("a link with an object and a verb opens with the answer, and a new question
   await page.getByRole("textbox", { name: "On" }).fill("table/main.ops.other");
   await page.getByRole("button", { name: "Check" }).click();
   await expect(page).toHaveURL(/object=table(\/|%2F)main\.ops\.other&verb=WRITE$/);
-  await expect(page.getByText("Meera Kapoor can write table/main.ops.other.")).toBeVisible();
+  await expect(page.getByText("Meera Kapoor can write table main.ops.other.")).toBeVisible();
 });
 
 test("without an object nothing is asked; Give access names the person and asks for the object", async ({ page }) => {

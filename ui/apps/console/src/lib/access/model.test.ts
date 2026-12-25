@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
+import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 import { accessTab } from "#lib/access/tabs.ts";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
 import {
@@ -10,6 +11,8 @@ import {
   listRows,
   type Member,
   objectRef,
+  objectWord,
+  parentRef,
   type RoleBinding,
   roleWord,
   rows,
@@ -86,39 +89,61 @@ describe("member rows", () => {
 
 describe("the tab an address opens", () => {
   it("is the one named, the new place of an old name, else People", () => {
-    expect([null, "people", "groups", "reach", "members", "grants", "explain", "x"].map(accessTab)).toEqual([
-      "people",
-      "people",
-      "groups",
-      "reach",
-      "people",
-      "reach",
-      "reach",
-      "people",
-    ]);
+    expect([null, "people", "groups", "requests", "reach", "members", "grants", "explain", "x"].map(accessTab)).toEqual(
+      [
+        "people",
+        "people",
+        "groups",
+        ACCESS_REQUESTS_SERVED ? "requests" : "people",
+        "reach",
+        "people",
+        "reach",
+        "reach",
+        "people",
+      ],
+    );
   });
 });
 
 describe("grants", () => {
-  it("take an object as kind/id only", () => {
+  it("take an object as kind/id, or as a name whose parts say the kind", () => {
     expect(objectRef(" table/main.ops.readings ")).toBe("table/main.ops.readings");
-    for (const bad of ["", "table", "table/", "/x", "a b/c"]) expect(objectRef(bad)).toBeUndefined();
+    expect(objectRef("view/main.ops.daily")).toBe("view/main.ops.daily");
+    expect(objectRef(" main.ops.readings ")).toBe("table/main.ops.readings");
+    expect(objectRef("main.ops")).toBe("schema/main.ops");
+    expect(objectRef("main")).toBe("catalog/main");
+    for (const bad of ["", "main.", "main..readings", "main ops", "table/", "/x", "a b/c"])
+      expect(objectRef(bad)).toBeUndefined();
+  });
+
+  it("say an object in words, and what it is in", () => {
+    expect(objectWord("table/main.ops.readings")).toBe("table main.ops.readings");
+    expect(objectWord("service_principal/sp_1")).toBe("service principal sp_1");
+    expect(objectWord("later")).toBe("later");
+    expect(parentRef("table/main.ops.readings")).toBe("schema/main.ops");
+    expect(parentRef("schema/main.ops")).toBe("catalog/main");
+    for (const none of ["catalog/main", "table/tbl_order", "compute/c1", "later"])
+      expect(parentRef(none)).toBeUndefined();
   });
 
   it("say the verb with the kind CREATE makes, and the source", () => {
     expect(verbWord("CREATE", "table")).toBe("CREATE table");
     expect(verbWord("READ", "")).toBe("READ");
     expect(sourceWord("direct")).toBe("This object");
-    expect(sourceWord({ inherited_from: "schema/main.ops" })).toBe("Inherited from schema/main.ops");
+    expect(sourceWord({ inherited_from: "schema/main.ops" })).toBe("Inherited from schema main.ops");
     expect(sourceWord({ role: "viewer" })).toBe("Role Viewer");
     expect(sourceWord("later" as never)).toBe("Another source");
   });
 
   it("say a warning about a grantee, by name or id", () => {
     const grantee = { id: "u1", kind: "person", name: "Asha" } as const;
-    expect(warningText({ code: "parent_not_visible", grantee })).toContain("Asha lacks USE");
-    expect(warningText({ code: "already_inherited", grantee: { id: "u1", kind: "person" } })).toContain("u1");
-    expect(warningText({ code: "newer" as never, grantee })).toBe("Asha: newer");
+    const parent = { code: "parent_not_visible", grantee } as const;
+    expect(warningText(parent, "table/main.ops.readings")).toContain("USE on schema main.ops and on its catalog");
+    expect(warningText(parent, "schema/main.ops")).toBe("Asha also needs USE on catalog main for this grant to work.");
+    expect(warningText(parent, "table/tbl_order")).toContain("Asha also needs USE on what this object is in");
+    const inherited = { code: "already_inherited", grantee: { id: "u1", kind: "person" } } as const;
+    expect(warningText(inherited, "schema/main.ops")).toContain("u1");
+    expect(warningText({ code: "newer" as never, grantee }, "schema/main.ops")).toContain("may not work for Asha");
   });
 });
 
@@ -134,12 +159,12 @@ describe("an explanation's chain", () => {
       link("missing"),
       link("x"),
     ]).toEqual([
-      "READ on schema/main.ops, granted directly",
-      "READ on schema/main.ops, through team analytics",
-      "READ on schema/main.ops, through role viewer",
-      "READ on schema/main.ops, as the owner",
-      "READ on schema/main.ops is missing",
-      "READ on schema/main.ops (x)",
+      "READ on schema main.ops, granted directly",
+      "READ on schema main.ops, through team analytics",
+      "READ on schema main.ops, through role viewer",
+      "READ on schema main.ops, as the owner",
+      "READ on schema main.ops is missing",
+      "READ on schema main.ops (x)",
     ]);
   });
 
@@ -147,7 +172,7 @@ describe("an explanation's chain", () => {
     setTimeZone("UTC");
     const link = { object: "schema/main.ops", verb: "READ", held_by: "team", through: "analytics" };
     const text = chainText({ ...link, expires_at: "2026-12-31T17:00:00Z" });
-    expect(text).toMatch(/^READ on schema\/main\.ops, through team analytics, until .*2026/);
+    expect(text).toMatch(/^READ on schema main\.ops, through team analytics, until .*2026/);
   });
   afterEach(() => setTimeZone(undefined));
 });

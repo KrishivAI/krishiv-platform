@@ -38,11 +38,17 @@
   $effect(() => {
     if (open) dialog?.showModal();
   });
+  // The drawer goes with its width, without a close event; it does not open by itself when that width is back.
+  $effect(() => {
+    if (!drawer.current) open = false;
+  });
   afterNavigate(() => dialog?.close());
 </script>
 
-{#if beside.current}
-  <div class="ex">
+<!-- The page is drawn in one place at every width: a second place would build it anew when the window is resized or
+     the tablet turned, and lose an open dialog and what was typed. -->
+<div class="ex" class:beside={beside.current}>
+  {#if beside.current}
     <div class="side">
       <div class="field">
         <Lazy load={search}>{#snippet children(NameSearch)}<NameSearch {ws} />{/snippet}</Lazy>
@@ -51,10 +57,7 @@
         {#snippet children(CatalogTree)}<CatalogTree {ws} {at} {kind} />{/snippet}
       </Lazy>
     </div>
-    <div class="page">{@render children()}</div>
-  </div>
-{:else}
-  {#if drawer.current}
+  {:else if drawer.current}
     <div class="bar">
       <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => (open = true)}>
         <Icon name="db" />{m.browse()}
@@ -77,11 +80,11 @@
       </dialog>
     {/if}
   {/if}
-  {@render children()}
-{/if}
+  <div class="page">{@render children()}</div>
+</div>
 
 <style>
-  .ex {
+  .beside {
     display: grid;
     grid-template-columns: 280px minmax(0, 1fr);
     min-height: calc(100dvh - var(--topbar-h));
@@ -139,7 +142,7 @@
     margin: 0;
   }
   @media (min-width: 1600px) {
-    .ex {
+    .beside {
       grid-template-columns: 320px minmax(0, 1fr);
     }
   }

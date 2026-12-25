@@ -364,7 +364,7 @@ fn caller(caught: Caught) -> Result<Caller, HttpError> {
     caught.map(|Extension(c)| c).ok_or_else(|| {
         HttpError(ApiError::new(
             ErrorCode::Unauthenticated,
-            "Sign in to run statements.",
+            "Sign in to run queries.",
         ))
     })
 }
@@ -380,7 +380,7 @@ fn store_internal(error: StoreError) -> HttpError {
 
 fn internal(cause: impl Into<Cause>) -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause),
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.").with_cause(cause),
     )
 }
 
