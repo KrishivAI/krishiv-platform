@@ -88,8 +88,8 @@ let opening: string | undefined;
 let landed = false;
 
 /**
- * The address a client navigation is opening, set before it starts and cleared when it lands (the root layout's
- * `beforeNavigate` and `afterNavigate`), so a chunk that fails to load during it loads that address, not the page
+ * The address a client navigation is opening, set before it starts and cleared when it lands or is stopped (the root
+ * layout's `beforeNavigate` and `afterNavigate`), so a chunk that fails to load during it loads that address, not the page
  * being left.
  */
 export function setOpening(url: string | undefined): void {
