@@ -628,6 +628,14 @@ impl Target {
         })))
     }
 
+    /// This target, or the job `id` named `name` when the job is no longer there.
+    pub(crate) fn or_deleted(self, id: Uuid, name: String) -> Self {
+        Self(
+            self.0
+                .or_else(|| Some((JobId::from_uuid(id).to_string(), name))),
+        )
+    }
+
     /// Empty for no such job: the change then answers `404`, which leaves no record.
     pub(crate) fn object(&self) -> Object<'_> {
         Object {

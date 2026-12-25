@@ -9,8 +9,9 @@
 //! workspace until the access module decides `USE`; from then on only with `USE` on `default`, else `null`.
 //!
 //! **Recent statements** are the caller's own rows of `console_statements` of the origins `console` and `mcp`: both are
-//! queries the person asked, and each id is a `stmt_...` id (`StatementId`). A table load is no query, so it is not
-//! listed. Rows are removed an hour after their end, so the list is the last hour's.
+//! queries the person asked, and each id is a `stmt_...` id (`StatementId`). A table load is no query, and nobody
+//! asked for the platform's own look at a view's plan, so neither is listed. Rows are removed an hour after their end,
+//! so the list is the last hour's.
 
 use jiff::Timestamp;
 use krishiv_platform_api::Caller;
@@ -176,7 +177,7 @@ async fn recent_statements(
          FROM console_statements \
          WHERE org_id = $1 \
            AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
-           AND owner_principal = $2 AND origin <> 'load' \
+           AND owner_principal = $2 AND origin IN ('console', 'mcp') \
          ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $3",
         caller.org_id,
         caller.principal_id,

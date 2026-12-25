@@ -4,7 +4,7 @@
 //!
 //! They run only where a run can get a compute and a session: with the compute loop's settings and an install
 //! authority (the same two the compute loop needs). Without them nothing claims a run and it stays queued. The
-//! loops start once the program certificate exists (after `platformd admin init`), and present it to the members
+//! loops start once the statements certificate exists (after `platformd admin init`), and present it to the members
 //! as the statement routes do ([`tls_source`]).
 //!
 //! Every copy of `platformd` runs them: a claim and every write of the attempt are fenced by the copy's id and the
@@ -35,7 +35,7 @@ use crate::statement_access::DecisionStatements;
 pub(crate) struct JobLoops {
     /// The store.
     pub store: Store,
-    /// The program certificate's holder.
+    /// The holder of the certificate that runs statements.
     pub authority: Arc<InstallAuthority>,
     /// The compute manager, which a run's compute is asked of.
     pub computes: ComputeApi,
@@ -52,7 +52,7 @@ impl JobLoops {
     pub(crate) async fn run(self, stop: impl Future<Output = ()> + Send) {
         tokio::pin!(stop);
         let certificate = loop {
-            match self.authority.program_certificate().await {
+            match self.authority.statements_certificate().await {
                 Ok(Some(certificate)) => break certificate,
                 // None before `init`, which the authority logs.
                 Ok(None) => {}
