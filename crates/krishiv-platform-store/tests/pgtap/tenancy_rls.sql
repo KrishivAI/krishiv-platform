@@ -298,7 +298,7 @@ LANGUAGE sql IMMUTABLE AS $fn$
         -- In `al_wa`, the own scope's list.
         ('network_allowlist_entries', 'org_id', 'workspace',
          'INSERT INTO network_allowlist_entries (org_id, workspace_id, allowlist_id, cidr, created_by) '
-         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000ea1'', ''198.51.100.0/24'', gen_random_uuid())',
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001ba1'', ''198.51.100.0/24'', gen_random_uuid())',
          'label = ''renamed''', false, NULL, false, NULL),
         -- What the router reports (RT-T3): a count's receipt and an hour's bytes.
         ('router_count_receipts', 'org_id', 'workspace',
