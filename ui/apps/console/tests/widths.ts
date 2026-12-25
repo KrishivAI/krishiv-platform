@@ -41,7 +41,10 @@ function partProblems(part: Locator): Promise<string[]> {
       const r = el.getBoundingClientRect();
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
       const name = `${el.tagName} "${el.textContent?.trim().slice(0, 40)}"`;
-      if (r.left < -0.5 || r.right > wide.clientWidth + 0.5) out.push(`off-screen: ${name} ${r.left}-${r.right}`);
+      // A page's tabs scroll sideways in their row; the row itself must be on the screen.
+      const strip = el.parentElement?.closest(".k-page-tabs");
+      if (!strip && (r.left < -0.5 || r.right > wide.clientWidth + 0.5))
+        out.push(`off-screen: ${name} ${r.left}-${r.right}`);
       const s = getComputedStyle(el);
       const clips = (o: string) => o === "hidden" || o === "clip";
       if (
