@@ -72,6 +72,7 @@ use crate::iceberg::commit::route::{
     CHECK_WITHIN, CommitLimits, Commits, WRITE_WITHIN, update_table,
 };
 use crate::iceberg::commit::swap::COMMIT_WITHIN;
+use crate::iceberg::commit::transaction::commit_transaction;
 use crate::iceberg::create_table::create_table;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
@@ -252,7 +253,7 @@ impl IcebergState {
             Err(error) => error,
         };
         let status = error.status();
-        if status >= 500 || matches!(error, IcebergError::ObjectStore(_)) {
+        if status >= 500 || matches!(error.root(), IcebergError::ObjectStore(_)) {
             let cause = log_cause(&error);
             (self.failures)(&ErrorLine {
                 support_id: support_id.to_owned(),
@@ -282,7 +283,7 @@ impl IcebergState {
 /// store's message only its length (its text can name a key, and a key such as `payroll.parquet` has an id's form).
 pub(crate) fn log_cause(error: &IcebergError) -> Cause {
     let cause = Cause::new("").words(error.kind());
-    match error {
+    match error.root() {
         IcebergError::Store(e) => cause.words(": ").cause(&database_cause(e)),
         IcebergError::Transaction(e) => cause.words(": ").cause(&store_cause(e)),
         IcebergError::ObjectStore(message) => cause.words(": object store: ").length_of(message),
@@ -376,6 +377,7 @@ pub fn routes(state: IcebergState) -> Router {
                 .delete(views::drop_view),
         )
         .route("/v1/{prefix}/views/rename", post(views::rename_view))
+        .route("/v1/{prefix}/transactions/commit", post(commit_transaction))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), admit))
         .with_state(state)
 }

@@ -62,6 +62,7 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 | `viewExists` | `HEAD /v1/{prefix}/namespaces/{namespace}/views/{view}` | To see the view |
 | `dropView` | `DELETE /v1/{prefix}/namespaces/{namespace}/views/{view}` | `MANAGE` on the view |
 | `renameView` | `POST /v1/{prefix}/views/rename` | `MANAGE` on the view and `CREATE VIEW` on the target namespace |
+| `commitTransaction` | `POST /v1/{prefix}/transactions/commit` | For each table, as for `updateTable` |
 
 - **Namespaces have one level.** A namespace is a schema of the catalog. A request that would create a
   nested namespace, or a table in one (also by a rename into it), is refused with `400`. A request that
@@ -79,6 +80,11 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 - **Creating a table** makes a managed table in the workspace's own folder. A `location` elsewhere is `400` with the
   error class `KRISHIV_MANAGED_LOCATION_NOT_ALLOWED`. With `stage-create`, the table exists from the client's first
   commit.
+- **Committing to several tables** with `commitTransaction` is all or nothing: every table moves, or none does. A
+  request names 1 to 20 tables of one catalog, each once and by its `identifier`; other lists are `400`. A table with
+  `requirements` and no `updates` stays as it is, and the commit is refused if another commit changes it first. A
+  quota is checked against what all the tables add together. When one table is the reason for a refusal,
+  `details.table` names it. The warehouse of a branch does not offer this operation.
 - **Registering a table** is refused in a managed catalog: `400` with the error class `KRISHIV_REGISTER_NOT_ALLOWED`.
   External tables are not offered yet, so another catalog answers `501` to a create or a register.
 - **Loading a table** takes `snapshots=refs` for only the snapshots a branch or tag points at, and answers `304` to an

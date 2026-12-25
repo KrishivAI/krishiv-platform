@@ -53,6 +53,7 @@ pub const ENDPOINTS: &[&str] = &[
     "POST /v1/{prefix}/namespaces/{namespace}/views/{view}",
     "DELETE /v1/{prefix}/namespaces/{namespace}/views/{view}",
     "POST /v1/{prefix}/views/rename",
+    "POST /v1/{prefix}/transactions/commit",
 ];
 
 /// The part of [`ENDPOINTS`] a zero-copy branch's warehouse serves (`crate::branches`): its `getConfig` answers this

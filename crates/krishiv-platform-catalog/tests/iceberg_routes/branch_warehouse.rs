@@ -218,6 +218,11 @@ async fn a_branch_config_lists_only_its_routes() -> TestResult {
     let rename = json!({"source": {"namespace": ["n"], "name": "t"},
                         "destination": {"namespace": ["n"], "name": "u"}});
     let rename_view = rename.clone();
+    let transaction = json!({"table-changes": [{
+        "identifier": {"namespace": ["n"], "name": "t"},
+        "requirements": [],
+        "updates": [{"action": "set-properties", "updates": {"a": "b"}}],
+    }]});
     for (method, rest, body) in [
         (
             Method::POST,
@@ -253,6 +258,7 @@ async fn a_branch_config_lists_only_its_routes() -> TestResult {
         ),
         (Method::DELETE, "namespaces/n/views/v", None),
         (Method::POST, "views/rename", Some(rename_view)),
+        (Method::POST, "transactions/commit", Some(transaction)),
     ] {
         let (status, body) = t
             .ask(every(), Some(branch), method.clone(), rest, body)

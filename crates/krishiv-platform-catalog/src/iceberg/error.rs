@@ -146,6 +146,15 @@ pub enum IcebergError {
         /// When to ask again.
         retry_after: Duration,
     },
+    /// A refusal of a request that names several tables, with the one it is about, as the client or its full name
+    /// has it. Everything but the message and the details is the refusal's own.
+    #[error("the table `{table}`: {source}")]
+    InTable {
+        /// The table.
+        table: String,
+        /// Why; never an `InTable` itself ([`IcebergError::in_table`]).
+        source: Box<IcebergError>,
+    },
     /// The store failed.
     #[error("the catalog's store failed")]
     Store(#[from] sqlx::Error),
@@ -169,12 +178,34 @@ impl From<CheckError> for IcebergError {
 }
 
 impl IcebergError {
+    /// The refusal with the table it is about, for a request that names several. A failure of the catalog's store is
+    /// about no table, and a refusal that names its table already keeps it.
+    #[must_use]
+    pub fn in_table(self, table: &str) -> Self {
+        match self {
+            Self::Store(_) | Self::Transaction(_) | Self::InTable { .. } => self,
+            source => Self::InTable {
+                table: table.to_owned(),
+                source: Box::new(source),
+            },
+        }
+    }
+
+    /// The refusal without the table [`IcebergError::in_table`] put to it.
+    #[must_use]
+    pub fn root(&self) -> &Self {
+        match self {
+            Self::InTable { source, .. } => source.root(),
+            _ => self,
+        }
+    }
+
     /// Whether a commit was refused because the table had changed since its writer read it. An object store that did not
     /// answer is none, though a client is told to try again in the same way.
     #[must_use]
     pub fn is_conflict(&self) -> bool {
         matches!(
-            self,
+            self.root(),
             Self::CommitFailed(_)
                 | Self::ViewChanged(_)
                 | Self::Branch(BranchCommitError::Stale { .. })
@@ -185,6 +216,7 @@ impl IcebergError {
     #[must_use]
     pub fn status(&self) -> u16 {
         match self {
+            Self::InTable { source, .. } => source.status(),
             Self::NoSuchWarehouse(_)
             | Self::WarehouseRenamed { .. }
             | Self::NoSuchNamespace(_)
@@ -229,6 +261,7 @@ impl IcebergError {
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::InTable { source, .. } => source.kind(),
             Self::NoSuchWarehouse(_) | Self::WarehouseRenamed { .. } => "NoSuchWarehouseException",
             Self::Admission(e) => e.kind(),
             Self::NoSuchNamespace(_) => "NoSuchNamespaceException",
@@ -275,6 +308,7 @@ impl IcebergError {
     #[must_use]
     pub fn error_class(&self) -> Option<&'static str> {
         match self {
+            Self::InTable { source, .. } => source.error_class(),
             Self::WarehouseRenamed { .. } => Some("KRISHIV_WAREHOUSE_RENAMED"),
             Self::PathOutsideTable(_) => Some("KRISHIV_COMMIT_PATH_OUTSIDE_TABLE"),
             Self::ManagedLocation(_) => Some("KRISHIV_MANAGED_LOCATION_NOT_ALLOWED"),
@@ -300,8 +334,8 @@ impl IcebergError {
 
     /// When the client may ask again, for the `Retry-After` header.
     #[must_use]
-    pub const fn retry_after(&self) -> Option<Duration> {
-        match self {
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self.root() {
             Self::TooManyKeys { retry_after } => Some(*retry_after),
             _ => None,
         }
@@ -311,6 +345,11 @@ impl IcebergError {
     #[must_use]
     pub fn details(&self) -> BTreeMap<String, String> {
         match self {
+            Self::InTable { table, source } => {
+                let mut details = source.details();
+                details.insert("table".to_owned(), table.clone());
+                details
+            }
             Self::WarehouseRenamed { new, .. } => {
                 BTreeMap::from([("warehouse".to_owned(), new.clone())])
             }
@@ -617,6 +656,30 @@ mod tests {
             assert_eq!(e.status(), 409, "{e:?}");
             assert!(!e.is_conflict(), "{e:?}");
         }
+    }
+
+    #[test]
+    fn a_refusal_of_one_table_of_several_keeps_its_answer_and_names_the_table() {
+        let plain = || IcebergError::CommitFailed(CommitFailed("x".into()));
+        let named = plain().in_table("Acme.n.u");
+        assert_eq!(
+            (named.status(), named.kind(), named.error_class()),
+            (plain().status(), plain().kind(), plain().error_class())
+        );
+        assert!(named.is_conflict());
+        assert_eq!(
+            named.details().get("table").map(String::as_str),
+            Some("Acme.n.u")
+        );
+        // The first name stays.
+        assert_eq!(
+            named
+                .in_table("Acme.n.t")
+                .details()
+                .get("table")
+                .map(String::as_str),
+            Some("Acme.n.u")
+        );
     }
 
     #[test]

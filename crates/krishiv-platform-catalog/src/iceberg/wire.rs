@@ -164,7 +164,15 @@ pub struct CommitTableRequest {
     pub updates: Vec<serde_json::Value>,
 }
 
-/// Its answer (`CommitTableResponse`).
+/// `POST /v1/{prefix}/transactions/commit`'s body (`CommitTransactionRequest`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CommitTransactionRequest {
+    /// One commit for each table, each with its `identifier`.
+    #[serde(rename = "table-changes")]
+    pub table_changes: Vec<CommitTableRequest>,
+}
+
+/// The answer to a [`CommitTableRequest`] (`CommitTableResponse`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommitTableResponse {
     /// The table's metadata file now.
