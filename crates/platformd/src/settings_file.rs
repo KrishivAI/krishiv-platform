@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `platformd.toml`: the admin's settings that are not addresses, paths or secrets (those are variables). Read once,
-//! at start. Its sections are `[admission]` and `[jobs]`.
+//! at start. Its sections are `[admission]`, `[jobs]` and `[limits]`.
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::{Admission, OutOfRange};
 use serde::Deserialize;
 
@@ -20,6 +21,8 @@ pub struct Settings {
     pub admission: Admission,
     /// The jobs' runs.
     pub jobs: JobSettings,
+    /// How fast one principal and one organization may call the API; off unless it is turned on.
+    pub limits: RequestLimits,
 }
 
 /// `[jobs]`: what is kept of the jobs' runs.
@@ -75,6 +78,10 @@ impl Settings {
             .check()
             .map_err(|e| wrong(format!("[admission] {e}")))?;
         settings
+            .limits
+            .check()
+            .map_err(|e| wrong(format!("[limits] {e}")))?;
+        settings
             .jobs
             .check()
             .map_err(|e| wrong(format!("[jobs] {e}")))?;
@@ -119,6 +126,17 @@ mod tests {
     }
 
     #[test]
+    fn the_limits_section_is_read_and_is_off_by_default() -> TestResult {
+        assert!(!read("[limits]\nprincipal_burst = 90\n")??.limits.enabled);
+        let got = read("[limits]\nenabled = true\nprincipal_per_minute = 1200\n")??.limits;
+        assert!(got.enabled);
+        assert_eq!(got.principal_per_minute, 1200);
+        assert_eq!(got.principal_burst, 60);
+        assert_eq!(got.organization_per_minute, 3000);
+        Ok(())
+    }
+
+    #[test]
     fn the_jobs_section_is_read() -> TestResult {
         assert_eq!(read("[jobs]\n")??.jobs.log_retention_days, 30);
         let got = read("[jobs]\nlog_retention_days = 7\n")??;
@@ -133,6 +151,11 @@ mod tests {
             ("[admissions]\nqueue_max = 8", "admissions"),
             ("[admission]\nretry_cap = 3", "retry_cap"),
             ("[admission]\nqueue_max = 0", "[admission] queue_max is 0"),
+            (
+                "[limits]\nprincipal_burst = 4",
+                "[limits] principal_burst is 4",
+            ),
+            ("[limits]\nburst = 4", "burst"),
             (
                 "[jobs]\nlog_retention_days = 0",
                 "[jobs] log_retention_days is 0",

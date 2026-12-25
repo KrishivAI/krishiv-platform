@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Limits per client source: what counts as one source ([`network`]) and the cap on connections that have not sent
 //! their hello yet ([`Hellos`]).
 //!
