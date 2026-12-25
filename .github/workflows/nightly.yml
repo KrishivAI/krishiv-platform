@@ -76,8 +76,10 @@ jobs:
             --signer-workflow "$ENGINE_REPO/.github/workflows/publish-docker.yml" --source-ref "refs/tags/v$version" > /dev/null
           deploy/images/engine-files.sh "$ENGINE_IMAGE_REPO@$digest" "$RUNNER_TEMP/engine"
           "$RUNNER_TEMP/engine/amd64/krishiv" --version
+      # Not the `ci` profile: it ends a test after 60 seconds, and these start a real engine. The job's own time
+      # limit ends one that hangs.
       - name: tests against the engine
         run: >-
           KRISHIV_PLATFORM_TEST_ENGINE="$RUNNER_TEMP/engine/amd64/krishiv"
-          cargo nextest run -p platformd --all-features --locked --profile ci --no-tests=fail
+          cargo nextest run -p platformd --all-features --locked --no-fail-fast --no-tests=fail
           --run-ignored only -E 'binary(real_engine_authority)'
