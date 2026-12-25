@@ -1286,6 +1286,9 @@ code {
   border-top: 1px solid var(--border);
   flex-wrap: wrap;
 }
+.k-grid-foot:first-child {
+  border-top: 0;
+}
 
 /* ---------- Lists (DataTable) ---------- */
 .k-table-bar {

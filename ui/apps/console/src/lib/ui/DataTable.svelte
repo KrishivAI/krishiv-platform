@@ -213,36 +213,39 @@
   </Empty>
 {:else if none}
   {@render empty()}
-{:else if rows?.length}
+{:else if rows && (rows.length || (list.more && !list.error))}
+  <!-- Without a row so far but with more to read, only the foot stands here. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" bind:this={wrap} role="region" aria-label={label} tabindex="0">
-    <table class="k-grid k-grid--rows" aria-label={label} aria-busy={list.loading ?? false}>
-      <thead>
-        <tr>
-          {#each visible as c (c.id)}
-            {@const can = sortable(c, loaded)}
-            <th scope="col" class={classes(c)} aria-sort={ariaSort(c.id, sort, can)}>
-              {#if can}
-                <button type="button" class="k-sort" onclick={() => setSort(pressed(c, sort))}>
-                  {c.name}<span class={["dir", sort?.id === c.id && (sort.desc ? "desc" : "asc")]}>
-                    <Icon name="cd" small />
-                  </span>
-                </button>
-              {:else}{c.name}{/if}
-            </th>
-          {/each}
-          {#if acts}<th scope="col" class="acts"><span class="sr-only">{m.actions()}</span></th>{/if}
-        </tr>
-      </thead>
-      <tbody>
-        {#each rows as row (key(row))}
+    {#if rows.length}
+      <table class="k-grid k-grid--rows" aria-label={label} aria-busy={list.loading ?? false}>
+        <thead>
           <tr>
-            {#each visible as c (c.id)}{@render cell(c, row)}{/each}
-            {#if acts}<td class="acts">{@render acts(row)}</td>{/if}
+            {#each visible as c (c.id)}
+              {@const can = sortable(c, loaded)}
+              <th scope="col" class={classes(c)} aria-sort={ariaSort(c.id, sort, can)}>
+                {#if can}
+                  <button type="button" class="k-sort" onclick={() => setSort(pressed(c, sort))}>
+                    {c.name}<span class={["dir", sort?.id === c.id && (sort.desc ? "desc" : "asc")]}>
+                      <Icon name="cd" small />
+                    </span>
+                  </button>
+                {:else}{c.name}{/if}
+              </th>
+            {/each}
+            {#if acts}<th scope="col" class="acts"><span class="sr-only">{m.actions()}</span></th>{/if}
           </tr>
-        {/each}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {#each rows as row (key(row))}
+            <tr>
+              {#each visible as c (c.id)}{@render cell(c, row)}{/each}
+              {#if acts}<td class="acts">{@render acts(row)}</td>{/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
     {#if list.more}
       <div class="k-grid-foot">
         <span role="status">{m.shown({ count: rows.length })}</span>
