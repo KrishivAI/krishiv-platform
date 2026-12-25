@@ -2589,6 +2589,212 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/git-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's copies by folder name. */
+        get: operations["list_git_copies"];
+        put?: never;
+        /** Clones a repository into a new folder of the caller's Git folder. The secret must be a Git credential for the repository's host. */
+        post: operations["create_git_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A copy as its last operation left it, with the newest operation. */
+        get: operations["get_git_copy"];
+        put?: never;
+        post?: never;
+        /** Ends the copy. The folder's files stay as plain files. */
+        delete: operations["delete_git_copy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}/conflicts/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One conflict without content. The path is one segment: a slash in it is sent as `%2F`. */
+        get: operations["get_git_conflict"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}/operations/{operation}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One operation on a copy. A page asks until it has ended, then reads the copy once. */
+        get: operations["get_git_operation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:abort-merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ends the merge and brings the files back to the commit before the pull. */
+        post: operations["abort_git_merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Changes the copy's branch, or makes a new one from the current commit. */
+        post: operations["checkout_git_branch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commits the named files, or while merging every settled file. Notebook outputs are never committed. */
+        post: operations["commit_git_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Brings the named files back to the last commit. */
+        post: operations["discard_git_changes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetches the remote's branch and merges it. Files that both sides changed leave the copy merging. */
+        post: operations["pull_git_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends the copy's commits to the remote. */
+        post: operations["push_git_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settles one conflict with the caller's side, the remote's, or the file as edited. */
+        post: operations["resolve_git_conflict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/git-copies/{copy}:status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reads the changed files, and how far the copy is from the remote. */
+        post: operations["read_git_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/grants": {
         parameters: {
             query?: never;
@@ -3207,7 +3413,8 @@ export interface paths {
         /** The deployments of a target without their resources, newest first. */
         get: operations["list_project_deployments"];
         put?: never;
-        post?: never;
+        /** Deploys a stored plan of the caller's: checks the rights again, and that neither the target nor an object it changes moved since the plan, then starts the deployment. `409` names what moved. */
+        post: operations["create_project_deployment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3242,6 +3449,23 @@ export interface paths {
         get: operations["get_project_deployment_bundle"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancels a deployment that is applying: the resource in progress finishes, the others are not run, and it ends `cancelled`. What was applied stays. Asking again changes nothing; `409` once it has ended. */
+        post: operations["cancel_project_deployment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5493,6 +5717,13 @@ export interface components {
         };
         /** @description What a change did. */
         ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
+        /** @description A change of the copy's branch. */
+        CheckoutGitBranch: {
+            /** @description The branch. */
+            branch: string;
+            /** @description Makes the branch from the current commit. */
+            create?: boolean;
+        };
         /** @description What the consent page shows before the person answers. */
         ClientConsent: {
             /** @description The client's name, as it states it: nobody verified it. */
@@ -5565,6 +5796,13 @@ export interface components {
             columns: string[];
             /** @description The table. */
             table: components["schemas"]["TableId"];
+        };
+        /** @description A commit of the copy's changed files. */
+        CommitGitCopy: {
+            /** @description The commit's message, at most 64 KiB. It is kept in the repository only. */
+            message: string;
+            /** @description The changed files to commit. While merging it must be empty: the commit covers every settled file. */
+            paths?: string[];
         };
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
@@ -6323,6 +6561,17 @@ export interface components {
             /** @description The folder in your own storage: `s3://bucket/folder`. */
             url: string;
         };
+        /** @description A new copy of a repository. */
+        CreateGitCopy: {
+            /** @description The branch to check out. */
+            branch: string;
+            /** @description The name of the copy's folder in the caller's Git folder; the repository's name when absent. */
+            folder?: string | null;
+            /** @description The repository's `https` address, without a user, a password, a query or a fragment. */
+            repo_url: string;
+            /** @description The id of the secret with the Git credential for the repository's host. The caller needs `READ` on it. */
+            secret: string;
+        };
         /** @description `POST /jobs`. */
         CreateJob: {
             /** @description The definition of version 1. */
@@ -6582,6 +6831,11 @@ export interface components {
             /** @description Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back. */
             versions: components["schemas"]["FileVersionEntry"][];
         };
+        /** @description The body of [`DEPLOY`]. */
+        DeployRequest: {
+            /** @description The plan to deploy (`ppl_...`), as `deployments:plan` answered it. */
+            plan: string;
+        };
         /** @description A deprecated operation. */
         Deprecated: {
             /** @description The release that deprecated it. */
@@ -6657,6 +6911,11 @@ export interface components {
             kind: components["schemas"]["LineKind"];
             /** @description The line. */
             text: string;
+        };
+        /** @description The changed files to bring back to the last commit. */
+        DiscardGitChanges: {
+            /** @description The files, each exactly as the copy lists it. */
+            paths: string[];
         };
         /** @description `DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped. */
         DropAnswer: {
@@ -7137,6 +7396,118 @@ export interface components {
             /** @description The last replace's failure. */
             last_failure?: string | null;
         };
+        /** @description A file that differs from the last commit. */
+        GitChange: {
+            /** @description `added`, `changed` or `deleted` (open). */
+            change: string;
+            /** @description Its path in the copy's folder. */
+            path: string;
+        };
+        /** @description A file that the caller and the remote both changed. */
+        GitConflict: {
+            /** @description The caller's side. */
+            mine: components["schemas"]["GitSide"];
+            /** @description Its path in the copy's folder. */
+            path: string;
+            /** @description `unsettled`, `mine`, `theirs` or `edited` (open). */
+            state: string;
+            /** @description The remote's side. */
+            theirs: components["schemas"]["GitSide"];
+        };
+        /** @description A person's copy of a repository. */
+        GitCopy: {
+            /**
+             * Format: int32
+             * @description Commits the remote doesn't have, as of `status_at`.
+             */
+            ahead?: number | null;
+            /**
+             * Format: int32
+             * @description Commits of the remote that the copy doesn't have, as of `status_at`.
+             */
+            behind?: number | null;
+            /** @description The branch it is on. */
+            branch: string;
+            /** @description The files that differ from the last commit as of `status_at`, at most 1,000. */
+            changes: components["schemas"]["GitChange"][];
+            /**
+             * Format: int32
+             * @description How many files differ.
+             */
+            changes_total: number;
+            /** @description The conflicts of the merge, by path. */
+            conflicts: components["schemas"]["GitConflict"][];
+            /** @description The name of its folder in the caller's Git folder. */
+            folder: string;
+            /** @description The commit it is at; absent before the first clone ends and for an empty repository. */
+            head?: string | null;
+            /** @description Its id. */
+            id: string;
+            /** @description True after a pull that met conflicts, until the merge is committed or aborted. */
+            merging: boolean;
+            operation?: components["schemas"]["GitOperation"] | null;
+            /** @description The repository's address. */
+            repo_url: string;
+            secret?: components["schemas"]["GitSecret"] | null;
+            /** @description When the changes were last read. */
+            status_at?: string | null;
+        };
+        /** @description The caller's copies. */
+        GitCopyList: {
+            /** @description The copies by folder name, at most 20. */
+            copies: components["schemas"]["GitCopy"][];
+        };
+        /** @description One operation on a copy. A copy runs one at a time. */
+        GitOperation: {
+            /** @description When it ended. */
+            ended_at?: string | null;
+            error?: components["schemas"]["GitOperationError"] | null;
+            /** @description Its id. */
+            id: string;
+            /** @description `clone`, `status`, `pull`, `commit`, `push`, `checkout`, `discard` or `abort_merge` (open). */
+            kind: string;
+            /** @description When it was asked for. */
+            started_at: string;
+            /** @description `queued`, `running`, `done` or `failed` (open). */
+            state: string;
+        };
+        /** @description Why an operation failed. */
+        GitOperationError: {
+            /** @description A `KRISHIV_GIT_…` class (open). */
+            code: string;
+            /** @description What happened, in words. Never Git's own output. */
+            message: string;
+            /** @description The files it is about. */
+            paths?: string[];
+            /** @description The files that were put back under another name. */
+            recovered?: components["schemas"]["RecoveredGitFile"][];
+        };
+        /** @description The secret a copy signs in with. */
+        GitSecret: {
+            /** @description Its id. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+        };
+        /** @description One side of a conflict: either `absent`, or the other three fields. */
+        GitSide: {
+            /** @description True when the file doesn't exist on this side. */
+            absent?: boolean | null;
+            /** @description The SHA-256 of its content, in hex. */
+            hash?: string | null;
+            /** @description Where the data plane serves its content, for a `read` ticket of the copy. */
+            relay_path?: string | null;
+            /**
+             * Format: int64
+             * @description Its size in bytes.
+             */
+            size?: number | null;
+        };
+        /**
+         * @description How a conflict is settled.
+         * @enum {string}
+         */
+        GitTake: "mine" | "theirs" | "edited";
         /** @description One row of an object's grants. */
         Grant: {
             /**
@@ -8022,10 +8393,12 @@ export interface components {
              */
             ticket: string;
         };
-        /** @description Asks for a ticket. */
+        /** @description Asks for a ticket, for a notebook or for a Git copy: exactly one of `file_id` and `git_copy_id`. */
         NotebookTicketRequest: {
             /** @description The notebook's catalog file id: a rename or move keeps it. */
-            file_id: string;
+            file_id?: string | null;
+            /** @description The caller's own Git copy while it merges, to read the sides of its conflicts: with `read` only. */
+            git_copy_id?: string | null;
             /** @description With `run`: the kernel the socket is for (the caller's own). */
             kernel_id?: string | null;
             /**
@@ -9008,6 +9381,13 @@ export interface components {
         };
         /** @description What a recent item is. */
         RecentKind: ("query" | "notebook" | "run") | string;
+        /** @description A file of the caller that a failed operation had replaced and that was put back under another name. */
+        RecoveredGitFile: {
+            /** @description The file. */
+            path: string;
+            /** @description Where its earlier content is now. */
+            recovered_path: string;
+        };
         /** @description `POST /api/v1/me/credentials/recovery:regenerate`: the new recovery codes, shown once. */
         RecoveryCodes: {
             /** @description The ten new codes; every earlier code no longer works. */
@@ -9070,6 +9450,13 @@ export interface components {
          * @enum {string}
          */
         RepairVersion: "current" | "original";
+        /** @description The settling of one conflict. */
+        ResolveGitConflict: {
+            /** @description The file, exactly as the conflict lists it. */
+            path: string;
+            /** @description Which side the file takes. A settled conflict may be settled again. */
+            take: components["schemas"]["GitTake"];
+        };
         /** @description One resolved resource. */
         ResourceBody: {
             /** @description `<kind>/<name>`. */
@@ -9167,7 +9554,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy" | "git copy" | "git operation") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
@@ -9693,6 +10080,13 @@ export interface components {
             start: string | null;
             /** @description How long one step is: `<n>d`, `<n>h` or `<n>m`, at least a minute. `1d` when absent. */
             step?: string;
+        };
+        /** @description A new copy and the clone that fills it. */
+        StartedGitCopy: {
+            /** @description The copy's id. */
+            id: string;
+            /** @description The clone. */
+            operation: components["schemas"]["GitOperation"];
         };
         /** @description A statement as the routes answer it. */
         StatementBody: {
@@ -20024,6 +20418,604 @@ export interface operations {
             };
         };
     };
+    list_git_copies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The copies. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitCopyList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_git_copy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGitCopy"];
+            };
+        };
+        responses: {
+            /** @description The copy and its clone. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedGitCopy"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_git_copy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The copy. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitCopy"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_git_copy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The copy is gone. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_git_conflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conflict. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitConflict"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_git_operation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                operation: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operation. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    abort_git_merge: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    checkout_git_branch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutGitBranch"];
+            };
+        };
+        responses: {
+            /** @description The operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    commit_git_copy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitGitCopy"];
+            };
+        };
+        responses: {
+            /** @description The operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    discard_git_changes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscardGitChanges"];
+            };
+        };
+        responses: {
+            /** @description The operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pull_git_copy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    push_git_copy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resolve_git_conflict: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveGitConflict"];
+            };
+        };
+        responses: {
+            /** @description The conflict. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitConflict"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    read_git_status: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                copy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOperation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_grants: {
         parameters: {
             query: {
@@ -22385,6 +23377,58 @@ export interface operations {
             };
         };
     };
+    create_project_deployment: {
+        parameters: {
+            query?: {
+                /** @description On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an admin of the workspace may name another. */
+                person?: string;
+            };
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                project: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployRequest"];
+            };
+        };
+        responses: {
+            /** @description The deployment, applying (or done at once when the plan changes nothing). */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDeploymentDetail"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_project_deployment: {
         parameters: {
             query?: {
@@ -22460,6 +23504,56 @@ export interface operations {
                 };
                 content: {
                     "application/x-tar": string;
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_project_deployment: {
+        parameters: {
+            query?: {
+                /** @description On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an admin of the workspace may name another. */
+                person?: string;
+            };
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                project: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                target: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                deployment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment, still applying until the loop takes the cancel. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDeploymentDetail"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

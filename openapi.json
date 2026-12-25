@@ -2861,6 +2861,24 @@
         "description": "What a change did.",
         "x-krishiv-open": true
       },
+      "CheckoutGitBranch": {
+        "additionalProperties": false,
+        "description": "A change of the copy's branch.",
+        "properties": {
+          "branch": {
+            "description": "The branch.",
+            "type": "string"
+          },
+          "create": {
+            "description": "Makes the branch from the current commit.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "branch"
+        ],
+        "type": "object"
+      },
       "ClientConsent": {
         "description": "What the consent page shows before the person answers.",
         "properties": {
@@ -3055,6 +3073,27 @@
         "required": [
           "table",
           "columns"
+        ],
+        "type": "object"
+      },
+      "CommitGitCopy": {
+        "additionalProperties": false,
+        "description": "A commit of the copy's changed files.",
+        "properties": {
+          "message": {
+            "description": "The commit's message, at most 64 KiB. It is kept in the repository only.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "The changed files to commit. While merging it must be empty: the commit covers every settled file.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "message"
         ],
         "type": "object"
       },
@@ -4954,6 +4993,37 @@
         ],
         "type": "object"
       },
+      "CreateGitCopy": {
+        "additionalProperties": false,
+        "description": "A new copy of a repository.",
+        "properties": {
+          "branch": {
+            "description": "The branch to check out.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The name of the copy's folder in the caller's Git folder; the repository's name when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo_url": {
+            "description": "The repository's `https` address, without a user, a password, a query or a fragment.",
+            "type": "string"
+          },
+          "secret": {
+            "description": "The id of the secret with the Git credential for the repository's host. The caller needs `READ` on it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo_url",
+          "branch",
+          "secret"
+        ],
+        "type": "object"
+      },
       "CreateJob": {
         "additionalProperties": false,
         "description": "`POST /jobs`.",
@@ -5521,6 +5591,20 @@
         ],
         "type": "object"
       },
+      "DeployRequest": {
+        "additionalProperties": false,
+        "description": "The body of [`DEPLOY`].",
+        "properties": {
+          "plan": {
+            "description": "The plan to deploy (`ppl_...`), as `deployments:plan` answered it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "type": "object"
+      },
       "Deprecated": {
         "description": "A deprecated operation.",
         "properties": {
@@ -5675,6 +5759,23 @@
         "required": [
           "kind",
           "text"
+        ],
+        "type": "object"
+      },
+      "DiscardGitChanges": {
+        "additionalProperties": false,
+        "description": "The changed files to bring back to the last commit.",
+        "properties": {
+          "paths": {
+            "description": "The files, each exactly as the copy lists it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "paths"
         ],
         "type": "object"
       },
@@ -6741,6 +6842,316 @@
           "engine_setting"
         ],
         "type": "object"
+      },
+      "GitChange": {
+        "description": "A file that differs from the last commit.",
+        "properties": {
+          "change": {
+            "description": "`added`, `changed` or `deleted` (open).",
+            "type": "string"
+          },
+          "path": {
+            "description": "Its path in the copy's folder.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "change"
+        ],
+        "type": "object"
+      },
+      "GitConflict": {
+        "description": "A file that the caller and the remote both changed.",
+        "properties": {
+          "mine": {
+            "$ref": "#/components/schemas/GitSide",
+            "description": "The caller's side."
+          },
+          "path": {
+            "description": "Its path in the copy's folder.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`unsettled`, `mine`, `theirs` or `edited` (open).",
+            "type": "string"
+          },
+          "theirs": {
+            "$ref": "#/components/schemas/GitSide",
+            "description": "The remote's side."
+          }
+        },
+        "required": [
+          "path",
+          "state",
+          "mine",
+          "theirs"
+        ],
+        "type": "object"
+      },
+      "GitCopy": {
+        "description": "A person's copy of a repository.",
+        "properties": {
+          "ahead": {
+            "description": "Commits the remote doesn't have, as of `status_at`.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Commits of the remote that the copy doesn't have, as of `status_at`.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "branch": {
+            "description": "The branch it is on.",
+            "type": "string"
+          },
+          "changes": {
+            "description": "The files that differ from the last commit as of `status_at`, at most 1,000.",
+            "items": {
+              "$ref": "#/components/schemas/GitChange"
+            },
+            "type": "array"
+          },
+          "changes_total": {
+            "description": "How many files differ.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "conflicts": {
+            "description": "The conflicts of the merge, by path.",
+            "items": {
+              "$ref": "#/components/schemas/GitConflict"
+            },
+            "type": "array"
+          },
+          "folder": {
+            "description": "The name of its folder in the caller's Git folder.",
+            "type": "string"
+          },
+          "head": {
+            "description": "The commit it is at; absent before the first clone ends and for an empty repository.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "merging": {
+            "description": "True after a pull that met conflicts, until the merge is committed or aborted.",
+            "type": "boolean"
+          },
+          "operation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitOperation",
+                "description": "The newest operation, ended or not."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repo_url": {
+            "description": "The repository's address.",
+            "type": "string"
+          },
+          "secret": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitSecret",
+                "description": "The secret it signs in with; absent when the secret is gone or the caller may not read it any more."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_at": {
+            "description": "When the changes were last read.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "repo_url",
+          "branch",
+          "folder",
+          "merging",
+          "changes",
+          "changes_total",
+          "conflicts"
+        ],
+        "type": "object"
+      },
+      "GitCopyList": {
+        "description": "The caller's copies.",
+        "properties": {
+          "copies": {
+            "description": "The copies by folder name, at most 20.",
+            "items": {
+              "$ref": "#/components/schemas/GitCopy"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "copies"
+        ],
+        "type": "object"
+      },
+      "GitOperation": {
+        "description": "One operation on a copy. A copy runs one at a time.",
+        "properties": {
+          "ended_at": {
+            "description": "When it ended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitOperationError",
+                "description": "While `failed`: why."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`clone`, `status`, `pull`, `commit`, `push`, `checkout`, `discard` or `abort_merge` (open).",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When it was asked for.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`queued`, `running`, `done` or `failed` (open).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "GitOperationError": {
+        "description": "Why an operation failed.",
+        "properties": {
+          "code": {
+            "description": "A `KRISHIV_GIT_…` class (open).",
+            "type": "string"
+          },
+          "message": {
+            "description": "What happened, in words. Never Git's own output.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "The files it is about.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "recovered": {
+            "description": "The files that were put back under another name.",
+            "items": {
+              "$ref": "#/components/schemas/RecoveredGitFile"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "GitSecret": {
+        "description": "The secret a copy signs in with.",
+        "properties": {
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "GitSide": {
+        "description": "One side of a conflict: either `absent`, or the other three fields.",
+        "properties": {
+          "absent": {
+            "description": "True when the file doesn't exist on this side.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hash": {
+            "description": "The SHA-256 of its content, in hex.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "relay_path": {
+            "description": "Where the data plane serves its content, for a `read` ticket of the copy.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "Its size in bytes.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "GitTake": {
+        "description": "How a conflict is settled.",
+        "enum": [
+          "mine",
+          "theirs",
+          "edited"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
       },
       "Grant": {
         "description": "One row of an object's grants.",
@@ -9456,11 +9867,21 @@
       },
       "NotebookTicketRequest": {
         "additionalProperties": false,
-        "description": "Asks for a ticket.",
+        "description": "Asks for a ticket, for a notebook or for a Git copy: exactly one of `file_id` and `git_copy_id`.",
         "properties": {
           "file_id": {
             "description": "The notebook's catalog file id: a rename or move keeps it.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "git_copy_id": {
+            "description": "The caller's own Git copy while it merges, to read the sides of its conflicts: with `read` only.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kernel_id": {
             "description": "With `run`: the kernel the socket is for (the caller's own).",
@@ -9488,7 +9909,6 @@
           }
         },
         "required": [
-          "file_id",
           "right"
         ],
         "type": "object"
@@ -11989,6 +12409,24 @@
         "description": "What a recent item is.",
         "x-krishiv-open": true
       },
+      "RecoveredGitFile": {
+        "description": "A file of the caller that a failed operation had replaced and that was put back under another name.",
+        "properties": {
+          "path": {
+            "description": "The file.",
+            "type": "string"
+          },
+          "recovered_path": {
+            "description": "Where its earlier content is now.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "recovered_path"
+        ],
+        "type": "object"
+      },
       "RecoveryCodes": {
         "description": "`POST /api/v1/me/credentials/recovery:regenerate`: the new recovery codes, shown once.",
         "properties": {
@@ -12143,6 +12581,25 @@
         ],
         "type": "string",
         "x-krishiv-open": true
+      },
+      "ResolveGitConflict": {
+        "additionalProperties": false,
+        "description": "The settling of one conflict.",
+        "properties": {
+          "path": {
+            "description": "The file, exactly as the conflict lists it.",
+            "type": "string"
+          },
+          "take": {
+            "$ref": "#/components/schemas/GitTake",
+            "description": "Which side the file takes. A settled conflict may be settled again."
+          }
+        },
+        "required": [
+          "path",
+          "take"
+        ],
+        "type": "object"
       },
       "ResourceBody": {
         "additionalProperties": false,
@@ -12377,7 +12834,9 @@
                   "tag assignment",
                   "compute policy",
                   "backfill",
-                  "tag policy"
+                  "tag policy",
+                  "git copy",
+                  "git operation"
                 ],
                 "type": "string"
               },
@@ -13639,6 +14098,24 @@
         "required": [
           "start",
           "end"
+        ],
+        "type": "object"
+      },
+      "StartedGitCopy": {
+        "description": "A new copy and the clone that fills it.",
+        "properties": {
+          "id": {
+            "description": "The copy's id.",
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/GitOperation",
+            "description": "The clone."
+          }
+        },
+        "required": [
+          "id",
+          "operation"
         ],
         "type": "object"
       },
@@ -34252,6 +34729,1223 @@
         }
       }
     },
+    "/api/v1/w/{ws}/git-copies": {
+      "get": {
+        "operationId": "list_git_copies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCopyList"
+                }
+              }
+            },
+            "description": "The copies.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's copies by folder name.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_git_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGitCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartedGitCopy"
+                }
+              }
+            },
+            "description": "The copy and its clone.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Clones a repository into a new folder of the caller's Git folder. The secret must be a Git credential for the repository's host.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}": {
+      "delete": {
+        "operationId": "delete_git_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The copy is gone.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends the copy. The folder's files stay as plain files.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_git_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCopy"
+                }
+              }
+            },
+            "description": "The copy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A copy as its last operation left it, with the newest operation.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}/conflicts/{path}": {
+      "get": {
+        "operationId": "get_git_conflict",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitConflict"
+                }
+              }
+            },
+            "description": "The conflict.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One conflict without content. The path is one segment: a slash in it is sent as `%2F`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}/operations/{operation}": {
+      "get": {
+        "operationId": "get_git_operation",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "operation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One operation on a copy. A page asks until it has ended, then reads the copy once.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:abort-merge": {
+      "post": {
+        "operationId": "abort_git_merge",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends the merge and brings the files back to the commit before the pull.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:checkout": {
+      "post": {
+        "operationId": "checkout_git_branch",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutGitBranch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Changes the copy's branch, or makes a new one from the current commit.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:commit": {
+      "post": {
+        "operationId": "commit_git_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitGitCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Commits the named files, or while merging every settled file. Notebook outputs are never committed.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:discard": {
+      "post": {
+        "operationId": "discard_git_changes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscardGitChanges"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Brings the named files back to the last commit.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:pull": {
+      "post": {
+        "operationId": "pull_git_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Fetches the remote's branch and merges it. Files that both sides changed leave the copy merging.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:push": {
+      "post": {
+        "operationId": "push_git_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sends the copy's commits to the remote.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:resolve": {
+      "post": {
+        "operationId": "resolve_git_conflict",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveGitConflict"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitConflict"
+                }
+              }
+            },
+            "description": "The conflict.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Settles one conflict with the caller's side, the remote's, or the file as edited.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{copy}:status": {
+      "post": {
+        "operationId": "read_git_status",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "copy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            },
+            "description": "The operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Reads the changed files, and how far the copy is from the remote.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/grants": {
       "delete": {
         "operationId": "remove_grants",
@@ -38962,6 +40656,123 @@
           "resource_kind": "workspace",
           "verb": "use"
         }
+      },
+      "post": {
+        "operationId": "create_project_deployment",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an admin of the workspace may name another.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeploymentDetail"
+                }
+              }
+            },
+            "description": "The deployment, applying (or done at once when the plan changes nothing).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deploys a stored plan of the caller's: checks the rights again, and that neither the target nor an object it changes moved since the plan, then starts the deployment. `409` names what moved.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
       }
     },
     "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}": {
@@ -39153,6 +40964,124 @@
           }
         },
         "summary": "The files of a deployment, as the tar that was uploaded. `410` once they were removed to make room.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel": {
+      "post": {
+        "operationId": "cancel_project_deployment",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "deployment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an admin of the workspace may name another.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeploymentDetail"
+                }
+              }
+            },
+            "description": "The deployment, still applying until the loop takes the cancel.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancels a deployment that is applying: the resource in progress finishes, the others are not run, and it ends `cancelled`. What was applied stays. Asking again changes nothing; `409` once it has ended.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

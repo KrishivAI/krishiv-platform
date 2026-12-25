@@ -3,8 +3,10 @@
 //! The checks on what a person names: the repository's address, a branch, a folder and the files of a copy. No
 //! message quotes the text it refuses: an address may hold a password.
 
+use std::net::Ipv4Addr;
+
 use krishiv_platform_types::{ApiError, ErrorCode};
-use url::Url;
+use url::{Host, Url};
 
 use crate::common::{invalid, refused};
 
@@ -24,6 +26,23 @@ pub(crate) struct RepoUrl {
     pub(crate) host: String,
     /// The last part of the path without `.git`.
     pub(crate) name: String,
+}
+
+/// Whether the host is the service's own machine or its link, such as a cloud's metadata address. No repository is
+/// there. A private address is not refused: a self-hosted Git server often has one. The name is not resolved here.
+fn this_machine(host: &Host<&str>) -> bool {
+    let v4 = |ip: Ipv4Addr| ip.is_loopback() || ip.is_link_local() || ip.is_unspecified();
+    match host {
+        Host::Domain(name) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Host::Ipv4(ip) => v4(*ip),
+        Host::Ipv6(ip) => match ip.to_ipv4_mapped() {
+            Some(mapped) => v4(mapped),
+            None => ip.is_loopback() || ip.is_unicast_link_local() || ip.is_unspecified(),
+        },
+    }
 }
 
 /// Reads a repository's address.
@@ -67,6 +86,9 @@ pub(crate) fn repo_url(text: &str) -> Result<RepoUrl, ApiError> {
     }
     if url.scheme() != "https" {
         return Err(not_https());
+    }
+    if url.host().is_some_and(|host| this_machine(&host)) {
+        return Err(bad("no host that the service connects to"));
     }
     let host = match (url.host_str(), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
@@ -227,6 +249,25 @@ mod tests {
             "https://git.example.com/a@b",
         ] {
             assert_eq!(class(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_address_of_this_machine_or_its_link_is_refused() {
+        for host in [
+            "localhost",
+            "a.LOCALHOST.",
+            "127.0.0.1",
+            "0.0.0.0",
+            "169.254.169.254",
+            "[::1]",
+            "[fe80::1]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            assert!(repo_url(&format!("https://{host}/a")).is_err(), "{host}");
+        }
+        for host in ["10.0.0.5", "192.168.1.2", "git.corp.internal"] {
+            assert!(repo_url(&format!("https://{host}/a")).is_ok(), "{host}");
         }
     }
 

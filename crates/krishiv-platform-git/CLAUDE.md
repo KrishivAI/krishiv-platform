@@ -26,3 +26,6 @@ clone takes the person's advisory lock instead. The runner is called with no tra
   error never has Git's own output and never quotes a refused address: it may hold a password.
 - A copy runs one operation at a time, and none while a failed one has files to put back.
 - `READ` on the copy's secret is asked again for every operation.
+- A runner resolves the host itself and refuses loopback, link-local and unspecified addresses at connect time:
+  `src/names.rs` refuses only the written forms, and a name can resolve to such an address.
+- A runner passes paths to Git after `--`: a path may start with `-`.
