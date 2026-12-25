@@ -55,10 +55,11 @@ pub async fn run(ext: Extensions) -> ExitCode {
         Some("status") => status(rest).await,
         Some("setup") => setup(rest).await,
         Some("upgrade-check") => upgrade_check(rest).await,
+        Some("doctor") => doctor(rest).await,
         Some(other) => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd: unknown command `{other}` (serve, migrate, backup-worker, backup now | init | kit | role-sql, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, --version)"
+                "platformd: unknown command `{other}` (serve, migrate, backup-worker, backup now | init | kit | role-sql, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, doctor [--json], --version)"
             );
             ExitCode::from(2)
         }
@@ -170,6 +171,41 @@ async fn serve(ext: &Extensions) -> Result<(), crate::serve::ServeError> {
     let config = ServeConfig::from_vars(|name| std::env::var(name).ok())?;
     let started = start_with(&config, ext).await?;
     started.run(shutdown).await
+}
+
+/// `doctor [--json]`: the report on standard output; the exit code is the worst check's, 2 on a usage error.
+async fn doctor(words: &[String]) -> ExitCode {
+    let json = match words {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd doctor: usage: platformd doctor [--json]"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let store = crate::status::store(|name| std::env::var(name).ok());
+    let report = crate::doctor::run(store, |name| std::env::var(name).ok()).await;
+    let text = if json {
+        match report.to_json() {
+            Ok(line) => line + "\n",
+            Err(e) => {
+                let _ = writeln!(std::io::stderr().lock(), "platformd doctor: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        report.to_text()
+    };
+    // A blocked reader of stdout must not stall a runtime thread.
+    let written =
+        tokio::task::spawn_blocking(move || std::io::stdout().lock().write_all(text.as_bytes()));
+    if !matches!(written.await, Ok(Ok(()))) {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::from(report.exit_code())
 }
 
 /// `init [--recover] [--print-link | --no-link] [--region] [--cell]`: exit 0 once the transaction commits, 1 on a
