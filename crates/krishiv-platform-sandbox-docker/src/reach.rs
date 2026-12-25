@@ -508,6 +508,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_firewall_in_use_is_found() {
+        // A test directory with a fresh UUID in its name.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
         let root = std::env::temp_dir().join(format!("krishiv-reach-{}", Uuid::now_v7().simple()));
         let made = async {
             assert_eq!(Firewall::of(&root).await, Firewall::Unknown);

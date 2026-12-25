@@ -61,7 +61,7 @@ use crate::statement_access::DecisionStatements;
 use crate::webhook_routes::Webhooks;
 
 /// What the public router's handlers share: the store (tenancy, operations), the statement routes' state, the
-/// compute routes' ([`crate::computes_mount`]) and the sandbox routes' ([`crate::sandboxes_mount`]).
+/// compute routes' (`computes_mount`) and the sandbox routes' (`sandboxes_mount`).
 #[derive(Debug, Clone)]
 pub struct PublicState {
     store: Store,

@@ -449,6 +449,8 @@ mod tests {
     #[tokio::test]
     async fn the_manager_starts_once_the_install_is_recorded() -> TestResult {
         let db = TestDb::new().await?;
+        // A test directory with a fresh UUID in its name.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
         let base = std::env::temp_dir().join(format!("sbx-{}", Uuid::now_v7().simple()));
         tokio::fs::create_dir(&base).await?;
         let dir = base.join("authority");

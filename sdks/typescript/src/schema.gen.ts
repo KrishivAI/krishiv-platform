@@ -2306,6 +2306,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the connections that the caller may use. A page can hold fewer connections than asked for, or none, and still name a next page. */
+        get: operations["list_connections"];
+        put?: never;
+        /** Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on the secret with the password. Nothing connects to the database yet. */
+        post: operations["create_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/connections/{con}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shows a connection. */
+        get: operations["get_connection"];
+        put?: never;
+        post?: never;
+        /** Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secret stays. */
+        delete: operations["delete_connection"];
+        options?: never;
+        head?: never;
+        /** Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on the stored secret, or a new secret in the same request that the caller may read, because the password is sent there. */
+        patch: operations["update_connection"];
+        trace?: never;
+    };
     "/api/v1/w/{ws}/context": {
         parameters: {
             query?: never;
@@ -2496,6 +2533,43 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/external-locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the external locations that the caller may use. A page can hold fewer than asked for, or none, and still name a next page. */
+        get: operations["list_external_locations"];
+        put?: never;
+        /** Makes an external location: a folder in your own storage, and the storage credential that reaches it. Needs `CREATE EXTERNAL LOCATION` on the credential. Two locations of a workspace never overlap, and none lies in the storage of the platform. The platform does not read the folder yet, and does not check that it can. */
+        post: operations["create_external_location"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/external-locations/{xlc}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shows an external location. */
+        get: operations["get_external_location"];
+        put?: never;
+        post?: never;
+        /** Deletes an external location and the grants on it, for good. The files stay. Refused while a catalog uses it, also one in the trash; `details` names the ones that the caller may see. */
+        delete: operations["delete_external_location"];
+        options?: never;
+        head?: never;
+        /** Changes an external location. Another folder, another credential, or an end to `read_only` also needs `CREATE EXTERNAL LOCATION` on the credential. The folder cannot change while a catalog uses it. */
+        patch: operations["update_external_location"];
         trace?: never;
     };
     "/api/v1/w/{ws}/flags": {
@@ -3859,6 +3933,43 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/storage-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the storage credentials that the caller may use. A page can hold fewer than asked for, or none, and still name a next page. */
+        get: operations["list_storage_credentials"];
+        put?: never;
+        /** Makes a storage credential: the name of a cloud identity that reaches your own storage. It holds no key. Needs `CREATE STORAGE CREDENTIAL` on the workspace. The platform does not use the identity yet, and does not check that it exists. */
+        post: operations["create_storage_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/storage-credentials/{scr}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shows a storage credential. */
+        get: operations["get_storage_credential"];
+        put?: never;
+        post?: never;
+        /** Deletes a storage credential and the grants on it, for good. Refused while an external location uses it; `details` names the ones that the caller may see. */
+        delete: operations["delete_storage_credential"];
+        options?: never;
+        head?: never;
+        /** Changes the name or the identity of a storage credential. A new identity reaches every external location that uses the credential. */
+        patch: operations["update_storage_credential"];
         trace?: never;
     };
     "/api/v1/w/{ws}/tables/{id}/commits": {
@@ -6037,6 +6148,91 @@ export interface components {
             /** @enum {string} */
             type: "threshold";
         };
+        /** @description A connection. */
+        Connection: {
+            /**
+             * Format: date-time
+             * @description When it was made.
+             */
+            created_at: string;
+            /** @description Its id. */
+            id: components["schemas"]["ConnectionId"];
+            /** @description What it connects to. */
+            kind: string;
+            /** @description Its name. */
+            name: string;
+            /** @description Its options, defaults included. A caller without `MANAGE` sees the host, the port and the database. */
+            options: components["schemas"]["ConnectionOptions"];
+            /** @description The id of the principal who owns it. */
+            owner: string;
+            /**
+             * @description The full name of the secret with its password. Null for a caller without `MANAGE` on the connection or who does
+             *     not see the secret, and when the secret is gone.
+             */
+            secret_ref?: string | null;
+            /**
+             * Format: int64
+             * @description Its version, for `If-Match`.
+             */
+            version: number;
+        };
+        /**
+         * @description A connection id.
+         * @example con_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        ConnectionId: string;
+        /**
+         * @description The options of a connection of kind `postgres`. An option that is not given has its default.
+         *
+         *     This is the shape that the API's document shows. A request's options are read as a map and checked against the
+         *     kind's manifest, which can tell an absent option from `null`.
+         */
+        ConnectionOptions: {
+            /** @description The database. Required for a new connection. */
+            database?: string | null;
+            /** @description The name or the IP address of the server, with no scheme, user or port. Required for a new connection. */
+            host?: string | null;
+            /**
+             * Format: int32
+             * @description The port: 5432 unless it is given.
+             */
+            port?: number | null;
+            /** @description Who is told to import a table in place of reading it whole: `managers` (the default) or `everyone`. */
+            "read.large_scan_hint"?: string | null;
+            /**
+             * Format: int64
+             * @description The most rows that a scan may be estimated to read: 10,000,000 unless it is given.
+             */
+            "read.max_estimated_rows"?: number | null;
+            /**
+             * Format: int32
+             * @description The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.
+             */
+            "read.max_sessions"?: number | null;
+            /**
+             * Format: int64
+             * @description The rows from which a table is read in parts at once: 1,000,000 unless it is given.
+             */
+            "read.parallel_min_rows"?: number | null;
+            /** @description Whether a table is read in parts from the primary too, and not from a replica alone. False unless it is given. */
+            "read.parallel_on_primary"?: boolean | null;
+            /** @description Always true: a connection reads and does not write. */
+            "read.read_only"?: boolean | null;
+            /** @description A replica to read from in place of the host. None unless it is given. */
+            "read.replica_host"?: string | null;
+            /**
+             * Format: int32
+             * @description The seconds after which the server ends a statement: 300 unless it is given.
+             */
+            "read.statement_timeout_seconds"?: number | null;
+            /** @description How the server's certificate is checked: `verify-full` (the default) or `verify-ca`. */
+            tls?: string | null;
+            /**
+             * @description The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as
+             *     it does with every option below.
+             */
+            user?: string | null;
+        };
         /** @description What a context item holds. */
         ContextDocument: {
             /** @description What it means here. */
@@ -6134,6 +6330,20 @@ export interface components {
              */
             saved_query_version: number;
         };
+        /** @description A new connection. */
+        CreateConnection: {
+            /** @description What it connects to: `postgres`. */
+            kind: string;
+            /** @description Its name, unique in the workspace. */
+            name: string;
+            /** @description Where it connects and how it reads. */
+            options: components["schemas"]["ConnectionOptions"];
+            /**
+             * @description The full name of the secret with the password (`catalog.schema.secret`); never the password. The caller needs
+             *     `READ` on it.
+             */
+            secret_ref: string;
+        };
         /** @description `POST /org/agents/{agent}/credentials`. */
         CreateCredential: {
             /**
@@ -6152,6 +6362,17 @@ export interface components {
             name: string;
             /** @description A note for the version, at most 500 characters. */
             note?: string | null;
+        };
+        /** @description A new external location. */
+        CreateExternalLocation: {
+            /** @description The storage credential that reaches it. */
+            credential_id: components["schemas"]["StorageCredentialId"];
+            /** @description Its name, unique in the workspace. */
+            name: string;
+            /** @description Whether nothing may be written there. False when not given. */
+            read_only?: boolean;
+            /** @description The folder in your own storage: `s3://bucket/folder`. */
+            url: string;
         };
         /** @description `POST /jobs`. */
         CreateJob: {
@@ -6183,6 +6404,15 @@ export interface components {
             name: string;
             /** @description A note for the version, at most 500 characters. */
             note?: string | null;
+        };
+        /** @description A new storage credential. */
+        CreateStorageCredential: {
+            /** @description The cloud of the storage: `aws`. */
+            cloud: string;
+            /** @description The identity that reaches the storage. Never a key. */
+            identity: components["schemas"]["StorageIdentity"];
+            /** @description Its name, unique in the workspace. */
+            name: string;
         };
         /** @description A token just made: the secret is in this answer once, and never again. */
         CreatedToken: {
@@ -6666,6 +6896,35 @@ export interface components {
             /** @description A denial by the principal's state names the state (`deactivated`) and no grant. */
             state?: string;
         };
+        /** @description An external location. */
+        ExternalLocation: {
+            /**
+             * Format: date-time
+             * @description When it was made.
+             */
+            created_at: string;
+            credential_id?: components["schemas"]["StorageCredentialId"] | null;
+            /** @description Its id. */
+            id: components["schemas"]["ExternalLocationId"];
+            /** @description Its name. */
+            name: string;
+            /** @description The id of the principal who owns it. */
+            owner: string;
+            /** @description Whether nothing may be written there. */
+            read_only: boolean;
+            /** @description The folder. */
+            url: string;
+            /**
+             * Format: int64
+             * @description Its version, for `If-Match`.
+             */
+            version: number;
+        };
+        /**
+         * @description A external location id.
+         * @example xlc_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        ExternalLocationId: string;
         /** @description An error class and how many failed queries had it. */
         FailureCount: {
             /**
@@ -8959,7 +9218,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
@@ -9734,6 +9993,38 @@ export interface components {
              */
             total_records?: number | null;
         };
+        /** @description A storage credential. */
+        StorageCredential: {
+            /** @description The cloud of the storage. */
+            cloud: string;
+            /**
+             * Format: date-time
+             * @description When it was made.
+             */
+            created_at: string;
+            /** @description Its id. */
+            id: components["schemas"]["StorageCredentialId"];
+            identity?: components["schemas"]["StorageIdentity"] | null;
+            /** @description Its name. */
+            name: string;
+            /** @description The id of the principal who owns it. */
+            owner: string;
+            /**
+             * Format: int64
+             * @description Its version, for `If-Match`.
+             */
+            version: number;
+        };
+        /**
+         * @description A storage credential id.
+         * @example scr_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        StorageCredentialId: string;
+        /** @description The cloud identity that a storage credential names. It holds no key. */
+        StorageIdentity: {
+            /** @description The ARN of the AWS role that reaches the storage: `arn:aws:iam::123456789012:role/lake-reader`. */
+            role_arn: string;
+        };
         /** @description The answer of [`MAKE_SUFFIX`]. */
         SuffixBody: {
             /** @description The suffix: a lower case letter, then at most 15 of `a-z` and `0-9`. */
@@ -10147,17 +10438,41 @@ export interface components {
              */
             saved_query_version?: number | null;
         };
+        /** @description Changes to a connection. What is not given stays. */
+        UpdateConnection: {
+            /** @description The new name. */
+            name?: string | null;
+            options?: components["schemas"]["ConnectionOptions"] | null;
+            /** @description The full name of another secret. The caller needs `READ` on it. */
+            secret_ref?: string | null;
+        };
         UpdateDashboard: {
             /** @description The new document, whole. */
             document: components["schemas"]["Dashboard"];
             /** @description A note for the version, at most 500 characters. */
             note?: string | null;
         };
+        /** @description Changes to an external location. What is not given stays. */
+        UpdateExternalLocation: {
+            credential_id?: components["schemas"]["StorageCredentialId"] | null;
+            /** @description The new name. */
+            name?: string | null;
+            /** @description Whether nothing may be written there. */
+            read_only?: boolean | null;
+            /** @description Another folder. */
+            url?: string | null;
+        };
         UpdateSavedQuery: {
             /** @description The new document, whole. */
             document: components["schemas"]["SavedQuery"];
             /** @description A note for the version, at most 500 characters. */
             note?: string | null;
+        };
+        /** @description Changes to a storage credential. What is not given stays. */
+        UpdateStorageCredential: {
+            identity?: components["schemas"]["StorageIdentity"] | null;
+            /** @description The new name. */
+            name?: string | null;
         };
         /** @description The answer to `files:upload`: `201`. */
         UploadAnswer: {
@@ -18665,6 +18980,225 @@ export interface operations {
             };
         };
     };
+    list_connections: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connections. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Connection"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_connection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConnection"];
+            };
+        };
+        responses: {
+            /** @description The connection. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_connection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_connection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateConnection"];
+            };
+        };
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_context_items: {
         parameters: {
             query?: {
@@ -19372,6 +19906,225 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DroppedList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_external_locations: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The external locations. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["ExternalLocation"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_external_location: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateExternalLocation"];
+            };
+        };
+        responses: {
+            /** @description The external location. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalLocation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_external_location: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                xlc: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The external location. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalLocation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_external_location: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                xlc: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_external_location: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                xlc: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateExternalLocation"];
+            };
+        };
+        responses: {
+            /** @description The external location. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalLocation"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -24123,6 +24876,225 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatementBody"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_storage_credentials: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The storage credentials. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["StorageCredential"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_storage_credential: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStorageCredential"];
+            };
+        };
+        responses: {
+            /** @description The storage credential. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageCredential"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_storage_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                scr: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The storage credential. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageCredential"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_storage_credential: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                scr: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_storage_credential: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                scr: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStorageCredential"];
+            };
+        };
+        responses: {
+            /** @description The storage credential. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageCredential"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

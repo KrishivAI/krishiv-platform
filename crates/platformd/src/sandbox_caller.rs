@@ -135,6 +135,8 @@ mod tests {
     impl Install {
         fn new(now: SystemTime) -> Result<Self, Box<dyn std::error::Error>> {
             let id = Uuid::new_v4().to_string();
+            // A test directory with a fresh UUID in its name.
+            // nosemgrep: rust.lang.security.temp-dir.temp-dir
             let dir = std::env::temp_dir().join(format!("krishiv-sandbox-caller-{id}"));
             let (authority, _) = Authority::load_or_create(&dir, &id, now)?;
             let shared = ProgramCertificate::new(Arc::new(authority), ROLE_STATEMENTS, now)?;
