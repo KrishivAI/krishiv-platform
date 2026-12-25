@@ -244,6 +244,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
         ".cross_organization()",
     ),
+    // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every
+    // organization, with no holder set: ids, states and the compute's name. It frees a member's user and writes the
+    // event under that compute's settings.
+    (
+        "crates/krishiv-platform-computes/src/orphans.rs",
+        ".cross_organization()",
+    ),
     // The sample sweep at start (AO1-5) lists the installs a stopped `platformd` left `installing` in every
     // organization: three ids a row, no content; each is then ended in its own workspace's transaction.
     (
