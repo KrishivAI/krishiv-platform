@@ -28,7 +28,7 @@ env:
 jobs:
   coverage:
     if: github.repository == 'KrishivAI/krishiv-platform' && github.ref == 'refs/heads/main'
-    runs-on: ["self-hosted", "vps2"]
+    runs-on: ubuntu-latest
     # This job builds and runs third-party code on our runner, so it holds neither an OIDC token nor write access:
     # the `report` job does the upload and the issue.
     permissions:
