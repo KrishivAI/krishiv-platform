@@ -34,6 +34,7 @@ An object opens on these tabs. Each kind of object has only the tabs that apply 
 | Sample | tables, views | A few rows. The sample runs on a compute you may use; if that compute is stopped, sampling starts it, and it is billed while it runs |
 | Details | every object | What is recorded about the object |
 | History | tables | Each commit, newest first: what was done, by whom, and the snapshot |
+| Health | tables | A grade for the state of the table's files, and the reasons for it, see [Table health](#table-health) |
 | Branches | managed Iceberg tables | The branches of this table, see [Branches](#branches) |
 | Grants | every object | Who has access, see [Give access](#give-access) |
 
@@ -58,6 +59,56 @@ measures there are. To query the metric view, you also need access to read its s
 
 On **History**, choose **Restore…** next to a commit. The console gives you the statement to run in the SQL editor;
 it does not run it. A restore is a new commit, so you can undo it the same way.
+
+### Table health
+
+A table that is written often collects small files, delete files and old snapshots, and reads get slower. The
+**Health** tab shows how far that has gone:
+
+- **Grade** and **Score**: A (very good) to F (very poor), from a score of 0 to 100. Each check with a warning takes 8
+  off the score, and each critical one takes 20 off.
+- **Figures from**: when the commit was made that the figures come from.
+- **Reasons**: each check that is over its limit, worst first, with what was measured, the limit and what to do.
+
+| Check | Warning | Critical |
+|---|---|---|
+| Small files: under 16 MiB on average | over 1,000 files | over 10,000 files |
+| Many files: data files | over 500,000 | over 1,000,000 |
+| Delete files, compared with the data files | over 10% | over 30% |
+| Snapshots | over 1,000 | over 10,000 |
+| Manifests | over 1,000 | over 10,000 |
+| Orphan files, as a share of the table's bytes | over 5% | over 20% |
+
+A check marked "Not known" could not be made, and the row says why. The table then has no grade, and the tab shows the
+numbers that are known. This happens when the last commit has no file counts on record (the next commit brings them),
+when its numbers contradict each other, and when the table's metadata or manifest list cannot be read or is too large.
+Orphan files are not measured yet: they take nothing off, so the score is the best the table can have.
+
+The grade only reports: it changes nothing in the table. You need `READ` on the table to see it.
+
+#### Automatic cleanup
+
+Below the grade, the **Health** tab shows what Krishiv may remove from the table. The settings are saved, but no
+cleanup runs yet: it comes with a later release.
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Remove old snapshots | On | On or off |
+| Days to keep a snapshot | 7 | 1 to 3,650 |
+| Newest snapshots to keep, whatever their age | 1 | 1 to 10,000 |
+| Delete orphan files | Off | On or off |
+| Days before an orphan file may be deleted | 7 | 7 to 3,650 |
+
+A workspace admin sets the values for the whole workspace under **Settings**. A table takes each value from the
+workspace unless it has its own, and each setting says where its value comes from. To go back to the inherited value,
+empty the field, or choose the first item of the list. A table's number may be lower or higher than its workspace's, as
+long as it is in the allowed range.
+
+Orphan files are files in the table's folder that no snapshot names. Before you turn on their deletion, the console
+asks: deleted files cannot be brought back.
+
+You need `READ` on a table to see its settings and `MANAGE` to change them. Krishiv does not clean a table whose files
+it does not manage; the tab says so.
 
 ## Give access
 
@@ -92,6 +143,33 @@ they get access from.
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
   <img src="../assets/console/catalog/access-light.png" alt="The Access page on its People tab. Each row has a role to choose: Viewer, Operator, Admin, or member without a role. One service principal is listed, and an organization admin whose role is not changed here.">
 </picture>
+
+## Late and unusual loads
+
+Krishiv watches the loads of each managed Iceberg table and records an event when one is late or looks wrong. There is
+nothing to set up. The console has no page for these events yet and nothing is sent: read them through the API.
+
+| Event | When it opens | When it closes |
+|---|---|---|
+| `Late` | No new data for more than 3 times the usual time between loads, and for at least 1 hour | At the next load |
+| `Volume drop` | A load that added rows leaves the table with fewer than half of the rows it had before | After the next load that does not drop the count that far |
+| `Small load` | A load appends less than a tenth of the rows that a load usually appends | After the next load of a normal size |
+
+"Usual" is the median of the table's last loads, 20 at most. The rules start after five loads, and their limits cannot
+be changed.
+
+Commits that are close together count as one load. An append, an overwrite and a delete count; compaction, a rollback
+and a commit on a branch do not. The counts come from the table's metadata, and no data file is read. A table with
+delete files can have a row count that is not known until it is compacted. The rules that need the count then wait.
+
+`GET /api/v1/w/{ws}/alert-events` lists the events of the workspace, newest first. `?state=open` keeps the open ones,
+and `?rule=` with a table's id keeps those of one table. Every member of the workspace can call it, but the name of the
+table shows only to those who may see the table. The numbers of an event need `READ` on the table, and do not show
+to someone whom a row filter or a column mask on the table applies to. A closed event is kept for 30 days.
+
+To stop the rules for one table, call `PUT /api/v1/w/{ws}/tables/{id}/stats/mute`. You need to own the table or have
+`MANAGE` on it. This closes the table's open events. `DELETE` on the same address turns the rules on again, from the
+next load.
 
 ## Branches
 

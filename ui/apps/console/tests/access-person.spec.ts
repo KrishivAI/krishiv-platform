@@ -49,7 +49,7 @@ test("a link with an object and a verb opens with the answer, and a new question
     [EXPLAIN]: { json: { allowed: true, chain: [] } },
     [`GET ${WS}/grants`]: { json: GRANTS },
   });
-  await expect(page.getByText(`Meera Kapoor can write ${OBJECT}.`)).toBeVisible();
+  await expect(page.getByText("Meera Kapoor can write table main.ops.readings.")).toBeVisible();
   expect(sentTo(stubs, "POST", `${WS}/access:explain`)).toHaveLength(1);
   await page.getByRole("textbox", { name: "On" }).fill("table/main.ops.other");
   await page.getByRole("button", { name: "Check" }).click();

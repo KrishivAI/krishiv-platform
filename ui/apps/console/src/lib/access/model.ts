@@ -8,7 +8,7 @@ import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
 import type { Member, RoleBinding } from "./members.ts";
 
-export { kindWord, membersQuery, nameOf, rolesQuery, type Member, type RoleBinding } from "./members.ts";
+export { kindWord, membersQuery, rolesQuery, type Member, type RoleBinding } from "./members.ts";
 
 export type Grant = components["schemas"]["Grant"];
 export type ObjectGrants = components["schemas"]["ObjectGrants"];

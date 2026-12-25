@@ -166,7 +166,7 @@ test("a name that is refused does not hold back analytics, and only the name is 
   await field(page).fill("Acme Group");
   await events(page).check();
   await save(page).click();
-  await expect(page.getByRole("alert")).toHaveText("Not saved: refused");
+  await expect(page.getByRole("alert")).toHaveText("The settings were not saved. refused");
   await expect(page.getByText("Unsaved changes: 1")).toBeVisible();
   await expect(field(page)).toHaveValue("Acme Group");
   await expect(events(page)).toBeChecked();

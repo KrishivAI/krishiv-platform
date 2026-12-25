@@ -230,6 +230,15 @@ const ALERT_RULE: &[AuditField] = &[
     plain("destinations"),
 ];
 
+/// What a change of the backup schedule may say.
+const BACKUP_SCHEDULE: &[AuditField] = &[
+    plain("enabled"),
+    plain("cron"),
+    plain("timezone"),
+    plain("keep"),
+    plain("target"),
+];
+
 /// What a change of a feature flag may say.
 const FLAG: &[AuditField] = &[
     plain("description"),
@@ -298,6 +307,15 @@ const fn plain(name: &'static str) -> AuditField {
         secret: false,
     }
 }
+
+/// The change of a workspace's or a table's maintenance settings.
+const MAINTENANCE: &[AuditField] = &[
+    plain("expiry_enabled"),
+    plain("expiry_keep_days"),
+    plain("expiry_keep_last"),
+    plain("orphans_enabled"),
+    plain("orphans_older_than_days"),
+];
 
 /// The change of a retention period.
 const RETENTION_DAYS: &[AuditField] = &[AuditField {
@@ -402,6 +420,15 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         )
     },
     action("backfill.cancel", &["cancel_backfill"]),
+    action("backup.create", &["create_backup"]),
+    action("backup.expire", &[]),
+    action("backup.finish", &[]),
+    action("backup.restore", &[]),
+    changing(
+        "backup_schedule.update",
+        &["update_backup_schedule"],
+        BACKUP_SCHEDULE,
+    ),
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
     changing("budget.create", &["create_budget"], BUDGET),
@@ -568,6 +595,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("proposal.expire", &[]),
     action("proposal.reject", &["reject_proposal"]),
     action("proposal.withdraw", &["withdraw_proposal"]),
+    action("purge.release", &[]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),
@@ -627,6 +655,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         STORAGE_CREDENTIAL,
     ),
     action("table.commit", &[]),
+    changing(
+        "table.maintenance.update",
+        &["set_table_maintenance"],
+        MAINTENANCE,
+    ),
     AuditAction {
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])
@@ -679,6 +712,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "workspace.create",
     ),
     action("workspace.delete", &["delete_workspace"]),
+    changing(
+        "workspace.maintenance.update",
+        &["set_workspace_maintenance"],
+        MAINTENANCE,
+    ),
     action("workspace.member_add", &["add_member"]),
     action("workspace.member_remove", &["remove_member"]),
     changing("workspace.rename", &["update_workspace"], NAME),

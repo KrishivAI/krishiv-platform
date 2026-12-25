@@ -28,7 +28,8 @@ test("the settings read as they are, and nothing is to save", async ({ page }) =
   await expect(field(page, "Workspace name")).toHaveValue("acme");
   await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue("cmp-2");
   await expect(field(page, QUOTA)).toHaveValue("100");
-  await expect(page.getByRole("textbox")).toHaveCount(2);
+  // Two of the workspace, three numbers of the cleanup settings.
+  await expect(page.getByRole("textbox")).toHaveCount(5);
   await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
 });

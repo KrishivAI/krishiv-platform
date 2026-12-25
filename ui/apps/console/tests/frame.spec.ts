@@ -856,7 +856,7 @@ test("an action that answers 404 keeps its own words, not the not-available-yet 
     [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]:
       NOT_SERVED,
   });
-  await page.goto("/w/acme/access");
+  await page.goto("/w/acme/access?tab=groups");
   await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("viewer", { timeout: 15_000 });
   await expect(page.getByText(/The role of data-eng was not changed/)).toBeVisible();
   await expect(page.getByText("Not available yet", { exact: true })).toHaveCount(0);

@@ -74,8 +74,9 @@
   }}
   onclose={() => {
     if (dialog?.open) return;
-    // A browser may close it at a second Escape whatever `cancel` said.
-    if (locked) return dialog?.showModal();
+    // A browser may close it at a second Escape whatever `cancel` said. The caller's own close, `open = false`, can
+    // come before its `locked` ends, and stays closed.
+    if (locked && open) return dialog?.showModal();
     open = false;
     onclose?.();
   }}

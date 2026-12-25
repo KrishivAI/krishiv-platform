@@ -8,7 +8,8 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { kindWord, membersQuery, nameOf, rolesQuery } from "#lib/access/members.ts";
+  import { kindWord, membersQuery, rolesQuery } from "#lib/access/members.ts";
+  import { nameOf } from "#lib/access/name.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { badgeClass, stateView } from "#lib/computes/model.ts";
@@ -326,5 +327,11 @@
   .ws-list li > :first-child {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  /* A short compute name is still a full touch target. */
+  @media (pointer: coarse), (max-width: 767px) {
+    .ws-list li > a:first-child {
+      min-width: 44px;
+    }
   }
 </style>

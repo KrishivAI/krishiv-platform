@@ -253,7 +253,7 @@ test("an empty team says so, and its delete says nobody is in it", async ({ page
   await open(page, `/org/teams/${ON_CALL?.id}`);
   await expect(page.getByText("Nobody is in this team yet.")).toBeVisible();
   await expect(page.getByText("The team is not a member of any workspace.")).toBeVisible();
-  await choose(page, "data-eng", "Delete");
+  await choose(page, "on-call", "Delete");
   await expect(page.getByRole("dialog")).toContainText("Nobody is in it;");
 });
 

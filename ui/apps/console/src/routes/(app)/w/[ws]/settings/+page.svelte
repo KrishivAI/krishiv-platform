@@ -20,6 +20,7 @@
   import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/settings.ts";
+  import MaintenancePanel from "#lib/maintenance/MaintenancePanel.svelte";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -324,6 +325,7 @@
           />
         {/if}
       </form>
+      <MaintenancePanel {ws} />
     {/if}
   {/if}
 </div>

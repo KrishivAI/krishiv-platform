@@ -309,9 +309,9 @@ test("Resend gives an invited person a new link, shown once", async ({ page }) =
   const stubs = await open(page);
   await page.getByRole("button", { name: "More actions: Lena Fischer" }).click();
   await expect(page.getByRole("menuitem", { name: "Restore" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Resend the invitation" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Resend" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await fromMenu(page, "Meera Kapoor", "Resend the invitation");
+  await fromMenu(page, "Meera Kapoor", "Resend");
   const links = page.getByRole("status").filter({ hasText: "A new invitation link for Meera Kapoor." });
   await expect(links).toContainText("The earlier link no longer works");
   await expect(links.getByLabel("Invitation link for Meera Kapoor")).toHaveValue(
@@ -333,7 +333,7 @@ test("the server's own refusals are said in the page's words", async ({ page }) 
     [`POST /api/v1/org/people/${PEOPLE.items[2]?.id}:reinvite`]: refuse(409, "person_not_pending"),
     [`POST /api/v1/org/people/${PEOPLE.items[3]?.id}:deactivate`]: refuse(409, "last_admin"),
   });
-  await fromMenu(page, "Meera Kapoor", "Resend the invitation");
+  await fromMenu(page, "Meera Kapoor", "Resend");
   await expect(page.getByRole("alert")).toHaveText(
     "Meera Kapoor has already accepted the invitation, so there is nothing to resend.",
   );

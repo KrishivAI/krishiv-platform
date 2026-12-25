@@ -89,7 +89,7 @@ test("an unknown flag is said, with the way back", async ({ page }) => {
 
 test("Edit sends only what changed, on If-Match; as shipped is null", async ({ page }) => {
   const stubs = await open(page, "/org/flags/catalog_layout");
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   const value = page.getByRole("combobox", { name: "Default" });
   await expect(value).toBeFocused();
   await expect(value.getByRole("option")).toHaveText(["As shipped (compact)", "compact", "wide"]);
@@ -97,7 +97,7 @@ test("Edit sends only what changed, on If-Match; as shipped is null", async ({ p
   await page.getByRole("button", { name: "Save" }).click();
   await expect(value).toHaveCount(0);
   expect(sentTo(stubs, "PATCH", `${LIST}/catalog_layout`)).toHaveLength(0);
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await value.selectOption("As shipped (compact)");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status")).toHaveText("catalog_layout is saved.");
@@ -107,7 +107,7 @@ test("Edit sends only what changed, on If-Match; as shipped is null", async ({ p
 
 test("a description over 500 characters is refused before it is sent", async ({ page }) => {
   const stubs = await open(page, "/org/flags/new_editor");
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByRole("textbox", { name: "Description" }).fill("a".repeat(501));
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Use at most 500 characters.")).toBeVisible();
@@ -179,7 +179,7 @@ test("a change someone else made first is said, what was typed stays, and the ne
 }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, "/org/flags/new_editor", overrides);
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   const text = page.getByRole("textbox", { name: "Description" });
   await text.fill("Mine");
   overrides[`PATCH ${LIST}/new_editor`] = { status: 412, json: ERROR("version_conflict") };

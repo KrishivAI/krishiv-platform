@@ -9,9 +9,6 @@ import { keys } from "#lib/query.ts";
 export type Member = components["schemas"]["Member"];
 export type RoleBinding = components["schemas"]["RoleBinding"];
 
-/** A principal's name where the answer carries one, else its id. */
-export const nameOf = (p: { id: string; name?: string | undefined }): string => p.name ?? p.id;
-
 /** A principal's kind as the page says it; one the console does not know yet as the server wrote it. */
 export function kindWord(kind: string): string {
   if (kind === "person") return m.kindPerson();

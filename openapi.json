@@ -784,6 +784,75 @@
         ],
         "type": "object"
       },
+      "AlertEventItem": {
+        "description": "`GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules.",
+        "properties": {
+          "figures": {
+            "description": "The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,\nand no row filter or column mask that applies to the caller).",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "fired_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          },
+          "id": {
+            "description": "The event's id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "What was found, such as `table_late`, `table_volume_drop` or `table_small_load`.",
+            "type": "string"
+          },
+          "resolved_at": {
+            "description": "When it ended, `null` while it is open.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_id": {
+            "description": "The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_name": {
+            "description": "The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_hidden": {
+            "description": "`true` when the caller may not see the subject: the event is listed without what would name it.",
+            "type": "boolean"
+          },
+          "subject_id": {
+            "description": "What the event is about, `null` when the caller may not see it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_kind": {
+            "description": "What `subject_id` names, such as `table`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "fired_at",
+          "subject_kind",
+          "subject_hidden"
+        ],
+        "type": "object"
+      },
       "AlertKind": {
         "anyOf": [
           {
@@ -1725,6 +1794,261 @@
           "cancelled"
         ],
         "type": "object"
+      },
+      "Backup": {
+        "description": "One backup of the install.",
+        "properties": {
+          "finished_at": {
+            "description": "When it was complete or failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/BackupId",
+            "description": "Its id."
+          },
+          "platform_version": {
+            "description": "The release that took it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupReason",
+                "description": "Why it failed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_at": {
+            "description": "When it was asked for (RFC 3339, UTC).",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "Its size in the target, encrypted.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "started_at": {
+            "description": "When the worker started it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/BackupState",
+            "description": "Where it is on its way."
+          },
+          "target": {
+            "description": "The name of the target it went to.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/BackupTrigger",
+            "description": "What asked for it."
+          },
+          "verified_at": {
+            "description": "When a restore was last tried with it on the host.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "trigger",
+          "requested_at",
+          "target"
+        ],
+        "type": "object"
+      },
+      "BackupId": {
+        "description": "A backup id.",
+        "examples": [
+          "bkp_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^bkp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "BackupReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "target_unreachable",
+              "target_refused",
+              "dump_failed",
+              "disk_full",
+              "interrupted",
+              "timeout"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a backup failed.",
+        "x-krishiv-open": true
+      },
+      "BackupSchedule": {
+        "description": "When backups are taken, how many are kept and where they go.",
+        "properties": {
+          "cron": {
+            "description": "The five-field cron expression.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether scheduled backups are taken.",
+            "type": "boolean"
+          },
+          "keep": {
+            "description": "How many good backups are kept, 1 to 90. The one before an upgrade is not counted.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "next_at": {
+            "description": "When the next one is due (RFC 3339, UTC); `null` while `enabled` is false.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "description": "The name of the target backups go to.",
+            "type": "string"
+          },
+          "targets": {
+            "description": "Every target the host's settings name.",
+            "items": {
+              "$ref": "#/components/schemas/BackupTarget"
+            },
+            "type": "array"
+          },
+          "timezone": {
+            "description": "The IANA time zone `cron` is read in.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, which is also the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "cron",
+          "timezone",
+          "keep",
+          "target",
+          "targets",
+          "version"
+        ],
+        "type": "object"
+      },
+      "BackupScheduleUpdate": {
+        "additionalProperties": false,
+        "description": "The new schedule, whole.",
+        "properties": {
+          "cron": {
+            "description": "A five-field cron expression that fires at most once an hour.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether scheduled backups are taken.",
+            "type": "boolean"
+          },
+          "keep": {
+            "description": "How many good backups to keep.",
+            "format": "int32",
+            "maximum": 90,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "target": {
+            "description": "The name of one of `targets`.",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "An IANA time zone, such as `Asia/Kolkata`.",
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "cron",
+          "timezone",
+          "keep",
+          "target"
+        ],
+        "type": "object"
+      },
+      "BackupState": {
+        "anyOf": [
+          {
+            "enum": [
+              "queued",
+              "running",
+              "complete",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a backup is on its way.",
+        "x-krishiv-open": true
+      },
+      "BackupTarget": {
+        "description": "Where backups can go, by the name the host's settings give it.",
+        "properties": {
+          "name": {
+            "description": "Its name: `install` is the install's own object store.",
+            "type": "string"
+          },
+          "same_machine": {
+            "description": "Whether losing the install's machine loses these backups as well, as the host's settings say.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "same_machine"
+        ],
+        "type": "object"
+      },
+      "BackupTrigger": {
+        "anyOf": [
+          {
+            "enum": [
+              "schedule",
+              "manual",
+              "upgrade"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What asked for a backup.",
+        "x-krishiv-open": true
       },
       "BeaconBatch": {
         "additionalProperties": false,
@@ -7191,6 +7515,92 @@
         ],
         "type": "object"
       },
+      "HealthCheck": {
+        "description": "One check of a [`TableHealth`].",
+        "properties": {
+          "cause": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HealthUnknown",
+                "description": "Why it is `unknown`; `null` for any other level."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check": {
+            "$ref": "#/components/schemas/HealthCheckKind",
+            "description": "What is checked."
+          },
+          "level": {
+            "$ref": "#/components/schemas/HealthLevel",
+            "description": "How it is."
+          }
+        },
+        "required": [
+          "check",
+          "level"
+        ],
+        "type": "object"
+      },
+      "HealthCheckKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "small_files",
+              "many_files",
+              "delete_files",
+              "snapshots",
+              "manifests",
+              "orphan_files"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a [`HealthCheck`] looks at.",
+        "x-krishiv-open": true
+      },
+      "HealthGrade": {
+        "anyOf": [
+          {
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D",
+              "F"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The grade of a [`TableHealth`].",
+        "x-krishiv-open": true
+      },
+      "HealthLevel": {
+        "anyOf": [
+          {
+            "enum": [
+              "ok",
+              "warning",
+              "critical",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The level of a [`HealthCheck`].",
+        "x-krishiv-open": true
+      },
       "HealthState": {
         "anyOf": [
           {
@@ -7207,6 +7617,24 @@
           }
         ],
         "description": "A part's or the page's state, from the best to the worst; `unavailable` is not on that scale.",
+        "x-krishiv-open": true
+      },
+      "HealthUnknown": {
+        "anyOf": [
+          {
+            "enum": [
+              "not_recorded",
+              "inconsistent",
+              "unreadable",
+              "not_measured"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a [`HealthCheck`] is `unknown`.",
         "x-krishiv-open": true
       },
       "HomeBody": {
@@ -8203,6 +8631,225 @@
           "kind",
           "full_name"
         ],
+        "type": "object"
+      },
+      "Maintenance": {
+        "description": "`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply.",
+        "properties": {
+          "applies": {
+            "description": "Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a\nworkspace.",
+            "type": "boolean"
+          },
+          "can_change": {
+            "description": "Whether the caller may change them.",
+            "type": "boolean"
+          },
+          "orphans": {
+            "$ref": "#/components/schemas/MaintenanceOrphans",
+            "description": "Files no snapshot refers to."
+          },
+          "snapshot_expiry": {
+            "$ref": "#/components/schemas/MaintenanceExpiry",
+            "description": "Old snapshots."
+          },
+          "version": {
+            "description": "The version of this level's own settings, for `If-Match`; 0 when it never set any.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "can_change",
+          "applies",
+          "snapshot_expiry",
+          "orphans"
+        ],
+        "type": "object"
+      },
+      "MaintenanceExpiry": {
+        "description": "How long a table's old snapshots stay.",
+        "properties": {
+          "enabled": {
+            "$ref": "#/components/schemas/MaintenanceFlag",
+            "description": "Whether old snapshots are removed."
+          },
+          "keep_days": {
+            "$ref": "#/components/schemas/MaintenanceNumber",
+            "description": "Days a snapshot stays."
+          },
+          "keep_last": {
+            "$ref": "#/components/schemas/MaintenanceNumber",
+            "description": "The newest snapshots that stay whatever their age."
+          }
+        },
+        "required": [
+          "enabled",
+          "keep_days",
+          "keep_last"
+        ],
+        "type": "object"
+      },
+      "MaintenanceExpiryUpdate": {
+        "additionalProperties": false,
+        "description": "`snapshot_expiry` of a [`MaintenanceUpdate`].",
+        "properties": {
+          "enabled": {
+            "description": "Whether old snapshots are removed.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "keep_days": {
+            "description": "Days a snapshot stays.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_last": {
+            "description": "The newest snapshots that stay whatever their age.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "MaintenanceFlag": {
+        "description": "A maintenance setting that is on or off.",
+        "properties": {
+          "inherited": {
+            "description": "The value that applies when this level sets none.",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MaintenanceSource",
+            "description": "Where it is set."
+          },
+          "value": {
+            "description": "The value that applies.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "value",
+          "source",
+          "inherited"
+        ],
+        "type": "object"
+      },
+      "MaintenanceNumber": {
+        "description": "A maintenance setting that is a number.",
+        "properties": {
+          "ceiling": {
+            "description": "The highest value it takes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "floor": {
+            "description": "The lowest value it takes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "inherited": {
+            "description": "The value that applies when this level sets none.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MaintenanceSource",
+            "description": "Where it is set."
+          },
+          "value": {
+            "description": "The value that applies.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "value",
+          "source",
+          "inherited",
+          "floor",
+          "ceiling"
+        ],
+        "type": "object"
+      },
+      "MaintenanceOrphans": {
+        "description": "What happens to files no snapshot refers to.",
+        "properties": {
+          "enabled": {
+            "$ref": "#/components/schemas/MaintenanceFlag",
+            "description": "Whether such files are deleted."
+          },
+          "older_than_days": {
+            "$ref": "#/components/schemas/MaintenanceNumber",
+            "description": "Days since such a file was written before it may go."
+          }
+        },
+        "required": [
+          "enabled",
+          "older_than_days"
+        ],
+        "type": "object"
+      },
+      "MaintenanceOrphansUpdate": {
+        "additionalProperties": false,
+        "description": "`orphans` of a [`MaintenanceUpdate`].",
+        "properties": {
+          "enabled": {
+            "description": "Whether files no snapshot refers to are deleted.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "older_than_days": {
+            "description": "Days since such a file was written before it may go.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "MaintenanceSource": {
+        "anyOf": [
+          {
+            "enum": [
+              "default",
+              "workspace",
+              "table"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a maintenance setting that applies is set.",
+        "x-krishiv-open": true
+      },
+      "MaintenanceUpdate": {
+        "additionalProperties": false,
+        "description": "`PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or\n`null`, is inherited. Takes `If-Match`.",
+        "properties": {
+          "orphans": {
+            "$ref": "#/components/schemas/MaintenanceOrphansUpdate",
+            "description": "Files no snapshot refers to."
+          },
+          "snapshot_expiry": {
+            "$ref": "#/components/schemas/MaintenanceExpiryUpdate",
+            "description": "Old snapshots."
+          }
+        },
         "type": "object"
       },
       "McpClientId": {
@@ -10577,7 +11224,9 @@
               "expired",
               "not_running",
               "low",
-              "very_low"
+              "very_low",
+              "overdue",
+              "kit_outdated"
             ],
             "type": "string"
           },
@@ -12566,6 +13215,7 @@
                   "saved query",
                   "dashboard",
                   "alert",
+                  "backup",
                   "sandbox",
                   "project deployment",
                   "notebook session",
@@ -14411,6 +15061,22 @@
               "null"
             ]
           },
+          "total_data_files": {
+            "description": "Data files after the commit; `null` too for a commit from before the platform kept this count.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total_delete_files": {
+            "description": "Delete files after the commit; `null` as `total_data_files` is.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "total_equality_deletes": {
             "description": "Equality-delete rows after the commit.",
             "format": "int64",
@@ -14590,6 +15256,95 @@
           "checked_at",
           "parts",
           "version"
+        ],
+        "type": "object"
+      },
+      "TableHealth": {
+        "description": "`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata\nfile and its manifest list. No data file is read.",
+        "properties": {
+          "checks": {
+            "description": "Every check, always all of them and in the same order.",
+            "items": {
+              "$ref": "#/components/schemas/HealthCheck"
+            },
+            "type": "array"
+          },
+          "committed_at": {
+            "description": "When the commit that moved the head there was made; `null` when it is not known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data_files": {
+            "description": "Data files.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "delete_files": {
+            "description": "Delete files.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "grade": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HealthGrade",
+                "description": "The score's grade; `null` without a score."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manifests": {
+            "description": "Manifests of the head's snapshot.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "score": {
+            "description": "100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is\n`unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best\nthe table can have.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "description": "The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and\nwhen it is not known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snapshots": {
+            "description": "Snapshots the table keeps.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total_bytes": {
+            "description": "Bytes of the data files and delete files.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "checks"
         ],
         "type": "object"
       },
@@ -24558,6 +25313,355 @@
         }
       }
     },
+    "/api/v1/org/system/backup-schedule": {
+      "get": {
+        "operationId": "get_backup_schedule",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSchedule"
+                }
+              }
+            },
+            "description": "The schedule.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: when backups of the install are taken, how many are kept, and the targets the host's settings name.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "update_backup_schedule",
+        "parameters": [
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`).",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupScheduleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSchedule"
+                }
+              }
+            },
+            "description": "The schedule.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The host has not made the backup keys (`backup_not_set_up`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_schedule` or `backup_target_unknown`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: replaces the schedule. `If-Match` is required. `409` `backup_not_set_up` when it is turned on before the host made the backup keys; `422` `invalid_schedule` or `backup_target_unknown` for a value that cannot be used.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/system/backups": {
+      "get": {
+        "operationId": "list_backups",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order requested_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Backup"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The backups.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: the backups of the install, newest first.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_backup",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            },
+            "description": "The backup, queued.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`backup_running` or `backup_not_set_up`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`backup_target_unknown`: the host's settings no longer name the schedule's target.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: asks for a backup now, to the schedule's target. The worker on the host takes it; read the list for its progress. `409` `backup_running` with the open one's id in `details.backup_id`, or `backup_not_set_up`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/system/health": {
       "get": {
         "operationId": "get_system_health",
@@ -24601,7 +25705,7 @@
             }
           }
         },
-        "summary": "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read.",
+        "summary": "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk, backup), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -26423,6 +27527,139 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alert-events": {
+      "get": {
+        "operationId": "list_alert_events",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the events of this rule id; for a table's freshness and volume rules, the table's id.",
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events that are still open, or only resolved ones.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "resolved"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertEventItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
@@ -36682,6 +37919,227 @@
         }
       }
     },
+    "/api/v1/w/{ws}/maintenance": {
+      "get": {
+        "operationId": "get_workspace_maintenance",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            },
+            "description": "The workspace's settings.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The maintenance settings the workspace's tables inherit, each with where it is set.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "put": {
+        "operationId": "set_workspace_maintenance",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            },
+            "description": "The workspace's settings after the change.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A number is under its floor or over its ceiling, or a key is not one of the settings.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an admin of the workspace.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The securable changed since the version in `If-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on their version. For an admin of the workspace.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/me/capabilities": {
       "get": {
         "operationId": "get_my_capabilities",
@@ -45417,6 +46875,363 @@
         }
       }
     },
+    "/api/v1/w/{ws}/tables/{id}/health": {
+      "get": {
+        "operationId": "get_table_health",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableHealth"
+                }
+              }
+            },
+            "description": "The table's health.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller sees the table but has no `READ` on it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last commit and metadata. Needs `READ` on the table, as its statistics do.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tables/{id}/maintenance": {
+      "get": {
+        "operationId": "get_table_maintenance",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            },
+            "description": "The table's settings.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller sees the table but has no `READ` on it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The table's maintenance settings as they apply, each with where it is set: on the table, on the workspace or by default. Needs `READ` on the table.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "put": {
+        "operationId": "set_table_maintenance",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            },
+            "description": "The table's settings after the change.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A number is under its floor or over its ceiling, or a key is not one of the settings.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller sees the securable but may not change it, or it lies in the `system` catalog.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Krishiv does not clean this table.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The securable changed since the version in `If-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replaces the table's own maintenance settings; a key left out is inherited from the workspace. `If-Match` on their version. Needs `MANAGE` on the table or ownership.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/tables/{id}/stats": {
       "get": {
         "operationId": "get_table_stats",
@@ -45728,7 +47543,7 @@
             }
           }
         },
-        "summary": "Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+        "summary": "Mutes the table's freshness and volume alerts: its open events close, and no rule looks at it until it is unmuted. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

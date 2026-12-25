@@ -26,7 +26,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Class, Side, TestResult, assert_own_only, classes, error_shape, exec, leaks, public_gets, world,
+    Class, NAMES_NO_OBJECT, Side, TestResult, assert_own_figures, assert_own_only, classes,
+    error_shape, exec, leaks, public_gets, world,
 };
 
 /// The public `GET`s of the area, classified.
@@ -56,6 +57,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
     ("/api/v1/w/{ws}/context", Class::Workspace),
     ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
+    ("/api/v1/w/{ws}/tables/{id}/health", Class::Securable),
+    ("/api/v1/w/{ws}/tables/{id}/maintenance", Class::Securable),
+    ("/api/v1/w/{ws}/maintenance", Class::Workspace),
+    ("/api/v1/w/{ws}/alert-events", Class::Workspace),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
     ("/api/v1/w/{ws}/connections", Class::Workspace),
@@ -226,7 +231,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
         .map(|e| e.path)
         .filter(|p| classes().any(|(q, c)| p == q && *c == Class::Securable))
         .collect();
-    assert_eq!(paths.len(), 13, "the securables' GETs served");
+    assert_eq!(paths.len(), 15, "the securables' GETs served");
     let uri = |path: &str,
                ws: &str,
                [
@@ -277,7 +282,11 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             let own = uri(path, &me.ws_id(), ids(me));
             let (status, answer) = w.send(me, "GET", &own, None).await?;
             assert_eq!(status, StatusCode::OK, "GET {own}: {answer}");
-            assert_own_only(&answer, me, other, &format!("GET {own}"));
+            if NAMES_NO_OBJECT.contains(path) {
+                assert_own_figures(path, &answer, me, other, &format!("GET {own}"));
+            } else {
+                assert_own_only(&answer, me, other, &format!("GET {own}"));
+            }
 
             let none = [(); 7].map(|()| Uuid::new_v4());
             let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();

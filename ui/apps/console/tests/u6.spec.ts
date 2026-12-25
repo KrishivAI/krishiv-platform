@@ -48,6 +48,7 @@ import {
   onboarding,
 } from "./stubs";
 import { WAITING_UPDATE } from "./stubs-proposals";
+import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
@@ -69,21 +70,21 @@ const PAGES: {
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },
   { path: "/login", ready: "Sign in", controls: 4 },
-  { path: "/setup/c0de", ready: "Set up Krishiv", controls: 5 },
+  { path: "/setup/c0de", ready: "Set up Krishiv", controls: 7 },
   {
     path: "/setup/r3c0",
     ready: "Get back into Krishiv",
-    controls: 4,
+    controls: 5,
     overrides: { "GET /api/v1/auth/setup/r3c0": { json: { ...setupLink(), kind: "recover" } } },
   },
-  { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
+  { path: "/invite/c0de", ready: "You were added to Acme", controls: 4 },
   { path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal", controls: 2 },
   {
     path: "/authorize?response_type=code&client_id=c1",
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 21 },
+  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 19 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   ...(ONBOARDING_SERVED
     ? [
@@ -110,17 +111,17 @@ const PAGES: {
     controls: 21,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 27 },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 19 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
   { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 34 : 33 },
   {
     path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
     ready: "Access",
-    controls: ACCESS_REQUESTS_SERVED ? 27 : 26,
+    controls: ACCESS_REQUESTS_SERVED ? 28 : 27,
   },
   { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 22 : 21 },
   { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 23 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 18 : 17 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 24 : 23 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 24 },
@@ -139,7 +140,7 @@ const PAGES: {
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 31, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
-  { path: "/me/tokens", ready: "My tokens", controls: 12 },
+  { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
   { path: "/org/people", ready: "People", controls: 30 },
   { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
@@ -153,7 +154,20 @@ const PAGES: {
     controls: 29,
   },
   { path: "/org/agents", ready: "Agents", controls: 24 },
-  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 21 },
+  {
+    path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa",
+    ready: "sales-helper",
+    longReady: "sales-helper",
+    controls: 24,
+  },
+  {
+    // The credentials are on a tab of their own.
+    path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa?tab=credentials",
+    ready: "sales-helper",
+    longReady: "sales-helper",
+    controls: 24,
+    part: ".k-grid--cards td button",
+  },
   { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
@@ -186,7 +200,9 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 33,
+    controls: 35,
+    // The last change is a read of its own, answered after the page.
+    part: '[aria-labelledby="o-connected"] li:nth-child(3)',
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
@@ -216,7 +232,7 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 21, overrides: SHARED_PAGE },
+  { path: "/w/acme/files/shared-with-me", ready: "Shared", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
@@ -227,11 +243,11 @@ const PAGES: {
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 23, overrides: DROPPED_PAGE },
   ...(TABLE_LOADS_SERVED
     ? [
-        { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 15 },
+        { path: "/w/acme/catalog/__new-table", ready: "Load data", controls: 21 },
         {
           path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
-          ready: "Table from a file",
-          controls: 20,
+          ready: "Load data",
+          controls: 29,
           overrides: {
             "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
               json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
@@ -293,13 +309,13 @@ const PAGES: {
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
-  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, Give access (the tab is its own chunk).
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 38,
-    part: ".o-panel form h2",
+    controls: 39,
+    part: ".a-ends button",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -314,7 +330,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 36,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -322,6 +338,15 @@ const PAGES: {
       },
       ...TABLE_HISTORY,
     },
+  },
+  // A table's Health tab: the grade and the reasons.
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=health",
+    ready: "order",
+    longReady: "order",
+    controls: 35,
+    part: "#h-reasons",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
   {
@@ -666,12 +691,13 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         return el ? (window as unknown as RingWindow).__ring(el) : [];
       }, String(i));
       await page.keyboard.press("Tab");
-      // A date field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
+      // A date or time field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
       for (let part = 0; part < 8 && i > 0; part++) {
         const inside = await page.evaluate(
           (at) => {
             const el = document.activeElement;
-            return el instanceof HTMLInputElement && el.type === "datetime-local" && el.dataset.kbIndex === at;
+            const parts = el instanceof HTMLInputElement && ["date", "datetime-local", "time"].includes(el.type);
+            return parts && (el as HTMLElement).dataset.kbIndex === at;
           },
           String(i - 1),
         );

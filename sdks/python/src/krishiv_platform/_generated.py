@@ -139,6 +139,21 @@ class AlertEvaluation(TypedDict):
     statement_id: NotRequired[Union[str, None]]
 
 
+class AlertEventItem(TypedDict):
+    """`GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules."""
+
+    figures: NotRequired[Union[dict[str, Any], None]]
+    fired_at: Required[str]
+    id: Required[int]
+    kind: Required[str]
+    resolved_at: NotRequired[Union[str, None]]
+    rule_id: NotRequired[Union[str, None]]
+    rule_name: NotRequired[Union[str, None]]
+    subject_hidden: Required[bool]
+    subject_id: NotRequired[Union[str, None]]
+    subject_kind: Required[str]
+
+
 class AlertObject(TypedDict):
     """An alert with its current document and state."""
 
@@ -354,6 +369,52 @@ class BackfillRuns(TypedDict):
     queued: Required[int]
     running: Required[int]
     succeeded: Required[int]
+
+
+class Backup(TypedDict):
+    """One backup of the install."""
+
+    finished_at: NotRequired[Union[str, None]]
+    id: Required["BackupId"]
+    platform_version: NotRequired[Union[str, None]]
+    reason: NotRequired[Union["BackupReason", None]]
+    requested_at: Required[str]
+    size_bytes: NotRequired[Union[int, None]]
+    started_at: NotRequired[Union[str, None]]
+    state: Required["BackupState"]
+    target: Required[str]
+    trigger: Required["BackupTrigger"]
+    verified_at: NotRequired[Union[str, None]]
+
+
+class BackupSchedule(TypedDict):
+    """When backups are taken, how many are kept and where they go."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    next_at: NotRequired[Union[str, None]]
+    target: Required[str]
+    targets: Required[list["BackupTarget"]]
+    timezone: Required[str]
+    version: Required[int]
+
+
+class BackupScheduleUpdate(TypedDict):
+    """The new schedule, whole."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    target: Required[str]
+    timezone: Required[str]
+
+
+class BackupTarget(TypedDict):
+    """Where backups can go, by the name the host's settings give it."""
+
+    name: Required[str]
+    same_machine: Required[bool]
 
 
 class BeaconBatch(TypedDict):
@@ -1628,6 +1689,14 @@ class HealthBody(TypedDict):
     state: Required["HealthState"]
 
 
+class HealthCheck(TypedDict):
+    """One check of a [`TableHealth`]."""
+
+    cause: NotRequired[Union["HealthUnknown", None]]
+    check: Required["HealthCheckKind"]
+    level: Required["HealthLevel"]
+
+
 class HomeBody(TypedDict):
     """The answer of `GET /api/v1/w/{ws}/home`."""
 
@@ -1839,6 +1908,72 @@ class LookupItem(TypedDict):
     full_name: Required[str]
     id: Required[str]
     kind: Required["SecurableKind"]
+
+
+class Maintenance(TypedDict):
+    """`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply."""
+
+    applies: Required[bool]
+    can_change: Required[bool]
+    orphans: Required["MaintenanceOrphans"]
+    snapshot_expiry: Required["MaintenanceExpiry"]
+    version: Required[int]
+
+
+class MaintenanceExpiry(TypedDict):
+    """How long a table's old snapshots stay."""
+
+    enabled: Required["MaintenanceFlag"]
+    keep_days: Required["MaintenanceNumber"]
+    keep_last: Required["MaintenanceNumber"]
+
+
+class MaintenanceExpiryUpdate(TypedDict):
+    """`snapshot_expiry` of a [`MaintenanceUpdate`]."""
+
+    enabled: NotRequired[Union[bool, None]]
+    keep_days: NotRequired[Union[int, None]]
+    keep_last: NotRequired[Union[int, None]]
+
+
+class MaintenanceFlag(TypedDict):
+    """A maintenance setting that is on or off."""
+
+    inherited: Required[bool]
+    source: Required["MaintenanceSource"]
+    value: Required[bool]
+
+
+class MaintenanceNumber(TypedDict):
+    """A maintenance setting that is a number."""
+
+    ceiling: Required[int]
+    floor: Required[int]
+    inherited: Required[int]
+    source: Required["MaintenanceSource"]
+    value: Required[int]
+
+
+class MaintenanceOrphans(TypedDict):
+    """What happens to files no snapshot refers to."""
+
+    enabled: Required["MaintenanceFlag"]
+    older_than_days: Required["MaintenanceNumber"]
+
+
+class MaintenanceOrphansUpdate(TypedDict):
+    """`orphans` of a [`MaintenanceUpdate`]."""
+
+    enabled: NotRequired[Union[bool, None]]
+    older_than_days: NotRequired[Union[int, None]]
+
+
+class MaintenanceUpdate(TypedDict):
+    """`PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or
+    `null`, is inherited. Takes `If-Match`."""
+
+    orphans: NotRequired["MaintenanceOrphansUpdate"]
+    snapshot_expiry: NotRequired["MaintenanceExpiryUpdate"]
 
 
 class McpToken(TypedDict):
@@ -2763,7 +2898,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3197,6 +3332,8 @@ class StatsItem(TypedDict):
     operation: NotRequired[Union[str, None]]
     snapshot_id: Required[str]
     total_bytes: NotRequired[Union[int, None]]
+    total_data_files: NotRequired[Union[int, None]]
+    total_delete_files: NotRequired[Union[int, None]]
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
@@ -3245,6 +3382,22 @@ class SystemHealthBody(TypedDict):
     parts: Required[list["PartReport"]]
     state: Required["HealthState"]
     version: Required["VersionFacts"]
+
+
+class TableHealth(TypedDict):
+    """`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata
+    file and its manifest list. No data file is read."""
+
+    checks: Required[list["HealthCheck"]]
+    committed_at: NotRequired[Union[str, None]]
+    data_files: NotRequired[Union[int, None]]
+    delete_files: NotRequired[Union[int, None]]
+    grade: NotRequired[Union["HealthGrade", None]]
+    manifests: NotRequired[Union[int, None]]
+    score: NotRequired[Union[int, None]]
+    snapshot_id: NotRequired[Union[str, None]]
+    snapshots: NotRequired[Union[int, None]]
+    total_bytes: NotRequired[Union[int, None]]
 
 
 class TableStats(TypedDict):
@@ -3692,6 +3845,14 @@ AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
 
 AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
 
+BackupId: TypeAlias = str
+
+BackupReason: TypeAlias = Union[Literal["target_unreachable", "target_refused", "dump_failed", "disk_full", "interrupted", "timeout"], str]
+
+BackupState: TypeAlias = Union[Literal["queued", "running", "complete", "failed"], str]
+
+BackupTrigger: TypeAlias = Union[Literal["schedule", "manual", "upgrade"], str]
+
 BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
 
 BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
@@ -3756,7 +3917,15 @@ GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inher
 
 HandoverState: TypeAlias = Union[Literal["handing_over"], str]
 
+HealthCheckKind: TypeAlias = Union[Literal["small_files", "many_files", "delete_files", "snapshots", "manifests", "orphan_files"], str]
+
+HealthGrade: TypeAlias = Union[Literal["A", "B", "C", "D", "F"], str]
+
+HealthLevel: TypeAlias = Union[Literal["ok", "warning", "critical", "unknown"], str]
+
 HealthState: TypeAlias = Union[Literal["ok", "attention", "failing", "unavailable"], str]
+
+HealthUnknown: TypeAlias = Union[Literal["not_recorded", "inconsistent", "unreadable", "not_measured"], str]
 
 IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
@@ -3773,6 +3942,8 @@ KernelStopped: TypeAlias = Union[Literal["user", "idle", "lifetime", "admin", "c
 Kind: TypeAlias = Union[Literal["value", "none", "other", "idle", "not_attributed"], str]
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
+
+MaintenanceSource: TypeAlias = Union[Literal["default", "workspace", "table"], str]
 
 McpClientId: TypeAlias = str
 
@@ -3802,7 +3973,7 @@ PanelSource: TypeAlias = Union["PanelSourceSavedQuery", "PanelSourceSql", "Panel
 
 ParameterType: TypeAlias = Literal["string", "long", "double", "boolean", "date", "timestamp"]
 
-PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low"], str]
+PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low", "overdue", "kit_outdated"], str]
 
 PersonId: TypeAlias = str
 
@@ -3921,6 +4092,7 @@ __all__ = [
     "AgentState",
     "Alert",
     "AlertEvaluation",
+    "AlertEventItem",
     "AlertKind",
     "AlertObject",
     "AlertRule",
@@ -3940,6 +4112,14 @@ __all__ = [
     "BackfillEstimate",
     "BackfillPlan",
     "BackfillRuns",
+    "Backup",
+    "BackupId",
+    "BackupReason",
+    "BackupSchedule",
+    "BackupScheduleUpdate",
+    "BackupState",
+    "BackupTarget",
+    "BackupTrigger",
     "BeaconBatch",
     "BeaconEvent",
     "BranchCreate",
@@ -4102,7 +4282,12 @@ __all__ = [
     "HandleRequest",
     "HandoverState",
     "HealthBody",
+    "HealthCheck",
+    "HealthCheckKind",
+    "HealthGrade",
+    "HealthLevel",
     "HealthState",
+    "HealthUnknown",
     "HomeBody",
     "HomeCompute",
     "IdleBasis",
@@ -4133,6 +4318,15 @@ __all__ = [
     "LogPage",
     "LookupAnswer",
     "LookupItem",
+    "Maintenance",
+    "MaintenanceExpiry",
+    "MaintenanceExpiryUpdate",
+    "MaintenanceFlag",
+    "MaintenanceNumber",
+    "MaintenanceOrphans",
+    "MaintenanceOrphansUpdate",
+    "MaintenanceSource",
+    "MaintenanceUpdate",
     "McpClientId",
     "McpDataTools",
     "McpToken",
@@ -4324,6 +4518,7 @@ __all__ = [
     "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
+    "TableHealth",
     "TableId",
     "TableStats",
     "Tag",
@@ -4423,6 +4618,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
+    "create_backup": ("POST", "/api/v1/org/system/backups"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
@@ -4506,6 +4702,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_backfill": ("GET", "/api/v1/w/{ws}/backfills/{backfill}"),
+    "get_backup_schedule": ("GET", "/api/v1/org/system/backup-schedule"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_budget": ("GET", "/api/v1/w/{ws}/budgets/{budget}"),
     "get_budget_status": ("GET", "/api/v1/w/{ws}/budgets/{budget}/status"),
@@ -4561,6 +4758,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_storage_credential": ("GET", "/api/v1/w/{ws}/storage-credentials/{scr}"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
+    "get_table_health": ("GET", "/api/v1/w/{ws}/tables/{id}/health"),
+    "get_table_maintenance": ("GET", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
@@ -4572,6 +4771,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
     "get_workspace_health": ("GET", "/api/v1/w/{ws}/health"),
+    "get_workspace_maintenance": ("GET", "/api/v1/w/{ws}/maintenance"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
@@ -4579,10 +4779,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
+    "list_alert_events": ("GET", "/api/v1/w/{ws}/alert-events"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_backfills": ("GET", "/api/v1/w/{ws}/jobs/{job}/backfills"),
+    "list_backups": ("GET", "/api/v1/org/system/backups"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
@@ -4702,6 +4904,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
+    "set_table_maintenance": ("PUT", "/api/v1/w/{ws}/tables/{id}/maintenance"),
+    "set_workspace_maintenance": ("PUT", "/api/v1/w/{ws}/maintenance"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
     "sign_in_oidc_begin": ("POST", "/api/v1/auth/oidc/{provider}:begin"),
@@ -4730,6 +4934,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_agent_settings": ("PUT", "/api/v1/w/{ws}/settings/agents"),
     "update_alert": ("PATCH", "/api/v1/w/{ws}/alerts/{alert}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "update_backup_schedule": ("PUT", "/api/v1/org/system/backup-schedule"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_compute_policy": ("PATCH", "/api/v1/w/{ws}/compute-policies/{policy}"),

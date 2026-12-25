@@ -75,14 +75,14 @@ test("what is not a whole number is refused at the field, and nothing is sent", 
     await field(page).fill(text);
     await save(page).click();
     await expect(field(page)).toBeFocused();
-    await expect(field(page)).toHaveAccessibleDescription(/^Enter a whole number, 0 or more/);
+    await expect(field(page)).toHaveAccessibleDescription(/Enter a whole number, 0 or more/);
   }
   expect(puts(stubs)).toHaveLength(0);
 });
 
 for (const { theirs, says } of [
-  { theirs: 32, says: /^Someone else changed this to 32 / },
-  { theirs: null, says: /^Someone else removed the limit / },
+  { theirs: 32, says: /Someone else changed this to 32 / },
+  { theirs: null, says: /Someone else removed the limit / },
 ])
   test(`a save over someone else's ${theirs ?? "removal"} says so; the next one replaces it`, async ({ page }) => {
     const key = `PUT ${API}`;
@@ -137,7 +137,7 @@ test("a limit the server refuses is said at the field", async ({ page }) => {
   await field(page).fill("4000000000");
   await save(page).click();
   await expect(field(page)).toBeFocused();
-  await expect(field(page)).toHaveAccessibleDescription(/^refused/);
+  await expect(field(page)).toHaveAccessibleDescription(/refused$/);
   await expect(field(page)).toHaveValue("4000000000");
 });
 

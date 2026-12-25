@@ -10,7 +10,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { PEOPLE_TEAM_EVENTS } from "#lib/people/state.ts";
+  import { PEOPLE_TEAM_EVENTS, roleWord } from "#lib/people/state.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
@@ -379,7 +379,7 @@
           {#each [...p.workspaces].sort((a, b) => a.name.localeCompare(b.name)) as w (w.id)}
             <li>
               <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}>
-                {m.workspaceRole({ workspace: w.name, role: w.role })}
+                {m.workspaceRole({ workspace: w.name, role: roleWord(w.role) })}
               </a>
             </li>
           {/each}

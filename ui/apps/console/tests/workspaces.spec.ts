@@ -114,7 +114,7 @@ test("the open Rename form, with a refused name, fits every screen", async ({ pa
   await open(page, PAGE);
   await rename(page, "2nd");
   await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
-  await fitsEverywhere(page, page.getByRole("main"));
+  await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
 });
 
 test("a name taken is said in the page's words, a reserved one in the server's", async ({ page }) => {

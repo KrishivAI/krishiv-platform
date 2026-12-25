@@ -311,7 +311,10 @@ test("New token is made for this one with an Idempotency-Key; its secret is show
   const stubs = await open(page, PAGE);
   await page.getByRole("button", { name: "New token" }).click();
   await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
+  await page.getByRole("button", { name: "Help: Access" }).click();
   await expect(page.getByText("Never more than the service principal may do itself.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "New token" })).toBeVisible();
   await expect(page.getByLabel("Workspace", { exact: true }).getByRole("option").first()).toHaveText(
     "Every workspace it can use",
   );
@@ -382,13 +385,16 @@ test("Tokens and Trust rules are tabs with their own address; a new secret is st
   await expect(secret).toHaveValue("ksat_example_example_example");
 });
 
-test("Back while a trust rule is filled in closes the form with its tab, and the page can be used", async ({
+test("Back while a trust rule's Delete asks closes the question with its tab, and the page can be used", async ({
   page,
 }) => {
   await open(page, PAGE);
   const tabs = page.getByRole("navigation", { name: "Views of the service principal" });
   await tabs.getByRole("link", { name: "Trust rules" }).click();
-  await page.getByRole("button", { name: "New trust rule" }).click();
+  await page
+    .getByRole("button", { name: /^Delete the trust rule/ })
+    .first()
+    .click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(PAGE);

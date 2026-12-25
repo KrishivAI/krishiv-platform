@@ -169,3 +169,6 @@ export const schemaNames = (text: string): string[] => [
 
 /** A catalog name the console can send: the server has the full rule, `__` is the console's and the catalog's own. */
 export const catalogNameOk = (name: string): boolean => name.trim() !== "" && !name.trim().startsWith(PAGE_PREFIX);
+
+/** The name is in use already. */
+export const nameTaken = (e: unknown): boolean => e instanceof ApiError && e.status === 409 && e.code === "conflict";

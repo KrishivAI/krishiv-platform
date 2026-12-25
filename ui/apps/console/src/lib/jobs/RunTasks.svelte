@@ -47,7 +47,7 @@
           {@const v = attemptStateView(t.latest.state)}
           <tr class:jb-chosen={t.key === task?.key}>
             <td class="lead">
-              <button class="jb-pick" aria-current={t.key === task?.key} onclick={() => choose(t.key)}>{t.key}</button>
+              <button class="jb-open" aria-current={t.key === task?.key} onclick={() => choose(t.key)}>{t.key}</button>
             </td>
             <td data-label={m.colState()}><span class={badgeClass(v.tone)}>{v.word}</span></td>
             <td data-label={m.colTook()}>{span(t.latest.started_at, t.latest.ended_at)}</td>
@@ -58,12 +58,12 @@
   </div>
 
   {#if task}
-    <section class="jb-task" aria-labelledby="jb-task-title">
-      <h3 id="jb-task-title" tabindex="-1" bind:this={title}>{m.taskTitle({ task: task.key })}</h3>
+    <section class="jb-detail" aria-labelledby="jb-detail-title">
+      <h3 id="jb-detail-title" tabindex="-1" bind:this={title}>{m.taskTitle({ task: task.key })}</h3>
       <ol>
         {#each task.attempts as a (`${a.repair_pass}-${a.attempt}`)}
           {@const v = attemptStateView(a.state)}
-          <li class:jb-task-err={a === task.latest && failed(a)}>
+          <li class:jb-detail-err={a === task.latest && failed(a)}>
             <p>
               <strong>{m.attemptTitle({ n: a.attempt })}</strong>
               <span class={badgeClass(v.tone)}>{v.word}</span>

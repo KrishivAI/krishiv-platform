@@ -283,8 +283,8 @@ pub struct MemberRow {
     /// `local_uid_freed_at`: when the member's user was freed (its object deleted, or it never had one). Written by
     /// [`Fenced::free_local_uid`] alone.
     pub local_uid_freed_at: Option<Timestamp>,
-    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held until
-    /// `krishiv doctor` or the orphan sweep frees it. Written by [`Fenced::hold_back_local_uid`] alone.
+    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held:
+    /// nothing frees it yet. Written by [`Fenced::hold_back_local_uid`] alone.
     pub local_uid_held_back: bool,
     /// `created_at`.
     pub created_at: Timestamp,
@@ -567,7 +567,7 @@ async fn read_users(tx: &mut CrossOrgTx) -> Result<UsersRead, StoreError> {
     Ok((held, last_holder, waiters))
 }
 
-async fn hold(tx: &mut CrossOrgTx, key: Option<&ComputeKey>) -> Result<(), StoreError> {
+pub(crate) async fn hold(tx: &mut CrossOrgTx, key: Option<&ComputeKey>) -> Result<(), StoreError> {
     let org = key.map(|k| k.org_id.to_string()).unwrap_or_default();
     let ws = key.map(|k| k.workspace_id.to_string()).unwrap_or_default();
     sqlx::query!(
@@ -1039,7 +1039,7 @@ impl Fenced {
     }
 
     /// Holds back the final member's user: its object did not delete within the bound, so its processes may still
-    /// run as it; the user stays held until `krishiv doctor` or the orphan sweep frees it. `false` when the
+    /// run as it; the user stays held, and nothing frees it yet. `false` when the
     /// member holds no user to hold back.
     ///
     /// # Errors

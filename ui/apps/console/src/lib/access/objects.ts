@@ -6,9 +6,7 @@ import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
 import { endText } from "./ends.ts";
 import { roleWord, type ChainLink, type Grant, type ObjectGrants } from "./model.ts";
-import { nameOf } from "./members.ts";
-
-export { nameOf };
+import { nameOf } from "./name.ts";
 
 /**
  * An object reference, `<kind>/<id>`, from what a person typed: a name without a kind is a catalog (`main`), a schema

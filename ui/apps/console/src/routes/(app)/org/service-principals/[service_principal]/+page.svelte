@@ -33,7 +33,6 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { serviceTokens } from "#lib/tokens/model.ts";
-  import Tokens from "#lib/tokens/Tokens.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -319,31 +318,35 @@
     {/if}
 
     <section class="p-section" aria-labelledby="{id}-t" hidden={tab !== "tokens"}>
-      {#key s.id}
-        <Tokens
-          source={serviceTokens(s.id)}
-          texts={{
-            scopeHelp: m.tokenScopeHelp(),
-            allWorkspaces: m.tokenAllWorkspaces(),
-            emptyTitle: m.tokensEmptyTitle(),
-            emptyBody: m.tokensEmptyBody(),
-            listLabel: m.tokensLabel({ name: s.name }),
-            maxLine: m.tokensMaxLine,
-          }}
-          level={3}
-        >
-          {#snippet head({ open, formOpen, ready })}
-            <div class="t-head">
-              <h2 id="{id}-t">{m.tokens()}</h2>
-              {#if !formOpen}
+      <!-- Loaded on its own, like the trust rules: the page keeps its size budget. -->
+      {#await import("#lib/tokens/Tokens.svelte")}
+        <Loading lines={3} />
+      {:then { default: Tokens }}
+        {#key s.id}
+          <Tokens
+            source={serviceTokens(s.id)}
+            texts={{
+              scopeHelp: m.tokenScopeHelp(),
+              allWorkspaces: m.tokenAllWorkspaces(),
+              emptyTitle: m.tokensEmptyTitle(),
+              emptyBody: m.tokensEmptyBody(),
+              listLabel: m.tokensLabel({ name: s.name }),
+              maxLine: m.tokensMaxLine,
+            }}
+          >
+            {#snippet head({ open, ready })}
+              <div class="t-head">
+                <h2 id="{id}-t">{m.tokens()}</h2>
                 <button class="k-btn k-btn--sm" disabled={!ready} onclick={open}>
                   <Icon name="plus" />{tk.newToken()}
                 </button>
-              {/if}
-            </div>
-          {/snippet}
-        </Tokens>
-      {/key}
+              </div>
+            {/snippet}
+          </Tokens>
+        {/key}
+      {:catch error}
+        <ErrorState {error} />
+      {/await}
     </section>
 
     <!-- Both tabs stay on the page: a secret or a rule's setup that was just made is still there on the way back. -->
