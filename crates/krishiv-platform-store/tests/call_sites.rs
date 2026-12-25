@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
+    // `platformd doctor` reads `schema_compat`, the one row that belongs to no organization, in a transaction
+    // it rolls back (CLI-n).
+    (
+        "crates/krishiv-platform-store/src/doctor.rs",
+        ".cross_organization()",
+    ),
     // The housekeeping loop crosses organizations by design (TN1-4): its claims, fenced steps and
     // registration run as the cross-organization role.
     (
@@ -90,6 +96,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // cross-organization role.
     (
         "crates/platformd/src/statement_exchange.rs",
+        ".cross_organization()",
+    ),
+    // Which program certificates a member's engine takes, read by the member's id before a call to it, and the start's
+    // list of the live members without a record: both span every organization and only read.
+    (
+        "crates/platformd/src/admin_trust.rs",
         ".cross_organization()",
     ),
     // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
@@ -494,6 +506,12 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // The sandbox manager's control channel to an agent: a Unix socket or TCP with TLS; no database (NB1-4).
     (
         "crates/krishiv-platform-sandboxes/src/agents.rs",
+        "::connect(",
+    ),
+    // The socket to a workspace's external PostgreSQL server (`TcpStream::connect` to an address `egress` checked),
+    // not the platform's database (CR2-2).
+    (
+        "crates/krishiv-platform-external-postgres/src/egress.rs",
         "::connect(",
     ),
 ];

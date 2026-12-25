@@ -112,7 +112,9 @@ impl KubeApi {
     }
 }
 
-async fn call<T>(answer: impl Future<Output = Result<T, kube::Error>>) -> Result<T, ApiError> {
+pub(crate) async fn call<T>(
+    answer: impl Future<Output = Result<T, kube::Error>>,
+) -> Result<T, ApiError> {
     match tokio::time::timeout(CALL_TIMEOUT, answer).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(kube::Error::Api(status))) => Err(ApiError::Status {

@@ -8,6 +8,7 @@
 pub mod access_check;
 mod access_mount;
 mod act_as;
+mod admin_trust;
 pub mod agent_sessions;
 mod capability_lists;
 pub mod catalog_objects;
@@ -17,6 +18,7 @@ pub mod compute_specs;
 mod computes_mount;
 pub mod config;
 pub mod connection_access;
+pub mod doctor;
 mod event_collectors;
 pub mod flag_routes;
 mod grant_gate;
