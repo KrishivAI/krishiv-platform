@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use http::{Request, Response};
 use krishiv_platform_compute_kubernetes::cluster::{ApiError, Cluster, KubeApi};
-use krishiv_platform_compute_kubernetes::crd::{
-    KrishivCompute, KrishivComputeSpec, Size, TrustRefs,
+use krishiv_platform_compute_kubernetes::engine_cluster::{
+    KrishivCluster, KrishivClusterSpec, Resources,
 };
 use kube::Client;
 use kube::client::Body;
@@ -79,36 +79,26 @@ fn requests(log: &Log) -> Vec<Seen> {
     log.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-fn object() -> KrishivCompute {
-    KrishivCompute::new(
+fn object() -> KrishivCluster {
+    KrishivCluster::new(
         "kc-1",
-        KrishivComputeSpec {
-            member_id: "m".to_owned(),
-            image: "i@sha256:00".to_owned(),
-            spark_version: "4.2".to_owned(),
-            workers: 0,
-            managed_by: None,
-            size: Size {
-                cpu_millis: 1,
-                memory_bytes: 2,
-                ephemeral_storage_bytes: 3,
-            },
-            engine_config_ref: "c".to_owned(),
-            trust: TrustRefs {
-                material_ref: "t".to_owned(),
-                member_token_ref: "k".to_owned(),
-                collector_token_ref: "l".to_owned(),
-            },
-            environment_ref: None,
-            drain_grace_seconds: 1,
+        KrishivClusterSpec {
+            version: "0.4.0".to_owned(),
+            image: Some("i:0.4.0@sha256:00".to_owned()),
+            resources: Resources::new(1, 2, 3),
+            auth_secret: None,
+            trust_secret: Some("t".to_owned()),
+            member_token_secret: Some("k".to_owned()),
+            settings_config_map: Some("c".to_owned()),
             suspend: false,
             suspend_reason: None,
-            queue_name: None,
+            drain_grace_seconds: 1,
+            settings: BTreeMap::new(),
         },
     )
 }
 
-const COMPUTES: &str = "/apis/compute.krishiv.ai/v1alpha1/namespaces/ns/krishivcomputes";
+const COMPUTES: &str = "/apis/cluster.krishiv.ai/v1alpha1/namespaces/ns/krishivclusters";
 
 #[tokio::test]
 async fn an_object_is_read_listed_by_its_install_and_a_missing_one_is_none() {
@@ -119,7 +109,7 @@ async fn an_object_is_read_listed_by_its_install_and_a_missing_one_is_none() {
     assert_eq!(requests(&log)[0].path, format!("{COMPUTES}/kc-1"));
 
     let list = json!({
-        "apiVersion": "compute.krishiv.ai/v1alpha1", "kind": "KrishivComputeList",
+        "apiVersion": "cluster.krishiv.ai/v1alpha1", "kind": "KrishivClusterList",
         "metadata": {}, "items": [found],
     });
     let (api, log) = server(200, list);

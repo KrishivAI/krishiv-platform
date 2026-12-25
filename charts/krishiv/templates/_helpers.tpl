@@ -11,6 +11,14 @@ The KrishivCompute CRD revision this chart needs (`krishiv.ai/crd-revision`). Ke
 1
 {{- end }}
 
+{{/*
+The KrishivCluster definition revision `platformd` writes for. Kept equal to
+`krishiv_platform_compute_kubernetes::engine_cluster::CRD_REVISION` by that crate's tests/chart.rs.
+*/}}
+{{- define "krishiv.clusterCrdRevision" -}}
+4
+{{- end }}
+
 {{- define "krishiv.installId" -}}
 {{- required "installId is required: this install's id, the value of every object's krishiv.ai/install label" .Values.installId -}}
 {{- end }}

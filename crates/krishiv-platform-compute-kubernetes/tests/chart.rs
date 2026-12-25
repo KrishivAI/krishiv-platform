@@ -3,7 +3,8 @@
 //! What the `krishiv` chart promises about this crate's kind, checked against its template text (no `helm` here: the
 //! rendered-chart tests run on a cluster):
 //!
-//! - the CRD revision the chart's preflight needs is this crate's [`crd::CRD_REVISION`];
+//! - the CRD revisions the chart's preflight needs are this crate's [`crd::CRD_REVISION`] and
+//!   [`engine_cluster::CRD_REVISION`], and `platformd`'s Role has the rights on `KrishivCluster` it needs;
 //! - the operator's Role has no right on Secrets (the kubelet mounts the Secrets a Pod names) and no wildcard,
 //!   quoted or not, names no Kueue kind (TA2.10 "Kueue: no code"), and its only custom kind is
 //!   `compute.krishiv.ai`;
@@ -17,7 +18,7 @@
 use std::path::PathBuf;
 
 use krishiv_platform_compute_kubernetes::backend::{ADMIN_PORT, CONNECT_PORT, MEMBER_LABEL};
-use krishiv_platform_compute_kubernetes::crd;
+use krishiv_platform_compute_kubernetes::{crd, engine_cluster};
 
 fn read(rel: &str) -> Result<String, String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -41,24 +42,43 @@ fn operator_rules() -> Result<String, String> {
 #[test]
 fn the_chart_needs_this_crates_crd_revision() -> Result<(), String> {
     let helpers = read("charts/krishiv/templates/_helpers.tpl")?;
-    let (_, rest) = helpers
-        .split_once(r#"{{- define "krishiv.crdRevision" -}}"#)
-        .ok_or("_helpers.tpl defines no krishiv.crdRevision")?;
-    let (value, _) = rest
-        .split_once("{{- end }}")
-        .ok_or("krishiv.crdRevision has no end")?;
-    let value: u32 = value
-        .trim()
-        .parse()
-        .map_err(|e| format!("krishiv.crdRevision {value:?}: {e}"))?;
-    if value == crd::CRD_REVISION {
-        Ok(())
-    } else {
-        Err(format!(
-            "the chart needs CRD revision {value}, the crate writes {}: change both together",
-            crd::CRD_REVISION
-        ))
+    for (helper, writes) in [
+        ("krishiv.crdRevision", crd::CRD_REVISION),
+        ("krishiv.clusterCrdRevision", engine_cluster::CRD_REVISION),
+    ] {
+        let (_, rest) = helpers
+            .split_once(&format!("{{{{- define \"{helper}\" -}}}}"))
+            .ok_or_else(|| format!("_helpers.tpl defines no {helper}"))?;
+        let (value, _) = rest
+            .split_once("{{- end }}")
+            .ok_or_else(|| format!("{helper} has no end"))?;
+        let value: u32 = value
+            .trim()
+            .parse()
+            .map_err(|e| format!("{helper} {value:?}: {e}"))?;
+        if value != writes {
+            return Err(format!(
+                "{helper} is {value}, the crate writes {writes}: change both together"
+            ));
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn platformd_may_write_clusters_and_no_older_compute_kind() -> Result<(), String> {
+    let text = read("charts/krishiv/templates/platformd.yaml")?;
+    let rule = format!(
+        "  - apiGroups: [\"{}\"]\n    resources: [\"krishivclusters\"]\n    verbs: [\"get\", \"list\", \"watch\", \"create\", \"patch\", \"delete\"]",
+        engine_cluster::GROUP
+    );
+    if !text.contains(&rule) {
+        return Err(format!("platformd's Role does not have:\n{rule}"));
+    }
+    if text.contains("krishivcomputes") {
+        return Err("platformd's Role still names krishivcomputes".to_owned());
+    }
+    Ok(())
 }
 
 /// The rules without comments, quotes or case, so `'*'`, `*` and `"*"` or `Secrets` and `secrets` read the same.
