@@ -22,7 +22,7 @@ use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
-use krishiv_platform_store::queue::housekeeping::{Housekeeping, Work, store_work};
+use krishiv_platform_store::queue::housekeeping::{Housekeeping, Work, store_work_holding};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self};
 use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
@@ -111,7 +111,8 @@ impl Started {
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
-        for work in store_work()
+        // The file events a Trigger loop has still to read stay in the outbox.
+        for work in store_work_holding(vec![Arc::new(krishiv_platform_jobs::feed::FeedHold)])
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
             .chain([Arc::new(diagnoses) as _])

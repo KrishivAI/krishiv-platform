@@ -4,7 +4,6 @@
 // it. `src/lib/api/served.test.ts` fails when this opens before the route is served, or stays closed after.
 export const REPLAY_SERVED: boolean = false;
 
-// Backfill (`POST …/jobs/{job}:backfill`, its list and its cancel) is not answered yet either: the job page shows
-// neither the button nor the progress. The progress also needs the `backfill` filter on `GET …/runs`. The same test
-// watches both.
-export const BACKFILL_SERVED: boolean = false;
+// Backfill (`POST …/jobs/{job}:backfill`, its list, its cancel and the `backfill` filter on `GET …/runs`): the same test
+// watches it.
+export const BACKFILL_SERVED: boolean = true;
