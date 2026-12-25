@@ -131,7 +131,10 @@ test("a press anywhere on the row opens it, but not one on its menu", async ({ p
   await page.getByRole("menuitem", { name: "Run now" }).click();
   await expect(page.getByRole("status")).toHaveText("Run long-1");
   await expect(page).toHaveURL("/table-long");
-  await page.getByRole("cell", { name: "international reporting" }).click();
+  // The name's link covers the row, so the press goes to the place on the screen and not to the cell's own element.
+  const cell = await page.getByRole("cell", { name: "international reporting" }).boundingBox();
+  if (!cell) throw new Error("the owner's cell is not drawn");
+  await page.mouse.click(cell.x + cell.width / 2, cell.y + cell.height / 2);
   await expect(page).toHaveURL("/table-long?open=long-1");
 });
 

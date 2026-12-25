@@ -14,3 +14,11 @@
     <li><a href="/{part}">{part}</a></li>
   {/each}
 </ul>
+
+<style>
+  /* Links one under the other: each at least 24 px high, so a finger meets the right one. */
+  a {
+    display: inline-block;
+    padding-block: 4px;
+  }
+</style>
