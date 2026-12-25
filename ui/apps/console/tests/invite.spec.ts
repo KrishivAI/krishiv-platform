@@ -30,7 +30,7 @@ test("a short password is refused before any call", async ({ page }) => {
     if (r.url().endsWith(":accept")) accepted = true;
   });
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password").fill("short");
+  await page.getByLabel("New password", { exact: true }).fill("short");
   await page.getByRole("button", { name: "Set password and continue" }).click();
   await expect(page.getByText("Use 8 characters or more.")).toBeVisible();
   expect(accepted).toBe(false);
@@ -44,10 +44,12 @@ test("a password over the server's 1,024 bytes is refused before any call, under
   });
   await page.goto("/invite/c0de");
   // 256 emoji are 1,024 bytes; one more character is over.
-  await page.getByLabel("New password").fill("😀".repeat(256) + "a");
+  await page.getByLabel("New password", { exact: true }).fill("😀".repeat(256) + "a");
   await page.getByRole("button", { name: "Set password and continue" }).click();
-  await expect(page.getByLabel("New password")).toHaveAccessibleDescription("Use a shorter password.");
-  await expect(page.getByLabel("New password")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("New password", { exact: true })).toHaveAccessibleDescription(
+    "8 characters or more. Use a shorter password.",
+  );
+  await expect(page.getByLabel("New password", { exact: true })).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByText("This invitation link did not work.", { exact: false })).toHaveCount(0);
   expect(accepted).toBe(false);
 });
@@ -59,7 +61,7 @@ test("a 400 that names no field says the invitation did not work and whom to ask
     json: ERROR("invalid_request"),
   });
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password").fill("a long enough password");
+  await page.getByLabel("New password", { exact: true }).fill("a long enough password");
   await page.getByRole("button", { name: "Set password and continue" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "This invitation link did not work. Ask the person who invited you to send a new one.",
@@ -74,7 +76,7 @@ test("a password and a one-time code, then the codes and the console", async ({ 
   await answerWith(page, "POST", "/api/v1/me/credentials/totp:finish", { status: 201, json: ENROLLED("totp") });
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "acme"));
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password").fill("a long enough password");
+  await page.getByLabel("New password", { exact: true }).fill("a long enough password");
   const sent = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
     page.getByRole("button", { name: "Set password and continue" }).click(),
   );
@@ -97,7 +99,7 @@ test("oidc only: accepting sends the browser to the provider", async ({ page }) 
     route.fulfill({ contentType: "text/html", body: "<title>Okta</title>" }),
   );
   await page.goto("/invite/c0de");
-  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await expect(page.getByLabel("New password", { exact: true })).toHaveCount(0);
   const sent = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
     page.getByRole("button", { name: "Continue with Okta" }).click(),
   );

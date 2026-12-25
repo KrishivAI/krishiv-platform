@@ -13,7 +13,6 @@ export const submit = (): string => msg("login", "submit", "Sign in");
 export const notAddedTitle = (): string => msg("login", "notAddedTitle", "You have not been added yet.");
 export const notAddedBody = (): string => msg("login", "notAddedBody", "Ask an admin of your organization to add you, then sign in again.");
 export const providerFailed = (): string => msg("login", "providerFailed", "Sign-in with your provider did not finish. Try again.");
-export const terminal = (): string => msg("login", "terminal", "Signing in on a terminal? Run “krishiv login” and confirm the code here.");
 export const forgot = (): string => msg("login", "forgot", "Forgot your password? Ask an admin of your organization to reset it.");
 export const invalid = (): string => msg("login", "invalid", "Enter your email address and password.");
 export const loading = (): string => msg("login", "loading", "Loading the ways to sign in…");

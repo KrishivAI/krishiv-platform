@@ -13,7 +13,8 @@ test("shows where the request came from, and Confirm lets the CLI in", async ({ 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm krishiv login");
   await expect(page.getByText("Signed in as Asha Rao")).toBeVisible();
   await expect(page.getByText("WDJB-MJHT")).toBeVisible();
-  await expect(page.getByText(/^From priya-mbp, address 203\.0\.113\.24, near Pune, India, at /)).toBeVisible();
+  await expect(page.getByRole("term")).toHaveText(["Computer", "Network address", "Near", "Asked at"]);
+  await expect(page.getByRole("definition")).toHaveText(["priya-mbp", "203.0.113.24", "Pune, India", /\d/]);
   await Promise.all([
     page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/WDJB-MJHT:approve")),
     page.getByRole("button", { name: "Confirm sign-in" }).click(),

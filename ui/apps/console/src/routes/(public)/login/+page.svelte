@@ -5,7 +5,7 @@
      (`auth/password`, then the second step or the forced enrolment), a passkey (`passkey:begin|finish`). The
      provider's callback comes back with `?error=not_added` for a person nobody added: "ask your organization's
      administrator", never a person's name (the route is public) and never "invalid
-     credentials". `device: false` hides the terminal line. Signed in, the page goes to `next` (nav.ts safeNext) or
+     credentials". Who resets a forgotten password is in the password's help. Signed in, the page goes to `next` (nav.ts safeNext) or
      `/`. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- `next` is a checked path of this origin (safeNext) */
@@ -31,6 +31,7 @@
   import { keys } from "#lib/query.ts";
   import Loading from "#lib/states/Loading.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   // Every session ends here (sign out, revoke all, a `401`): the next person in this tab gets their own first run.
@@ -51,7 +52,6 @@
   const providers = $derived(methods.data?.oidc ?? []);
   const password = $derived(methods.data?.password === true);
   const passkey = $derived(methods.data?.passkey === true && passkeysAvailable());
-  const device = $derived(methods.data?.device === true);
 
   let stage: Stage | undefined = $state();
   let email = $state("");
@@ -175,21 +175,21 @@
     {#if providers.length && (password || passkey)}<div class="auth-or">{m.or()}</div>{/if}
     {#if password}
       <form class="stack" onsubmit={withPassword}>
-        <div class="k-field">
-          <label for="email">{auth.email()}</label>
-          <input id="email" class="k-input" type="email" autocomplete="username" bind:value={email} required />
-        </div>
-        <div class="k-field">
-          <label for="password">{auth.password()}</label>
-          <input
-            id="password"
-            class="k-input"
-            type="password"
-            autocomplete="current-password"
-            bind:value={secret}
-            required
-          />
-        </div>
+        <Field label={auth.email()} id="email">
+          {#snippet control(at)}
+            <input {...at} class="k-input" type="email" autocomplete="username" bind:value={email} required />
+          {/snippet}
+        </Field>
+        <Field label={auth.password()} id="password" help={m.forgot()}>
+          {#snippet control(at)}<input
+              {...at}
+              class="k-input"
+              type="password"
+              autocomplete="current-password"
+              bind:value={secret}
+              required
+            />{/snippet}
+        </Field>
         <button class={["k-btn", !providers.length && "k-btn--primary"]} disabled={busy}>{m.submit()}</button>
       </form>
     {/if}
@@ -204,8 +204,4 @@
         invalid={failedWith === "password" ? m.invalid() : undefined}
       />{/if}
   {/if}
-  {#snippet foot()}
-    {#if device}<p>{m.terminal()}</p>{/if}
-    {#if password}<p>{m.forgot()}</p>{/if}
-  {/snippet}
 </AuthCard>

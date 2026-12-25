@@ -6,7 +6,6 @@
   "notAddedTitle": "You have not been added yet.",
   "notAddedBody": "Ask an admin of your organization to add you, then sign in again.",
   "providerFailed": "Sign-in with your provider did not finish. Try again.",
-  "terminal": "Signing in on a terminal? Run “krishiv login” and confirm the code here.",
   "forgot": "Forgot your password? Ask an admin of your organization to reset it.",
   "invalid": "Enter your email address and password.",
   "loading": "Loading the ways to sign in…",
