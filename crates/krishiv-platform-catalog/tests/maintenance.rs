@@ -198,6 +198,68 @@ async fn a_table_is_queued_until_a_run_covers_its_newest_commit() -> TestResult 
 }
 
 #[tokio::test]
+async fn the_planner_goes_by_the_settings_of_the_table_then_of_the_workspace() -> TestResult {
+    let w = world().await?;
+    let [kept, off, on] = [
+        w.table("kept", 30).await?,
+        w.table("off", 30).await?,
+        w.table("on", 30).await?,
+    ];
+    let set = async |table: Option<Uuid>, enabled: Option<bool>, days: Option<i32>| -> TestResult {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query(
+            "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_enabled, \
+                                               expiry_keep_days, updated_at) \
+             VALUES ($1, $2, gen_random_uuid(), $3, CASE WHEN $3 IS NOT NULL THEN 'table' END, $4, $5, \
+                     now() - interval '1 day') \
+             ON CONFLICT (org_id, workspace_id, object_id) DO UPDATE SET expiry_enabled = excluded.expiry_enabled, \
+                 expiry_keep_days = excluded.expiry_keep_days, updated_at = now()",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(table)
+        .bind(enabled)
+        .bind(days)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    };
+    let queued = async || -> Result<Vec<Uuid>, Box<dyn Error>> {
+        w.plan().await?;
+        let mut queued: Vec<Uuid> = (w.runs().await?.into_iter())
+            .filter(|r| r.2 == "queued")
+            .map(|r| r.0)
+            .collect();
+        queued.sort_unstable();
+        Ok(queued)
+    };
+    let sorted = |mut ids: Vec<Uuid>| {
+        ids.sort_unstable();
+        ids
+    };
+
+    // The workspace turns expiry off; one table turns it on again, another keeps its snapshots for longer.
+    set(None, Some(false), None).await?;
+    set(Some(on), Some(true), None).await?;
+    set(Some(kept), Some(true), Some(90)).await?;
+    assert_eq!(queued().await?, sorted(vec![kept, on]), "not {off}");
+
+    w.due().await?;
+    while let Some(run) = w.claim().await? {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        assert!(runs::finish(&mut tx, &run, &Outcome::Succeeded(serde_json::Map::new())).await?);
+        tx.commit().await?;
+    }
+    // The month-old commit is covered by 7 days, not yet by 90.
+    assert_eq!(queued().await?, [kept]);
+    // Changed settings: the run from before them covers nothing.
+    set(Some(on), Some(true), Some(3)).await?;
+    assert_eq!(queued().await?, sorted(vec![kept, on]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_is_held_released_and_taken_back() -> TestResult {
     let w = world().await?;
     let table = w.table("t", 0).await?;

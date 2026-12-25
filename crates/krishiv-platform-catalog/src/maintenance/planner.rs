@@ -17,11 +17,12 @@ use super::runs;
 
 const NAME: &str = "catalog.maintenance_plan";
 const RUNS_A_STEP: i64 = 500;
-/// The default of `snapshot_expiry.keep_days` in the open edition and Pro. The planner must read the table's own
-/// value once the settings exist (#309): with more days than this the last run would expire too little.
+/// The default of `snapshot_expiry.keep_days` in the open edition and Pro, for a table whose own settings and whose
+/// workspace's say nothing.
 const KEEP_DAYS: i32 = 7;
 
-/// The tables owed a run; `$1` is the days a snapshot is kept.
+/// The tables owed a run; `$1` is the default of the days a snapshot is kept. A run from before the last change of
+/// the settings covers nothing: it kept its snapshots by the old ones.
 macro_rules! due_tables {
     () => {
         "FROM tables t \
@@ -32,12 +33,20 @@ macro_rules! due_tables {
                  ORDER BY c.seq DESC LIMIT 1) newest \
          CROSS JOIN LATERAL (SELECT (hashtextextended(t.object_id::text, 0) % 604800 + 604800) % 604800 AS off) \
                  slot \
-         WHERE t.format = 'iceberg' AND t.managed AND o.state = 'live' AND o.deleted_at IS NULL \
+         LEFT JOIN maintenance_policies own ON own.org_id = t.org_id AND own.workspace_id = t.workspace_id \
+                 AND own.object_id = t.object_id \
+         LEFT JOIN maintenance_policies shared ON shared.org_id = t.org_id \
+                 AND shared.workspace_id = t.workspace_id AND shared.object_id IS NULL \
+         WHERE COALESCE(own.expiry_enabled, shared.expiry_enabled, true) \
+           AND t.format = 'iceberg' AND t.managed AND o.state = 'live' AND o.deleted_at IS NULL \
            AND NOT EXISTS (SELECT FROM maintenance_runs r WHERE r.org_id = t.org_id \
                  AND r.workspace_id = t.workspace_id AND r.table_id = t.object_id AND r.kind = 'expiry' \
                  AND (r.state IN ('queued', 'held', 'running') \
                       OR (r.state IN ('succeeded', 'skipped') AND NOT r.dry_run \
-                          AND newest.at <= r.not_before - make_interval(days => $1))))"
+                          AND newest.at <= r.not_before - make_interval(days => \
+                                  COALESCE(own.expiry_keep_days, shared.expiry_keep_days, $1)) \
+                          AND r.not_before >= COALESCE(GREATEST(own.updated_at, shared.updated_at), \
+                                                       '-infinity'))))"
     };
 }
 

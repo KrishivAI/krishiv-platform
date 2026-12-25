@@ -1,1 +1,2 @@
-- Added: A snapshot-expiry run is queued for each managed Iceberg table in a weekly slot; nothing runs these runs yet.
+- Added: a snapshot-expiry run is queued in a weekly slot for each managed Iceberg table whose settings have it on; nothing
+  runs these runs yet.
