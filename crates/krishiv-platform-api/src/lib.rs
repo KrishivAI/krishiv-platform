@@ -28,6 +28,7 @@ pub mod idempotency;
 pub mod limits;
 pub mod lineage;
 pub mod member_step;
+pub mod onboarding;
 pub mod operation;
 pub mod operation_routes;
 pub mod page;

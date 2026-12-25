@@ -60,11 +60,11 @@ const PAGES: {
   part?: string;
   overrides?: Overrides;
 }[] = [
-  // `/` with no workspace to open (with one, it opens it: /w/acme below).
+  // `/` with no workspace to open (with one, it opens it: /w/acme below): an organization admin's link to Workspaces.
   {
     path: "/",
     ready: "Krishiv Console",
-    controls: 0,
+    controls: 1,
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },
   { path: "/login", ready: "Sign in", controls: 4 },
@@ -76,13 +76,13 @@ const PAGES: {
     overrides: { "GET /api/v1/auth/setup/r3c0": { json: { ...setupLink(), kind: "recover" } } },
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
-  { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
+  { path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal", controls: 2 },
   {
     path: "/authorize?response_type=code&client_id=c1",
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Home", controls: 20 },
+  { path: "/w/acme", ready: "Home", controls: 22 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   ...(ONBOARDING_SERVED
     ? [
@@ -112,7 +112,7 @@ const PAGES: {
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 27 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 20 : 19 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
@@ -132,9 +132,9 @@ const PAGES: {
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 25 }]
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
-  { path: "/w/acme/monitoring", ready: "Monitoring", controls: 18, overrides: MONITORING_OVERRIDES },
+  { path: "/w/acme/monitoring", ready: "Monitoring", controls: 19, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
-  { path: "/me", ready: "My profile", controls: 21 },
+  { path: "/me", ready: "My profile", controls: 23 },
   { path: "/org/people", ready: "People", controls: 31 },
   { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 25 },
   { path: "/org/teams", ready: "Teams", controls: 23 },
@@ -144,7 +144,7 @@ const PAGES: {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 29,
+    controls: 30,
   },
   { path: "/org/agents", ready: "Agents", controls: 25 },
   { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 25 },
@@ -165,7 +165,7 @@ const PAGES: {
     controls: 1,
     overrides: { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } },
   },
-  { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 23 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
   { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {

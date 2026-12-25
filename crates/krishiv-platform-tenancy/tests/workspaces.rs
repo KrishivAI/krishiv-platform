@@ -3,8 +3,10 @@
 //! The workspace lifecycle through the frame on a real Postgres (`tenancy.md` section 9: names, delete and
 //! restore, visibility). The caller is inserted as the authentication layer would insert it.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -19,6 +21,8 @@ use krishiv_platform_identity::tenancy::{
     ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
     WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
 };
+use krishiv_platform_sandbox_backend::{AllowedHost, Isolation};
+use krishiv_platform_tenancy::sandbox_settings::{SandboxSettings, sandbox_settings};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
@@ -705,6 +709,71 @@ async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
         )
         .await?;
     assert_eq!(by_name.body["value"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let unset = sandbox_settings(&f.db.store, f.org, ws).await?;
+    assert_eq!(
+        unset,
+        SandboxSettings {
+            internet: true,
+            hosts: BTreeSet::new(),
+            min_isolation: None,
+            session_idle: Duration::from_secs(3_600),
+        }
+    );
+    for (key, value) in [
+        ("kernel_internet", json!(false)),
+        (
+            "kernel_internet.hosts",
+            json!(["pypi.org", "db.example:5432"]),
+        ),
+        ("sandbox.min_isolation", json!("microvm")),
+        ("sandbox.idle_limits", json!({"session": 600})),
+    ] {
+        let put = f
+            .call(
+                f.admin,
+                "PUT",
+                &setting(ws, key),
+                Some(json!({ "value": value })),
+                None,
+            )
+            .await?;
+        assert_eq!(put.status, StatusCode::OK, "{key}");
+    }
+    let refused = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(ws, "kernel_internet.hosts"),
+            Some(json!({"value": ["10.0.0.1"]})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        sandbox_settings(&f.db.store, f.org, ws).await?,
+        SandboxSettings {
+            internet: false,
+            hosts: BTreeSet::from([
+                AllowedHost::web("pypi.org"),
+                AllowedHost {
+                    name: "db.example".to_owned(),
+                    port: Some(5432),
+                },
+            ]),
+            min_isolation: Some(Isolation::Microvm),
+            session_idle: Duration::from_secs(600),
+        }
+    );
+    // Another workspace has its own.
+    let other = f.create_active("other").await?;
+    assert_eq!(sandbox_settings(&f.db.store, f.org, other).await?, unset);
     Ok(())
 }
 

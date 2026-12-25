@@ -121,15 +121,15 @@ pub enum Refusal {
     },
 }
 
-/// Checks `batch` from the member whose compute is `compute_id`, against the stored position (`None` before the
-/// member's first batch) and the window.
+/// Checks `batch` from the member whose compute has the names `compute_names` (any of them is the caller's), against
+/// the stored position (`None` before the member's first batch) and the window.
 ///
 /// # Errors
 /// [`Refusal`] when nothing of the batch may be written.
 pub fn prepare(
     batch: IngestBatch,
     stored: Option<Position>,
-    compute_id: &str,
+    compute_names: &[&str],
     window: Window,
 ) -> Result<Prepared, Refusal> {
     let mut counts = IngestCounts::default();
@@ -156,7 +156,7 @@ pub fn prepare(
                 continue;
             }
         };
-        if let Some(named) = other_compute(&event, compute_id) {
+        if let Some(named) = other_compute(&event, compute_names) {
             return Err(Refusal::OtherMember {
                 at,
                 named: named.to_owned(),
@@ -202,9 +202,9 @@ fn count_unread(
     }
 }
 
-/// The compute an event names when it is not `compute_id`: its query's, or its usage record's.
-fn other_compute<'e>(event: &'e QueryEvent, compute_id: &str) -> Option<&'e str> {
-    if event.query.compute_id != compute_id {
+/// The compute an event names when it is none of `compute_names`: its query's, or its usage record's.
+fn other_compute<'e>(event: &'e QueryEvent, compute_names: &[&str]) -> Option<&'e str> {
+    if !compute_names.contains(&event.query.compute_id.as_str()) {
         return Some(&event.query.compute_id);
     }
     let usage = match &event.body {
@@ -213,7 +213,8 @@ fn other_compute<'e>(event: &'e QueryEvent, compute_id: &str) -> Option<&'e str>
         }
         Body::Submitted { .. } | Body::Queued | Body::Started { .. } => return None,
     };
-    (usage.compute_id != compute_id).then_some(usage.compute_id.as_str())
+    let named = usage.compute_id.as_str();
+    (!compute_names.contains(&named)).then_some(named)
 }
 
 /// The UTC day of an event time; `None` when the time is out of range.

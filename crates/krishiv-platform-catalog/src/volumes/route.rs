@@ -717,8 +717,11 @@ pub(crate) fn field_path_refusal(field: &str, error: &VolumePathError) -> ApiErr
 
 /// A store's or the driver's failure, without its text.
 pub(crate) fn failed(error: impl Into<StoreError>) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.")
-        .with_cause(store_cause(&error.into()))
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(store_cause(&error.into()))
 }
 
 /// Mounts [`entries`] on `router`, answered from `files`. The router needs the access check.
