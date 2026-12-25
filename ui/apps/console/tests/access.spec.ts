@@ -448,10 +448,10 @@ test("Back to another object shows that object's name and grants", async ({ page
   });
   await page.getByRole("link", { name: "another object" }).click();
   await expect(field).toHaveValue("table/main.ops.none");
-  await expect(page.getByText("There is no object table/main.ops.none, or you cannot see it.")).toBeVisible();
+  await expect(page.getByText("There is no table main.ops.none, or you cannot see it.")).toBeVisible();
   await page.goBack();
   await expect(field).toHaveValue(OBJECT);
-  await expect(page.getByText("There is no object table/main.ops.none")).toHaveCount(0);
+  await expect(page.getByText("There is no table main.ops.none")).toHaveCount(0);
 });
 
 test("an object that is not there is said so", async ({ page }) => {
