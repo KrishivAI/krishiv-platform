@@ -98,14 +98,18 @@ pub(crate) fn loops(
         metrics: Arc::clone(metrics),
         logs,
     };
-    Loops::new(
-        copy,
-        store.clone(),
-        Arc::new(JobPlacement::new(computes.clone(), Arc::clone(clock))),
-        vec![Arc::new(runner)],
-        observe(),
-        Arc::clone(metrics),
-    )
+    Loops {
+        // Without it, no file trigger of a saved job would ever fire.
+        volumes: Arc::new(crate::JobVolumes::new(store.clone())),
+        ..Loops::new(
+            copy,
+            store.clone(),
+            Arc::new(JobPlacement::new(computes.clone(), Arc::clone(clock))),
+            vec![Arc::new(runner)],
+            observe(),
+            Arc::clone(metrics),
+        )
+    }
 }
 
 /// Logs what failed. A pass that did its work says nothing; the metrics count it.

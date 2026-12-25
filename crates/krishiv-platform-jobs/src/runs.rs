@@ -285,7 +285,8 @@ fn optional_time(micros: Option<i64>) -> Result<Option<String>, ApiError> {
 
 /// `trigger_ref` with the number of its files in place of their paths.
 fn numbered(mut referred: crate::api::TriggerRef) -> crate::api::TriggerRef {
-    if !referred.files.is_empty() {
+    // Files past the named ones, or none named at all, are only in `more`; run ends are not files.
+    if referred.runs.is_empty() {
         referred.file_count = referred.files.len() as u64 + referred.more;
         referred.files.clear();
     }
@@ -942,6 +943,12 @@ impl Jobs {
                 .await
                 .map_err(sql_error)?;
         tx.rollback().await.map_err(store_error)?;
+        // The count is taken again from this read: a file may have joined the queued run since the first one, and the
+        // count and the paths must agree.
+        found.trigger_ref = stored
+            .clone()
+            .and_then(|s| serde_json::from_value(s).ok())
+            .map(numbered);
         // The paths, for who may read the volume.
         let volume = stored
             .as_ref()

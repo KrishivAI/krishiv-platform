@@ -415,14 +415,6 @@ impl Loops {
             if reap {
                 let pass = reaper.pass(free).await;
                 (self.observe)(Report::Reaper(&pass));
-                match waiting(&self.store).await {
-                    Ok(by_reason) => self.metrics.job_runs_waiting(by_reason),
-                    Err(e) => (self.observe)(Report::Waiting(&e)),
-                }
-                match feed::lag(&self.store).await {
-                    Ok(behind) => self.metrics.job_trigger_lag(behind),
-                    Err(e) => (self.observe)(Report::Lag(&e)),
-                }
                 for taken in pass.taken {
                     match taken {
                         Taken::Watch { claim, .. } => self.run(&mut running, claim),
@@ -433,6 +425,10 @@ impl Loops {
                 match waiting(&self.store).await {
                     Ok(by_reason) => self.metrics.job_runs_waiting(by_reason),
                     Err(e) => (self.observe)(Report::Waiting(&e)),
+                }
+                match feed::lag(&self.store).await {
+                    Ok(behind) => self.metrics.job_trigger_lag(behind),
+                    Err(e) => (self.observe)(Report::Lag(&e)),
                 }
             } else {
                 let pass = match database_now(&self.store).await {
