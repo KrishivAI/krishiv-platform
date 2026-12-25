@@ -63,6 +63,7 @@ async function menuOf(page: Page, name: string) {
 }
 
 test("branch a table from its page, then discard the branch", async ({ page }) => {
+  test.slow(); // the form, the menu and the dialog are each measured at every size
   const state = { items: [DEV] as object[] };
   const stubs = await open(page, "/w/acme/catalog/main/sales/order?tab=branches", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {

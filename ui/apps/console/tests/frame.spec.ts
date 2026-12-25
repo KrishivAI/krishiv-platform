@@ -750,14 +750,20 @@ test("an action that answers 404 keeps its own words, not the later-release text
 test("Access, Settings and Queries render and ask the server for themselves when the capability read answers 404", async ({
   page,
 }) => {
-  await stubApi(page, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED });
+  const report = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities";
+  const stubs = await stubApi(page, { [`GET ${report}`]: NOT_SERVED });
   for (const path of ["access", "settings", "queries"]) {
+    const before = stubs.sent.length;
     await page.goto(`/w/acme/${path}`);
     await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
     await expect(page.getByText("Coming in a later release")).toHaveCount(0);
+    // The page settles: a failed report is not asked for again and again.
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await stubs.idle();
+    expect(stubs.sent.slice(before).filter((s) => s.path === report).length, path).toBeLessThanOrEqual(3);
   }
 });
 

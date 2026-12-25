@@ -36,7 +36,9 @@
     actions?: Snippet;
   } = $props();
 
-  const caps = createQuery(() => capabilitiesQuery(ws));
+  // Never a second try of a failed read from here: a page that waits for the same report would take this head away
+  // while it is asked again, bring it back when it fails, and so ask without end.
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
   const pages = $derived(
     shownMenu(isNotServed(caps.error) ? undefined : (caps.data?.menu ?? [])).find((e) => e.id === entry)?.pages ?? [],
   );

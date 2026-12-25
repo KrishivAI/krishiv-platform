@@ -408,8 +408,9 @@ test.describe("Recently deleted filters", () => {
   test("a failed Show more keeps the rows, and Retry reads only the next page", async ({ page }) => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
-    await open(page, "/w/acme/catalog/__deleted");
-    // The first load's reads have landed before the route counts reads, so only the reload's reads are counted.
+    const stubs = await open(page, "/w/acme/catalog/__deleted");
+    // The first load's read is sent and has landed before the route counts reads: only the reload's are counted.
+    await expect.poll(() => droppedCalls(stubs).length).toBe(1);
     await page.waitForLoadState("networkidle");
     const tokens: (string | null)[] = [];
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
