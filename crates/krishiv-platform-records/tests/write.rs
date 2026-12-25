@@ -429,7 +429,8 @@ async fn statement(
 ) -> Result<Uuid, Box<dyn Error>> {
     let owner = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO principals (org_id, id, kind, name) VALUES ($1, $2, 'person', 'Asha')",
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
     )
     .bind(f.member.org_id)
     .bind(owner)

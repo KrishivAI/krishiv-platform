@@ -18,7 +18,7 @@
 //!
 //! **A query the platform submitted** (a console, MCP or load statement, a job's statement): the engine's events name
 //! the engine's own session and the bare id of the user, while the platform's rows name the session `platformd` chose
-//! and the principal as `usr_…` or `sp_…`. [`submitted_by_platform`] finds the statement or the job attempt by the
+//! and the principal as `usr_…` or `sp_…`. `submitted_by_platform` finds the statement or the job attempt by the
 //! query id the platform gave, and the record is then written under the platform's session, principal, name and kind,
 //! so the two sides share one row. `delegated_by` is `platformd`'s own service identity there, not an actor, and is
 //! left out. A record whose statement is gone (expired) keeps the engine's names.
@@ -92,7 +92,7 @@ pub struct Member {
     pub org_id: Uuid,
     /// The compute's workspace.
     pub workspace_id: Uuid,
-    /// The compute, as its rows hold it: the bare UUID. The engine's events name it by [`Member::engine_name`].
+    /// The compute, as its rows hold it: the bare UUID. The engine's events name it by `Member::engine_name`.
     pub compute_id: String,
     /// The member.
     pub member_id: String,
