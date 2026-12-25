@@ -18,6 +18,7 @@ use tokio::runtime::Handle;
 
 use super::dump::{pg_env, row_counts};
 use super::worker::database;
+use crate::log_text::log_error;
 use crate::serve::ServeError;
 
 /// The `pg_restore` to run; without it the one on the path. It must be of the server's major version.
@@ -106,7 +107,7 @@ pub(super) async fn load<V: Vault + Send + 'static>(
         Err(e) => {
             // What went wrong with the backup is what the reader needs, also when the child could not be ended.
             if let Err(error) = child.kill().await {
-                tracing::warn!(%error, "pg_restore was not ended");
+                log_error("restore.not_ended", None, &error);
             }
             return Err(ServeError::Config(e.to_string()));
         }
