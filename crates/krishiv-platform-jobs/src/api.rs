@@ -246,6 +246,12 @@ pub struct Run {
     pub started_at: Option<String>,
     /// When it ended.
     pub ended_at: Option<String>,
+    /// What the run's computes cost, at today's rates, in the smallest unit of the operator's currency: its job
+    /// compute's whole running time, and its queries' share of other computes. It grows until the usage hours are
+    /// final. `None` while a size that ran has no rate, while nothing is charged to the run yet, once its usage hours
+    /// are gone (35 days after it was queued), and in the answer of a change (only `GET /runs` and `GET /runs/{run}`
+    /// work it out).
+    pub cost: Option<i64>,
 }
 
 /// One attempt in `GET /runs/{run}/tasks`.

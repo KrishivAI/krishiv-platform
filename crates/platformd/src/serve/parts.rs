@@ -51,7 +51,7 @@ use super::listeners::browser_origin;
 use super::routes::{frame_routes, identity_routes};
 use super::{
     AUTHORITY_DIR, CONSOLE_FILES, RELEASE, SAMPLES_DIR, ServeConfig, ServeError, log, rp_id,
-    sign_in_host,
+    sign_in_host, size_rates,
 };
 use crate::access_mount::access_routes;
 use crate::computes_mount::SetupComputes;
@@ -170,7 +170,8 @@ pub(super) fn job_routes(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
-    );
+    )
+    .rates(size_rates());
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
     let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.

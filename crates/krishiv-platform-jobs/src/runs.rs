@@ -318,6 +318,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         queued_at: time_text(queued)?,
         started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
         ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
+        cost: None,
     };
     Ok((run, queued))
 }
@@ -815,10 +816,12 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let rows = sql.fetch_all(&mut *tx).await.map_err(sql_error)?;
-        tx.rollback().await.map_err(store_error)?;
         let mut runs = rows.iter().map(run_of).collect::<Result<Vec<_>, _>>()?;
         let more = runs.len() > room(size);
         runs.truncate(room(size));
+        self.add_costs(&mut tx, runs.iter_mut().map(|(run, queued)| (run, *queued)))
+            .await?;
+        tx.rollback().await.map_err(store_error)?;
         let token = runs.last().filter(|_| more).and_then(|(run, queued)| {
             let id = run.id.parse::<RunId>().ok()?;
             Some(encode(
@@ -890,7 +893,15 @@ impl Jobs {
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let found = self.readable_run(&mut tx, &caller, ws, run).await?;
+        let mut found = self.readable_run(&mut tx, &caller, ws, run).await?;
+        // A run that is read is one this release parses the time of.
+        let queued = found
+            .queued_at
+            .parse::<jiff::Timestamp>()
+            .map_err(|_| internal("a stored time is out of range"))?
+            .as_microsecond();
+        self.add_costs(&mut tx, std::iter::once((&mut found, queued)))
+            .await?;
         tx.rollback().await.map_err(store_error)?;
         Ok(found)
     }

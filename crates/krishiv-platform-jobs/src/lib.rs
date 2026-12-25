@@ -12,6 +12,7 @@
 
 pub mod api;
 pub mod charge;
+mod cost;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
