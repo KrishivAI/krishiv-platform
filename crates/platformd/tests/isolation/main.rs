@@ -456,6 +456,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
+            "INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
+             VALUES ($1, $2, $4, current_date, 1)",
+            vec![table],
+        ),
+        (
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],

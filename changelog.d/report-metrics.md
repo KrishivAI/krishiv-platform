@@ -1,0 +1,2 @@
+- Added: the Iceberg REST catalog takes scan reports (`reportMetrics`): the number of data and delete files, the bytes, the skipped files and the planning time of a table's scans, added up for each day and kept 90 days.
+- Upgrade: a migration adds the `table_scan_stats` table; no action is needed.
