@@ -13,18 +13,16 @@
   import { retryKey } from "#lib/api/retry-key.ts";
   import * as m from "#lib/i18n/gen/backups.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
-  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import BackupCommand from "#lib/org/BackupCommand.svelte";
-  import BackupList from "#lib/org/BackupList.svelte";
   import BackupRefusal from "#lib/org/BackupRefusal.svelte";
   import BackupScheduleForm from "#lib/org/BackupScheduleForm.svelte";
-  import { backupsQuery, restoreCommands, scheduleQuery, SET_UP_COMMAND, whenText } from "#lib/org/backups.ts";
+  import { backupsQuery, scheduleQuery, SET_UP_COMMAND } from "#lib/org/backups.ts";
   import "#lib/org/backups.css";
   import "#lib/settings/settings.css";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
-  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
@@ -37,7 +35,9 @@
   const backups = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const newest = $derived(backups.find((b) => b.state === "complete"));
   const tab = $derived(page.url.searchParams.get("tab") === "restore" ? "restore" : "backups");
-  const commands = $derived(restoreCommands(newest?.id));
+
+  const table = () => import("#lib/org/BackupList.svelte");
+  const restore = () => import("#lib/org/BackupRestore.svelte");
 
   let refusal = $state<{ text: string; hint?: string } | undefined>();
   let asked = $state(false);
@@ -124,7 +124,9 @@
             <p class="muted">{m.setUp()}</p>
             <BackupCommand command={SET_UP_COMMAND} label={m.copySetUp()} />
           {:else}
-            <BackupList {backups} />
+            <Lazy load={table} loading={Loading}>
+              {#snippet children(List)}<List {backups} />{/snippet}
+            </Lazy>
             <More {list} label={m.more()} />
           {/if}
         </section>
@@ -133,33 +135,8 @@
   </div>
 
   {#if tab === "restore"}
-    <section class="k-panel s-form" aria-labelledby="{id}-r">
-      <div class="k-panel-head">
-        <h2 id="{id}-r">{m.restore()}</h2>
-        <HelpTip topic={m.restore()} help={m.restoreHelp()} />
-      </div>
-      <div class="k-panel-body stack">
-        <div class="k-callout k-callout--warn">
-          <Icon name="warn" />
-          <div class="bk-warn">
-            <p>{m.restoreLoses()}</p>
-            <p>{m.restoreKit()}</p>
-          </div>
-        </div>
-        {#if list.isPending}
-          <Loading lines={4} />
-        {:else if !list.data}
-          <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-        {:else}
-          <p>{m.restoreTry()}</p>
-          <BackupCommand command={commands.attempt} label={m.copyTry()} />
-          <p>{m.restoreRun()}</p>
-          <BackupCommand command={commands.run} label={m.copyRun()} />
-          <p class="muted">
-            {newest ? m.restoreNewest({ time: whenText(newest.requested_at, locale(), timeZone()) }) : m.restoreNone()}
-          </p>
-        {/if}
-      </div>
-    </section>
+    <Lazy load={restore} loading={Loading}>
+      {#snippet children(Restore)}<Restore {list} {newest} />{/snippet}
+    </Lazy>
   {/if}
 </div>
