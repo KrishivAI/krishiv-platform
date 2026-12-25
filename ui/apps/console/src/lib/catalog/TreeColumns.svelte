@@ -9,6 +9,7 @@
   import SupportId from "#lib/states/SupportId.svelte";
   import { quotePart } from "./names.ts";
   import { objectQuery } from "./queries.ts";
+  import TreeNote from "./TreeNote.svelte";
   import TreeRow from "./TreeRow.svelte";
 
   let { ws, id, onInsert }: { ws: string; id: string; onInsert: (text: string) => void } = $props();
@@ -21,13 +22,13 @@
 {#if object.isPending}
   <li class="k-tree-note" role="none">{m.treeLoading()}</li>
 {:else if object.isError}
-  <li class="k-tree-note err" role="none">
+  <TreeNote key={`n:o:${id}`} level={4} error>
     {m.treeError()}
     <button type="button" class="k-btn k-btn--sm k-btn--ghost" onclick={() => object.refetch()}>{m.treeRetry()}</button>
     {#if supportId}<SupportId id={supportId} />{/if}
-  </li>
+  </TreeNote>
 {:else if columns.length === 0}
-  <li class="k-tree-note" role="none">{m.treeEmpty()}</li>
+  <li class="k-tree-note" role="none">{m.treeNoColumns()}</li>
 {:else}
   {#each columns as col (col.name)}
     <TreeRow
@@ -37,6 +38,7 @@
       insert={quotePart(col.name)}
       type={col.type}
       note={col.masked ? m.columnMasked() : undefined}
+      noteTitle={m.columnMaskedTitle()}
       {onInsert}
     />
   {/each}

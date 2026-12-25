@@ -15,7 +15,7 @@ export const stateFailedRestarting = (): string => msg("compute-state", "stateFa
 export const stateFailed = (): string => msg("compute-state", "stateFailed", "Failed");
 export const stateStopped = (): string => msg("compute-state", "stateStopped", "Stopped");
 export const credits = (values: { count: number }): string => plural("compute-state", "credits", {"one":"{count} credit","other":"{count} credits"} as { other: string }, values);
-export const pickerLabel = (values: { name: string | number; meta: string | number }): string => msg("compute-state", "pickerLabel", "{name} {meta}. Change compute", values);
+export const pickerLabel = (values: { name: string | number; meta: string | number }): string => msg("compute-state", "pickerLabel", "Compute: {name}, {meta}. Change compute", values);
 export const pickerHeading = (): string => msg("compute-state", "pickerHeading", "Computes you may use");
 export const pickerPrice = (values: { price: string | number }): string => msg("compute-state", "pickerPrice", "{price} an hour", values);
 export const pickerManage = (): string => msg("compute-state", "pickerManage", "Manage computes");

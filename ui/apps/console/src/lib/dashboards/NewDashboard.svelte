@@ -96,7 +96,7 @@
         {#if bad}<span class="k-field-msg" role="alert">{e.problemName()}</span>{/if}
         {#if taken}<span class="k-field-msg" role="alert">{e.nameTaken()}</span>{/if}
       </div>
-      {#if create.isError && !taken}<ErrorState error={create.error} plain />{/if}
+      {#if create.isError && !taken}<ErrorState error={create.error} />{/if}
     </div>
     <footer>
       <button type="button" class="k-btn" onclick={() => (open = false)}>{e.cancel()}</button>
