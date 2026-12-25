@@ -241,7 +241,7 @@ const PAGES: Screen[] = [
     overrides: DROPPED_PAGE,
   },
   ...(TABLE_LOADS_SERVED
-    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
     : []),
   {
     name: "catalog-connect",

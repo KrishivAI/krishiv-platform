@@ -4,18 +4,18 @@ description: "Load a CSV, JSON or Parquet file from a volume into a new table, o
 
 # Load data
 
-## Table from a file
+## Load a file into a table
 
-> **Draft.** The console's **Table from a file** page is written, but the `platformd` binary does not serve the load
+> **Draft.** The console's **Load data** page is written, but the `platformd` binary does not serve the load
 > behind it yet, and nothing yet lets you create a volume to hold the file. Until then the console does not offer the
 > page.
 
-**Table from a file** takes one CSV, JSON or Parquet file from a volume and makes a table of it, in three steps: the
-file, its columns, and where the rows go. To add the rows to a table that exists, see [Appends](#appends).
+**Load data** takes one CSV, JSON or Parquet file from a volume and makes a table of it. You choose the file, and then
+check its rows and load it on one page. To add the rows to a table that exists, see [Appends](#appends).
 
 There are two ways to start:
 
-- Choose **+ New**, then **Table from a file**.
+- Choose **+ New**, then **Load data**.
 - In a volume, choose **Load into a table** next to a file. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
   `.jsonl`, `.ndjson`, `.parquet` or `.pq` have it.
 
@@ -30,7 +30,7 @@ There are two ways to start:
 
 The [access model](../reference/identity/access.md#what-a-statement-may-do) explains roles, verbs and grants.
 
-### 1. The file
+### 1. Choose the file
 
 Type the volume's full name, for example `main.raw.landing`. Then do one of these:
 
@@ -43,13 +43,15 @@ Type the volume's full name, for example `main.raw.landing`. Then do one of thes
 The console then reads the file's first 1,000 rows at once, on the compute chosen at the top of the console. So choose
 the compute first. If it is stopped, the read starts it, and it is billed while it runs.
 
-**Load into a table** in a volume opens the second step with that file. Nothing is read until you choose **Read the
-first 1,000 rows**.
+**Load into a table** in a volume opens the page with that file already chosen. Nothing is read until you choose **Read
+the first 1,000 rows**.
 
-### 2. The columns
+### 2. Check the data
 
-The console guesses from the file's name how to read it. Change what is wrong, then choose **Read again with these
-options**:
+**Preview** shows up to 50 of the rows, with the type of each column under its name. No table is written yet.
+
+The console guesses from the file's name how to read it. If the preview looks wrong, choose **Change columns**, change
+the options, and then choose **Read again with these options**:
 
 | Format | Options |
 |---|---|
@@ -59,8 +61,7 @@ options**:
 
 If the read fails, the console shows why. Correct the cause and read the file again.
 
-The console shows up to 50 of the rows, with a type above each column that you can change. No table is written in this
-step.
+**Change columns** also lets you choose another type for a column. Choose **Done** when the preview is right.
 
 For a column of text, the console proposes another type when at least 95% of the values that are not empty fit it. Some
 columns that look like numbers stay text, because a number would lose part of what is written: codes with leading
@@ -86,11 +87,14 @@ If some of the rows read do not fit a column's type, the console shows an exampl
 The types are checked against the rows that were read, and the whole file only when it is loaded. If a value further
 down does not fit a column whose type you did not choose to keep, the load stops.
 
-### 3. Where the rows go
+### 3. Load
 
-Check the catalog, schema and table, which the console fills in from the volume and the file's name. Keep **Create a new
-table**, read **What will be loaded**, and choose **Create the table**. When the load is done, the console opens the new
-table.
+Under **Where it goes**, check the catalog, schema and table, which the console fills in from the volume and the file's
+name. Keep **Create a new table**. **Before you start** sums up the load: the file, the table, how many columns are
+loaded, and the compute it runs on. Then choose **Create the table**.
+
+When the load is done, **After the load** offers what usually comes next: **Query the table**, **Open the table**,
+**Give access** and **Load another file**.
 
 A table that has the name already is not replaced. Choose another name, or [add the rows to it](#appends).
 
@@ -107,10 +111,10 @@ The load takes the file as it was when you read it. If someone changes the file 
 
 ## Appends
 
-> **Draft.** Adding a file's rows to a table is part of **Table from a file**, and waits for the same two things.
+> **Draft.** Adding a file's rows to a table is part of **Load data**, and waits for the same two things.
 
-To add a file's rows to a table that exists, go through the same steps. In the third step, name the table, choose **Add
-the rows to an existing table**, and then **Add the rows**. You need `WRITE` on the table.
+To add a file's rows to a table that exists, go through the same steps. Under **Where it goes**, name the table and
+choose **Add the rows to an existing table**. Then choose **Add the rows**. You need `WRITE` on the table.
 `CREATE TABLE` on its schema is not needed.
 
 - **Columns are matched by name**, not by their order in the file.

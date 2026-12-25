@@ -41,8 +41,10 @@
   afterNavigate(() => dialog?.close());
 </script>
 
-{#if beside.current}
-  <div class="ex">
+<!-- The page is rendered in one place at every width: rendered per branch, a turned tablet or a resized window would
+     build it again and lose what was typed in it. -->
+<div class={{ ex: beside.current }}>
+  {#if beside.current}
     <div class="side">
       <div class="field">
         <Lazy load={search}>{#snippet children(CatalogSearch)}<CatalogSearch {ws} />{/snippet}</Lazy>
@@ -51,10 +53,7 @@
         {#snippet children(CatalogTree)}<CatalogTree {ws} {at} {kind} />{/snippet}
       </Lazy>
     </div>
-    <div class="page">{@render children()}</div>
-  </div>
-{:else}
-  {#if drawer.current}
+  {:else if drawer.current}
     <div class="bar">
       <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => (open = true)}>
         <Icon name="db" />{m.browse()}
@@ -77,8 +76,8 @@
       </dialog>
     {/if}
   {/if}
-  {@render children()}
-{/if}
+  <div class="page">{@render children()}</div>
+</div>
 
 <style>
   .ex {

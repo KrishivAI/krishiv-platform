@@ -27,7 +27,7 @@ export const newFile = (): string => msg("frame", "newFile", "File");
 export const newJob = (): string => msg("frame", "newJob", "Job");
 export const newPipeline = (): string => msg("frame", "newPipeline", "Pipeline");
 export const newCompute = (): string => msg("frame", "newCompute", "Compute");
-export const newTable = (): string => msg("frame", "newTable", "Table from a file");
+export const newTable = (): string => msg("frame", "newTable", "Load data");
 export const newIngest = (): string => msg("frame", "newIngest", "Load data");
 export const newCatalog = (): string => msg("frame", "newCatalog", "Catalog");
 export const newConnection = (): string => msg("frame", "newConnection", "Connection");

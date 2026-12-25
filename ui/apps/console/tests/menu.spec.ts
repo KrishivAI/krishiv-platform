@@ -67,7 +67,7 @@ test("n opens New; the arrows walk it, Escape gives the focus back, Enter opens 
   await expect(items).toHaveText([
     "Query",
     "Dashboard",
-    ...(TABLE_LOADS_SERVED ? ["Table from a file"] : []),
+    ...(TABLE_LOADS_SERVED ? ["Load data"] : []),
     "Connection",
     "Alert",
     "Compute",

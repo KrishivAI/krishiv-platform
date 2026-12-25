@@ -69,7 +69,7 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
-  // Table from a file: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
+  // Load data: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
   "WR1-e2": ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
   "CR1-S handlers": [
@@ -198,7 +198,7 @@ describe("the routes the console calls", () => {
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
-  it("lead to Table from a file exactly when the server loads one", () => {
+  it("lead to Load data exactly when the server loads one", () => {
     const routes = ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"];
     expect(routes.filter((c) => !called.has(c))).toEqual([]);
     expect(TABLE_LOADS_SERVED).toBe(routes.every((c) => served.has(c)));
