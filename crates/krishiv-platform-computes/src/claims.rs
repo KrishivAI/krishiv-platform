@@ -551,7 +551,7 @@ async fn read_users(tx: &mut CrossOrgTx) -> Result<UsersRead, StoreError> {
     Ok((held, last_holder, waiters))
 }
 
-async fn hold(tx: &mut CrossOrgTx, key: Option<&ComputeKey>) -> Result<(), StoreError> {
+pub(crate) async fn hold(tx: &mut CrossOrgTx, key: Option<&ComputeKey>) -> Result<(), StoreError> {
     let org = key.map(|k| k.org_id.to_string()).unwrap_or_default();
     let ws = key.map(|k| k.workspace_id.to_string()).unwrap_or_default();
     sqlx::query!(

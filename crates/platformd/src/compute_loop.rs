@@ -16,6 +16,9 @@
 //! tried again. Beside the executor the signer's key is replaced on its schedule; a failure there is logged and tried
 //! again, and the loop goes on with the key it has.
 //!
+//! Also beside it runs the orphan sweep ([`Sweeper`]): what the backend still holds for members that are over, or
+//! that no row knows, is removed, at the start and every five minutes.
+//!
 //! With an engine that takes the catalog settings ([`LOCAL_ENGINE_CATALOGS`]), the compute-internal listener and
 //! the managed storage root ([`crate::managed::STORAGE_ROOT`]), a member declares its workspace's live catalogs ([`PlatformSpecs::with_catalogs`], `catalog_wiring`): the
 //! Iceberg root it reaches the listener at and its workspace's folder. Without any of the three it declares none
@@ -41,6 +44,7 @@ use krishiv_platform_compute_kubernetes::cluster::KubeApi;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::{ComputeBackend, EngineArtifact, InstallId, MemberId};
 use krishiv_platform_computes::local::{AdminProbe, LocalBackend, LocalConfig, ReadyProbe};
+use krishiv_platform_computes::orphans::{SweepError, Sweeper, Swept};
 use krishiv_platform_computes::pass::Executor;
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
@@ -454,7 +458,7 @@ pub(crate) async fn run(
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
-    let (certificate, backend) = loop {
+    let (certificate, install, backend) = loop {
         let started = match start(
             &store,
             &authority,
@@ -533,7 +537,7 @@ pub(crate) async fn run(
             ));
             let backend = backend.with_events_drain(collectors.clone());
             let executing = execute(
-                &store, &authority, &readers, &backend, &specs, &admission, &metrics, stop,
+                &store, &authority, &readers, &backend, install, &specs, &admission, &metrics, stop,
             );
             tokio::select! {
                 () = executing => {}
@@ -542,15 +546,16 @@ pub(crate) async fn run(
         }
         Backend::Kubernetes(backend) => {
             execute(
-                &store, &authority, &readers, &*backend, &specs, &admission, &metrics, stop,
+                &store, &authority, &readers, &*backend, install, &specs, &admission, &metrics,
+                stop,
             )
             .await
         }
     }
 }
 
-/// Serves the computes of `backend` until `stop`, starting no more at once than `admission` lets; `metrics` counts
-/// how long starts waited.
+/// Serves the computes of `backend` until `stop`, starting no more at once than `admission` lets, and sweeps the
+/// orphans it holds for `install`; `metrics` counts how long starts waited and the orphans left.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call site per backend, which hands over what `run` started"
@@ -560,6 +565,7 @@ async fn execute<B: ComputeBackend>(
     authority: &InstallAuthority,
     readers: &SignerReaders,
     backend: &B,
+    install: InstallId,
     specs: &PlatformSpecs,
     admission: &Admission,
     metrics: &Metrics,
@@ -598,9 +604,30 @@ async fn execute<B: ComputeBackend>(
             log_error("compute_pass_failed", None, e);
         }
     });
+    let mut sweeper = Sweeper::new(store, backend, install, Timestamp::now, metrics);
+    let sweeping = sweeper.serve(log_sweep);
     tokio::select! {
         () = serving => {}
         () = signer_keys(store, authority, readers).run() => {}
+        () = sweeping => {}
+    }
+}
+
+/// Logs what a sweep removed, and what it could not.
+fn log_sweep(sweep: &Result<Swept, SweepError>) {
+    match sweep {
+        Ok(swept) => {
+            for m in &swept.removed {
+                log("compute_orphan_removed", &format!("member {}", m.0));
+            }
+            for (m, e) in &swept.failed {
+                log(
+                    "compute_orphan_failed",
+                    &format!("member {}: {}", m.0, error_text(e)),
+                );
+            }
+        }
+        Err(e) => log_error("compute_sweep_failed", None, e),
     }
 }
 
@@ -643,8 +670,8 @@ enum Backend {
     Kubernetes(Box<KubernetesBackend<KubeApi, ServiceProbe>>),
 }
 
-/// What the executor needs: the program certificate and the opened backend.
-type Started = (Arc<StatementsCertificate>, Backend);
+/// What the executor needs: the program certificate, the install and the opened backend.
+type Started = (Arc<StatementsCertificate>, InstallId, Backend);
 
 /// One try of everything before the executor serves; `None` before `init`, an error (the reason, logged) to try
 /// again.
@@ -700,7 +727,7 @@ async fn start(
             )))
         }
     };
-    Ok(Some((certificate, backend)))
+    Ok(Some((certificate, install, backend)))
 }
 
 /// The program certificate, once the signer is made or read, its keys are in the database and `readers` have it; `None`
