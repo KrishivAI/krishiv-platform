@@ -21,6 +21,44 @@ class Accepted(TypedDict):
     state: NotRequired["SignInState"]
 
 
+class AccessRequest(TypedDict):
+    """A person's request for verbs on an object."""
+
+    created_at: Required[str]
+    decided_at: NotRequired[str]
+    decided_by: NotRequired["PrincipalRef"]
+    id: Required[str]
+    message: Required[str]
+    name: Required[str]
+    object: Required[str]
+    requester: Required["PrincipalRef"]
+    state: Required["AccessRequestState"]
+    verbs: Required[list[str]]
+    version: Required[int]
+
+
+class AccessRequestApprove(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/access-requests/{request}:approve`."""
+
+    verbs: Required[list[str]]
+
+
+class AccessRequestCreate(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/access-requests`."""
+
+    message: NotRequired[str]
+    object: Required[str]
+    verbs: Required[list[str]]
+
+
+class AccessRequestPage(TypedDict):
+    """`GET /api/v1/w/{ws}/access-requests`: one page."""
+
+    items: Required[list["AccessRequest"]]
+    next_page_token: NotRequired["PageToken"]
+    truncated: NotRequired[bool]
+
+
 class AddedPerson(TypedDict):
     """The answer of an add: the person and the invitation's code."""
 
@@ -201,6 +239,13 @@ class Attempt(TypedDict):
     task_kind: Required[str]
 
 
+class Attention(TypedDict):
+    """Something that needs an admin's attention."""
+
+    count: NotRequired[int]
+    kind: Required["AttentionKind"]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -226,6 +271,22 @@ AuditChange = TypedDict(
         "to": "NotRequired[Union[str, None]]",
     },
 )
+
+
+class AuditDigest(TypedDict):
+    """One digest."""
+
+    row_count: Required[int]
+    sha256: Required[str]
+
+
+class AuditDigestDay(TypedDict):
+    """The digests of one day."""
+
+    day: Required[str]
+    organization: Required["AuditDigest"]
+    previous_sha256: NotRequired[Union[str, None]]
+    workspaces: Required[list["WorkspaceAuditDigest"]]
 
 
 class AuditEntry(TypedDict):
@@ -2091,6 +2152,18 @@ class NotebookTicketRequest(TypedDict):
     take_over: NotRequired[Union[bool, None]]
 
 
+class Notice(TypedDict):
+    """A notice: a change that concerns the caller (`api.md` section 3)."""
+
+    created_at: Required[str]
+    dismissed_at: NotRequired[str]
+    id: Required["NoticeId"]
+    kind: Required[str]
+    subject_id: Required[str]
+    subject_kind: Required[str]
+    workspace: NotRequired["WorkspaceId"]
+
+
 class ObjectAuthor(TypedDict):
     """Who made an object or saved a version."""
 
@@ -2290,6 +2363,85 @@ class Organization(TypedDict):
     name: Required[str]
     region: Required[str]
     version: Required[int]
+
+
+class Overview(TypedDict):
+    """`GET /api/v1/org/overview`: the organization on one screen. A section whose module this install does not have is
+    absent, never empty."""
+
+    administrators: Required["OverviewAdministrators"]
+    attention: Required[list["Attention"]]
+    organization: Required["OverviewOrganization"]
+    people: Required["OverviewPeople"]
+    sign_in: Required["OverviewSignIn"]
+    system: NotRequired["OverviewSystem"]
+    workspaces: Required["OverviewWorkspaces"]
+
+
+class OverviewAdministrators(TypedDict):
+    """The overview's administrators."""
+
+    items: Required[list["PrincipalRef"]]
+    total: Required[int]
+
+
+class OverviewOrganization(TypedDict):
+    """The overview's organization."""
+
+    created_at: Required[str]
+    edition: Required["Edition"]
+    name: Required[str]
+    version: Required[str]
+
+
+class OverviewPeople(TypedDict):
+    """The overview's counts of people and of what acts for them."""
+
+    active: Required[int]
+    active_tokens: Required[int]
+    deactivated: Required[int]
+    invitations_expired: Required[int]
+    invitations_expiring: Required[int]
+    invited: Required[int]
+    needs_reset: Required[int]
+    service_principals: Required[int]
+    teams: Required[int]
+
+
+class OverviewProvider(TypedDict):
+    """An OIDC provider as the overview names it."""
+
+    enabled: Required[bool]
+    name: Required[str]
+
+
+class OverviewSignIn(TypedDict):
+    """The overview's sign-in section."""
+
+    methods: Required[str]
+    oidc_providers: Required[list["OverviewProvider"]]
+    oidc_providers_total: Required[int]
+
+
+class OverviewSystem(TypedDict):
+    """The overview's system section; `GET /api/v1/org/system/health` has the parts."""
+
+    state: Required["HealthState"]
+
+
+class OverviewWorkspace(TypedDict):
+    """A workspace as the overview names it."""
+
+    id: Required["WorkspaceId"]
+    name: Required[str]
+    state: Required["WorkspaceState"]
+
+
+class OverviewWorkspaces(TypedDict):
+    """The overview's workspaces."""
+
+    items: Required[list["OverviewWorkspace"]]
+    total: Required[int]
 
 
 class OwnedObject(TypedDict):
@@ -2763,7 +2915,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy", "access request", "notice"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3646,6 +3798,14 @@ class Workspace(TypedDict):
     version: Required[int]
 
 
+class WorkspaceAuditDigest(TypedDict):
+    """A workspace's digest."""
+
+    row_count: Required[int]
+    sha256: Required[str]
+    workspace_id: Required[str]
+
+
 class WorkspaceFlags(TypedDict):
     """The flags' values in a workspace."""
 
@@ -3657,6 +3817,31 @@ class WorkspaceNamed(TypedDict):
     workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case)."""
 
     name: Required[str]
+
+
+class WorkspaceQuota(TypedDict):
+    """One holder's quota in a workspace, or the workspace's default."""
+
+    holder: Required[str]
+    holder_kind: Required[Union[str, None]]
+    in_use: Required[Union[int, None]]
+    limit: Required[Union[int, None]]
+    quota: Required[str]
+    state: Required[Union[str, None]]
+    unit: Required[str]
+    version: Required[int]
+
+
+class WorkspaceQuotaValue(TypedDict):
+    """The body that sets a holder's limit, or the default."""
+
+    limit: Required[Union[int, None]]
+
+
+class WorkspaceQuotas(TypedDict):
+    """The quotas of a workspace that the caller sees."""
+
+    quotas: Required[list["WorkspaceQuota"]]
 
 
 class WorkspaceRole(TypedDict):
@@ -3676,6 +3861,8 @@ class WriteContextItem(TypedDict):
     source: Required[str]
     tables: NotRequired[list["TableId"]]
 
+AccessRequestState: TypeAlias = Union[Literal["open", "approved", "declined", "withdrawn"], str]
+
 AgentCredentialId: TypeAlias = str
 
 AgentOwnerKind: TypeAlias = Literal["person", "team"]
@@ -3683,6 +3870,8 @@ AgentOwnerKind: TypeAlias = Literal["person", "team"]
 AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
 
 AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
+
+AttentionKind: TypeAlias = Union[Literal["system", "single_administrator", "needs_reset", "invitations_expired", "invitations_expiring"], str]
 
 BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
 
@@ -3721,6 +3910,8 @@ CredentialId: TypeAlias = str
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
 
 CredentialsMode: TypeAlias = Literal["read", "write_files", "delete_files"]
+
+Edition: TypeAlias = Union[Literal["open", "enterprise", "cloud"], str]
 
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
 
@@ -3769,6 +3960,8 @@ LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 McpClientId: TypeAlias = str
 
 McpDataTools: TypeAlias = Union[Literal["on", "metadata_only", "off"], str]
+
+NoticeId: TypeAlias = str
 
 ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
 
@@ -3899,6 +4092,11 @@ __all__ = [
     "OPERATIONS",
     "AcceptInvitation",
     "Accepted",
+    "AccessRequest",
+    "AccessRequestApprove",
+    "AccessRequestCreate",
+    "AccessRequestPage",
+    "AccessRequestState",
     "AddedPerson",
     "AdmitAgent",
     "Agent",
@@ -3918,9 +4116,13 @@ __all__ = [
     "AlertRule",
     "AlertRuleChange",
     "Attempt",
+    "Attention",
+    "AttentionKind",
     "AuditActionInfo",
     "AuditActions",
     "AuditChange",
+    "AuditDigest",
+    "AuditDigestDay",
     "AuditEntry",
     "AuditFieldInfo",
     "AuditObject",
@@ -4048,6 +4250,7 @@ __all__ = [
     "DropAnswer",
     "DroppedList",
     "DroppedObject",
+    "Edition",
     "Effective",
     "Endpoints",
     "EndpointsNote",
@@ -4156,6 +4359,8 @@ __all__ = [
     "NotebookSession",
     "NotebookTicket",
     "NotebookTicketRequest",
+    "Notice",
+    "NoticeId",
     "ObjectAuthor",
     "ObjectDiff",
     "ObjectExport",
@@ -4186,6 +4391,15 @@ __all__ = [
     "OrgQuotaValues",
     "OrgQuotas",
     "Organization",
+    "Overview",
+    "OverviewAdministrators",
+    "OverviewOrganization",
+    "OverviewPeople",
+    "OverviewProvider",
+    "OverviewSignIn",
+    "OverviewSystem",
+    "OverviewWorkspace",
+    "OverviewWorkspaces",
     "OwnedObject",
     "PageToken",
     "Panel",
@@ -4377,9 +4591,13 @@ __all__ = [
     "WebhookDelivery",
     "WireState",
     "Workspace",
+    "WorkspaceAuditDigest",
     "WorkspaceFlags",
     "WorkspaceId",
     "WorkspaceNamed",
+    "WorkspaceQuota",
+    "WorkspaceQuotaValue",
+    "WorkspaceQuotas",
     "WorkspaceRole",
     "WorkspaceState",
     "WriteContextItem",
@@ -4398,6 +4616,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
+    "approve_access_request": ("POST", "/api/v1/w/{ws}/access-requests/{request}:approve"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
@@ -4410,6 +4629,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
+    "create_access_request": ("POST", "/api/v1/w/{ws}/access-requests"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
@@ -4445,6 +4665,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "declare_cost_tags": ("PUT", "/api/v1/org/cost-tags"),
+    "decline_access_request": ("POST", "/api/v1/w/{ws}/access-requests/{request}:decline"),
     "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
     "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
     "delete_alert": ("DELETE", "/api/v1/w/{ws}/alerts/{alert}"),
@@ -4480,6 +4701,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
+    "dismiss_my_notice": ("POST", "/api/v1/me/notices/{notice}:dismiss"),
     "dismiss_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:dismiss"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
@@ -4516,6 +4738,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
+    "get_install_audit_record": ("GET", "/api/v1/org/system/audit/{record}"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
     "get_limits": ("GET", "/api/v1/limits"),
@@ -4527,8 +4750,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_onboarding": ("GET", "/api/v1/w/{ws}/onboarding"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
+    "get_org_audit_digests": ("GET", "/api/v1/org/audit/digests/{day}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
+    "get_org_overview": ("GET", "/api/v1/org/overview"),
     "get_org_setting": ("GET", "/api/v1/org/settings/{key}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
@@ -4567,6 +4792,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
+    "list_access_requests": ("GET", "/api/v1/w/{ws}/access-requests"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
@@ -4601,6 +4827,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
     "list_members": ("GET", "/api/v1/w/{ws}/members"),
     "list_my_credentials": ("GET", "/api/v1/me/credentials"),
+    "list_my_notices": ("GET", "/api/v1/me/notices"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -4635,6 +4862,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
+    "list_workspace_quotas": ("GET", "/api/v1/w/{ws}/quotas"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
     "make_project_suffix": ("POST", "/api/v1/w/{ws}/projects:suffix"),
@@ -4684,6 +4912,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
+    "search_install_audit": ("GET", "/api/v1/org/system/audit"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_certification": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/certification"),
@@ -4692,6 +4921,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
+    "set_workspace_quota": ("PUT", "/api/v1/w/{ws}/quotas/{quota}/{holder}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
     "sign_in_oidc_begin": ("POST", "/api/v1/auth/oidc/{provider}:begin"),

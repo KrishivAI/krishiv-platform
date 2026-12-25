@@ -145,7 +145,7 @@ const PAGES: {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 30,
+    controls: 31,
   },
   { path: "/org/agents", ready: "Agents", controls: 26 },
   { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 26 },
