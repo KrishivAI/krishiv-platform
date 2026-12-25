@@ -70,6 +70,7 @@
   "connectionRegister": "[Régîštér á dátábášé wîth ît ·········]",
   "connections": "[Çöññéçtîöñš ···]",
   "external": "[Éxtérñál dátábášé ·····]",
+  "externalTag": "[Éxtérñál ··]",
   "dbRefresh": "[Réád thé lîštš ágáîñ ······]",
   "dbRefreshed": "[Lîštš réád ágáîñ át {when}. ·········]",
   "dbRefreshedRecently": "[Thé lîštš wéré réád ágáîñ át {when}. Å táblé mádé šîñçé théñ máý bé mîššîñg. Trý ágáîñ îñ á féw šéçöñdš. ········································]",

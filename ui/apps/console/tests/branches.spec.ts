@@ -78,8 +78,9 @@ test("branch a table from its page, then discard the branch", async ({ page }) =
 
   state.items = [DEV, FIX];
   const form = await newBranch(page);
-  await fitsEverywhere(page, form, { modal: true });
+  // Typed first: the form and what is in it stay while the window changes its size.
   await page.getByLabel("Branch name").fill("fix-42");
+  await fitsEverywhere(page, form, { modal: true });
   await page.getByLabel("Days to keep it").fill("2");
   await page.getByRole("button", { name: "Create branch" }).click();
   await expect(page.getByText("Branch fix-42 is ready.")).toBeVisible();
