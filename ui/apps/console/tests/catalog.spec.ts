@@ -632,9 +632,9 @@ test.describe("Catalog explorer and object pages", () => {
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form).toBeHidden();
     await expect(page.getByRole("status").filter({ hasText: "Deprecated." })).toHaveCount(1);
-    expect(stubs.sent.filter((s) => s.method === "PUT")).toMatchObject([
-      { path: CERTIFY_API, status: "deprecated", note: "Replaced. Use the new one." },
-    ]);
+    const puts = stubs.sent.filter((s) => s.method === "PUT");
+    expect(puts.map((s) => s.path)).toEqual([CERTIFY_API]);
+    expect(puts[0]?.request.postDataJSON()).toEqual({ status: "deprecated", note: "Replaced. Use the new one." });
   });
 
   test("the certify form fits every size, and Neither takes the mark off", async ({ page }) => {
