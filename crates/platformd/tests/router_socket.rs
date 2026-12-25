@@ -52,6 +52,7 @@ fn config(db: &TestDb, socket: &Path, router_uid: u32) -> Result<ServeConfig, Bo
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),

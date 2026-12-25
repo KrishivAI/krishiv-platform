@@ -23,7 +23,6 @@
     type ObjectGrants,
     grantsQuery,
     membersQuery,
-    nameOf,
     objectRef,
     objectWord,
     parentRef,
@@ -32,6 +31,7 @@
     verbWord,
     warningText,
   } from "./model.ts";
+  import { nameOf } from "./name.ts";
 
   let {
     ws,

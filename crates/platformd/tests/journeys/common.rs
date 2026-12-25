@@ -323,6 +323,7 @@ impl Install {
             storage_root,
             samples_dir: None,
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings::default(),
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             egress: Egress::default(),

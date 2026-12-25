@@ -1,1 +1,0 @@
-- Added: with `KRISHIV_ROUTER_DOMAIN`, `platformd`'s program-internal listeners serve `krishiv-router`'s table stream and `:wake`; `KRISHIV_PROGRAMS_ROUTER_UID` names the router's user on the unix socket.

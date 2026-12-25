@@ -27,6 +27,7 @@ jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-backup = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
 krishiv-platform-collector = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }
@@ -58,12 +59,22 @@ rustls = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
 toml = { workspace = true }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
 tower = { workspace = true, features = ["util"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 aws-lc-rs = { workspace = true }

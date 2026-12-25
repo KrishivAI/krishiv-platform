@@ -20,7 +20,7 @@
   "newJob": "Job",
   "newPipeline": "Pipeline",
   "newCompute": "Compute",
-  "newTable": "Table from a file",
+  "newTable": "Load data",
   "newIngest": "Load data",
   "newCatalog": "Catalog",
   "newConnection": "Connection",

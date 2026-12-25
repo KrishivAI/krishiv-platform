@@ -127,6 +127,7 @@ fn config(
         sandboxes: None,
         authority_dir: Some(base.join("authority")),
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         computes: Some(Computes::Local(LocalComputes {
