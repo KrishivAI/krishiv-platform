@@ -4,7 +4,7 @@
 //! workspace's settings. Their handlers are TN1-1's; the shapes are here until a tenancy module crate exists.
 //! The organization's operations (`/api/v1/org/operations/{op}`) are the frame's (API1-1).
 
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
@@ -207,6 +207,12 @@ pub static WORKSPACES: RouteEntry = RouteEntry::new(
 )
 .phase(1)
 .lists(&["name", "id"])
+.query(&[QueryParam::one_of(
+    "state",
+    "`deleting`: only the deleted workspaces, for an organization admin; anyone else gets an empty page. Absent: \
+     only the ones that are not deleted.",
+    &["deleting"],
+)])
 .doc(Doc {
     operation_id: "list_workspaces",
     summary: "The workspaces the caller is a member of (every one for an organization admin), by name.",
