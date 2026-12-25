@@ -473,3 +473,78 @@ impl<T> Drop for Abort<T> {
         self.0.abort();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::io;
+    use std::sync::Arc;
+
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+    use rustls::version::TLS12;
+    use rustls::{AlertDescription, ServerConfig};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+    use super::{Client, Limits};
+    use crate::address::Egress;
+    use crate::resolve::Rules;
+
+    const CERT: &[u8] = include_bytes!("../tests/data/server.der");
+    const KEY: &[u8] = include_bytes!("../tests/data/server.key.der");
+
+    fn rules() -> Rules {
+        Rules {
+            egress: Egress {
+                cell_ranges: Vec::new(),
+                allow_private_hosts: Vec::new(),
+            },
+            allow_http: false,
+        }
+    }
+
+    /// Why `tls` refuses a server that has TLS 1.2 only and a certificate of a CA outside the public roots.
+    async fn refusal(tls: &TlsConnector) -> Result<rustls::Error, Box<dyn Error>> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let server = ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&TLS12])?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(CERT.to_vec())],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec())),
+            )?;
+        let acceptor = TlsAcceptor::from(Arc::new(server));
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await?;
+            acceptor.accept(tcp).await.map(drop)
+        });
+        let tcp = TcpStream::connect(addr).await?;
+        let refused: io::Error = match tls.connect(ServerName::try_from("idp.test")?, tcp).await {
+            Ok(_) => return Err("the connection was accepted".into()),
+            Err(refused) => refused,
+        };
+        let refused = refused.into_inner().ok_or("an error without a cause")?;
+        Ok(*refused
+            .downcast::<rustls::Error>()
+            .map_err(|other| other.to_string())?)
+    }
+
+    /// The certificate is looked at only after a version is agreed on, so the two errors tell the constructors apart.
+    #[tokio::test]
+    async fn only_the_client_for_the_listed_endpoints_agrees_on_tls_1_2()
+    -> Result<(), Box<dyn Error>> {
+        let refused = refusal(&Client::new(rules(), Limits::default())?.tls).await?;
+        assert_eq!(
+            refused,
+            rustls::Error::AlertReceived(AlertDescription::ProtocolVersion)
+        );
+        let refused = refusal(&Client::with_tls12(rules(), Limits::default())?.tls).await?;
+        assert!(
+            matches!(refused, rustls::Error::InvalidCertificate(_)),
+            "{refused:?}"
+        );
+        Ok(())
+    }
+}

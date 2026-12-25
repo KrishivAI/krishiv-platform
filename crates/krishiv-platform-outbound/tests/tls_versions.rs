@@ -9,7 +9,9 @@ use std::sync::Arc;
 use krishiv_platform_outbound::client::{tls_config, tls_config_with_tls12};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::version::{TLS12, TLS13};
-use rustls::{ClientConfig, ProtocolVersion, RootCertStore, SupportedProtocolVersion};
+use rustls::{
+    AlertDescription, ClientConfig, ProtocolVersion, RootCertStore, SupportedProtocolVersion,
+};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
@@ -56,7 +58,15 @@ async fn agreed(
 #[tokio::test]
 async fn a_server_with_tls_1_2_only_is_refused() -> TestResult {
     let refused = agreed(tls_config(roots()?)?, &[&TLS12]).await?;
-    assert!(refused.is_err(), "{refused:?}");
+    let refused = refused.err().and_then(io::Error::into_inner);
+    let refused = refused
+        .ok_or("no TLS error")?
+        .downcast::<rustls::Error>()
+        .map_err(|other| other.to_string())?;
+    assert_eq!(
+        *refused,
+        rustls::Error::AlertReceived(AlertDescription::ProtocolVersion)
+    );
     let version = agreed(tls_config(roots()?)?, &[&TLS13, &TLS12]).await??;
     assert_eq!(version, Some(ProtocolVersion::TLSv1_3));
     Ok(())
