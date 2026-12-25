@@ -76,6 +76,8 @@ krishiv-platform-notebooks = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
+# The `ingest` task of a job: its definition and which load comes next; no store, no engine yet.
+krishiv-platform-loads = 3
 # Cost attribution and budgets: the declared cost tag keys; no edge to computes, jobs or records (the rules are the store's).
 krishiv-platform-cost = 3
 # The sandbox manager: rows, leases, the loop, the orphan sweep.
