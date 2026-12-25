@@ -1,0 +1,1 @@
+- Internal: the mapping from a finished run to OpenLineage events; nothing sends them yet.
