@@ -232,6 +232,15 @@ const ALERT_RULE: &[AuditField] = &[
     plain("destinations"),
 ];
 
+/// What a change of the backup schedule may say.
+const BACKUP_SCHEDULE: &[AuditField] = &[
+    plain("enabled"),
+    plain("cron"),
+    plain("timezone"),
+    plain("keep"),
+    plain("target"),
+];
+
 /// What a change of a feature flag may say.
 const FLAG: &[AuditField] = &[
     plain("description"),
@@ -404,6 +413,15 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         )
     },
     action("backfill.cancel", &["cancel_backfill"]),
+    action("backup.create", &["create_backup"]),
+    action("backup.expire", &[]),
+    action("backup.finish", &[]),
+    action("backup.restore", &[]),
+    changing(
+        "backup_schedule.update",
+        &["update_backup_schedule"],
+        BACKUP_SCHEDULE,
+    ),
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
     changing("budget.create", &["create_budget"], BUDGET),

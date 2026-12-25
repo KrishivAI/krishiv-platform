@@ -109,6 +109,22 @@ static PATCH: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The job.", schema::<VersionInfo>)],
 });
 
+/// A change that needs the version it is based on.
+static NEEDS_VERSION: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/plan",
+    Credential::Public,
+    Audit::Action("job.update"),
+)
+.versioned(VersionField::Version)
+.needs_version()
+.doc(Doc {
+    operation_id: "replace_plan",
+    summary: "Replaces the plan.",
+    request: Some(schema::<VersionInfo>),
+    answers: &[Answer::json(200, "The plan.", schema::<VersionInfo>)],
+});
+
 static UNDOCUMENTED: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/teams",
@@ -285,6 +301,31 @@ fn compatibility_marks_and_version_headers_come_from_the_entry() -> Result<(), S
     assert!(patch["responses"]["200"]["headers"]["ETag"].is_object());
     assert!(patch["responses"]["200"]["headers"]["X-Request-Id"].is_object());
     assert!(patch["requestBody"]["required"] == true);
+    Ok(())
+}
+
+#[test]
+fn if_match_is_required_where_the_entry_needs_it() -> Result<(), String> {
+    let table = RouteTable::new(vec![&PATCH, &NEEDS_VERSION]).map_err(|p| format!("{p:?}"))?;
+    let doc = document(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    for (path, method, required, says) in [
+        (
+            "/api/v1/w/{ws}/jobs/{job}",
+            "patch",
+            false,
+            "the last write wins",
+        ),
+        ("/api/v1/w/{ws}/plan", "put", true, "the change is refused"),
+    ] {
+        let parameters = &doc["paths"][path][method]["parameters"];
+        let if_match = parameters
+            .as_array()
+            .and_then(|all| all.iter().find(|p| p["name"] == "If-Match"))
+            .ok_or("no If-Match")?;
+        assert_eq!(if_match["required"], required, "{if_match}");
+        let text = if_match["description"].as_str().unwrap_or_default();
+        assert!(text.contains(says), "{text}");
+    }
     Ok(())
 }
 

@@ -394,9 +394,8 @@ pub struct BackendCaps {
     /// Size limits are enforced (`local` without a delegated cgroup: no, and the page says so).
     pub limits_enforced: bool,
     /// Program routes are separated from customer code: a member's code (Python UDFs) cannot read `platformd`'s
-    /// files, keys and environment or another member's. `local` without `compute.local_users`: no, shown by
-    /// `krishiv doctor` and on the compute page, and accepted only on a single-person install (the compute
-    /// manager's rule).
+    /// files, keys and environment or another member's. `local` without `compute.local_users`: no, and
+    /// accepted only on a single-person install (the compute manager's rule).
     pub separates_customer_code: bool,
 }
 

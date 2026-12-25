@@ -32,6 +32,12 @@
   let creating = $state(false);
   /** The form is loaded the first time it is asked for, and stays. */
   let asked = $state(false);
+  // "+ New" opens the form here. The address then loses the parameter, so a reload does not open it again.
+  $effect(() => {
+    if (!canCreate || page.url.searchParams.get("new") !== "dashboard") return;
+    creating = asked = true;
+    void goto(resolve("/(app)/w/[ws]/dashboards", { ws }), { replace: true, reset: false });
+  });
 
   function setMine(on: boolean) {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string

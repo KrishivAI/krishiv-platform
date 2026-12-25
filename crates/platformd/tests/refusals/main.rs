@@ -129,6 +129,17 @@ struct World {
     named: BTreeMap<String, String>,
 }
 
+/// A store for backups besides the install's own; `serve` only shows its name.
+fn nas() -> platformd::backup::targets::Target {
+    platformd::backup::targets::Target {
+        url: "https://nas.invalid".to_owned(),
+        bucket: "backups".to_owned(),
+        region: "us-east-1".to_owned(),
+        credentials_file: "/run/secrets/nas".to_owned(),
+        same_machine: false,
+    }
+}
+
 impl World {
     async fn new() -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
@@ -166,10 +177,15 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            programs_tls: None,
             sandboxes: None,
             authority_dir: None,
             computes: None,
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings {
+                targets: [("nas".to_owned(), nas())].into(),
+                ..Default::default()
+            },
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             storage_root: None,
