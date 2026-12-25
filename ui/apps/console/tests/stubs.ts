@@ -2429,6 +2429,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/certifications":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
         return TAGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level":

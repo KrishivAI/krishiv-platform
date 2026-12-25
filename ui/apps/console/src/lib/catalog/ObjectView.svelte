@@ -25,6 +25,7 @@
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
   import { addressOf } from "./address.ts";
+  import { CERTIFIABLE } from "./certification.ts";
   import { queryable } from "./kinds.ts";
   import { branchable, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { isDefined } from "./definition.ts";
@@ -174,6 +175,7 @@
   const detailsView = () => import("./DetailsView.svelte");
   const historyView = () => import("./HistoryView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
+  const certificationNote = () => import("./CertificationNote.svelte");
   const grantsView = () => import("./GrantsView.svelte");
 </script>
 
@@ -194,6 +196,12 @@
     {#if tab === "overview"}
       <div class="o-cols">
         <div class="o-main">
+          {#if CERTIFIABLE.includes(o.kind)}
+            {@const object = `${o.kind}/${o.id}`}
+            <Lazy load={certificationNote}>
+              {#snippet children(CertificationNote)}<CertificationNote {ws} {object} {dateText} />{/snippet}
+            </Lazy>
+          {/if}
           <section class="k-panel" aria-labelledby="o-about">
             <div class="k-panel-head">
               <h2 id="o-about">{m.about()}</h2>

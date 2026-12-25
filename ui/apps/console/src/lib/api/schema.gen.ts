@@ -4045,6 +4045,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/certifications": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the certifications of the objects the caller sees. */
+    get: operations["list_certifications"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9305,6 +9322,44 @@ export interface components {
     };
     /** @description The state of an access request. */
     AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
+    /** @description One page of `GET /api/v1/w/{ws}/certifications`: only the objects the caller sees. */
+    CertificationPage: {
+      /** @description The certifications, by when they were set. */
+      items: components["schemas"]["Certification"][];
+      /** @description The token for the next page; absent on the last, and when `truncated`. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The scan stopped at its bound (1,000 certifications) before the page was full: the list ends here. */
+      truncated?: boolean;
+    };
+    /** @description The certification of one object. */
+    Certification: {
+      /**
+       * Format: date-time
+       * @description When it was set.
+       */
+      certified_at: string;
+      /** @description Who set it. */
+      certified_by: components["schemas"]["PrincipalRef"];
+      /**
+       * Format: date-time
+       * @description When the object first changed after that (its schema, owner or view definition); absent while it has not.
+       */
+      changed_since?: string;
+      /** @description The object's id, the list's second order key. */
+      id: string;
+      /** @description The object's full name, as the reader may see it. */
+      name?: string;
+      /** @description Why, in the words of whoever set it. */
+      note: string;
+      /** @description The object, `<kind>/<id>`. */
+      object: string;
+      /** @description The object to use instead, `<kind>/<id>`; absent when none was named, or when the reader may not see it. */
+      replacement?: string;
+      /** @description Certified or deprecated. */
+      status: components["schemas"]["CertificationStatus"];
+    };
+    /** @description Whether an object is certified or deprecated. */
+    CertificationStatus: ("certified" | "deprecated") | string;
   };
   responses: never;
   parameters: never;
@@ -21839,6 +21894,51 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AccessRequest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_certifications: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order certified_at, id. */
+        page_token?: string;
+        /** @description Only `certified` or only `deprecated` objects. */
+        status?: string;
+        /** @description `true`: only objects that changed after they were certified; `false`: only those that did not. */
+        changed?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of certifications. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CertificationPage"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

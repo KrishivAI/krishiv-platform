@@ -10,6 +10,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { readsQuery } from "#lib/access/manages.ts";
   import { kindName, queryable } from "#lib/catalog/kinds.ts";
+  import { CERTIFIABLE } from "#lib/catalog/certification.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
@@ -79,6 +80,7 @@
   const newTablePage = () => import("#lib/catalog/NewTablePage.svelte");
   const folderView = () => import("#lib/catalog/FolderView.svelte");
   const objectView = () => import("#lib/catalog/ObjectView.svelte");
+  const certifiedBadge = () => import("#lib/catalog/CertifiedBadge.svelte");
   const shareActions = () => import("#lib/share/ShareActions.svelte");
 </script>
 
@@ -113,7 +115,15 @@
       crumbs={segments.length < 2 ? undefined : crumbs}
     >
       {#snippet badge()}
-        {#if found}<span class="k-badge">{kindName(found.kind)}</span>{/if}
+        {#if found}
+          <span class="k-badge">{kindName(found.kind)}</span>
+          {#if CERTIFIABLE.includes(found.kind)}
+            {@const object = `${found.kind}/${found.id}`}
+            <Lazy load={certifiedBadge}>
+              {#snippet children(CertifiedBadge)}<CertifiedBadge {ws} {object} />{/snippet}
+            </Lazy>
+          {/if}
+        {/if}
       {/snippet}
       {#snippet actions()}
         {#if found}

@@ -23249,6 +23249,105 @@
           "verb": "use"
         }
       }
+    },
+    "/api/v1/w/{ws}/certifications": {
+      "get": {
+        "operationId": "list_certifications",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order certified_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only `certified` or only `deprecated` objects.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only objects that changed after they were certified; `false`: only those that did not.",
+            "in": "query",
+            "name": "changed",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationPage"
+                }
+              }
+            },
+            "description": "A page of certifications.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the certifications of the objects the caller sees.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
     }
   },
   "components": {
@@ -34120,6 +34219,86 @@
           }
         ],
         "description": "The state of an access request.",
+        "x-krishiv-open": true
+      },
+      "CertificationPage": {
+        "description": "One page of `GET /api/v1/w/{ws}/certifications`: only the objects the caller sees.",
+        "properties": {
+          "items": {
+            "description": "The certifications, by when they were set.",
+            "items": {
+              "$ref": "#/components/schemas/Certification"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The token for the next page; absent on the last, and when `truncated`."
+          },
+          "truncated": {
+            "description": "The scan stopped at its bound (1,000 certifications) before the page was full: the list ends here.",
+            "type": "boolean"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "Certification": {
+        "description": "The certification of one object.",
+        "properties": {
+          "certified_at": {
+            "description": "When it was set.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "certified_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who set it."
+          },
+          "changed_since": {
+            "description": "When the object first changed after that (its schema, owner or view definition); absent while it has not.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "The object's id, the list's second order key.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The object's full name, as the reader may see it.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why, in the words of whoever set it.",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object, `<kind>/<id>`.",
+            "type": "string"
+          },
+          "replacement": {
+            "description": "The object to use instead, `<kind>/<id>`; absent when none was named, or when the reader may not see it.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CertificationStatus",
+            "description": "Certified or deprecated."
+          }
+        },
+        "required": ["id", "object", "status", "note", "certified_by", "certified_at"],
+        "type": "object"
+      },
+      "CertificationStatus": {
+        "anyOf": [
+          {
+            "enum": ["certified", "deprecated"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether an object is certified or deprecated.",
         "x-krishiv-open": true
       }
     }
