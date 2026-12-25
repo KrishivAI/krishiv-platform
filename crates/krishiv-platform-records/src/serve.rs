@@ -35,7 +35,7 @@ use krishiv_platform_api::{ApiJson, ApiRouter, HttpError, MountError, store_erro
 use krishiv_platform_collector::run::{IngestBatch, Post, PostError};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, WorkspaceId};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use uuid::Uuid;
@@ -264,7 +264,7 @@ pub(crate) fn api_error(error: IngestError) -> ApiError {
 }
 
 /// What a refusal was, without the record's text: the record's position, and the named compute only when it parses
-/// as a [`ComputeId`] (else its length in bytes).
+/// as a [`ComputeId`], alone or after its workspace's id (else its length in bytes).
 fn refusal_cause(refusal: &Refusal) -> Cause {
     let (Refusal::OtherMember { at, .. } | Refusal::OutOfOrder { at }) = refusal;
     let cause = Cause::new("record generation ")
@@ -272,10 +272,10 @@ fn refusal_cause(refusal: &Refusal) -> Cause {
         .words(" line ")
         .number(usize::try_from(at.line).unwrap_or(usize::MAX));
     match refusal {
-        Refusal::OtherMember { named, .. } => match named.parse::<ComputeId>() {
+        Refusal::OtherMember { named, .. } => match compute_named(named) {
             // Only a real compute id is written: other text of id form (a name, a short token) is the record's own.
-            Ok(id) => cause.words(" names compute ").plain(&id.to_string()),
-            Err(_) => cause
+            Some(id) => cause.words(" names compute ").plain(&id.to_string()),
+            None => cause
                 .words(" names a text that is not a compute id, ")
                 .number(named.len())
                 .words(" bytes"),
@@ -283,6 +283,18 @@ fn refusal_cause(refusal: &Refusal) -> Cause {
         .words(", not the caller's"),
         Refusal::OutOfOrder { .. } => cause.words(" is out of order in its batch"),
     }
+}
+
+/// The compute in `named`: a compute id, or the name a compute has at its engine (`<workspace id>/<compute id>`).
+fn compute_named(named: &str) -> Option<ComputeId> {
+    let compute = match named.split_once('/') {
+        Some((workspace, compute)) => {
+            workspace.parse::<WorkspaceId>().ok()?;
+            compute
+        }
+        None => named,
+    };
+    compute.parse().ok()
 }
 
 /// The `200` body: what the batch did.
@@ -377,7 +389,7 @@ impl Post for InProcess {
 #[cfg(test)]
 mod tests {
     use krishiv_platform_collector::reader::Position;
-    use krishiv_platform_types::{ComputeId, PlatformId as _};
+    use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
     use uuid::Uuid;
 
     use super::refusal_cause;
@@ -408,7 +420,13 @@ mod tests {
     fn the_cause_of_another_member_names_a_real_compute_id() {
         let id = ComputeId::from_uuid(Uuid::from_u128(0x0193_0000_0000_7000_8000_0000_0000_0001))
             .to_string();
-        let cause = other_member(&id);
-        assert!(cause.contains(&format!("names compute {id}")), "{cause}");
+        let workspace = WorkspaceId::from_uuid(Uuid::from_u128(7));
+        for named in [id.clone(), format!("{workspace}/{id}")] {
+            let cause = other_member(&named);
+            assert!(cause.contains(&format!("names compute {id}")), "{cause}");
+        }
+        let cause = other_member(&format!("alice.smith/{id}"));
+        assert!(!cause.contains("alice"), "{cause}");
+        assert!(cause.contains("not a compute id"), "{cause}");
     }
 }
