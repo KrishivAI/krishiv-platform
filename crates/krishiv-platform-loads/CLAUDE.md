@@ -10,7 +10,7 @@ engine, no network, and the jobs crate does not know the task kind yet.
 - `src/load.rs`: `SourceKey` (what a stream is, with its table), the write key, `Position`, `Settings`, `Load` (the row of
   an issued load).
 - `src/next.rs`: `next()`: from the table's snapshots, the issued loads and the definition to one `Step`.
-  Its cases are `next_tests.rs`, played on a small table that treats a write key as the engine does.
+  Its cases are `next/tests.rs`, played on a small table that treats a write key as the engine does.
 
 ## Rules
 - Only the table's history says whether a load counts; a `Load` row says what it covers.

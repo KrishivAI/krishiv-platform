@@ -299,5 +299,4 @@ impl Stream<'_> {
 }
 
 #[cfg(test)]
-#[path = "next_tests.rs"]
 mod tests;
