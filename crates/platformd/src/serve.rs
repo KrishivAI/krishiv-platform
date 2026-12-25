@@ -19,7 +19,8 @@
 //! accepting and drains its open requests; the ops listener stops only after that, so `/readyz` answers `503`
 //! for the whole drain; the housekeeping loop ends after its current pass. A listener that ends early stops the
 //! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
-//! first stage; a copy it was in the middle of is finished by the next run.
+//! first stage; a copy it was in the middle of is finished by the next run. The MCP's spooled tool calls are
+//! sent once more after the listeners drained.
 //!
 //! **Outbox relay** ([`Relay`]): every process runs one, and the one holding the lease gives the rows of the outbox
 //! and of the record tables their positions; the others wait for the lease. Housekeeping removes only rows with a
@@ -122,9 +123,11 @@ use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_jobs::logs::RunLogs;
+use krishiv_platform_mcp::activity::{ACTIVITY, write_activity};
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
+use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
@@ -252,6 +255,8 @@ pub const AUTHORITY_DIR: &str = "KRISHIV_AUTHORITY_DIR";
 /// [`STORAGE_ROOT`], or the start stops; unset or empty, the console's "Load sample data" ends `failed` (no files)
 /// and nothing else changes.
 pub const SAMPLES_DIR: &str = "KRISHIV_SAMPLES_DIR";
+/// The folder where MCP tool calls wait to be written to the activity table; unset, none is recorded.
+pub const MCP_SPOOL_DIR: &str = "KRISHIV_MCP_SPOOL_DIR";
 /// The program-internal socket's mode: `platformd`'s user and group only.
 const PROGRAMS_SOCKET_MODE: u32 = 0o660;
 
@@ -440,6 +445,8 @@ pub struct ServeConfig {
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
+    /// The MCP's activity spool ([`MCP_SPOOL_DIR`]); `None`: tool calls are not recorded.
+    pub mcp_spool_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
     /// `[limits]` of the settings file: the request points.
@@ -469,6 +476,7 @@ impl fmt::Debug for ServeConfig {
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
+            .field("mcp_spool_dir", &self.mcp_spool_dir)
             .field("admission", &self.admission)
             .field("limits", &self.limits)
             .field("jobs", &self.jobs)
@@ -539,6 +547,9 @@ impl ServeConfig {
                 .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from),
+            mcp_spool_dir: var(MCP_SPOOL_DIR)
+                .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             admission: settings.admission,
             limits: settings.limits,
@@ -752,6 +763,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// The MCP's spooled tool calls and the router their delivery goes through.
+    activity: Option<(Arc<Spool>, Router)>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
@@ -1077,6 +1090,20 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let keys = PlatformKeys::new();
     let exchange_metrics = Arc::clone(&metrics);
     let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
+    let spool = match &config.mcp_spool_dir {
+        Some(dir) => {
+            Some(Arc::new(Spool::open(dir, DEFAULT_SHARE).map_err(|e| {
+                ServeError::Config(format!("{MCP_SPOOL_DIR}: {e}"))
+            })?))
+        }
+        None => {
+            log(
+                "mcp",
+                &format!("tool calls are not recorded ({MCP_SPOOL_DIR} unset)"),
+            );
+            None
+        }
+    };
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
@@ -1084,6 +1111,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         clock,
         programs_router.clone(),
         frame,
+        spool.clone(),
     ) {
         Some(mcp) => public_router.merge(mcp),
         None => public_router,
@@ -1122,7 +1150,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, programs_router, path.clone()))
+            Some((listener, programs_router.clone(), path.clone()))
         }
         None => None,
     };
@@ -1147,6 +1175,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
+        activity: spool.map(|spool| (spool, programs_router)),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
         ingest,
@@ -1246,7 +1275,7 @@ fn workspace_routes(
     Ok(router)
 }
 
-/// The program-internal router: the MCP statement and read routes over the store, their callers proven by their socket peer's
+/// The program-internal router: the MCP statement, read and activity routes over the store, their callers proven by their socket peer's
 /// user id, of which only this process's own is a program (`Platformd`, role `platform-mcp`).
 async fn programs_router(
     store: &Store,
@@ -1266,12 +1295,13 @@ async fn programs_router(
         install_id,
         [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
     );
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS])
+    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS, &ACTIVITY])
         .map_err(ServeError::Table)?;
     Ok(
         ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
             .mount(&STATEMENTS, run_statement)?
             .mount(&READS, run_read)?
+            .mount(&ACTIVITY, write_activity)?
             .mount(&PROPOSALS, run_propose)?
             .finish(
                 mcp_statements::backends(store, engine)
@@ -1587,6 +1617,11 @@ impl Started {
                 }
             }
         });
+        // Stops after the public listener drained, so the last calls are in its last turn.
+        let mut activity = tokio::spawn(mcp_mount::deliver_activity(
+            self.activity,
+            at(staged.clone(), 2),
+        ));
         // Stops at the second stage, when the public listener has drained.
         let mut events = tokio::spawn(events::write(self.events, at(staged.clone(), 2)));
         // The job loops stop with the compute loop: a run's compute is asked of that one.
@@ -1664,6 +1699,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut activity).await {
+            log("mcp_activity_failed", &e.to_string());
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());

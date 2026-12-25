@@ -155,9 +155,10 @@ const TREE: [(&str, &str); 21] = tables![
 ];
 
 /// The workspace tables the purge leaves: records kept for their retention period, and the cursors of those.
-pub const KEPT: [&str; 9] = [
+pub const KEPT: [&str; 10] = [
     "audit_records",
     "audit_denial_counts",
+    "agent_activity",
     "usage_day_sums",
     "usage_hour_state",
     "usage_hours",
