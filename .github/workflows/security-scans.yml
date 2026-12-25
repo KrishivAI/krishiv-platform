@@ -151,7 +151,6 @@ jobs:
         id: token
         env:
           REQUIRE: ${{ inputs.require || false }}
-          PASSWORD_FILE: ${{ runner.temp }}/scan-password
         run: |
           token="$(deploy/compose/scan-token.sh "$RUNNER_TEMP/krishiv" "$PROJECT")" || token=""
           if [ -z "$token" ]; then
@@ -176,26 +175,12 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
-      - name: a backup restores on the emptied install
-        # deploy/compose/restore-check.sh: a real backup, the database and the authority deleted, a real restore with
-        # nothing but the store, the tables' storage and the kit. The token from before it is refused after it, so the
-        # scans below use the new one it prints.
-        id: restored
-        if: steps.token.outputs.token != ''
-        env:
-          TOKEN: ${{ steps.token.outputs.token }}
-          PASSWORD_FILE: ${{ runner.temp }}/scan-password
-        run: |
-          token="$(KRISHIV_SCAN_BASE="$BASE" deploy/compose/restore-check.sh "$RUNNER_TEMP/krishiv" "$PROJECT" \
-            "$RUNNER_TEMP/bundle/install.sh")"
-          echo "::add-mask::$token"
-          echo "token=$token" >> "$GITHUB_OUTPUT"
       - name: Schemathesis against openapi.json
         # Every check, a fixed seed so a failure replays; as the scan admin when there is a token. Two passes with the
         # same seed: the four operations that revoke the caller's own token or session run in the second, so the main
         # pass keeps its token to the end (before, every operation tested after the first revoke met only `401`).
         env:
-          TOKEN: ${{ steps.restored.outputs.token }}
+          TOKEN: ${{ steps.token.outputs.token }}
           # renovate: datasource=pypi depName=schemathesis
           SCHEMATHESIS_VERSION: 4.35.3
         # --python: the runner's default interpreter may be free-threaded; pin the one ci.yml's semgrep uses.
@@ -252,7 +237,7 @@ jobs:
           else
             (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
           fi
-          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password"
+          rm -rf -- "$RUNNER_TEMP/krishiv"
       - name: registry logout
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/docker"

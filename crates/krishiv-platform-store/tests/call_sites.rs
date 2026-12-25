@@ -10,12 +10,6 @@ use std::path::{Path, PathBuf};
 
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
-    // The daily partition work reads whether the install is held after a restore, a row of no organization, before
-    // it drops a day.
-    (
-        "crates/krishiv-platform-store/src/records/partitions.rs",
-        ".cross_organization()",
-    ),
     // The backup: the schedule's one fixed query with `FOR UPDATE` after it; the health part's fixed text with the
     // crate's constants in it; and the row count of each table, whose name the server itself quoted.
     ("crates/platformd/src/backup/routes.rs", "AssertSqlSafe"),
@@ -421,11 +415,6 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     ("crates/platformd/src/backup/init.rs", "::connect("),
     ("crates/platformd/src/backup/worker.rs", "PgConnectOptions"),
     ("crates/platformd/src/backup/worker.rs", "::connect("),
-    // `platformd restore`, a command run while `serve` is stopped: `load.rs` hands the owner's options to
-    // `pg_restore` and opens one connection as the owner, and `restore.rs` opens the ledger through `db.rs`.
-    ("crates/platformd/src/backup/load.rs", "PgConnectOptions"),
-    ("crates/platformd/src/backup/restore.rs", "PgConnectOptions"),
-    ("crates/platformd/src/backup/restore.rs", "::connect("),
     // `platformd serve`'s composition root parses the four database URL files into the `StoreConfig` it hands the
     // store (API1-5); it opens no connection and holds no pool.
     ("crates/platformd/src/serve.rs", "PgConnectOptions"),

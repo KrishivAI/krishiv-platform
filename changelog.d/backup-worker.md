@@ -1,5 +1,5 @@
-- Added: backups of the platform's database on a one-machine install. `./krishiv backup init <kit file>` makes the keys
-  and starts the backup worker. Backups are encrypted and signed; only the kit opens them, so move it off the machine.
+- Added: `platformd backup-worker` backs up the platform's database, with the keys `platformd backup init` makes. Backups
+  are encrypted and signed; only the kit opens them, so keep it off the machine.
 - Added: API routes for an organization's admin: read and change the backup schedule
   (`/api/v1/org/system/backup-schedule`), list the backups and ask for one now (`/api/v1/org/system/backups`). System
   health has a part `backup`, which says when backups are not set up, fail, are overdue, or need a new kit.

@@ -197,11 +197,6 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         ],
     },
     InstallWide {
-        table: "restore_epoch",
-        row_security: false,
-        grants: &[(APP, "SELECT"), (XORG, "SELECT")],
-    },
-    InstallWide {
         table: "relay_lease",
         row_security: false,
         grants: &[

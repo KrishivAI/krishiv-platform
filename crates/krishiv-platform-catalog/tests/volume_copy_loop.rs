@@ -146,23 +146,6 @@ async fn one_pass_runs_every_file_in_order() -> TestResult {
     Ok(())
 }
 
-/// A delete made while the install is held after a restore waits for the release: an undo may still need the bytes.
-#[tokio::test]
-async fn nothing_runs_while_the_install_is_held() -> TestResult {
-    let (v, f) = (volume().await?, Folder::new());
-    v.save_at(&f, "a", b"kept").await?;
-    let mut l = copy_loop(&v, &f, Arc::new(SystemClock)).await?;
-    assert_eq!(clean(&l.pass().await?)?, 1);
-    v.db.hold(Timestamp::now()).await?;
-    v.delete_at("a").await?;
-    assert!(l.pass().await?.standby);
-    assert_eq!(at(&f, "a")?, b"kept");
-    v.db.release(Timestamp::now()).await?;
-    assert_eq!(clean(&l.pass().await?)?, 1);
-    assert!(at(&f, "a").is_err());
-    Ok(())
-}
-
 /// A new file at a deleted file's path: the delete runs first, whichever of the two the loop was given.
 #[tokio::test]
 async fn a_blocking_delete_runs_before_the_new_file() -> TestResult {

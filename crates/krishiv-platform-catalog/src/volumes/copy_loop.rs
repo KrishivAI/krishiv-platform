@@ -15,9 +15,6 @@
 //! for an older one's delete or move away from its path ([`Step::Blocked`]), that file is run first, then the new one
 //! again.
 //!
-//! **While the install is held after a restore, nothing runs**: a delete, a replace and a move take away bytes that
-//! the install from before, which an undo goes back to, still lists. The rows wait, and run after the release.
-//!
 //! A file that fails waits [`backoff`] before its next try and holds up no other. The waits are kept in memory: a new
 //! holder of the lease tries every file at once.
 
@@ -155,7 +152,7 @@ pub struct Failure {
 /// What one pass did.
 #[derive(Debug, Default)]
 pub struct CopyPass {
-    /// Another worker holds the lease, or the install is held after a restore: nothing was run.
+    /// Another worker holds the lease: nothing was run.
     pub standby: bool,
     /// The lease went to another worker during the pass.
     pub lost: bool,
@@ -250,10 +247,6 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
     pub async fn pass(&mut self) -> Result<CopyPass, StoreError> {
         let mut pass = CopyPass::default();
         let mut tx = self.store.cross_organization().await?;
-        if krishiv_platform_store::restore::held(&mut tx).await? {
-            pass.standby = true;
-            return Ok(pass);
-        }
         let names = [TASK.to_owned()];
         let claimed =
             queue::claim(&mut tx, &names, self.holder, self.clock.now(), self.lease).await?;

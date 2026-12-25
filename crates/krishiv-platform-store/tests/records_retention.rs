@@ -406,28 +406,19 @@ async fn a_run_drops_oldest_first_and_a_busy_table_waits_for_the_next_run() -> T
     Ok(())
 }
 
-/// The partition of the last day that is made ahead.
-async fn last_day_ahead(admin: &mut PgConnection) -> Result<String, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT 'audit_records_p' || to_char((now() AT TIME ZONE 'UTC')::date + 3, 'YYYYMMDD')",
-    )
-    .fetch_one(admin)
-    .await
-}
-
 #[tokio::test]
 async fn ensure_makes_a_lost_day_again_on_the_housekeeping_connection() -> TestResult {
     let db = TestDb::new().await?;
     let mut admin = db.connect_admin().await?;
-    let last = last_day_ahead(&mut admin).await?;
-    admin_sql(&mut admin, &format!("DROP TABLE {last}")).await?;
-    let made = partitions::ensure(&db.store).await?;
-    assert!(attached(&mut admin, &last).await?);
-    let again = partitions::ensure(&db.store).await?;
-    // Midnight in between makes one day more.
-    if last_day_ahead(&mut admin).await? == last {
-        assert_eq!((made, again), (1, 0));
-    }
+    let today: String = sqlx::query_scalar(
+        "SELECT 'audit_records_p' || to_char((now() AT TIME ZONE 'UTC')::date + 3, 'YYYYMMDD')",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    admin_sql(&mut admin, &format!("DROP TABLE {today}")).await?;
+    assert_eq!(partitions::ensure(&db.store).await?, 1);
+    assert!(attached(&mut admin, &today).await?);
+    assert_eq!(partitions::ensure(&db.store).await?, 0);
     admin.close().await?;
     Ok(())
 }
@@ -449,25 +440,6 @@ async fn the_housekeeping_loop_runs_the_partition_work() -> TestResult {
         report.finished.contains(&"records.partitions"),
         "{report:?}"
     );
-    assert!(!attached(&mut admin, "install_audit_records_old400").await?);
-    admin.close().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn while_the_install_is_held_days_are_made_and_none_is_dropped() -> TestResult {
-    let db = TestDb::new().await?;
-    let mut admin = db.connect_admin().await?;
-    old_partition(&mut admin, "install_audit_records", 400).await?;
-    let ahead = last_day_ahead(&mut admin).await?;
-    admin_sql(&mut admin, &format!("DROP TABLE {ahead}")).await?;
-    db.hold(Timestamp::now()).await?;
-    let held = partitions::run(&db.store).await?;
-    assert!(held.made >= 1 && held.tried.is_empty(), "{held:?}");
-    assert!(attached(&mut admin, &ahead).await?);
-    assert!(attached(&mut admin, "install_audit_records_old400").await?);
-    db.release(Timestamp::now()).await?;
-    partitions::run(&db.store).await?;
     assert!(!attached(&mut admin, "install_audit_records_old400").await?);
     admin.close().await?;
     Ok(())

@@ -10,8 +10,7 @@
 # /metrics), 8473 the object store, which browsers on this machine send a volume's files to and read them from (each
 # URL is signed for one object and for minutes; platformd passes no file's content on). The compute-internal listener (8472) and the
 # computes' own ports stay on the platformd container's loopback (TA4.19). Every service has a
-# healthcheck, so `docker compose up --wait` returns once all are healthy; the one-off `migrate` and the
-# `backup-worker` have none and are in profiles, outside of that command.
+# healthcheck, so `docker compose up --wait` returns once all are healthy.
 #
 # Behind a reverse proxy, set KRISHIV_PUBLIC_TRUSTED_PROXIES, KRISHIV_PUBLIC_TRUSTED_NETWORKS and KRISHIV_CONSOLE_URL on
 # platformd. Without the first two all callers share one address, and one caller's requests can lock sign-in for
@@ -106,8 +105,8 @@ services:
     restart: unless-stopped
 
   # The schema migration, run once by install.sh before `platformd` starts, on every start it makes: `docker
-  # compose run --rm --no-deps -T migrate`. Only the one-off containers (this and `restore`) hold the migration owner's
-  # URL, the role that owns every table; the long-running `platformd` has none. The profile keeps `up` from starting it.
+  # compose run --rm --no-deps -T migrate`. Only this one-off container holds the migration owner's URL, the
+  # role that owns every table; the long-running `platformd` has none. The profile keeps `up` from starting it.
   migrate:
     image: "@@IMAGE_PLATFORMD@@"
     command: ["migrate"]
@@ -116,58 +115,6 @@ services:
       KRISHIV_DATABASE_OWNER_URL_FILE: /run/secrets/database_owner_url
     secrets:
       - database_owner_url
-
-  # Restores a backup: `krishiv-host restore` runs it as a one-off container, with the kit on its standard input.
-  # Like `migrate` it holds the owner's URL, and it sees the authority's folder and the files, so it has no port
-  # and never runs beside a request.
-  restore:
-    image: "@@IMAGE_PLATFORMD@@"
-    command: ["restore", "held"]
-    profiles: ["restore"]
-    environment:
-      KRISHIV_DATABASE_OWNER_URL_FILE: /run/secrets/database_owner_url
-      KRISHIV_DATABASE_XORG_URL_FILE: /run/secrets/database_xorg_url
-      KRISHIV_OBJECT_STORE_URL: http://minio:9000
-      KRISHIV_OBJECT_STORE_BUCKET: krishiv
-      KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
-      KRISHIV_STORAGE_ROOT: file:///var/lib/krishiv/lake/
-      KRISHIV_AUTHORITY_DIR: /var/lib/krishiv/authority
-    volumes:
-      - krishiv-platformd:/var/lib/krishiv
-    secrets:
-      - database_owner_url
-      - database_xorg_url
-      - object_store
-
-  # Makes the backups. It runs only after `krishiv-host backup init`, which writes its two files below. It alone
-  # holds the URL of the role that reads every organization's rows, so it has no port and answers nobody: it takes
-  # its requests from the database. It has the key that seals a backup, never the one that opens it.
-  backup-worker:
-    image: "@@IMAGE_PLATFORMD@@"
-    command: ["backup-worker"]
-    profiles: ["backup"]
-    environment:
-      KRISHIV_DATABASE_BACKUP_URL_FILE: /run/secrets/database_backup_url
-      KRISHIV_DATABASE_XORG_URL_FILE: /run/secrets/database_xorg_url
-      KRISHIV_BACKUP_KEY_FILE: /run/secrets/backup_worker_key
-      # Its own folder: since when a lower number of backups is asked for. `platformd` must not write it.
-      KRISHIV_BACKUP_STATE_DIR: /var/lib/krishiv
-      KRISHIV_OBJECT_STORE_URL: http://minio:9000
-      KRISHIV_OBJECT_STORE_BUCKET: krishiv
-      KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
-    volumes:
-      - krishiv-backup-worker:/var/lib/krishiv
-    secrets:
-      - database_backup_url
-      - database_xorg_url
-      - backup_worker_key
-      - object_store
-    depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-    restart: unless-stopped
 
   postgres:
     image: "@@IMAGE_POSTGRES@@"
@@ -211,7 +158,6 @@ services:
 
 volumes:
   krishiv-platformd:
-  krishiv-backup-worker:
   krishiv-postgres:
   krishiv-minio:
 
@@ -229,11 +175,6 @@ secrets:
     file: ./secrets/database_housekeeping_url
   database_owner_url:
     file: ./secrets/database_owner_url
-  # These two are there once backups are set up.
-  database_backup_url:
-    file: ./secrets/database_backup_url
-  backup_worker_key:
-    file: ./secrets/backup_worker_key
   object_store:
     file: ./secrets/object_store
   postgres_password:

@@ -1902,10 +1902,6 @@ impl Work for StatementHousekeeping {
         HOUSEKEEPING_PERIOD
     }
 
-    fn runs_while_held(&self) -> bool {
-        true
-    }
-
     fn run<'a>(
         &'a self,
         tx: &'a mut CrossOrgTx,

@@ -128,7 +128,7 @@ fn compose_service<'a>(compose: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn only_the_one_off_services_hold_the_owners_url() {
+fn only_the_one_off_migrate_service_holds_the_owners_url() {
     let b = render_repo(&release(&digest('e')));
     let platformd = compose_service(&b.compose, "platformd");
     let migrate = compose_service(&b.compose, "migrate");
@@ -162,8 +162,8 @@ fn only_the_one_off_services_hold_the_owners_url() {
     );
     assert_eq!(
         b.compose.matches("database_owner_url").count(),
-        6,
-        "the variable and the secret of the two one-off services, its definition and its file"
+        4,
+        "the variable, the service's secret, its definition and its file"
     );
 }
 
@@ -396,10 +396,7 @@ const TOOLS: &[&str] = &[
     "tail",
     "dirname",
     "ls",
-    "cut",
-    "date",
     "sha256sum",
-    "cksum",
     "tar",
     "gzip",
     "uname",
@@ -425,15 +422,6 @@ case " $* " in
   *" exec -T platformd platformd admin init "*)
     a="$*"; echo "${a#*platformd platformd }" >>"$S/init.log"
     echo 'http://localhost:8470/setup#t=ADMINLINK' ;;
-  *" platformd backup role-sql "*) echo 'SELECT 1; -- the roles' ;;
-  *" platformd backup init "*)
-    [ -f "$S/backup_init_fails" ] && { echo 'platformd backup: refused, and why' >&2; exit 1; }
-    printf 'WORKERKEY\nkit line 1\nkit line 2\n' ;;
-  *" platformd backup kit "*)
-    [ -f "$S/backup_kit_fails" ] && { echo 'platformd backup: another install' >&2; exit 1; }
-    echo "new of: $(cat)" ;;
-  *" stop backup-worker "*) true ;;
-  *" up "*" backup-worker "*) [ -f "$S/worker_fails" ] && exit 1; true ;;
   *" init --no-link "*) [ -f "$S/init_no_link_fails" ] && exit 1; touch "$S/inited" ;;
   *" init --print-link "*)
     [ -f "$S/init_sets_done" ] && echo done >"$S/setup"
@@ -457,25 +445,6 @@ case " $* " in
       exit 1
     }
     touch "$S/migrated" ;;
-  *" run --rm --no-deps -T restore restore "*)
-    a=${*#* restore restore }; echo "$a" >>"$S/restore.log"
-    case $a in prepare* | 'authority '[!-]*) cat >"$S/kit_seen" ;; esac
-    for f in $(cat "$S/restore_fails" 2>/dev/null); do
-      case $a in $f*) echo "platformd restore: $f refused" >&2; exit 1 ;; esac
-    done
-    case $a in held) cat "$S/held" 2>/dev/null || if [ -s "$S/db/krishiv" ]; then echo released; else echo held; fi ;; *) echo "did ${a%% *}" ;; esac ;;
-  *" exec -T postgres psql "*" -d postgres "*)
-    mkdir -p "$S/db"
-    while read -r line; do
-      echo "$line" >>"$S/restore.sql"
-      one=$(echo "$line" | tr -d '";' | cut -d' ' -f3); last=$(echo "$line" | tr -d '";'); last=${last##* }
-      case $line in
-        SELECT*) ls "$S/db" ;;
-        CREATE*) touch "$S/db/$one" ;;
-        DROP*) rm -f "$S/db/$last" ;;
-        ALTER*) [ -f "$S/rename_fails" ] && exit 1; mv "$S/db/$one" "$S/db/$last" ;;
-      esac
-    done ;;
   *" exec -T postgres psql "*)
     cat >"$S/psql.sql"
     [ -f "$S/psql_fails" ] && exit 1
@@ -1148,30 +1117,6 @@ fn replace_refuses_without_a_terminal_and_deletes_nothing() {
 }
 
 #[test]
-fn reuse_does_not_start_an_install_in_the_middle_of_a_restore() {
-    let m = Machine::new("ao1-reuse-restore");
-    assert_eq!(code(&m.install(&[])), 0);
-    let restore = m.dir().join(".restore");
-    let begun = "backup=b\nnew=n\nold=o\nkit=k\n";
-    ok(std::fs::write(&restore, begun));
-    ok(std::fs::remove_file(m.stub.join("docker.log")));
-    let o = m.install(&["--reuse"]);
-    assert_eq!(code(&o), 3, "{}", stderr(&o));
-    assert!(
-        stderr(&o).contains("a restore of it is not finished"),
-        "{}",
-        stderr(&o)
-    );
-    let started = std::fs::read_to_string(m.stub.join("docker.log")).unwrap_or_default();
-    assert!(!started.contains(" up -d"), "{started}");
-
-    // The data is back and only the release is left: the install may start.
-    ok(std::fs::write(&restore, format!("{begun}step=held\n")));
-    let o = m.install(&["--reuse"]);
-    assert_eq!(code(&o), 0, "{}", stderr(&o));
-}
-
-#[test]
 fn reuse_keeps_the_secrets_and_data_and_runs_no_second_init() {
     let m = Machine::new("ao1-reuse");
     assert_eq!(code(&m.install(&[])), 0);
@@ -1761,191 +1706,3 @@ fn a_failed_migration_stops_the_install_before_platformd_starts_and_reuse_migrat
     assert!(migrate.is_some() && migrate < full, "{docker}");
     assert!(m.stub.join("migrated").exists());
 }
-
-/// The files `backup init` needs in the install's folder.
-fn with_secrets(m: &Machine) -> PathBuf {
-    m.installed_cli();
-    let secrets = m.dir().join("secrets");
-    ok(std::fs::create_dir_all(&secrets));
-    secrets
-}
-
-fn mode(p: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt as _;
-    ok(std::fs::metadata(p)).permissions().mode() & 0o777
-}
-
-#[test]
-fn backup_init_writes_the_kit_once_and_the_workers_files_and_starts_the_worker() {
-    let m = Machine::new("bkp-init");
-    let secrets = with_secrets(&m);
-    let kit = m.base.join("the kit.txt");
-    let path = kit.display().to_string();
-    let o = m.cli(&["backup", "init", &path], &[]);
-    assert_eq!(code(&o), 0, "{}", stderr(&o));
-    assert_eq!(read(&kit), "kit line 1\nkit line 2\n");
-    assert_eq!(mode(&kit), 0o600);
-    assert_eq!(read(&secrets.join("backup_worker_key")), "WORKERKEY");
-    let said = stdout(&o);
-    assert!(
-        said.contains("cannot check that you moved it") && said.contains("backup worker started"),
-        "{said}"
-    );
-    assert!(!format!("{said}{}", stderr(&o)).contains("WORKERKEY"));
-    assert!(!said.contains("kit line"), "{said}");
-
-    // The role gets its login with the password of the URL file; neither is in an argument.
-    let url = read(&secrets.join("database_backup_url"));
-    let password = url
-        .strip_prefix("postgres://krishiv_platform_backup:")
-        .and_then(|rest| rest.strip_suffix("@postgres:5432/krishiv"))
-        .unwrap_or_else(|| unreachable!("{url}"));
-    assert_eq!(password.len(), 48);
-    let sql = m.log("psql.sql");
-    assert!(sql.starts_with("SET log_statement = 'none';\n"), "{sql}");
-    assert!(
-        sql.ends_with(&format!(
-            "SELECT 1; -- the roles\nALTER ROLE krishiv_platform_backup LOGIN PASSWORD '{password}';\n"
-        )),
-        "{sql}"
-    );
-    let docker = m.log("docker.log");
-    assert!(
-        !docker.contains(password) && !docker.contains("WORKERKEY"),
-        "{docker}"
-    );
-    assert!(
-        docker.contains(
-            " --profile backup up -d --no-deps --quiet-pull --force-recreate backup-worker"
-        ),
-        "{docker}"
-    );
-
-    // A second one is refused before anything is touched; --replace keeps the password and takes a new file.
-    let before = snapshot(&secrets);
-    let other = m.base.join("other").display().to_string();
-    let o = m.cli(&["backup", "init", &other], &[]);
-    assert_eq!(code(&o), 1);
-    assert!(stderr(&o).contains("--replace"), "{}", stderr(&o));
-    assert!(!Path::new(&other).exists());
-    let o = m.cli(&["backup", "init", "--replace", &path], &[]);
-    assert_eq!(code(&o), 1, "a kit is never written over");
-    assert!(stderr(&o).contains("exists; name a new file"));
-    assert_eq!(m.log("docker.log"), docker);
-    let o = m.cli(&["backup", "init", "--replace", &other], &[]);
-    assert_eq!(code(&o), 0, "{}", stderr(&o));
-    assert_eq!(snapshot(&secrets), before);
-    let docker = m.log("docker.log");
-    assert!(docker.contains(" stop backup-worker"), "{docker}");
-    assert!(
-        docker.contains(" exec -T platformd platformd backup init --replace"),
-        "{docker}"
-    );
-}
-
-#[test]
-fn a_backup_init_that_fails_leaves_no_kit_and_no_worker_key() {
-    for (fails, says) in [
-        ("psql_fails", "the backup role could not be made"),
-        ("backup_init_fails", "refused, and why"),
-    ] {
-        let m = Machine::new("bkp-init-fails");
-        let secrets = with_secrets(&m);
-        m.set(fails, "");
-        let kit = m.base.join("kit");
-        let o = m.cli(&["backup", "init", &kit.display().to_string()], &[]);
-        assert_eq!(code(&o), 1, "{fails}");
-        assert!(stderr(&o).contains(says), "{fails}: {}", stderr(&o));
-        assert!(!kit.exists(), "{fails}");
-        assert!(!secrets.join("backup_worker_key").exists(), "{fails}");
-        assert!(!m.log("docker.log").contains(" up "), "{fails}");
-    }
-}
-
-#[test]
-fn backup_kit_makes_a_new_file_from_the_old_one() {
-    let m = Machine::new("bkp-kit");
-    let old = m.base.join("old");
-    let new = m.base.join("new");
-    ok(std::fs::write(&old, "old kit"));
-    let args = [
-        "backup",
-        "kit",
-        &old.display().to_string(),
-        &new.display().to_string(),
-    ];
-    m.set("backup_kit_fails", "");
-    let o = m.cli(&args, &[]);
-    assert_eq!(code(&o), 1);
-    assert!(stderr(&o).contains("another install"), "{}", stderr(&o));
-    assert!(!new.exists());
-    ok(std::fs::remove_file(m.stub.join("backup_kit_fails")));
-    let o = m.cli(&args, &[]);
-    assert_eq!(code(&o), 0, "{}", stderr(&o));
-    assert_eq!(read(&new), "new of: old kit\n");
-    assert_eq!(mode(&new), 0o600);
-    let o = m.cli(&args, &[]);
-    assert_eq!(code(&o), 1, "a kit is never written over");
-    for words in [
-        &["backup"][..],
-        &["backup", "init"],
-        &["backup", "init", "--replace"],
-        &["backup", "kit", "one"],
-        &["backup", "init", "--other", "kit"],
-    ] {
-        assert_eq!(code(&m.cli(words, &[])), 64, "{words:?}");
-    }
-}
-
-#[test]
-fn start_and_stop_take_the_worker_along_only_when_backups_are_set_up() {
-    let m = Machine::new("bkp-start");
-    let secrets = with_secrets(&m);
-    assert_eq!(code(&m.cli(&["start"], &[])), 0);
-    assert!(!m.log("docker.log").contains(" --profile backup"));
-    ok(std::fs::write(secrets.join("backup_worker_key"), "k"));
-    assert_eq!(code(&m.cli(&["start"], &[])), 0);
-    assert!(
-        m.log("docker.log")
-            .contains(" --profile backup up -d --no-deps --quiet-pull backup-worker")
-    );
-    // Without its worker the install is up all the same, and the person is told.
-    m.set("worker_fails", "");
-    let o = m.cli(&["start"], &[]);
-    assert_eq!((code(&o), stdout(&o).as_str()), (0, "started\n"));
-    assert!(stderr(&o).contains("no backups are made"), "{}", stderr(&o));
-    assert_eq!(code(&m.cli(&["stop"], &[])), 0);
-    assert!(m.log("docker.log").contains(" --profile backup stop"));
-}
-
-/// The backup worker alone holds the backup role's URL and the key; it has no port, and starts only by its profile.
-#[test]
-fn only_the_backup_worker_holds_the_backup_roles_url() {
-    let b = render_repo(&release(&digest('e')));
-    let worker = compose_service(&b.compose, "backup-worker").join("\n");
-    for want in [
-        "command: [\"backup-worker\"]",
-        "profiles: [\"backup\"]",
-        "- database_backup_url",
-        "- backup_worker_key",
-        // What it remembers of the schedule is out of the reach of the service that can change the schedule.
-        "    volumes:\n      - krishiv-backup-worker:/var/lib/krishiv\n    secrets:",
-    ] {
-        assert!(worker.contains(want), "{want} not in {worker}");
-    }
-    for never in ["ports:", "_APP_URL", "OWNER_URL", "krishiv-platformd"] {
-        assert!(!worker.contains(never), "{never} in {worker}");
-    }
-    for other in ["platformd", "migrate", "postgres", "minio"] {
-        let service = compose_service(&b.compose, other).join("\n");
-        assert!(
-            ["backup_url", "backup_worker_key", "krishiv-backup-worker"]
-                .iter()
-                .all(|own| !service.contains(own)),
-            "{other}: {service}"
-        );
-    }
-}
-
-#[path = "install_bundle_restore_tests.rs"]
-mod restore;

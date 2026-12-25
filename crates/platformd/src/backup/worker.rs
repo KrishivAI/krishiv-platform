@@ -217,12 +217,9 @@ impl Worker {
         let mut swept: Option<Instant> = None;
         loop {
             if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
-                // After a restore the rows do not know the backups made since, so none of their files is left over.
-                if !ledger.held().await.map_err(database)? {
-                    self.complete_late(&mut ledger, &install).await?;
-                    self.sweep(&install).await;
-                    swept = Some(Instant::now());
-                }
+                self.complete_late(&mut ledger, &install).await?;
+                self.sweep(&install).await;
+                swept = Some(Instant::now());
             }
             // Asked before every backup: `backup init --replace` may have made new keys since the last one.
             let present = ledger
@@ -295,9 +292,7 @@ impl Worker {
             Ok(size) => {
                 ledger.complete(job, size).await.map_err(database)?;
                 log("backup.complete", &job.id.to_string());
-                if !ledger.held().await.map_err(database)? {
-                    self.expire(ledger, install, keep).await?;
-                }
+                self.expire(ledger, install, keep).await?;
                 return Ok(false);
             }
             Err(failed) => failed,
