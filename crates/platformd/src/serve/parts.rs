@@ -32,6 +32,7 @@ use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
+use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -45,6 +46,7 @@ use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_types::clock::Clock;
 
 use super::listeners::browser_origin;
@@ -56,6 +58,7 @@ use super::{
 use crate::access_mount::access_routes;
 use crate::computes_mount::SetupComputes;
 use crate::ext::Extensions;
+use crate::folder_purge::{FolderPurges, TemporaryFiles};
 use crate::install_authority::InstallAuthority;
 use crate::managed::{ManagedCommits, STORAGE_ROOT};
 use crate::mounts::{self, PublicState};
@@ -64,6 +67,7 @@ use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
 use crate::volume_access::PublicCheck;
+use crate::volume_files::VolumeStore;
 use crate::{flag_routes, webhook_routes};
 
 /// The sign-in routes' state, over the install's `computes` and `signer`.
@@ -229,6 +233,34 @@ pub(super) fn managed_storage(config: &ServeConfig) -> Result<ManagedStorage, Se
             }
         };
     Ok((kept_root, commits, bundle))
+}
+
+/// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.
+type FolderWork = (Option<Arc<dyn FolderPurge>>, Option<Arc<dyn Work>>);
+
+/// The removal of purged folders, over the storage root and the volumes' object store this start has, and the removal
+/// of the storage root's old temporary files.
+pub(super) fn folder_purges(
+    config: &ServeConfig,
+    kept_root: Option<&KeptRoot>,
+    volumes: Option<&VolumeStore>,
+) -> FolderWork {
+    let root = config.storage_root.as_ref().zip(kept_root.cloned());
+    let object_store = volumes.and_then(VolumeStore::object_store);
+    let purge_files = (root.is_some() || object_store.is_some()).then(|| {
+        Arc::new(FolderPurges::new(
+            root.clone(),
+            object_store,
+            Arc::new(|line: &str| log("trash_purge_files", line)),
+        )) as Arc<dyn FolderPurge>
+    });
+    let temporary_files = root.map(|(root, _)| {
+        Arc::new(TemporaryFiles::new(
+            root,
+            Arc::new(|line: &str| log("storage_temporary_files", line)),
+        )) as Arc<dyn Work>
+    });
+    (purge_files, temporary_files)
 }
 
 /// Mounts the samples, the install's health, the trash and the catalog's browse routes.

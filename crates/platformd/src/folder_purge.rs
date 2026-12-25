@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The deletion of the files a purged table or volume leaves (`catalog.md` section 5.1a "Trash"), and the sweep of
+//! the temporary files a stopped copy leaves in the managed storage root.
+//!
+//! [`FolderPurges`] is the trash's folder purge. It deletes only what is Krishiv's: the folder of a managed table,
+//! below the storage root, and the folder of a managed volume, in the install's object store and below the storage
+//! root (an install that got its object store later has volumes from before it there). An external table or volume
+//! loses its row and none of its files.
+//!
+//! **What it refuses.** A stored location is used only when it is the object's own folder: below
+//! `o/<organization>/w/<workspace>/` and ending in the object's id. Below the storage root it deletes nothing, and
+//! takes nothing for deleted, while the root is not the folder `serve` started with: a disk that is not mounted
+//! looks like a folder with no files in it. What cannot be deleted stays in the trash, is logged once per cause
+//! (without a path or key) and is tried again at the purge's next run.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::pin::pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_catalog::trash::{FolderPurge, Purged};
+use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::storage::{Prefix, StorageBackend, StorageError};
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
+use krishiv_platform_store::{CrossOrgTx, StoreError};
+use sqlx::PgConnection;
+use tokio::task::{JoinHandle, JoinSet};
+use uuid::Uuid;
+
+use crate::managed::StorageRoot;
+use crate::system_health::{KeptRoot, StorageFault, check_identity};
+use crate::volume_files::storage_cause;
+
+/// How long one object's files are deleted before the purge's step commits and goes on in the next.
+const OBJECT_TIME: Duration = Duration::from_mins(1);
+
+/// The names one call of [`FolderBackend::remove_folder`] removes at most.
+const NAMES_PER_CALL: u64 = 10_000;
+
+/// The objects one listing of the object store asks for: a page of S3's.
+const OBJECTS_PER_PAGE: usize = 1000;
+
+/// The deletes sent to the object store at once.
+const DELETES_AT_ONCE: usize = 16;
+
+/// How often the purge's transaction is used while files are deleted: PostgreSQL ends one that is idle for the
+/// housekeeping's lease (30 s).
+const KEEP_ALIVE: Duration = Duration::from_secs(5);
+
+/// A store that took at least this long to fail is not answering, and gets no other try for [`REST`]: every object
+/// in the trash would wait as long.
+const SLOW: Duration = Duration::from_secs(5);
+
+/// See [`SLOW`]. Shorter than the purge's period, so every run tries once.
+const REST: Duration = Duration::from_mins(5);
+
+/// Hears why an object's files cannot be deleted: a line with its id and no path or key.
+pub type PurgeLog = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The managed storage root, as the purge needs it.
+#[derive(Clone)]
+struct Root {
+    url: String,
+    backend: FolderBackend,
+    kept: KeptRoot,
+}
+
+/// What one try at a folder did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Try {
+    removed: u64,
+    left: bool,
+}
+
+/// Why nothing (more) of an object can be deleted now.
+enum Cause {
+    /// Its row names no folder this purge may delete.
+    Location(&'static str),
+    /// The store failed.
+    Store(String),
+}
+
+/// The trash's folder purge over the install's stores, `B` being its object store. See the module's documentation.
+pub struct FolderPurges<B> {
+    root: Option<Root>,
+    bucket: Option<Arc<B>>,
+    log: PurgeLog,
+    /// The cause last logged for each object that is held.
+    told: Mutex<HashMap<Uuid, String>>,
+    /// Until when a store that did not answer is left alone.
+    rest: Mutex<Option<Instant>>,
+    object_time: Duration,
+}
+
+impl<B> fmt::Debug for FolderPurges<B> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FolderPurges")
+            .field("root", &self.root.is_some())
+            .field("bucket", &self.bucket.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<B: StorageBackend + 'static> FolderPurges<B> {
+    /// The purge over the storage root (with what identified it at start) and the object store, as far as the
+    /// install has them.
+    #[must_use]
+    pub fn new(
+        root: Option<(&StorageRoot, KeptRoot)>,
+        bucket: Option<Arc<B>>,
+        log: PurgeLog,
+    ) -> Self {
+        Self {
+            root: root.map(|(root, kept)| Root {
+                url: root.url().to_owned(),
+                backend: FolderBackend::new(root.folder()),
+                kept,
+            }),
+            bucket,
+            log,
+            told: Mutex::default(),
+            rest: Mutex::default(),
+            object_time: OBJECT_TIME,
+        }
+    }
+
+    /// With at most `time` for one object's files per step.
+    #[must_use]
+    pub fn with_object_time(mut self, time: Duration) -> Self {
+        self.object_time = time;
+        self
+    }
+
+    async fn remove(&self, folder: &Folder) -> Result<Try, Cause> {
+        let until = Instant::now() + self.object_time;
+        let mut done = Try::default();
+        if let (Folder::Volume(folder), Some(bucket)) = (folder, &self.bucket) {
+            done = empty_bucket(bucket, folder, until).await?;
+        }
+        match &self.root {
+            Some(root) if !done.left => {
+                let (Folder::Table(folder) | Folder::Volume(folder)) = folder;
+                let under = empty_folder(root, folder, until).await?;
+                Ok(Try {
+                    removed: done.removed + under.removed,
+                    left: under.left,
+                })
+            }
+            _ => Ok(done),
+        }
+    }
+
+    /// The folder of object `id`, `None` when it has no files of Krishiv's.
+    async fn folder_of(
+        &self,
+        conn: &mut PgConnection,
+        org: Uuid,
+        workspace: Uuid,
+        id: Uuid,
+    ) -> Result<Result<Option<Folder>, Cause>, StoreError> {
+        let table: Option<(bool, String)> =
+            sqlx::query_as("SELECT managed, location FROM tables WHERE object_id = $1")
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        if let Some((managed, location)) = table {
+            if !managed {
+                return Ok(Ok(None));
+            }
+            let Some(root) = &self.root else {
+                return Ok(Err(Cause::Location(
+                    "this install has no managed storage root",
+                )));
+            };
+            return Ok(location
+                .strip_prefix(&root.url)
+                .and_then(|path| own_folder(path, org, workspace, 't', id))
+                .map(|folder| Some(Folder::Table(folder)))
+                .ok_or(Cause::Location(
+                    "its location is not its own folder below the managed storage root",
+                )));
+        }
+        let volume: Option<(String, String)> =
+            sqlx::query_as("SELECT kind, location FROM volumes WHERE object_id = $1")
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        Ok(match volume {
+            None => Err(Cause::Location(
+                "nothing here deletes the files of its kind",
+            )),
+            Some((kind, _)) if kind != "managed" => Ok(None),
+            Some(_) if self.root.is_none() && self.bucket.is_none() => {
+                Err(Cause::Location("this install has no store for volumes"))
+            }
+            Some((_, location)) => own_folder(&location, org, workspace, 'v', id)
+                .map(|folder| Some(Folder::Volume(folder)))
+                .ok_or(Cause::Location(
+                    "its location is not its own folder in the volumes' store",
+                )),
+        })
+    }
+
+    fn hold(&self, id: Uuid, cause: &Cause) -> Purged {
+        let cause = match cause {
+            Cause::Location(why) => (*why).to_owned(),
+            Cause::Store(why) => why.clone(),
+        };
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.get(&id) != Some(&cause) {
+            (self.log)(&format!(
+                "the files of dropped object {id} cannot be deleted: {cause}"
+            ));
+            told.insert(id, cause);
+        }
+        Purged::Held
+    }
+
+    fn resting(&self) -> bool {
+        self.rest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|until| Instant::now() < until)
+    }
+}
+
+impl<B: StorageBackend + 'static> FolderPurge for FolderPurges<B> {
+    fn purge<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        object_id: Uuid,
+    ) -> BoxFuture<'a, Result<Purged, StoreError>> {
+        Box::pin(async move {
+            let folder = match self
+                .folder_of(conn, org_id, workspace_id, object_id)
+                .await?
+            {
+                Ok(Some(folder)) => folder,
+                Ok(None) => return Ok(Purged::Done),
+                Err(cause) => return Ok(self.hold(object_id, &cause)),
+            };
+            if self.resting() {
+                return Ok(Purged::Held);
+            }
+            let started = Instant::now();
+            match keep_alive(conn, self.remove(&folder)).await? {
+                Ok(Try { left: false, .. }) => {
+                    self.told
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&object_id);
+                    Ok(Purged::Done)
+                }
+                Ok(Try { removed: 0, .. }) => Ok(self.hold(
+                    object_id,
+                    &Cause::Store("the store still lists files after their deletion".to_owned()),
+                )),
+                Ok(_) => Ok(Purged::More),
+                Err(cause) => {
+                    if started.elapsed() >= SLOW {
+                        *self.rest.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(Instant::now() + REST);
+                    }
+                    Ok(self.hold(object_id, &cause))
+                }
+            }
+        })
+    }
+}
+
+/// An object's own folder, below its store's root.
+enum Folder {
+    Table(Prefix),
+    Volume(Prefix),
+}
+
+/// `path` as the folder of object `id`: `o/<org>/w/<workspace>/…/<kind>/<id>`, with or without the last `/`.
+/// `None` for anything else, so a wrong row never makes the purge delete another object's files.
+fn own_folder(path: &str, org: Uuid, workspace: Uuid, kind: char, id: Uuid) -> Option<Prefix> {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    if !path.starts_with(&format!("o/{org}/w/{workspace}/"))
+        || !path.ends_with(&format!("/{kind}/{id}"))
+    {
+        return None;
+    }
+    Prefix::folder(&format!("{path}/")).ok()
+}
+
+/// Runs `work` while `conn`'s transaction is used often enough that PostgreSQL does not end it as idle.
+async fn keep_alive<T>(
+    conn: &mut PgConnection,
+    work: impl Future<Output = T>,
+) -> Result<T, StoreError> {
+    let mut work = pin!(work);
+    loop {
+        tokio::select! {
+            biased;
+            done = &mut work => return Ok(done),
+            () = tokio::time::sleep(KEEP_ALIVE) => {
+                sqlx::query("SELECT 1").execute(&mut *conn).await?;
+            }
+        }
+    }
+}
+
+/// Removes `folder` below the storage root until it is gone or `until` has passed (one call at least).
+async fn empty_folder(root: &Root, folder: &Prefix, until: Instant) -> Result<Try, Cause> {
+    let kept = root.kept.clone();
+    let fault = tokio::task::spawn_blocking(move || check_identity(&kept))
+        .await
+        .map_err(|_| Cause::Store("the check of the storage root did not finish".to_owned()))?;
+    if let Some(fault) = fault {
+        return Err(Cause::Store(
+            match fault {
+                StorageFault::Replaced => {
+                    "the managed storage root is not the folder this process started with"
+                }
+                _ => "the managed storage root cannot be used",
+            }
+            .to_owned(),
+        ));
+    }
+    let mut done = Try::default();
+    loop {
+        let step = root
+            .backend
+            .remove_folder(folder, NAMES_PER_CALL)
+            .await
+            .map_err(|e| Cause::Store(storage_cause(&e)))?;
+        done.removed += step.removed;
+        done.left = step.left;
+        if !step.left || Instant::now() >= until {
+            return Ok(done);
+        }
+    }
+}
+
+/// Deletes the objects under `folder` a page at a time, until a listing finds none or `until` has passed (some deletes
+/// at least). In a bucket with versions the store keeps the old ones for as long as the bucket's rules say.
+///
+/// A page that starts with an object the page before it deleted ends the try with nothing removed: the store
+/// acknowledges deletes and does not do them.
+async fn empty_bucket<B: StorageBackend + 'static>(
+    bucket: &Arc<B>,
+    folder: &Prefix,
+    until: Instant,
+) -> Result<Try, Cause> {
+    let store = |e: StorageError| Cause::Store(storage_cause(&e));
+    let mut removed = 0;
+    let mut deleted_first: Option<String> = None;
+    loop {
+        let page = bucket
+            .list_some(folder, OBJECTS_PER_PAGE)
+            .await
+            .map_err(store)?;
+        let first = page.first().map(|entry| entry.key.clone());
+        if first.is_none() {
+            return Ok(Try {
+                removed,
+                left: false,
+            });
+        }
+        if first == deleted_first {
+            return Ok(Try {
+                removed: 0,
+                left: true,
+            });
+        }
+        deleted_first = first;
+        let mut entries = page.into_iter();
+        let mut running = JoinSet::new();
+        loop {
+            while running.len() < DELETES_AT_ONCE
+                && (removed == 0 || Instant::now() < until)
+                && let Some(entry) = entries.next()
+            {
+                let key = Prefix::key(&entry.key).map_err(store)?;
+                let bucket = Arc::clone(bucket);
+                running.spawn(async move { bucket.delete(&key).await });
+            }
+            match running.join_next().await {
+                None => break,
+                Some(Ok(deleted)) => {
+                    deleted.map_err(store)?;
+                    removed += 1;
+                }
+                Some(Err(_)) => {
+                    return Err(Cause::Store("a delete did not finish".to_owned()));
+                }
+            }
+        }
+        if entries.len() > 0 {
+            return Ok(Try {
+                removed,
+                left: true,
+            });
+        }
+    }
+}
+
+/// The housekeeping work `storage.temporary_files`: removes the temporary files that copies which stopped half-way
+/// left in the managed storage root ([`FolderBackend::sweep_temp`]).
+///
+/// The root is read whole, which takes long on a large one, so the sweep runs beside the housekeeping's step and
+/// holds no transaction. One still running when the next is due goes on alone.
+pub struct TemporaryFiles {
+    root: FolderBackend,
+    log: PurgeLog,
+    running: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl fmt::Debug for TemporaryFiles {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TemporaryFiles").finish_non_exhaustive()
+    }
+}
+
+impl TemporaryFiles {
+    /// The sweep of `root`.
+    #[must_use]
+    pub fn new(root: &StorageRoot, log: PurgeLog) -> Self {
+        Self {
+            root: FolderBackend::new(root.folder()),
+            log,
+            running: Mutex::default(),
+        }
+    }
+}
+
+impl Work for TemporaryFiles {
+    fn name(&self) -> &'static str {
+        "storage.temporary_files"
+    }
+
+    fn period(&self) -> SignedDuration {
+        SignedDuration::from_hours(6)
+    }
+
+    fn run<'a>(
+        &'a self,
+        _tx: &'a mut CrossOrgTx,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        Box::pin(async move {
+            let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+            if running.as_ref().is_none_or(JoinHandle::is_finished) {
+                let (root, log) = (self.root.clone(), Arc::clone(&self.log));
+                *running = Some(tokio::spawn(async move {
+                    match root.sweep_temp(None, now).await {
+                        Ok(swept) if swept.removed + swept.skipped > 0 => log(&format!(
+                            "{} temporary files older than a day removed from the managed storage root, {} names \
+                             skipped",
+                            swept.removed, swept.skipped
+                        )),
+                        Ok(_) => {}
+                        Err(e) => log(&format!(
+                            "the temporary files of the managed storage root were not swept: {}",
+                            storage_cause(&e)
+                        )),
+                    }
+                }));
+            }
+            Ok(Step::Done)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_objects_own_folder_is_deleted() {
+        let (org, ws, id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let other = Uuid::new_v4();
+        let good = [
+            format!("o/{org}/w/{ws}/c/{other}/v/{id}/"),
+            format!("o/{org}/w/{ws}/c/{other}/v/{id}"),
+            format!("o/{org}/w/{ws}/c/{other}/users/{other}/v/{id}/"),
+            format!("o/{org}/w/{ws}/v/{id}/"),
+        ];
+        for path in &good {
+            let folder = own_folder(path, org, ws, 'v', id).map(|p| p.as_str().to_owned());
+            assert_eq!(
+                folder.as_deref(),
+                Some(format!("{}/", path.trim_end_matches('/')).as_str())
+            );
+        }
+        let bad = [
+            String::new(),
+            "/".to_owned(),
+            format!("o/{org}/w/{ws}/"),
+            format!("o/{org}/w/{ws}/c/{other}/v/{other}/"),
+            format!("o/{org}/w/{ws}/c/{other}/t/{id}/"),
+            format!("o/{org}/w/{other}/c/{other}/v/{id}/"),
+            format!("o/{other}/w/{ws}/c/{other}/v/{id}/"),
+            format!("o/{org}/w/{ws}/../{other}/v/{id}/"),
+            format!("o/{org}/w/{ws}/c//v/{id}/"),
+            format!("/o/{org}/w/{ws}/v/{id}/"),
+            format!("o/{org}/w/{ws}/v/{id}//"),
+        ];
+        for path in &bad {
+            assert_eq!(own_folder(path, org, ws, 'v', id), None, "{path}");
+        }
+    }
+}

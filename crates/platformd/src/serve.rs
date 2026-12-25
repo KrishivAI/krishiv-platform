@@ -158,7 +158,7 @@ mod sizes;
 pub use listeners::{check_plain_listener, listen_loopback};
 use listeners::{forwarded, published_on_loopback};
 use parts::{
-    api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
+    api_routes, auth_api, catalog_routes, finished_api, folder_purges, job_routes, managed_storage,
     proposal_routes, with_console,
 };
 
@@ -175,7 +175,7 @@ use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::branches::strays::StrayRefs;
 use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
-use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
+use krishiv_platform_catalog::trash::{FolderPurge, HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use sqlx::postgres::PgConnectOptions;
@@ -748,6 +748,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Deletes the files of purged tables and volumes; `None` without a store for either.
+    purge_files: Option<Arc<dyn FolderPurge>>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
@@ -1029,6 +1031,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         );
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
+    let (purge_files, temporary_files) =
+        folder_purges(config, kept_root.as_ref(), volumes.as_ref());
     let router = catalog_routes(
         router,
         config,
@@ -1124,6 +1128,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(temporary_files);
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
@@ -1143,6 +1148,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        purge_files,
         signer,
         ingest,
         admission: config.admission,
@@ -1390,9 +1396,11 @@ impl Started {
             ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
-            .chain([Arc::new(crate::trash::trash_purge(|held| {
-                log("trash_purge_held", held)
-            })) as _])
+            .chain([
+                Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
+                    log("trash_purge_held", held)
+                })) as _,
+            ])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(removal_work(
                 &self.store,

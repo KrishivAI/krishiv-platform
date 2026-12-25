@@ -43,8 +43,11 @@ use super::{
     check_put_new, check_upload, within_write_timeout,
 };
 
+mod remove;
 pub mod scratch;
 mod upload;
+
+pub use remove::Removed;
 
 /// The start of a copy's temporary name in the target's folder; `list` skips such names.
 pub const TEMP_PREFIX: &str = ".krishiv-copy-";

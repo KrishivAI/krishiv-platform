@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The `platformd` words (`serve`, `migrate`, `init`, `probe`, `status`, `setup`, `upgrade-check`), run over the
+//! The `platformd` words (`serve`, `migrate`, `init`, `probe`, `status`, `setup`, `upgrade-check`, `purge`), run over the
 //! [`Extensions`](crate::ext::Extensions) an edition's binary links ([`run`]).
 
 use std::io::Write as _;
@@ -54,10 +54,11 @@ pub async fn run(ext: Extensions) -> ExitCode {
         Some("status") => status(rest).await,
         Some("setup") => setup(rest).await,
         Some("upgrade-check") => upgrade_check(rest).await,
+        Some("purge") => purge(rest).await,
         Some(other) => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd: unknown command `{other}` (serve, migrate, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, --version)"
+                "platformd: unknown command `{other}` (serve, migrate, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, purge held | release, --version)"
             );
             ExitCode::from(2)
         }
@@ -197,6 +198,34 @@ async fn upgrade_check(args: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let _ = writeln!(std::io::stderr().lock(), "platformd upgrade-check: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `purge held | release <time>`: what the trash purge's safety stop holds, or its release. Exit 1 when it could not
+/// be read or nothing was released, 2 on a usage error.
+async fn purge(args: &[String]) -> ExitCode {
+    let asked = match crate::purge_release::parse_args(args) {
+        Ok(asked) => asked,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd purge: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let done = match crate::status::store(|name| std::env::var(name).ok()) {
+        Ok(store) => crate::purge_release::run(&store, asked)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    match done {
+        Ok(text) => {
+            let _ = std::io::stdout().lock().write_all(text.as_bytes());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd purge: {e}");
             ExitCode::FAILURE
         }
     }
