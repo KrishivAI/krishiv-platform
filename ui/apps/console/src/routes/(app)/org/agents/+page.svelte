@@ -6,7 +6,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy } from "svelte";
   import {
     type Agent,
     AGENT_EVENTS,
@@ -37,7 +37,9 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const list = createQuery(() => agentsQuery());
   const client = useQueryClient();
@@ -61,10 +63,6 @@
   let purpose = $state("");
   let software = $state("");
   let wrong = $state({ name: "", owner: "", purpose: "", software: "" });
-  let nameInput: HTMLInputElement | undefined = $state();
-  let ownerInput: HTMLSelectElement | undefined = $state();
-  let purposeInput: HTMLInputElement | undefined = $state();
-  let softwareInput: HTMLInputElement | undefined = $state();
 
   // A create can end after the person went to another page: it does not take them away from there.
   let left = false;
@@ -82,17 +80,14 @@
     onSettled: () => client.invalidateQueries({ queryKey: keys.agents() }),
   }));
 
-  async function openForm() {
+  function openForm() {
     name = owner = purpose = software = "";
     wrong = { name: "", owner: "", purpose: "", software: "" };
     create.reset();
     formOpen = true;
-    await tick();
-    nameInput?.focus();
   }
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
+  function submit() {
     const by = ownerOf(owner);
     wrong = {
       name: nameProblem(name) ?? "",
@@ -100,19 +95,7 @@
       purpose: purposeProblem(purpose) ?? "",
       software: softwareProblem(software) ?? "",
     };
-    const bad = wrong.name
-      ? nameInput
-      : wrong.owner
-        ? ownerInput
-        : wrong.purpose
-          ? purposeInput
-          : wrong.software
-            ? softwareInput
-            : undefined;
-    if (bad || !by) {
-      bad?.focus();
-      return;
-    }
+    if (wrong.name || !by || wrong.purpose || wrong.software) return;
     create.mutate({
       name: name.trim(),
       owner: by,
@@ -125,75 +108,28 @@
 <svelte:head>
   <title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
-<div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.intro({ count: list.data.length })}</p>{/if}
-    </div>
-    {#if !formOpen && !forbidden}
-      <div class="actions">
-        <button class="k-btn k-btn--primary" onclick={openForm}><Icon name="plus" />{m.newOne()}</button>
-      </div>
-    {/if}
-  </div>
 
-  {#if formOpen}
-    <form class="k-card p-form stack" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-      <h2 id="{id}-f">{m.newOne()}</h2>
-      {#if create.isError}
-        {#if isNameTaken(create.error)}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.nameTaken({ name: create.variables?.name ?? "" })}
-          </div>
-        {:else}
-          <ErrorState error={create.error} title={m.createFailed({ reason: refusalText(create.error) })} />
-        {/if}
-      {/if}
-      <TextField
-        bind:value={name}
-        bind:input={nameInput}
-        label={m.nameLabel()}
-        help={m.nameHelp()}
-        error={wrong.name}
-      />
-      <OwnerField bind:value={owner} bind:select={ownerInput} help={m.ownerHelp()} error={wrong.owner} />
-      <TextField
-        bind:value={purpose}
-        bind:input={purposeInput}
-        label={m.purposeLabel()}
-        help={m.purposeHelp()}
-        error={wrong.purpose}
-      />
-      <TextField
-        bind:value={software}
-        bind:input={softwareInput}
-        label={m.softwareLabel()}
-        help={m.softwareHelp()}
-        error={wrong.software}
-      />
-      <p class="help">{m.createNote()}</p>
-      <div class="p-form-actions">
-        <button class="k-btn k-btn--primary" disabled={create.isPending}>
-          {create.isPending ? m.creating() : m.create()}
-        </button>
-        <button type="button" class="k-btn" disabled={create.isPending} onclick={() => (formOpen = false)}>
-          {m.cancel()}
-        </button>
-      </div>
-    </form>
-  {/if}
+{#snippet newAgent()}
+  <button class="k-btn k-btn--primary" onclick={openForm}><Icon name="plus" />{m.newOne()}</button>
+{/snippet}
+
+<div class="k-page">
+  <PageHead
+    title={m.title()}
+    lead={list.data ? m.intro({ count: list.data.length }) : undefined}
+    actions={forbidden ? undefined : newAgent}
+  />
 
   {#if list.isPending}
     <Loading lines={4} />
   {:else if forbidden}
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" heading={2} />
   {:else if list.isError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {/if}
   {#if list.data && !forbidden}
     {#if list.data.length === 0}
-      {#if !formOpen}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="cpu" />{/if}
+      <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="cpu" heading={2} />
     {:else}
       <div class="p-filters">
         <div class="p-chips" role="group" aria-label={m.stateLabel()}>
@@ -210,7 +146,7 @@
         </div>
       </div>
       {#if shown.length === 0}
-        <Empty title={m.noneMatch()} body={m.noneMatchBody()} icon="search">
+        <Empty title={m.noneMatch()} body={m.noneMatchBody()} icon="search" heading={2}>
           {#snippet actions()}
             <button
               class="k-btn"
@@ -258,10 +194,31 @@
   {/if}
 </div>
 
+<FormDialog
+  bind:open={formOpen}
+  title={m.newOne()}
+  action={create.isPending ? m.creating() : m.create()}
+  busy={create.isPending}
+  onsubmit={submit}
+>
+  {#snippet notice()}
+    {#if isNameTaken(create.error)}
+      <div class="k-callout k-callout--warn" role="alert">
+        <Icon name="warn" />{m.nameTaken({ name: create.variables?.name ?? "" })}
+      </div>
+    {:else if create.isError}
+      <ErrorState error={create.error} title={m.createFailed({ reason: refusalText(create.error) })} />
+    {/if}
+  {/snippet}
+  <TextField bind:value={name} label={m.nameLabel()} help={m.nameHelp()} error={wrong.name} />
+  <!-- Mounted with the open form: it reads the people and the teams. -->
+  {#if formOpen}<OwnerField bind:value={owner} help={m.ownerHelp()} error={wrong.owner} />{/if}
+  <TextField bind:value={purpose} label={m.purposeLabel()} help={m.purposeHelp()} error={wrong.purpose} />
+  <TextField bind:value={software} label={m.softwareLabel()} help={m.softwareHelp()} error={wrong.software} />
+  <p class="help">{m.createNote()}</p>
+</FormDialog>
+
 <style>
-  .p-form + .p-filters {
-    margin-top: var(--space-6);
-  }
   /* A purpose may be 500 characters: it wraps rather than widening the table. */
   .k-grid td.a-purpose {
     white-space: normal;

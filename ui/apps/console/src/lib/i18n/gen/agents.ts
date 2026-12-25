@@ -33,7 +33,6 @@ export const create = (): string => msg("agents", "create", "Make agent");
 export const creating = (): string => msg("agents", "creating", "Making…");
 export const createFailed = (values: { reason: string | number }): string => msg("agents", "createFailed", "The agent was not made: {reason}", values);
 export const createNote = (): string => msg("agents", "createNote", "A new agent has no credential and is in no workspace.");
-export const cancel = (): string => msg("agents", "cancel", "Cancel");
 export const search = (): string => msg("agents", "search", "Find an agent");
 export const searchPlaceholder = (): string => msg("agents", "searchPlaceholder", "Name, purpose or owner");
 export const stateLabel = (): string => msg("agents", "stateLabel", "State");
@@ -56,7 +55,6 @@ export const forbiddenBody = (): string => msg("agents", "forbiddenBody", "Ask a
 export const missingTitle = (): string => msg("agents", "missingTitle", "No such agent");
 export const missingBody = (): string => msg("agents", "missingBody", "It may have been deleted, or the link is wrong.");
 export const all = (): string => msg("agents", "all", "All agents");
-export const crumbs = (): string => msg("agents", "crumbs", "Breadcrumbs");
 export const made = (values: { date: string | number }): string => msg("agents", "made", "Made {date}", values);
 export const change = (): string => msg("agents", "change", "Change");
 export const changeTitle = (): string => msg("agents", "changeTitle", "Change the agent");
@@ -101,8 +99,6 @@ export const suspendedPlain = (): string => msg("agents", "suspendedPlain", "Sus
 export const suspendedReason = (values: { reason: string | number }): string => msg("agents", "suspendedReason", "Reason: {reason}", values);
 export const tokensEnd = (values: { time: string | number }): string => msg("agents", "tokensEnd", "A compute may still take a token it holds until {time}.", values);
 export const history = (): string => msg("agents", "history", "History");
-export const historyBody = (): string => msg("agents", "historyBody", "Who made, changed, suspended or resumed this agent in the last 30 days.");
-export const historyOpen = (): string => msg("agents", "historyOpen", "Open in the audit log");
 export const credentials = (): string => msg("agents", "credentials", "Credentials");
 export const credentialsIntro = (): string => msg("agents", "credentialsIntro", "The agent trades a credential for short tokens. Two can live at once, so you can replace one without a gap.");
 export const credentialsLabel = (values: { name: string | number }): string => msg("agents", "credentialsLabel", "Credentials of {name}", values);
@@ -132,3 +128,4 @@ export const credentialDeleted = (values: { id: string | number }): string => ms
 export const credentialDeleteFailed = (values: { reason: string | number }): string => msg("agents", "credentialDeleteFailed", "The credential was not deleted: {reason}", values);
 export const noCredentials = (): string => msg("agents", "noCredentials", "No credentials");
 export const noCredentialsBody = (): string => msg("agents", "noCredentialsBody", "Make one when the agent is ready to sign in.");
+export const views = (): string => msg("agents", "views", "Views of the agent");
