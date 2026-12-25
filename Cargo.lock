@@ -2521,6 +2521,7 @@ dependencies = [
  "k8s-openapi",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-conformance",
+ "krishiv-platform-types",
  "kube",
  "schemars 1.2.3",
  "serde",

@@ -96,6 +96,8 @@ mod acl;
 pub mod admin_probe;
 mod as_user;
 mod cgroup;
+
+pub use krishiv_platform_backend_common::cgroup::{SubtreeFault, inspect_subtree};
 mod errors;
 pub mod events;
 mod files;

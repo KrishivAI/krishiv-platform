@@ -12,6 +12,7 @@
 
 mod audit;
 pub mod clock;
+pub mod doctor;
 mod error;
 pub mod events;
 pub mod flags;
