@@ -199,7 +199,7 @@ impl Client {
     /// # Errors
     /// As [`tls_config`].
     pub fn new(rules: Rules, limits: Limits) -> Result<Self, OutboundError> {
-        Ok(Self::over(rules, limits, tls_config(webpki_roots())?))
+        Ok(Self::over_system(rules, limits, tls_config(webpki_roots())?))
     }
 
     /// As [`Client::new`], also accepting a server that speaks TLS 1.2 only: for the endpoints
@@ -209,10 +209,10 @@ impl Client {
     /// As [`tls_config`].
     pub fn with_tls12(rules: Rules, limits: Limits) -> Result<Self, OutboundError> {
         let tls = tls_config_with_tls12(webpki_roots())?;
-        Ok(Self::over(rules, limits, tls))
+        Ok(Self::over_system(rules, limits, tls))
     }
 
-    fn over(rules: Rules, limits: Limits, tls: ClientConfig) -> Self {
+    fn over_system(rules: Rules, limits: Limits, tls: ClientConfig) -> Self {
         Self::with_parts(
             rules,
             limits,
