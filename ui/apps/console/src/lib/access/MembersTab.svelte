@@ -212,7 +212,7 @@
                   </select><Icon name="cd" small />
                 </span>
                 {#if r.also.length > 0}
-                  <span class="a-email">{m.alsoRoles({ roles: r.also.map(roleWord).join(", ") })}</span>
+                  <span class="a-email">{m.alsoRoles({ name: r.name, roles: r.also.map(roleWord).join(", ") })}</span>
                 {/if}
               {/if}
             </td>

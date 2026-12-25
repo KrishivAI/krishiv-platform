@@ -22,6 +22,7 @@
     type CatalogSummary,
     type SchemaSummary,
   } from "./queries.ts";
+  import { kindWord } from "./kinds.ts";
   import TreeColumns from "./TreeColumns.svelte";
   import TreeLevel from "./TreeLevel.svelte";
   import TreeRow from "./TreeRow.svelte";
@@ -51,7 +52,13 @@
   /** A row's names and page; nothing in the SQL editor. */
   const page = (...path: string[]) => (linked ? { path, href: addressOf(ws, ...path) } : {});
   const objectPage = (o: CatalogObject, ...path: string[]) =>
-    linked ? { path, href: addressOf(ws, ...path) + (o.kind === "function" ? "?kind=function" : "") } : {};
+    linked
+      ? {
+          path,
+          href: addressOf(ws, ...path) + (o.kind === "function" ? "?kind=function" : ""),
+          callable: o.kind === "function",
+        }
+      : {};
   const database = (...path: string[]) => (linked ? { path, href: addressOf(ws, "__database", ...path) } : {});
   let root = $state<HTMLUListElement>();
 
@@ -63,18 +70,46 @@
     return root ? [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')] : [];
   }
 
+  const rowOf = (key: string | undefined): HTMLElement | undefined =>
+    key === undefined ? undefined : (root?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined);
+
+  /** The line whose button was pressed last, and the row above it: what it asked for may take the line away. */
+  let pressed: { li: HTMLElement; key: string; before: string | undefined } | undefined;
+
+  // The line itself takes the focus: its button is disabled while the next page is read.
+  function onclick(e: MouseEvent): void {
+    const li = (e.target as Element).closest("button")?.closest<HTMLElement>(".k-tree-note");
+    if (!li) return;
+    const items = visible();
+    // While the tree has no row the line has no key, and the first row to come takes its place.
+    const key = li.dataset.key ?? "";
+    pressed = { li, key, before: items[items.indexOf(li) - 1]?.dataset.key };
+    tree.active = key;
+    li.focus();
+  }
+
   // Until a row is chosen, or when the chosen row closes away, the first row takes Tab focus. `tree.rows` re-runs
-  // this when a level's rows arrive or go.
+  // this when a level's rows arrive or go, and `tree.notes` when a line with a button does.
   $effect(() => {
     void tree.rows;
-    if (tree.active === undefined || !root?.querySelector(`[data-key="${CSS.escape(tree.active)}"]`)) {
+    void tree.notes;
+    // A pressed line that is gone hands its place to the line that replaced it, else to the row above it.
+    const held = pressed && !pressed.li.isConnected && tree.active === pressed.key ? pressed : undefined;
+    const same = rowOf(held?.key);
+    const next = held && (same ?? rowOf(held.before) ?? visible()[0]);
+    if (held && next) {
+      pressed = same ? { ...held, li: same } : undefined;
+      tree.active = next.dataset.key;
+      if (document.activeElement === document.body) next.focus();
+    }
+    if (!rowOf(tree.active)) {
       const first = visible()[0]?.dataset.key;
       if (first !== undefined && first !== tree.active) tree.active = first;
     }
   });
 
   async function onkeydown(e: KeyboardEvent): Promise<void> {
-    // A button inside a row ("Show more", "Retry") keeps its own Enter and Space.
+    // A button inside a row ("Insert", "Show more", "Try again") keeps its own Enter and Space.
     if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest("button")) return;
     const items = visible();
     const at = items.findIndex((li) => li === (e.target as Element).closest('[role="treeitem"]'));
@@ -89,6 +124,7 @@
     e.preventDefault();
     if (action.kind === "expand") tree.expanded.add(key);
     else if (action.kind === "collapse") tree.expanded.delete(key);
+    else if (action.kind === "insert" && li.matches(".k-tree-note")) li.querySelector("button")?.click();
     else if (action.kind === "insert") {
       if (li.dataset.href === undefined) onInsert?.(li.dataset.insert ?? "");
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- addressOf writes a resolved address
@@ -96,7 +132,7 @@
     }
     tree.active = key;
     await tick();
-    root?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+    rowOf(key)?.focus();
   }
 </script>
 
@@ -108,7 +144,7 @@
       name={o.name}
       icon={objectIcon(o.kind)}
       insert={qualified(cat.name, sch.name, o.name)}
-      type={o.kind}
+      kind={kindWord(o.kind)}
       {onInsert}
     >
       <TreeColumns {ws} id={o.id} {onInsert} />
@@ -120,7 +156,7 @@
       name={o.name}
       icon={objectIcon(o.kind)}
       insert={qualified(cat.name, sch.name, o.name)}
-      type={o.kind}
+      kind={kindWord(o.kind)}
       {...objectPage(o, cat.name, sch.name, o.name)}
       {onInsert}
     />
@@ -137,7 +173,7 @@
     {...page(cat.name, sch.name)}
     {onInsert}
   >
-    <TreeLevel query={() => objectsQuery(ws, sch.id)}>
+    <TreeLevel level={3} parent={`s:${sch.id}`} query={() => objectsQuery(ws, sch.id)}>
       {#snippet item(o: CatalogObject)}{@render objectRow(cat, sch, o)}{/snippet}
     </TreeLevel>
   </TreeRow>
@@ -154,7 +190,7 @@
     {...database(cat.name, sch.name)}
     {onInsert}
   >
-    <TreeLevel query={() => foreignTablesQuery(ws, cat.id, sch.name)}>
+    <TreeLevel level={3} parent={`fs:${cat.id}:${sch.name}`} query={() => foreignTablesQuery(ws, cat.id, sch.name)}>
       {#snippet item(t: { id: string; name: string; kind: string })}
         <TreeRow
           key={`ft:${cat.id}:${sch.name}:${t.name}`}
@@ -162,7 +198,7 @@
           name={t.name}
           icon="table"
           insert={qualified(cat.name, sch.name, t.name)}
-          type={t.kind}
+          kind={kindWord(t.kind)}
           {...database(cat.name, sch.name, t.name)}
           {onInsert}
         />
@@ -178,9 +214,10 @@
   role={tree.rows > 0 ? "tree" : "group"}
   aria-label={m.catalogTreeLabel()}
   bind:this={root}
+  {onclick}
   {onkeydown}
 >
-  <TreeLevel query={() => catalogsQuery(ws)}>
+  <TreeLevel level={1} query={() => catalogsQuery(ws)} empty={m.treeNoCatalogs()}>
     {#snippet item(cat: CatalogSummary)}
       <TreeRow
         key={`k:${cat.id}`}
@@ -188,16 +225,16 @@
         name={cat.name}
         icon="db"
         insert={qualified(cat.name)}
-        type={linked && cat.kind === "foreign" ? x.external() : undefined}
+        kind={linked && cat.kind === "foreign" ? x.externalTag() : undefined}
         {...cat.kind === "foreign" ? database(cat.name) : page(cat.name)}
         {onInsert}
       >
         {#if cat.kind === "foreign"}
-          <TreeLevel query={() => foreignSchemasQuery(ws, cat.id)}>
+          <TreeLevel level={2} parent={`k:${cat.id}`} query={() => foreignSchemasQuery(ws, cat.id)}>
             {#snippet item(sch: { id: string; name: string })}{@render foreignSchemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {:else}
-          <TreeLevel query={() => schemasQuery(ws, cat.id)}>
+          <TreeLevel level={2} parent={`k:${cat.id}`} query={() => schemasQuery(ws, cat.id)}>
             {#snippet item(sch: SchemaSummary)}{@render schemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {/if}

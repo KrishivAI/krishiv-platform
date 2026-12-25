@@ -163,8 +163,11 @@ pub(crate) async fn gate(
     next: Next,
 ) -> Response {
     let Some(caller) = request.extensions().get::<Caller>().copied() else {
-        return HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
-            .into_response();
+        return HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+        .into_response();
     };
     let Credential::Needs {
         verb,

@@ -13,18 +13,8 @@
   import FieldRow from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import {
-    draftOf,
-    type Field,
-    limitsOf,
-    offered,
-    type Policy,
-    problems,
-    profilesOffered,
-    profileWord,
-    refusal,
-    rules,
-  } from "./model.ts";
+  import { draftOf, type Field, limitsOf, problems, refusal } from "./draft.ts";
+  import { offered, type Policy, profilesOffered, profileWord, rules } from "./model.ts";
   import { changePolicy, createPolicy, policiesKey } from "./queries.ts";
   import WhoPicker from "./WhoPicker.svelte";
 

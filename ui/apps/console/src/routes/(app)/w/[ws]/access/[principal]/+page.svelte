@@ -18,7 +18,6 @@
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { lastSignIn, personQuery, stateWord } from "#lib/people/model.ts";
   import { keys } from "#lib/query.ts";
@@ -158,15 +157,15 @@
 </script>
 
 <svelte:head>
-  <title>{missing ? st.notFoundTitle() : (member?.name ?? m.title())} · {ws} · {frame.productName()}</title>
+  <title>{missing ? frame.notFoundTitle() : (member?.name ?? m.title())} · {ws} · {frame.productName()}</title>
 </svelte:head>
 
 <div class="k-page">
   {#if caps.isPending || (allowed && (members.isPending || roles.isPending))}
     <Loading lines={5} />
   {:else if !allowed}
-    <div class="k-page-head"><h1>{st.notFoundTitle()}</h1></div>
-    <Empty title={st.notFoundTitle()} body={st.notFoundBody()} icon="shield">
+    <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else if members.isError || roles.isError}

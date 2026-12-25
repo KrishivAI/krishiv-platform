@@ -79,6 +79,6 @@
   "ruleSet": "{flag} is {value} for {place}.",
   "ruleCleared": "The value for {place} is removed.",
   "stale": "Someone else changed {flag} in the meantime. The page now shows the flag as it is; check it and try again.",
-  "failed": "{flag} was not changed: {reason}",
-  "placesFailed": "The workspaces could not be read: {reason}"
+  "failed": "{flag} was not changed. {reason}",
+  "placesFailed": "The workspaces could not be read. {reason}"
 }

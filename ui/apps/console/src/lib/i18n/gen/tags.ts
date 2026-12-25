@@ -20,7 +20,7 @@ export const colChanged = (): string => msg("tags", "colChanged", "Last changed"
 export const colActions = (): string => msg("tags", "colActions", "Actions");
 export const noValues = (): string => msg("tags", "noValues", "Takes no value");
 export const emptyTitle = (): string => msg("tags", "emptyTitle", "No tags yet");
-export const emptyBody = (): string => msg("tags", "emptyBody", "You see the tags you may use. Make one to label tables and columns, for example by how sensitive they are.");
+export const emptyBody = (): string => msg("tags", "emptyBody", "You see the tags you may use. Create one to label tables and columns, for example by how sensitive they are.");
 export const noMatchTitle = (): string => msg("tags", "noMatchTitle", "No tag matches");
 export const noMatchBody = (): string => msg("tags", "noMatchBody", "The search looks at the tags read so far.");
 export const more = (): string => msg("tags", "more", "Show more tags");
@@ -45,11 +45,11 @@ export const valueTwice = (values: { value: string | number }): string => msg("t
 export const descriptionLabel = (): string => msg("tags", "descriptionLabel", "Description (optional)");
 export const descriptionHelp = (): string => msg("tags", "descriptionHelp", "Say what the tag is for. Everyone who may use the tag reads this.");
 export const descriptionTooLong = (): string => msg("tags", "descriptionTooLong", "A description has at most 2,000 characters.");
-export const create = (): string => msg("tags", "create", "Make tag");
-export const creating = (): string => msg("tags", "creating", "Making…");
+export const create = (): string => msg("tags", "create", "Create tag");
+export const creating = (): string => msg("tags", "creating", "Creating…");
 export const save = (): string => msg("tags", "save", "Save tag");
 export const saving = (): string => msg("tags", "saving", "Saving…");
-export const created = (values: { key: string | number }): string => msg("tags", "created", "Made the tag {key}.", values);
+export const created = (values: { key: string | number }): string => msg("tags", "created", "Created the tag {key}.", values);
 export const saved = (values: { key: string | number }): string => msg("tags", "saved", "Saved the tag {key}.", values);
 export const deleted = (values: { key: string | number }): string => msg("tags", "deleted", "Deleted the tag {key}.", values);
 export const notSaved = (values: { reason: string | number }): string => msg("tags", "notSaved", "Nothing was saved: {reason}", values);
@@ -57,7 +57,7 @@ export const lostAnswer = (): string => msg("tags", "lostAnswer", "The answer di
 export const keyTaken = (values: { key: string | number }): string => msg("tags", "keyTaken", "This workspace already has a tag {key}. You may not be able to see it. Pick another key.", values);
 export const changedMeanwhile = (values: { key: string | number }): string => msg("tags", "changedMeanwhile", "Nothing was saved, because someone else changed the tag {key} in the meantime. The list shows it as it is now. Save again to add your values to it; a description you changed here then replaces the one in the list.", values);
 export const valueInUse = (values: { reason: string | number }): string => msg("tags", "valueInUse", "The tag is still on some data in a way the new values do not allow, so nothing was saved: {reason}", values);
-export const mayNotCreate = (): string => msg("tags", "mayNotCreate", "You may not make tags in this workspace. A workspace admin can give you the right to create tags.");
+export const mayNotCreate = (): string => msg("tags", "mayNotCreate", "You may not create tags in this workspace. A workspace admin can give you the right to create tags.");
 export const mayNotChange = (values: { key: string | number }): string => msg("tags", "mayNotChange", "Only the owner of {key}, or someone who manages it, can change it.", values);
 export const gone = (values: { key: string | number }): string => msg("tags", "gone", "The tag {key} does not exist any more, or you can no longer see it.", values);
 export const deleteTitle = (values: { key: string | number }): string => msg("tags", "deleteTitle", "Delete the tag {key}?", values);

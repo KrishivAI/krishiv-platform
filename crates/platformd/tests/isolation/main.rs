@@ -39,6 +39,7 @@ use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::limits::mount_limits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation::{ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -99,6 +100,7 @@ mod organization;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -173,6 +175,7 @@ const AREAS: &[&[(&str, Class)]] = &[
     platform::CLASSES,
     projects::CLASSES,
     records::CLASSES,
+    sandboxes::CLASSES,
 ];
 
 /// Every class of [`AREAS`].
@@ -454,6 +457,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
+            "INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
+             VALUES ($1, $2, $4, current_date, 1)",
+            vec![table],
+        ),
+        (
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
@@ -629,6 +637,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
     // The health page with no part: `unavailable`, `200` for the caller's own workspace.
     let router = mount_health(router, &Health::new(db.store.clone()))?;
+    let router = mount_onboarding(router, &db.store)?;
     let router = mount_limits(router)?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
@@ -1005,7 +1014,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 20, "the workspace GETs served");
+    assert_eq!(tested, 21, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

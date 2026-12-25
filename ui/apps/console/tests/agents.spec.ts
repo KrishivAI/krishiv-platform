@@ -73,8 +73,8 @@ test("an organization without agents says so; a person who may not see them is t
 test("a new agent needs a name, an owner and a purpose; it is made once and opened", async ({ page }) => {
   const stubs = await open(page, "/org/agents");
   await page.getByRole("button", { name: "New agent" }).click();
-  await page.getByRole("button", { name: "Make agent" }).click();
-  await expect(page.getByText("Give the agent a name.")).toBeVisible();
+  await page.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
   await expect(page.getByText("Pick the person or team that answers for the agent.")).toBeVisible();
   await expect(page.getByText("Say what the agent is for.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
@@ -83,7 +83,7 @@ test("a new agent needs a name, an owner and a purpose; it is made once and open
   await page.getByRole("textbox", { name: "Name" }).fill(" forecaster ");
   await page.getByRole("combobox", { name: "Owner" }).selectOption({ label: "data-eng" });
   await page.getByRole("textbox", { name: "Purpose" }).fill("Forecasts demand");
-  await page.getByRole("button", { name: "Make agent" }).click();
+  await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page).toHaveURL(/\/org\/agents\/sp_/);
   await expect(page.getByRole("heading", { name: "forecaster", level: 1 })).toBeVisible();
   const sent = sentTo(stubs, "POST", LIST);
@@ -102,7 +102,7 @@ test("a name that is taken keeps what was typed", async ({ page }) => {
   await page.getByRole("textbox", { name: "Name" }).fill("loader");
   await page.getByRole("combobox", { name: "Owner" }).selectOption({ label: "Priya Shah" });
   await page.getByRole("textbox", { name: "Purpose" }).fill("Loads");
-  await page.getByRole("button", { name: "Make agent" }).click();
+  await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("alert")).toContainText("There is already an agent named loader. Pick another name.");
   await expect(page.getByRole("textbox", { name: "Purpose" })).toHaveValue("Loads");
 });
@@ -211,8 +211,8 @@ test("a delete sends the version read and goes back to the list; a stale one say
 test("a new credential shows its secret once; after Done it is nowhere on the page", async ({ page }) => {
   const stubs = await open(page, CREDENTIALS_TAB);
   await page.getByRole("button", { name: "New credential" }).click();
-  await page.getByRole("button", { name: "Make credential" }).click();
-  await expect(page.getByText("Copy the secret now: we cannot show it again.")).toBeVisible();
+  await page.getByRole("button", { name: "Create credential" }).click();
+  await expect(page.getByText("Copy the secret now. It is shown only once.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
   const sent = sentTo(stubs, "POST", `${LIST}/${SALES}/credentials`);
   expect(sent).toHaveLength(1);
@@ -230,7 +230,7 @@ test("a read that fails while the secret is shown does not take it away", async 
   await page.goto(CREDENTIALS_TAB);
   await stubs.settled();
   await page.getByRole("button", { name: "New credential" }).click();
-  await page.getByRole("button", { name: "Make credential" }).click();
+  await page.getByRole("button", { name: "Create credential" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
   overrides[`GET ${LIST}/${SALES}`] = { status: 400, json: ERROR("invalid") };
   await nextPoll(page);

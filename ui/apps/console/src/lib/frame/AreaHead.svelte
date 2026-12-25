@@ -34,12 +34,14 @@
     title: string;
     lead?: string;
     help?: string;
-    /** How many each view of the access page lists, where that is known. */
-    counts?: Partial<Record<AccessTab, number | undefined>>;
+    /** How many each view of the access page lists, where that is known; "12+" where there may be more. */
+    counts?: Partial<Record<AccessTab, number | string | undefined>>;
     actions?: Snippet;
   } = $props();
 
-  const caps = createQuery(() => capabilitiesQuery(ws));
+  // Never a second try of a failed read from here: a page that waits for the same report would take this head away
+  // while it is asked again, bring it back when it fails, and so ask without end.
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
   const pages = $derived(
     shownMenu(isNotServed(caps.error) ? undefined : (caps.data?.menu ?? [])).find((e) => e.id === entry)?.pages ?? [],
   );
@@ -47,9 +49,10 @@
     ...waitingQuery(ws),
     enabled: entry === "access" && pages.some((p) => p.id === "approvals"),
   }));
-  const VIEW = { people: f.viewPeople, groups: f.viewGroups, reach: f.viewReach };
+  const VIEW = { people: f.viewPeople, groups: f.viewGroups, requests: f.viewRequests, reach: f.viewReach };
+  type Tab = { id: string; href: string; label: string; count: number | string };
   const tabs = $derived(
-    pages.flatMap((p) => {
+    pages.flatMap((p): Tab[] => {
       const href = consolePath(workspaceBase(ws)) + p.path;
       if (p.id !== "access")
         return [{ id: p.id, href, label: menuLabel(p.id), count: p.id === "approvals" ? (waiting.data ?? 0) : 0 }];

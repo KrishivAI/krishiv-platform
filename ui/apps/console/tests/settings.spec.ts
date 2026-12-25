@@ -121,7 +121,7 @@ test("what saved stays saved when another change is refused", async ({ page }) =
   await page.getByRole("combobox", { name: "Default compute" }).selectOption(COMPUTES.items[0]?.id ?? "");
   await field(page, QUOTA).fill("9000");
   await save(page);
-  await expect(page.getByText("Another workspace is called beta.")).toBeVisible();
+  await expect(page.getByText("Another workspace is called beta. Choose another name.")).toBeVisible();
   await expect(field(page, "Workspace name")).toBeFocused();
   await expect(page.getByText("Unsaved changes: 2")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue(COMPUTES.items[0]?.id ?? "");

@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- One service principal, `/org/service-principals/{service_principal}`: its state and when it was
-     made; Rename (a merge patch with `If-Match`, a `412` says someone else changed it, a `409` that another has the
-     name); Delete (asks first, `If-Match`; its tokens, roles and grants go with it); its tokens, the secret shown
-     once (`Tokens`); its trust rules (`TrustRules`). -->
+     created; Rename (a merge patch with `If-Match`, a `412` says someone else changed it, a `409` that another has the
+     name); Delete (asks first, `If-Match`; its tokens, roles and grants go with it);
+     Suspend (asks first: its tokens are deleted) and Reactivate; the workspaces it has a role in; its tokens, the
+     secret shown once (`Tokens`); its trust rules (`TrustRules`). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -30,6 +31,7 @@
   } from "#lib/serviceprincipals/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { serviceTokens } from "#lib/tokens/model.ts";
   import Tokens from "#lib/tokens/Tokens.svelte";
@@ -40,7 +42,8 @@
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const spId = $derived(page.params.service_principal ?? "");
-  const tab = $derived(page.url.searchParams.get("tab") === "trust-rules" ? "trust-rules" : "tokens");
+  const TABS = ["trust-rules", "access"];
+  const tab = $derived(TABS.find((t) => t === page.url.searchParams.get("tab")) ?? "tokens");
   const back = { href: resolve("/(app)/org/service-principals"), label: m.title() };
   const one = createQuery(() => servicePrincipalQuery(spId));
   const client = useQueryClient();
@@ -53,6 +56,8 @@
   const forbidden = $derived(one.error instanceof ApiError && one.error.status === 403);
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
+
+  const access = () => import("#lib/serviceprincipals/Access.svelte");
 
   let done = $state("");
 
@@ -152,6 +157,36 @@
     onSettled: () => client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
   }));
 
+  // Suspend asks once, as its tokens are deleted; Reactivate needs no question.
+  let suspendOpen = $state(false);
+  type Change = { one: ServicePrincipal; suspend: boolean };
+  const change = createMutation(() => ({
+    mutationFn: async ({ one, suspend }: Change) => {
+      const params = { path: { service_principal: one.id } };
+      return body<ServicePrincipal>(
+        suspend
+          ? await api.POST("/api/v1/org/service-principals/{service_principal}:deactivate", { params })
+          : await api.POST("/api/v1/org/service-principals/{service_principal}:reactivate", { params }),
+      );
+    },
+    onMutate: () => {
+      deleteStale = false;
+      done = "";
+    },
+    onSuccess: (updated: ServicePrincipal, { suspend }: Change) => {
+      client.setQueryData(keys.servicePrincipal(updated.id), updated);
+      if (spId !== updated.id) return;
+      done = suspend ? m.suspended({ name: updated.name }) : m.reactivated({ name: updated.name });
+    },
+    onSettled: async (_: ServicePrincipal | undefined, __: unknown, { one }: Change) => {
+      if (spId === one.id) suspendOpen = false;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
+        client.invalidateQueries({ queryKey: keys.serviceTokens(one.id) }),
+      ]);
+    },
+  }));
+
   // Another service principal's page (same route, no remount): nothing of the one left carries over to it, neither a
   // rename draft nor what a rename or a delete there answered (each mutation's own callbacks check the holder too).
   let holder = untrack(() => spId);
@@ -166,7 +201,9 @@
     done = "";
     deleteOpen = false;
     deleteStale = false;
+    suspendOpen = false;
     untrack(() => {
+      change.reset();
       rename.reset();
       remove.reset();
     });
@@ -183,6 +220,8 @@
   <a class="k-tab" href="{here}?tab=trust-rules" aria-current={tab === "trust-rules" ? "page" : undefined}>
     {m.trustRules()}
   </a>
+  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
+  <a class="k-tab" href="{here}?tab=access" aria-current={tab === "access" ? "page" : undefined}>{m.access()}</a>
 {/snippet}
 
 <div class="k-page">
@@ -217,6 +256,13 @@
       {/snippet}
       {#snippet actions()}
         <button class="k-btn" onclick={openRename}>{m.rename()}</button>
+        {#if s.deactivated}
+          <button class="k-btn" disabled={change.isPending} onclick={() => change.mutate({ one: s, suspend: false })}>
+            {m.reactivate()}
+          </button>
+        {:else}
+          <button class="k-btn" disabled={change.isPending} onclick={() => (suspendOpen = true)}>{m.suspend()}</button>
+        {/if}
         <MoreMenu name={s.name}>
           {#snippet items(close)}
             <button
@@ -249,6 +295,16 @@
       <!-- By the id it was sent for: the reset on a change of holder is not the only guard. -->
       <ErrorState error={remove.error} title={m.deleteFailed({ name: s.name, reason: reason(remove.error) })} />
     {/if}
+    {#if change.isError}
+      {@const args = { name: s.name, reason: reason(change.error) }}
+      <ErrorState
+        error={change.error}
+        title={change.variables?.suspend ? m.suspendFailed(args) : m.reactivateFailed(args)}
+      />
+    {/if}
+    {#if s.deactivated}
+      <div class="k-callout k-callout--warn"><Icon name="warn" />{m.suspendedNotice()}</div>
+    {/if}
 
     <section class="p-section" aria-labelledby="{id}-t" hidden={tab !== "tokens"}>
       {#key s.id}
@@ -260,6 +316,7 @@
             emptyTitle: m.tokensEmptyTitle(),
             emptyBody: m.tokensEmptyBody(),
             listLabel: m.tokensLabel({ name: s.name }),
+            maxLine: m.tokensMaxLine,
           }}
           level={3}
         >
@@ -287,6 +344,14 @@
         <ErrorState {error} />
       {/await}
     </div>
+
+    {#if tab === "access"}
+      {#key s.id}
+        <Lazy load={access}>
+          {#snippet children(Access)}<Access id={s.id} name={s.name} />{/snippet}
+        </Lazy>
+      {/key}
+    {/if}
 
     <FormDialog
       bind:open={renaming}
@@ -318,6 +383,16 @@
       onconfirm={() => remove.mutate(s)}
     >
       <p>{m.deleteBody()}</p>
+    </Confirm>
+    <Confirm
+      bind:open={suspendOpen}
+      title={m.suspendTitle({ name: s.name })}
+      action={m.suspend()}
+      danger
+      busy={change.isPending}
+      onconfirm={() => change.mutate({ one: s, suspend: true })}
+    >
+      <p>{m.suspendBody()}</p>
     </Confirm>
   {/if}
 </div>

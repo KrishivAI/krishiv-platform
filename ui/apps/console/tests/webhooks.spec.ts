@@ -36,7 +36,7 @@ async function make(page: Page, name = "alerts") {
   await form.getByRole("textbox", { name: "Name" }).fill(name);
   await form.getByRole("textbox", { name: "Address" }).fill("https://hooks.acme.example/alerts");
   await form.getByRole("checkbox", { name: "A run changes state" }).check();
-  await form.getByRole("button", { name: "Make webhook" }).click();
+  await form.getByRole("button", { name: "Create webhook" }).click();
   return form;
 }
 
@@ -111,8 +111,8 @@ test("the form names what is wrong before it sends anything", async ({ page }) =
   const form = page.getByRole("dialog", { name: "New webhook" });
   await expect(form.getByRole("textbox", { name: "Name" })).toBeFocused();
   await form.getByRole("textbox", { name: "Address" }).fill("http://hooks.acme.example");
-  await form.getByRole("button", { name: "Make webhook" }).click();
-  await expect(form.getByText("Give the webhook a name.")).toBeVisible();
+  await form.getByRole("button", { name: "Create webhook" }).click();
+  await expect(form.getByText("Enter a name for the webhook.")).toBeVisible();
   await expect(form.getByText("Enter a full address that starts with https://.")).toBeVisible();
   await expect(form.getByText("Choose at least one event.")).toBeVisible();
   await expect(form.getByRole("textbox", { name: "Name" })).toBeFocused();
@@ -123,11 +123,11 @@ test("a server that cannot keep a secret says nothing was made; a lost answer sa
   const overrides: Overrides = { [`POST ${W}/webhooks`]: { status: 503, json: ERROR("unavailable") } };
   await open(page, overrides);
   const form = await make(page);
-  await expect(form.getByRole("alert")).toContainText("Nothing was made");
+  await expect(form.getByRole("alert")).toContainText("Nothing was created");
   await expect(form.getByRole("textbox", { name: "Name" })).toHaveValue("alerts");
   overrides[`POST ${W}/webhooks`] = { status: 502, json: {} };
-  await form.getByRole("button", { name: "Make webhook" }).click();
-  await expect(form.getByRole("alert")).toContainText("may or may not be made");
+  await form.getByRole("button", { name: "Create webhook" }).click();
+  await expect(form.getByRole("alert")).toContainText("may or may not be created");
 });
 
 test("an edit keeps event types it does not list, and loads a newer version first", async ({ page }) => {

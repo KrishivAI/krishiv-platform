@@ -85,9 +85,9 @@ test("New secret sends the value once, without a key, and keeps it nowhere", asy
   await expect(value).toHaveCSS("-webkit-text-security", "disc");
   await form.getByRole("checkbox", { name: "Show the value" }).check();
   await expect(value).toHaveCSS("-webkit-text-security", "none");
-  await form.getByRole("button", { name: "Make secret" }).click();
+  await form.getByRole("button", { name: "Create secret" }).click();
 
-  await expect(page.getByRole("status").getByText("Made the secret api_key.")).toBeVisible();
+  await expect(page.getByRole("status").getByText("Created the secret api_key.")).toBeVisible();
   await expect(form).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New secret" })).toBeFocused();
   const sent = sentTo(stubs, "POST", `${W}/secrets`);
@@ -126,8 +126,8 @@ test("New secret names what is missing and sends nothing", async ({ page }) => {
   ]);
   await form.getByRole("combobox", { name: "Used for" }).selectOption("Git sign-in");
   await form.getByRole("textbox", { name: "Git host" }).fill("https://github.com");
-  await form.getByRole("button", { name: "Make secret" }).click();
-  for (const text of ["Choose the catalog.", "Give the secret a name.", "Enter the value."])
+  await form.getByRole("button", { name: "Create secret" }).click();
+  for (const text of ["Choose the catalog.", "Enter a name for the secret.", "Enter the value."])
     await expect(form.getByText(text)).toBeVisible();
   await expect(form.getByText("Give the host only")).toBeVisible();
   await expect(form.getByRole("combobox", { name: "Catalog" })).toBeFocused();
@@ -137,8 +137,8 @@ test("New secret names what is missing and sends nothing", async ({ page }) => {
 test("a refused value stays to be sent again, and is gone when the form closes", async ({ page }) => {
   await open(page, { [`POST ${W}/secrets`]: { status: 403, json: ERROR("permission_denied") } });
   const form = await fillNew(page);
-  await form.getByRole("button", { name: "Make secret" }).click();
-  await expect(form.getByRole("alert")).toContainText("You may not make secrets in this schema.");
+  await form.getByRole("button", { name: "Create secret" }).click();
+  await expect(form.getByRole("alert")).toContainText("You may not create secrets in this schema.");
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue(VALUE);
   await form.getByRole("button", { name: "Cancel" }).click();
   await nowhere(page);
@@ -154,7 +154,7 @@ for (const [status, text] of [
     const stubs = await open(page, { [`POST ${W}/secrets`]: { status, json: ERROR("x") } });
     const before = sentTo(stubs, "GET", `${W}/secrets`).length;
     const form = await fillNew(page);
-    await form.getByRole("button", { name: "Make secret" }).click();
+    await form.getByRole("button", { name: "Create secret" }).click();
     await expect(form.getByRole("alert")).toContainText(text);
     await expect.poll(() => sentTo(stubs, "GET", `${W}/secrets`).length).toBeGreaterThan(before);
     expect(sentTo(stubs, "POST", `${W}/secrets`)).toHaveLength(1);

@@ -83,5 +83,5 @@ export const clearBody = (): string => msg("flags", "clearBody", "The next value
 export const ruleSet = (values: { flag: string | number; value: string | number; place: string | number }): string => msg("flags", "ruleSet", "{flag} is {value} for {place}.", values);
 export const ruleCleared = (values: { place: string | number }): string => msg("flags", "ruleCleared", "The value for {place} is removed.", values);
 export const stale = (values: { flag: string | number }): string => msg("flags", "stale", "Someone else changed {flag} in the meantime. The page now shows the flag as it is; check it and try again.", values);
-export const failed = (values: { flag: string | number; reason: string | number }): string => msg("flags", "failed", "{flag} was not changed: {reason}", values);
-export const placesFailed = (values: { reason: string | number }): string => msg("flags", "placesFailed", "The workspaces could not be read: {reason}", values);
+export const failed = (values: { flag: string | number; reason: string | number }): string => msg("flags", "failed", "{flag} was not changed. {reason}", values);
+export const placesFailed = (values: { reason: string | number }): string => msg("flags", "placesFailed", "The workspaces could not be read. {reason}", values);

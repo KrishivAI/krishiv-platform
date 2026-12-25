@@ -68,3 +68,22 @@ export const peopleQuery = () => ({
     return items;
   },
 });
+
+/** The roles Add people offers in the chosen workspace; `member` binds no role. */
+export const ADD_ROLES = ["member", "viewer", "operator", "admin"] as const;
+export type AddRole = (typeof ADD_ROLES)[number];
+/** Viewer: a new person reads before they change anything. */
+export const ADD_ROLE_DEFAULT: AddRole = "viewer";
+
+export function addRoleWord(role: AddRole): string {
+  if (role === "viewer") return m.roleViewer();
+  if (role === "operator") return m.roleOperator();
+  if (role === "admin") return m.roleAdmin();
+  return m.roleMember();
+}
+
+/** A role held in a workspace, in the words of the role picker; a role the console does not know yet as the server
+ * wrote it. */
+export function roleWord(role: string): string {
+  return (ADD_ROLES as readonly string[]).includes(role) ? addRoleWord(role as AddRole) : role;
+}

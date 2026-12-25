@@ -13,7 +13,6 @@ import { type Found, type Item, kindWord } from "#lib/catalog/namesearch.ts";
 import { nameParts } from "#lib/catalog/objects.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys } from "#lib/frame-query.ts";
-import { paletteCommands } from "#lib/i18n/gen/frame.ts";
 import * as m from "#lib/i18n/gen/palette.ts";
 export { REST_MS, watchFound } from "#lib/catalog/namesearch.ts";
 export { consolePath } from "#lib/nav.ts";
@@ -30,7 +29,7 @@ export const groupLabel: Readonly<Record<Group, () => string>> = {
   recent: m.paletteRecent,
   pages: m.palettePages,
   objects: m.paletteObjects,
-  commands: paletteCommands,
+  commands: m.paletteCommands,
 };
 
 export const RECENT_SHOWN = 5;

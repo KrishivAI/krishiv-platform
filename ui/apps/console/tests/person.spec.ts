@@ -87,7 +87,7 @@ test("Rename sends the name with the version read, as a quoted ETag", async ({ p
   await expect(name).toBeFocused();
   await name.fill("  ");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Give a name.")).toBeVisible();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
   await expect(name).toBeFocused();
   await name.fill("Priya S. Shah");
   await page.getByRole("button", { name: "Save" }).click();
@@ -178,7 +178,7 @@ test("a new owner who is not in every owning workspace is said in the page's wor
     .selectOption({ label: "Asha Rao (asha@example.com)" });
   await dialog.getByRole("button", { name: "Suspend" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "Asha Rao is not a member of beta, ws_unknown, where Priya Shah owns things, so nothing was moved and Priya Shah is not suspended. Add them to those workspaces first, or pick someone else.",
+    "Priya Shah is not suspended. Asha Rao is not a member of beta, ws_unknown. Add them there, or choose someone else.",
   );
 });
 
@@ -204,7 +204,7 @@ test("a reset the identity provider owns is said in the page's words", async ({ 
   });
   await choose(page, "Priya Shah", "Reset sign-in");
   await page.getByRole("dialog").getByRole("button", { name: "Reset sign-in" }).click();
-  await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with the identity provider/);
+  await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with single sign-on/);
 });
 
 test("Sign out everywhere asks first and ends their sessions and tokens", async ({ page }) => {
@@ -221,7 +221,7 @@ test("Sign out everywhere asks first and ends their sessions and tokens", async 
 test("on their own page an admin can rename themself but not suspend, reset or sign themself out", async ({ page }) => {
   await open(page, ASHA?.id);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Asha Rao (you)");
-  await expect(page.getByRole("list", { name: "Workspaces of Asha Rao" })).toContainText("acme: admin");
+  await expect(page.getByRole("list", { name: "Workspaces of Asha Rao" })).toContainText("acme: Admin");
   await page.getByRole("button", { name: "More actions: Asha Rao" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Rename"]);
   await page.keyboard.press("Escape");

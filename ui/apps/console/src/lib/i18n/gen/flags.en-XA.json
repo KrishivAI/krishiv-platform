@@ -79,6 +79,6 @@
   "ruleSet": "[{flag} îš {value} för {place}. ··········]",
   "ruleCleared": "[Thé válüé för {place} îš rémövéd. ············]",
   "stale": "[Šöméöñé élšé çháñgéd {flag} îñ thé méáñtîmé. Thé págé ñöw šhöwš thé flág áš ît îš; çhéçk ît áñd trý ágáîñ. ·········································]",
-  "failed": "[{flag} wáš ñöt çháñgéd: {reason} ···········]",
-  "placesFailed": "[Thé wörkšpáçéš çöüld ñöt bé réád: {reason} ···············]"
+  "failed": "[{flag} wáš ñöt çháñgéd. {reason} ···········]",
+  "placesFailed": "[Thé wörkšpáçéš çöüld ñöt bé réád. {reason} ···············]"
 }

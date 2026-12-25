@@ -6,7 +6,7 @@
 // is not an admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { nextPoll, NOW, runningClock, SERVICE_PRINCIPALS, stubApi, type Overrides } from "./stubs";
+import { nextPoll, NOW, runningClock, SERVICE_PRINCIPALS, stubApi, WS_ROLES, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const LIST = "/api/v1/org/service-principals";
@@ -40,7 +40,7 @@ test("the list shows each one's state and when it was made, by name", async ({ p
   const rows = page.getByRole("region", { name: "Service principals" }).getByRole("row");
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(1).getByRole("cell")).toHaveText(["ci-deploy", "Active", "Sep 15, 2026"]);
-  await expect(rows.nth(2).getByRole("cell")).toHaveText(["legacy-export", "Deactivated", "Sep 2, 2026"]);
+  await expect(rows.nth(2).getByRole("cell")).toHaveText(["legacy-export", "Suspended", "Sep 2, 2026"]);
   await expect(rows.nth(1).getByRole("link")).toHaveAttribute("href", PAGE);
 });
 
@@ -62,15 +62,15 @@ test("New checks the name, sends it once with an Idempotency-Key and opens the o
   await page.getByRole("button", { name: "New service principal" }).click();
   const name = page.getByRole("textbox", { name: "Name" });
   await expect(name).toBeFocused();
-  await page.getByRole("button", { name: "Make service principal" }).click();
-  await expect(page.getByText("Give the service principal a name.")).toBeVisible();
+  await page.getByRole("button", { name: "Create service principal" }).click();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
   await expect(name).toBeFocused();
   expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
   await name.fill("  finance  ");
-  await page.getByRole("button", { name: "Make service principal" }).click();
+  await page.getByRole("button", { name: "Create service principal" }).click();
   await expect(page).toHaveURL(`/org/service-principals/${made.id}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("finance");
-  await expect(page.getByText("Make one for the program that signs in as this service principal.")).toBeVisible();
+  await expect(page.getByText("Create one for the program that signs in as this service principal.")).toBeVisible();
   const sent = sentTo(stubs, "POST", LIST);
   expect(sent.map((s) => s.request.postDataJSON())).toEqual([{ name: "finance" }]);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
@@ -80,7 +80,7 @@ test("a name another has, in any case, is refused in the page's words and stays 
   await open(page, "/org/service-principals");
   await page.getByRole("button", { name: "New service principal" }).click();
   await page.getByRole("textbox", { name: "Name" }).fill("Superset");
-  await page.getByRole("button", { name: "Make service principal" }).click();
+  await page.getByRole("button", { name: "Create service principal" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "There is already a service principal named Superset. Pick another name.",
   );
@@ -227,6 +227,71 @@ test("Delete asks once, naming it and what goes with it, then returns to the lis
   expect(sent[0]?.request.headers()["if-match"]).toBe('"3"');
 });
 
+test("Suspend asks once, then says so, and its tokens are read again", async ({ page }) => {
+  const one = SERVICE_PRINCIPALS.items[0]!;
+  const suspended = { ...one, deactivated: true, version: one.version + 1 };
+  const stubs = await open(page, PAGE, {
+    [`GET ${LIST}/${CI}`]: [{ json: one }, { json: suspended }],
+    [`POST ${LIST}/${CI}:deactivate`]: { json: suspended },
+  });
+  await expect(page.getByRole("button", { name: "Reactivate" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Suspend" }).click();
+  const dialog = page.getByRole("dialog", { name: "Suspend the service principal ci-deploy?" });
+  await expect(dialog).toContainText("Its tokens are deleted and what uses them stops. Its roles and grants are kept.");
+  await fitsEverywhere(page, dialog, { modal: true });
+  const post = `${LIST}/${CI}:deactivate`;
+  expect(sentTo(stubs, "POST", post)).toHaveLength(0);
+  const reads = sentTo(stubs, "GET", `${LIST}/${CI}/tokens`).length;
+  await dialog.getByRole("button", { name: "Suspend" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("ci-deploy is suspended. Its tokens are deleted.")).toBeVisible();
+  await expect(page.getByText("This service principal is suspended. It cannot sign in or use anything.")).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
+  await expect(page.getByRole("button", { name: "Reactivate" })).toBeVisible();
+  const sent = sentTo(stubs, "POST", post);
+  expect(sent).toHaveLength(1);
+  expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  await expect.poll(() => sentTo(stubs, "GET", `${LIST}/${CI}/tokens`).length).toBeGreaterThan(reads);
+});
+
+test("Reactivate asks nothing and says a new token is needed", async ({ page }) => {
+  const one = SERVICE_PRINCIPALS.items[0]!;
+  const stubs = await open(page, PAGE, {
+    [`GET ${LIST}/${CI}`]: [{ json: { ...one, deactivated: true } }, { json: one }],
+  });
+  await page.getByRole("button", { name: "Reactivate" }).click();
+  await expect(page.getByText("ci-deploy is active again. Give it a new token.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Suspend" })).toBeVisible();
+  expect(sentTo(stubs, "POST", `${LIST}/${CI}:reactivate`)).toHaveLength(1);
+});
+
+test("a refused suspend is said and leaves it active", async ({ page }) => {
+  await open(page, PAGE, { [`POST ${LIST}/${CI}:deactivate`]: { status: 403, json: ERROR("forbidden") } });
+  await page.getByRole("button", { name: "Suspend" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Suspend" }).click();
+  await expect(page.getByRole("alert")).toContainText("ci-deploy was not suspended");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Suspend" })).toBeVisible();
+});
+
+test("Access lists the workspaces where it has a role, and says when there are none", async ({ page }) => {
+  const binding = {
+    id: CI,
+    principal: { id: CI, kind: "service_principal", name: "ci-deploy" },
+    name: "ci-deploy",
+    roles: ["operator"],
+  };
+  await open(page, `${PAGE}?tab=access`, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings": { json: { items: [...WS_ROLES.items, binding] } },
+  });
+  const rows = page.getByRole("region", { name: "Workspace roles of ci-deploy" }).getByRole("row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).getByRole("cell")).toHaveText(["acme", "Operator"]);
+  await expect(rows.nth(1).getByRole("link")).toHaveAttribute("href", "/w/acme/access");
+  await page.goto(`/org/service-principals/${SUPERSET}?tab=access`);
+  await expect(page.getByText("It has no role in any workspace.")).toBeVisible();
+});
+
 test("its tokens are listed", async ({ page }) => {
   await open(page, PAGE);
   const rows = page.getByRole("region", { name: "Tokens of ci-deploy" }).getByRole("row");
@@ -367,7 +432,7 @@ test("Revoke asks once, naming the token, then sends the DELETE; a refusal is sa
   expect(sentTo(stubs, "DELETE", `${LIST}/${CI}/tokens/tok_01jde6x3rgf8xsrbaebxn7q3bc`)).toHaveLength(1);
   await page.getByRole("button", { name: "Revoke staging" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
-  await expect(page.getByText(/^staging was not revoked:/)).toBeVisible();
+  await expect(page.getByText(/^staging was not revoked\./)).toBeVisible();
 });
 
 test("a team's service principal links to its page", async ({ page }) => {

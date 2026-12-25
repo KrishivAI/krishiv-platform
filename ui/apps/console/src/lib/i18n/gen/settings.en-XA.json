@@ -9,10 +9,10 @@
   "formLabel": "[Wörkšpáçé šéttîñgš ······]",
   "general": "[Géñérál ·]",
   "name": "[Wörkšpáçé ñámé ····]",
-  "nameHelp": "[Párt öf thîš çöñšölé'š áddréšš: á ñéw ñámé çháñgéš thé lîñkš péöplé hávé képt. ······························]",
+  "nameHelp": "[Thé ñámé îš párt öf thé wörkšpáçé'š lîñkš. Å ñéw ñámé bréákš lîñkš péöplé hávé šávéd. ································]",
   "nameLinks": "[Lîñkš tö thîš wörkšpáçé çháñgé. ···········]",
   "nameRequired": "[Éñtér á ñámé. ····]",
-  "nameTaken": "[Åñöthér wörkšpáçé îš çálléd {name}. ············]",
+  "nameTaken": "[Åñöthér wörkšpáçé îš çálléd {name}. Çhööšé áñöthér ñámé. ·····················]",
   "compute": "[Défáült çömpüté ····]",
   "computeHelp": "[Üšéd whéñ á péršöñ háš ñöt çhöšéñ á çömpüté. ················]",
   "computeNone": "[Ñöñé ·]",
@@ -27,7 +27,7 @@
   "save": "[Šávé çháñgéš ···]",
   "saving": "[Šávîñg… ·]",
   "saved": "[Šávéd. ·]",
-  "failed": "[Ñöt šávéd: {reason} ······]",
+  "failed": "[Thé šéttîñgš wéré ñöt šávéd. {reason} ·············]",
   "stale": "[Šöméöñé élšé çháñgéd thîš tö {value} whîlé ýöü wéré héré. Šávé ágáîñ tö répláçé ît. ································]",
   "noLimit": "[ñö lîmît ··]"
 }

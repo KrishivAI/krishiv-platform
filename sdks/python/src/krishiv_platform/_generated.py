@@ -524,6 +524,13 @@ class CatalogItem(TypedDict):
     version: Required[int]
 
 
+class CauseCount(TypedDict):
+    """How many failures had a cause."""
+
+    cause: Required[str]
+    count: Required[int]
+
+
 class Certification(TypedDict):
     """The certification of one object."""
 
@@ -997,6 +1004,20 @@ class CostTags(TypedDict):
     built_in: Required[list[str]]
     keys: Required[list["CostTagKey"]]
     version: Required[int]
+
+
+class CoverageWeek(TypedDict):
+    """One week's failures."""
+
+    causes: Required[list["CauseCount"]]
+    current: Required[bool]
+    ends_at: Required[str]
+    explained: Required[int]
+    failures: Required[int]
+    partly_kept: Required[bool]
+    starts_at: Required[str]
+    undiagnosed: Required[int]
+    unexplained: Required[int]
 
 
 class CreateAgent(TypedDict):
@@ -2192,6 +2213,33 @@ class OidcProviderPatch(TypedDict):
     owns_email_domains: NotRequired[bool]
 
 
+class Onboarding(TypedDict):
+    """The answer of `GET /api/v1/w/{ws}/onboarding`."""
+
+    dismissed: Required[bool]
+    sample: Required["OnboardingSample"]
+    steps: Required[list["OnboardingStep"]]
+    workspace_id: Required[str]
+
+
+class OnboardingSample(TypedDict):
+    """The workspace's sample."""
+
+    operation: Required[Union[str, None]]
+    state: Required["OnboardingSampleState"]
+
+
+OnboardingStep = TypedDict(
+    "OnboardingStep",
+    {
+        "at": "Required[Union[str, None]]",
+        "done": "Required[bool]",
+        "from": "Required[str]",
+        "step": "Required[\"OnboardingStepName\"]",
+    },
+)
+
+
 class OneUseCode(TypedDict):
     """A one-use code shown once to the admin: an invitation or a reset."""
 
@@ -2774,6 +2822,15 @@ class Roles(TypedDict):
     roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
 
 
+class RuleCoverage(TypedDict):
+    """How many failures the rules explained, by week."""
+
+    checked_at: Required[str]
+    kept_days: NotRequired[Union[int, None]]
+    unexplained_classes: Required[list["FailureCount"]]
+    weeks: Required[list["CoverageWeek"]]
+
+
 class Run(TypedDict):
     """A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as
     `unknown`."""
@@ -2838,6 +2895,70 @@ class RunRequest(TypedDict):
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
+
+
+class Sandbox(TypedDict):
+    """One sandbox: an isolated place where a person's code runs."""
+
+    compute_id: NotRequired[Union[str, None]]
+    cpu_millis: Required[int]
+    created_at: Required[str]
+    disk_bytes: Required[int]
+    end: NotRequired[Union["SandboxEnd", None]]
+    finished_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    last_activity_at: NotRequired[Union[str, None]]
+    memory_bytes: Required[int]
+    owner: Required["SandboxPrincipal"]
+    problem: NotRequired[Union["SandboxTrouble", None]]
+    profile: Required[str]
+    requested_by: Required["SandboxFor"]
+    state: Required[str]
+    state_since: Required[str]
+    stop_reason: NotRequired[Union[str, None]]
+
+
+class SandboxEnd(TypedDict):
+    """How a sandbox's code ended."""
+
+    kind: Required[str]
+    value: NotRequired[Union[int, None]]
+
+
+class SandboxFor(TypedDict):
+    """What a sandbox was made for."""
+
+    attempt: NotRequired[Union[int, None]]
+    job_id: NotRequired[Union[str, None]]
+    kind: Required[str]
+    repair_pass: NotRequired[Union[int, None]]
+    run_id: NotRequired[Union[str, None]]
+    session_id: NotRequired[Union[str, None]]
+    task: NotRequired[Union[str, None]]
+
+
+class SandboxList(TypedDict):
+    """One page of a workspace's sandboxes."""
+
+    items: Required[list["Sandbox"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class SandboxPrincipal(TypedDict):
+    """Whose rights a sandbox's code has."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+SandboxTrouble = TypedDict(
+    "SandboxTrouble",
+    {
+        "class": "Required[str]",
+        "message": "Required[str]",
+    },
+)
 
 
 class SavedQuery(TypedDict):
@@ -3663,6 +3784,10 @@ OidcProviderId: TypeAlias = str
 
 OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
+OnboardingSampleState: TypeAlias = Union[Literal["absent", "installing", "installed", "failed"], str]
+
+OnboardingStepName: TypeAlias = Union[Literal["installed", "organization", "mcp_connected", "data_connected", "first_query"], str]
+
 OperationId: TypeAlias = str
 
 OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
@@ -3838,6 +3963,7 @@ __all__ = [
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
+    "CauseCount",
     "Certification",
     "CertificationBody",
     "CertificationPage",
@@ -3893,6 +4019,7 @@ __all__ = [
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
+    "CoverageWeek",
     "CreateAgent",
     "CreateAlert",
     "CreateConnection",
@@ -4052,6 +4179,11 @@ __all__ = [
     "OidcProviderId",
     "OidcProviderPatch",
     "OnNoData",
+    "Onboarding",
+    "OnboardingSample",
+    "OnboardingSampleState",
+    "OnboardingStep",
+    "OnboardingStepName",
     "OneUseCode",
     "Operation",
     "OperationId",
@@ -4136,12 +4268,19 @@ __all__ = [
     "Role",
     "RoleBinding",
     "Roles",
+    "RuleCoverage",
     "Run",
     "RunBrief",
     "RunDashboard",
     "RunEvent",
     "RunJob",
     "RunRequest",
+    "Sandbox",
+    "SandboxEnd",
+    "SandboxFor",
+    "SandboxList",
+    "SandboxPrincipal",
+    "SandboxTrouble",
     "SavedQuery",
     "SavedQueryObject",
     "SavedQueryVersion",
@@ -4350,6 +4489,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
+    "dismiss_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:dismiss"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -4381,6 +4521,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_external_location": ("GET", "/api/v1/w/{ws}/external-locations/{xlc}"),
+    "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
     "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
@@ -4393,6 +4534,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
+    "get_onboarding": ("GET", "/api/v1/w/{ws}/onboarding"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
@@ -4408,6 +4550,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_run_logs": ("GET", "/api/v1/w/{ws}/runs/{run}/logs"),
+    "get_sandbox": ("GET", "/api/v1/w/{ws}/sandboxes/{sandbox}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -4483,6 +4626,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
     "list_run_tasks": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks"),
     "list_runs": ("GET", "/api/v1/w/{ws}/runs"),
+    "list_sandboxes": ("GET", "/api/v1/w/{ws}/sandboxes"),
     "list_saved_queries": ("GET", "/api/v1/w/{ws}/saved-queries"),
     "list_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
@@ -4537,6 +4681,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),
+    "restore_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
@@ -4570,6 +4715,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:upload"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),

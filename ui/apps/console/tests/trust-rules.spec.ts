@@ -39,7 +39,7 @@ test("a GitHub rule is sent once as typed; the warning and the job's setup follo
   const stubs = await open(page);
   await page.getByRole("button", { name: "New trust rule" }).click();
   await expect(page.getByRole("combobox", { name: "Where it runs" })).toBeFocused();
-  await page.getByRole("button", { name: "Make trust rule" }).click();
+  await page.getByRole("button", { name: "Create trust rule" }).click();
   await expect(box(page, "Repository id")).toBeFocused();
   await expect(page.getByText("Give the id: digits only, without a zero in front.")).toHaveCount(2);
   expect(posted(stubs)).toEqual([]);
@@ -48,13 +48,13 @@ test("a GitHub rule is sent once as typed; the warning and the job's setup follo
   await box(page, "Owner id").fill("1843201");
   await box(page, "Environment").fill("production");
   await box(page, "Branch or tag").fill("refs/pull/1/merge");
-  await page.getByRole("button", { name: "Make trust rule" }).click();
+  await page.getByRole("button", { name: "Create trust rule" }).click();
   await expect(page.getByText("Start with refs/heads/ for a branch or refs/tags/ for a tag.")).toBeVisible();
   expect(posted(stubs)).toEqual([]);
   await box(page, "Branch or tag").fill("");
   await page.getByRole("combobox", { name: "The rule ends after" }).selectOption({ label: "No end" });
-  await page.getByRole("button", { name: "Make trust rule" }).click();
-  await expect(page.getByText("Trust rule made: GitHub Actions, production.")).toBeVisible();
+  await page.getByRole("button", { name: "Create trust rule" }).click();
+  await expect(page.getByText("Trust rule created: GitHub Actions, production.")).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("deployment branch rules");
   expect(posted(stubs)).toEqual([
     {
@@ -94,14 +94,14 @@ test("a private key is refused on the page and never sent; the public set is", a
   await box(page, "Service account").first().fill("nightly");
   const keys = box(page, /Public keys/);
   await keys.fill('{"keys":[{"kty":"RSA","n":"x","e":"AQAB","d":"secret"}]}');
-  await page.getByRole("button", { name: "Make trust rule" }).click();
+  await page.getByRole("button", { name: "Create trust rule" }).click();
   await expect(page.getByText("This holds a private key. It was not sent.")).toBeVisible();
   await expect(keys).toBeFocused();
   expect(posted(stubs)).toEqual([]);
   await keys.fill('{"keys":[{"kty":"RSA","n":"x","e":"AQAB"}]}');
-  await page.getByRole("button", { name: "Make trust rule" }).click();
+  await page.getByRole("button", { name: "Create trust rule" }).click();
   await expect(
-    page.getByText("Trust rule made: Kubernetes, etl:nightly, https://oidc.example.com/id/1."),
+    page.getByText("Trust rule created: Kubernetes, etl:nightly, https://oidc.example.com/id/1."),
   ).toBeVisible();
   expect(posted(stubs)).toMatchObject([
     { claims: { sub: "system:serviceaccount:etl:nightly" }, keys: { keys: [{ kty: "RSA", n: "x", e: "AQAB" }] } },
@@ -119,7 +119,7 @@ test("the server's refusal is said and the form keeps what was typed", async ({ 
   await box(page, "Repository id").fill("1");
   await box(page, "Owner id").fill("2");
   await box(page, "Branch or tag").fill("refs/heads/main");
-  await page.getByRole("button", { name: "Make trust rule" }).click();
+  await page.getByRole("button", { name: "Create trust rule" }).click();
   await expect(page.getByRole("alert")).toContainText("At most 20 trust rules.");
   await expect(box(page, "Repository id")).toHaveValue("1");
 });
@@ -152,7 +152,7 @@ test("the form and the setup pass the accessibility rules", async ({ page }) => 
   await expect(box(page, "Audience")).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByRole("button", { name: "New trust rule" }).click();
-  await page.getByRole("button", { name: "Make trust rule" }).click();
+  await page.getByRole("button", { name: "Create trust rule" }).click();
   await expect(box(page, "Repository id")).toBeFocused();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });

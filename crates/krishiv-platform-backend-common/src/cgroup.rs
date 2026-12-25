@@ -123,29 +123,52 @@ fn not_found(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound
 }
 
+/// The subtree at `root` is of no use.
+fn bad(root: &Path, what: &str) -> Error {
+    unusable(format!("cgroup {}: {what}", root.display()))
+}
+
+/// The controllers of the subtree at `root`, once it has what every object needs.
+fn controllers(root: &Path) -> Result<String, Error> {
+    let found = fs::read_to_string(root.join("cgroup.controllers"))
+        .map_err(|e| bad(root, &format!("not a cgroup v2 directory ({e})")))?;
+    if !root.join("cgroup.kill").exists() {
+        return Err(bad(root, "no cgroup.kill (Linux 5.14 or later is needed)"));
+    }
+    for needed in ["memory", "pids"] {
+        if !found.split_ascii_whitespace().any(|w| w == needed) {
+            return Err(bad(
+                root,
+                &format!(
+                    "the {needed} controller is not delegated (cgroup.controllers: {:?})",
+                    found.trim()
+                ),
+            ));
+        }
+    }
+    Ok(found)
+}
+
 impl Cgroups {
-    /// The subtree at `root`, checked: a cgroup v2 directory (`cgroup.controllers`, `cgroup.kill`: Linux 5.14),
-    /// with the `memory` and `pids` controllers, which are enabled for its children (and `cpu` when it is there).
+    /// Whether `root` can be the subtree: a cgroup v2 directory (`cgroup.controllers`, `cgroup.kill`: Linux 5.14) with
+    /// the `memory` and `pids` controllers. It only reads, so [`Self::open`] can still fail at a step that writes.
+    ///
+    /// # Errors
+    /// What is missing.
+    pub fn check(root: &Path) -> Result<(), Error> {
+        controllers(root).map(drop)
+    }
+
+    /// The subtree at `root`, checked as by [`Self::check`], with its controllers enabled for its children (and `cpu`
+    /// when it is there).
     /// A subtree that is not usable is a configuration error, never a silent fall back to the form without one.
     /// Then makes this install's level `i-<install>` (an existing one is kept) and enables the same controllers
     /// for its children.
     pub fn open(root: &Path, install: Uuid, names: Names) -> Result<Self, Error> {
-        let bad = |what: String| unusable(format!("cgroup {}: {what}", root.display()));
-        let controllers = fs::read_to_string(root.join("cgroup.controllers"))
-            .map_err(|e| bad(format!("not a cgroup v2 directory ({e})")))?;
-        if !root.join("cgroup.kill").exists() {
-            return Err(bad("no cgroup.kill (Linux 5.14 or later is needed)".into()));
-        }
-        let has = |c: &str| controllers.split_ascii_whitespace().any(|w| w == c);
-        for needed in ["memory", "pids"] {
-            if !has(needed) {
-                return Err(bad(format!(
-                    "the {needed} controller is not delegated (cgroup.controllers: {:?})",
-                    controllers.trim()
-                )));
-            }
-        }
-        let cpu = has("cpu");
+        let bad = |what: String| bad(root, &what);
+        let cpu = controllers(root)?
+            .split_ascii_whitespace()
+            .any(|w| w == "cpu");
         let enable = if cpu {
             "+memory +pids +cpu"
         } else {

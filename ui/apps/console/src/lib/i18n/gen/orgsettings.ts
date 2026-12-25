@@ -21,7 +21,7 @@ export const discard = (): string => msg("orgsettings", "discard", "Discard");
 export const save = (): string => msg("orgsettings", "save", "Save changes");
 export const saving = (): string => msg("orgsettings", "saving", "Saving…");
 export const saved = (): string => msg("orgsettings", "saved", "Saved.");
-export const failed = (values: { reason: string | number }): string => msg("orgsettings", "failed", "Not saved: {reason}", values);
+export const failed = (values: { reason: string | number }): string => msg("orgsettings", "failed", "The settings were not saved. {reason}", values);
 export const stale = (values: { value: string | number }): string => msg("orgsettings", "stale", "Someone else changed this to {value} while you were here. Save again to replace it.", values);
 export const forbiddenTitle = (): string => msg("orgsettings", "forbiddenTitle", "Only organization admins change these settings");
 export const forbiddenBody = (): string => msg("orgsettings", "forbiddenBody", "Ask an organization admin to change them.");

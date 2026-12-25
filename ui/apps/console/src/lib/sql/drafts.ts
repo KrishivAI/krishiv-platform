@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
+import { nameParts } from "#lib/catalog/objects.ts";
+import { qualified } from "#lib/catalog/names.ts";
+
 /**
  * A new query's text until its first save makes it a file, per workspace, kept across navigation within the
  * console. Not in browser storage: SQL may hold what storage must not.
@@ -13,6 +16,36 @@ export function addToDraft(ws: string, text: string): void {
   const typed = drafts[ws]?.trimEnd();
   drafts[ws] = typed ? `${typed}\n\n${text}` : text;
   for (const listener of added) listener(ws);
+}
+
+/** The text `startDraft` put into a workspace's new query: the console's, not the person's. */
+const started: Record<string, string> = {};
+
+/**
+ * The query a table's Query button opens, from the dotted name in the address (`?from=`). Anyone can write an address,
+ * so the name is read as one to three parts and quoted again: it never becomes other SQL. Undefined for anything else.
+ */
+export function startText(from: string): string | undefined {
+  const parts = nameParts(from);
+  if (parts.length > 3 || parts.some((p) => p.trim() === "")) return undefined;
+  return `SELECT *\nFROM ${qualified(...parts)}\nLIMIT 100`;
+}
+
+/** Starts the workspace's new query with `text`: in place of the console's own text, under what the person typed. */
+export function startDraft(ws: string, text: string, starter: string): void {
+  const now = drafts[ws];
+  if (now?.trim() && now !== starter && now !== started[ws]) {
+    if (!now.includes(text)) addToDraft(ws, text);
+    return;
+  }
+  drafts[ws] = text;
+  started[ws] = text;
+}
+
+/** The text of a new query nobody has typed in yet, which is never saved as a file. */
+export function starterOf(ws: string, starter: string): string {
+  const text = started[ws];
+  return text !== undefined && drafts[ws] === text ? text : starter;
 }
 
 /**

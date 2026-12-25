@@ -17,6 +17,8 @@
   import {
     losesAdmins,
     METHODS,
+    idleChoices,
+    idleWord,
     methodWord,
     parse,
     SETTING_FIELDS,
@@ -99,6 +101,12 @@
     else if (first) document.getElementById(`${id}-${first}`)?.focus();
   }
 
+  /** A setting's value in words. */
+  function said(f: SettingField, value: string): string {
+    if (f === "methods") return methodWord(value);
+    return f === "idle" ? idleWord(Number(value)) : value;
+  }
+
   /** What a refusal leaves at the field; true when there is nothing left to say or save. */
   async function refused(f: SettingField, error: unknown): Promise<boolean> {
     if (error instanceof ApiError && error.status === 412) {
@@ -109,7 +117,7 @@
         return true;
       }
       if (edit) edit.version = version(f);
-      problems[f] = m.stale({ value: f === "methods" ? methodWord(base(f)) : base(f) });
+      problems[f] = m.stale({ value: said(f, base(f)) });
     } else if (losesAdmins(error)) {
       problems[f] = m.losesAdmins({ reason: (error as ApiError).message });
     } else if (error instanceof ApiError && error.status === 400) {
@@ -157,7 +165,9 @@
     refusedIn = undefined;
     void tick().then(() =>
       form
-        .querySelector<HTMLElement>("input[aria-invalid=true], [role=radiogroup][aria-invalid=true] input:checked")
+        .querySelector<HTMLElement>(
+          "input[aria-invalid=true], select[aria-invalid=true], [role=radiogroup][aria-invalid=true] input:checked",
+        )
         ?.focus(),
     );
   });
@@ -187,21 +197,6 @@
 </script>
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
-
-{#snippet input(f: "idle" | "token", label: string, help: string)}
-  <Field id="{id}-{f}" {label} {help} error={problems[f]}>
-    {#snippet control(at)}
-      <input
-        class="k-input"
-        {...at}
-        inputmode="numeric"
-        autocomplete="off"
-        value={shown(f)}
-        oninput={(e) => type(f, e.currentTarget.value)}
-      />
-    {/snippet}
-  </Field>
-{/snippet}
 
 <div class="k-page">
   <PageHead title={m.title()} lead={m.lead()} help={m.help()} />
@@ -251,8 +246,32 @@
           <section class="k-panel" aria-labelledby="{id}-l">
             <div class="k-panel-head"><h2 id="{id}-l">{m.limits()}</h2></div>
             <div class="k-panel-body stack">
-              {@render input("idle", m.idle(), m.idleHelp())}
-              {@render input("token", m.token(), m.tokenHelp())}
+              <Field id="{id}-idle" label={m.idle()} help={m.idleHelp()} error={problems.idle}>
+                {#snippet control(at)}
+                  <select
+                    class="k-select"
+                    {...at}
+                    value={shown("idle")}
+                    onchange={(e) => type("idle", e.currentTarget.value)}
+                  >
+                    {#each idleChoices(base("idle")) as minutes (minutes)}
+                      <option value={String(minutes)}>{idleWord(minutes)}</option>
+                    {/each}
+                  </select>
+                {/snippet}
+              </Field>
+              <Field id="{id}-token" label={m.token()} help={m.tokenHelp()} error={problems.token}>
+                {#snippet control(at)}
+                  <input
+                    class="k-input"
+                    {...at}
+                    inputmode="numeric"
+                    autocomplete="off"
+                    value={shown("token")}
+                    oninput={(e) => type("token", e.currentTarget.value)}
+                  />
+                {/snippet}
+              </Field>
             </div>
           </section>
         </fieldset>

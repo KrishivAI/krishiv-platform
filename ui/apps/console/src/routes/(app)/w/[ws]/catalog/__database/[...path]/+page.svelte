@@ -10,7 +10,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
-  import { lookupQuery } from "#lib/catalog/objects.ts";
+  import { catalogQuery, lookupQuery } from "#lib/catalog/objects.ts";
   import * as c from "#lib/i18n/gen/catalog.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -39,10 +39,11 @@
   // No visible catalog of that name is the lookup's 404: a retry cannot change it.
   const missing = $derived(lookup.error instanceof ApiError && lookup.error.status === 404);
 
+  // The lookup calls every catalog a catalog; its own record, which the view below reads too, says it is a database's.
+  const catalog = createQuery(() => ({ ...catalogQuery(ws, found?.id ?? ""), enabled: found !== undefined }));
+  const external = $derived(catalog.data?.kind === "foreign");
   const caps = createQuery(() => capabilitiesQuery(ws));
-  const canQuery = $derived(
-    found?.kind === "foreign" && parts.length === 3 && caps.data?.menu.includes("sql") === true,
-  );
+  const canQuery = $derived(external && parts.length === 3 && caps.data?.menu.includes("sql") === true);
   const queryHref = $derived(
     `${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(addressName(parts) ?? "")}`,
   );
@@ -74,7 +75,7 @@
     title={parts.at(-1) ?? ""}
     back={parts.length > 1 ? undefined : home}
     crumbs={parts.length > 1 ? crumbs : undefined}
-    badge={found?.kind === "foreign" ? kind : undefined}
+    badge={external ? kind : undefined}
     actions={canQuery ? query : undefined}
   />
   {#if !known || missing || (lookup.isSuccess && !found)}

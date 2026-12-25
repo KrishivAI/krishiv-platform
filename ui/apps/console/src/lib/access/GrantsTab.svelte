@@ -23,6 +23,8 @@
     grantsQuery,
     membersQuery,
     nameOf,
+    objectWord,
+    parentRef,
     sourceWord,
     verbWord,
     warningText,
@@ -46,12 +48,12 @@
   };
   const refresh = () => client.invalidateQueries({ queryKey: keys.grantAll(ws) });
 
-  // One dialog for each opening: it starts empty.
-  let giving = $state(0);
+  // One dialog for each opening: it starts empty, or with the grant that a warning asks for.
+  let giving = $state.raw<{ object: string; grantee: string; verb: string } | undefined>();
   let giveOpen = $state(false);
-  function askGive() {
+  function askGive(what: string, grantee = "", verb = "READ") {
     unsay();
-    giving += 1;
+    giving = { object: what, grantee, verb };
     giveOpen = true;
   }
 
@@ -137,7 +139,7 @@
     </select>
   </label>
   {#if manage && grants.isSuccess}
-    <button class="k-btn" onclick={askGive}><Icon name="plus" />{m.give()}</button>
+    <button class="k-btn" onclick={() => askGive(object)}><Icon name="plus" />{m.give()}</button>
   {/if}
 </div>
 
@@ -171,19 +173,32 @@
 {#if grants.isPending}
   <Loading lines={3} />
 {:else if missing}
-  <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.grantNotFound({ object })}</div>
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />{m.grantNotFound({ object: objectWord(object) })}
+  </div>
 {:else if grants.isError}
   <ErrorState read error={grants.error} onRetry={() => grants.refetch()} />
 {:else}
   {#if grants.data.owner}<p>{m.owner({ name: nameOf(grants.data.owner) })}</p>{/if}
   {#each grants.data.warnings as w (`${w.code} ${w.grantee.id}`)}
-    <div class="k-callout k-callout--warn"><Icon name="warn" />{warningText(w)}</div>
+    {@const parent = w.code === "parent_not_visible" ? parentRef(object) : undefined}
+    <div class="k-callout k-callout--warn">
+      <Icon name="warn" />
+      <div class="a-warn">
+        {warningText(w, object)}
+        {#if parent && manage && members.data?.some((mb) => mb.id === w.grantee.id)}
+          <button class="k-btn k-btn--sm" onclick={() => askGive(parent, w.grantee.id, "USE")}>
+            {m.giveThis({ verb: "USE", object: objectWord(parent) })}
+          </button>
+        {/if}
+      </div>
+    </div>
   {/each}
   {#if grants.data.items.length === 0}
     <p class="muted">{m.noGrants()}</p>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.grantsLabel({ object })}>
+    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.grantsLabel({ object: objectWord(object) })}>
       <table class="k-grid k-grid--cards">
         <thead>
           <tr>
@@ -246,9 +261,7 @@
 {/if}
 
 {#if giving}
-  {#key giving}
-    <GrantDialog bind:open={giveOpen} {ws} {object} ongiven={(words) => (done = words)} />
-  {/key}
+  {#key giving}<GrantDialog bind:open={giveOpen} {ws} {...giving} ongiven={(words) => (done = words)} />{/key}
 {/if}
 
 {#if revoking}
@@ -262,7 +275,7 @@
     busy={revoke.isPending}
     onconfirm={() => revoke.mutate(r)}
   >
-    <p>{m.revokeBody({ name: r.name, verb: word, object })}</p>
+    <p>{m.revokeBody({ name: r.name, verb: word, object: objectWord(object) })}</p>
   </Confirm>
 {/if}
 
@@ -276,7 +289,7 @@
     busy={setEnd.isPending}
     onconfirm={() => submitEnd(c)}
   >
-    <p>{m.endChangeBody({ name: c.name, verb: word, object })}</p>
+    <p>{m.endChangeBody({ name: c.name, verb: word, object: objectWord(object) })}</p>
     {#key ending}<EndField bind:this={rowEnd} initial={end} help={m.endHelp} />{/key}
   </Confirm>
 {/if}

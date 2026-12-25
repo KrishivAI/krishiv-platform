@@ -55,8 +55,8 @@ test("New tag sends the key, its values and an idempotency key", async ({ page }
   await expect(form.getByRole("textbox", { name: "Key" })).toBeFocused();
   await form.getByRole("textbox", { name: "Key" }).fill(" region ");
   await form.getByRole("textbox", { name: "Allowed values" }).fill("eu\n\n us \n");
-  await form.getByRole("button", { name: "Make tag" }).click();
-  await expect(page.getByRole("status").getByText("Made the tag region.")).toBeVisible();
+  await form.getByRole("button", { name: "Create tag" }).click();
+  await expect(page.getByRole("status").getByText("Created the tag region.")).toBeVisible();
   await expect(form).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New tag" })).toBeFocused();
   const sent = sentTo(stubs, "POST", `${W}/tags`);
@@ -70,7 +70,7 @@ test("New tag names what is wrong and sends nothing", async ({ page }) => {
   await page.getByRole("button", { name: "New tag" }).click();
   const form = page.getByRole("dialog", { name: "New tag", exact: true });
   await form.getByRole("textbox", { name: "Allowed values" }).fill("eu\neu");
-  await form.getByRole("button", { name: "Make tag" }).click();
+  await form.getByRole("button", { name: "Create tag" }).click();
   await expect(form.getByText("Give the tag a key.")).toBeVisible();
   await expect(form.getByText("eu is in the list twice.")).toBeVisible();
   await expect(form.getByRole("textbox", { name: "Key" })).toBeFocused();
@@ -78,7 +78,7 @@ test("New tag names what is wrong and sends nothing", async ({ page }) => {
 });
 
 for (const [status, code, text] of [
-  [403, "permission_denied", "You may not make tags in this workspace."],
+  [403, "permission_denied", "You may not create tags in this workspace."],
   [409, "KRISHIV_TAG_EXISTS", "This workspace already has a tag region."],
   [502, "x", "may or may not be saved"],
 ] as const)
@@ -88,7 +88,7 @@ for (const [status, code, text] of [
     await page.getByRole("button", { name: "New tag" }).click();
     const form = page.getByRole("dialog", { name: "New tag", exact: true });
     await form.getByRole("textbox", { name: "Key" }).fill("region");
-    await form.getByRole("button", { name: "Make tag" }).click();
+    await form.getByRole("button", { name: "Create tag" }).click();
     await expect(form.getByRole("alert")).toContainText(text);
     await expect(form.getByRole("textbox", { name: "Key" })).toHaveValue("region");
     await expect.poll(() => sentTo(stubs, "GET", `${W}/tags`).length).toBeGreaterThan(before);
@@ -243,7 +243,7 @@ test("a reserved tag is not in the list, and its key is refused", async ({ page 
   await page.getByRole("button", { name: "New tag" }).click();
   const form = page.getByRole("dialog", { name: "New tag", exact: true });
   await form.getByRole("textbox", { name: "Key" }).fill("Krishiv.team");
-  await form.getByRole("button", { name: "Make tag" }).click();
+  await form.getByRole("button", { name: "Create tag" }).click();
   await expect(form.getByText("Keys that start with krishiv. are reserved.")).toBeVisible();
   expect(sentTo(stubs, "POST", `${W}/tags`)).toHaveLength(0);
 
