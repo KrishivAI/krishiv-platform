@@ -627,11 +627,11 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
           )
           .map((e, i) => {
             e.dataset.kbIndex = String(i);
-            return i;
+            return `${e.tagName.toLowerCase()} ${e.ariaLabel ?? e.textContent.trim().slice(0, 40)}`;
           })
       );
     });
-    expect(focusable).toHaveLength(controls);
+    expect(focusable, focusable.join("\n")).toHaveLength(controls);
     const seen: string[] = [];
     // The ring is what focus changes: each stop's outline and shadow (and those of the frames around a shadow host's
     // editable content, up to the host) are read before the Tab and after it. A shadow that is always there is no ring.
@@ -683,7 +683,7 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         }, before),
       );
     }
-    expect(seen).toEqual(focusable.map(String));
+    expect(seen).toEqual(focusable.map((_, i) => String(i)));
     await page.keyboard.press("Tab");
     // One more Tab leaves the page (focus is not trapped and does not cycle inside it).
     expect(await page.evaluate(() => document.activeElement === document.body || !document.hasFocus())).toBe(true);
