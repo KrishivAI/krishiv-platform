@@ -17,13 +17,13 @@ import {
   finishedParams,
   inPhase,
   liveParams,
-  LIVE_POLL_MS,
   LIVE_STATES,
   type FilterIds,
   type Filters,
   type QueryRecord,
   type QuerySummary,
 } from "./model.ts";
+import { LIVE_POLL_MS } from "./time.ts";
 
 /** An ended page and the window's start it was read with, so "Show more" asks for the same window. */
 export type FinishedPage = { items: QueryRecord[]; next_page_token?: string | null; from: string };

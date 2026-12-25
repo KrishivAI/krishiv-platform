@@ -28,7 +28,7 @@
     type Job,
   } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/time.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";

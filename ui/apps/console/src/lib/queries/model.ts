@@ -111,9 +111,6 @@ const WINDOW_MS: Record<TimeWindow, number> = {
   "30d": 30 * 86_400_000,
 };
 
-/** The live block reads again this often while the page is visible (no `query.state` event in phase 1). */
-export const LIVE_POLL_MS = 5_000;
-
 export type Filters = {
   person: "me" | "everyone";
   status: QueryState | "";
@@ -219,25 +216,6 @@ export function dedupe<T extends Pick<QuerySummary, "key">>(rows: readonly T[]):
   });
 }
 
-/** The first line of the text that holds anything, a leading comment included (it is often the query's name). */
-export function firstLine(text: string): string {
-  return (
-    text
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l !== "") ?? ""
-  );
-}
-
-/** The longest query text a list shows: it wraps there, and the query's own page has all of it. */
-const LIST_TEXT = 120;
-
-/** `firstLine`, cut for a list. */
-export function listText(text: string): string {
-  const line = [...firstLine(text)];
-  return line.length > LIST_TEXT ? `${line.slice(0, LIST_TEXT - 1).join("")}…` : line.join("");
-}
-
 const STATE_VIEW: Record<QueryState, () => { word: string; tone: Tone }> = {
   queued: () => ({ word: m.stateQueued(), tone: "info" }),
   running: () => ({ word: m.stateRunning(), tone: "info" }),
@@ -261,12 +239,6 @@ const SOURCE_WORD: Record<QuerySource, () => string> = {
   other: m.sourceOther,
 };
 
-/** `Job run nightly-stats #212`, `BI tool JDBC`: the source in words, its name after it. */
-export function sourceText(source: QuerySource, name?: string | null): string {
-  const word = sourceWord(source);
-  return name ? m.sourceNamed({ source: word, name }) : word;
-}
-
 export function sourceWord(source: QuerySource): string {
   return SOURCE_WORD[source]();
 }
@@ -280,39 +252,6 @@ const TIME_WORD: Record<TimeWindow, () => string> = {
 
 export function timeWord(t: TimeWindow): string {
   return TIME_WORD[t]();
-}
-
-/** `UTC+01:00`: the zone the page's times are in, from the browser. */
-export function zoneText(at: number): string {
-  const minutes = -new Date(at).getTimezoneOffset();
-  const sign = minutes < 0 ? "-" : "+";
-  const abs = Math.abs(minutes);
-  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
-  const mm = String(abs % 60).padStart(2, "0");
-  return `UTC${sign}${hh}:${mm}`;
-}
-
-const WINDOW_WORD: Record<TimeWindow, () => string> = {
-  "1h": m.windowHour,
-  "24h": m.windowDay,
-  "7d": m.windowWeek,
-  "30d": m.windowMonth,
-};
-
-/** `last 24 hours`: the window in the list's foot line. */
-export function windowWord(t: TimeWindow): string {
-  return WINDOW_WORD[t]();
-}
-
-/** When it started: the clock for today, the date and the clock for an earlier day (the window reaches 30 days). */
-export function startedText(iso: string, now: number, locale?: string): string {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return "";
-  const sameDay = new Date(t).toDateString() === new Date(now).toDateString();
-  const opts: Intl.DateTimeFormatOptions = sameDay
-    ? { hour: "2-digit", minute: "2-digit", second: "2-digit" }
-    : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
-  return new Intl.DateTimeFormat(locale, opts).format(t);
 }
 
 /** What a list's action could not do. */

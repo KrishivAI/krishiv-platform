@@ -11,7 +11,9 @@
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { badgeClass } from "#lib/computes/model.ts";
-  import { listText, startedText, stateView, type QueryRecord } from "#lib/queries/model.ts";
+  import { stateView, type QueryRecord } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/time.ts";
+  import { listText } from "#lib/queries/words.ts";
   import { meQuery } from "#lib/session.ts";
   import { lastQuery } from "./last.ts";
   import { statementQuery } from "./queries.ts";

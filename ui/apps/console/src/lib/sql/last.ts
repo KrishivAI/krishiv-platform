@@ -3,7 +3,8 @@
 // The person's last query of this workspace, for an editor that has run nothing yet: a query goes on when its page is
 // closed, and nothing of it is kept in browser storage, so the query history is what still knows it.
 import { api, body } from "#lib/api/client.ts";
-import { LIVE_POLL_MS, type QueryRecord } from "#lib/queries/model.ts";
+import { type QueryRecord } from "#lib/queries/model.ts";
+import { LIVE_POLL_MS } from "#lib/queries/time.ts";
 import { keys } from "#lib/query.ts";
 
 /** Older queries are not offered here: the Queries page has them. */

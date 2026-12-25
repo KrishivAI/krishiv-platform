@@ -6,7 +6,6 @@ import {
   ended,
   DEFAULT_FILTERS,
   filterSearch,
-  firstLine,
   liveParams,
   finishedParams,
   parseFilters,
@@ -14,11 +13,11 @@ import {
   showsFinished,
   showsLive,
   inPhase,
-  startedText,
   summaryOf,
-  zoneText,
   type QueryRecord,
 } from "./model.ts";
+import { startedText } from "./time.ts";
+import { firstLine, zoneText } from "./words.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 
