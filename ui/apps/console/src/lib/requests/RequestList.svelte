@@ -3,16 +3,16 @@
 <!-- Access requests: those on what the caller manages, to approve at a level or to decline, and the caller's own with
      their state. The server answers both in one list. -->
 <script lang="ts">
-  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { endText } from "#lib/access/ends.ts";
-  import { nameOf } from "#lib/access/model.ts";
+  import { nameOf } from "#lib/access/name.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/requests.ts";
   import * as sh from "#lib/i18n/gen/share.ts";
   import { meQuery } from "#lib/session.ts";
   import { askedLevel, kindOf, requestLevels, verbsOf, type Level } from "#lib/share/levels.ts";
+  import SharedHead from "#lib/share/SharedHead.svelte";
   import { kindName, levelWord } from "#lib/share/words.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -90,18 +90,7 @@
 
 <svelte:head><title>{sh.requests()} · {ws} · {f.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{sh.requests()}</h1>
-      <p class="muted">{m.listIntro({ ws })}</p>
-    </div>
-  </div>
-  <nav class="row places" aria-label={sh.listPlaces()}>
-    <a href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" })}>{sh.listFiles()}</a>
-    <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })}>{sh.withMe()}</a>
-    <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })}>{sh.byMe()}</a>
-    <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })} aria-current="page">{sh.requests()}</a>
-  </nav>
+  <SharedHead {ws} open="requests" help={m.listHelp()} />
   <p role="status" class="said">{said}</p>
   {#if failed}
     <!-- The button lost the focus while it was off, and its row may go. -->
@@ -235,9 +224,6 @@
 </div>
 
 <style>
-  .places a {
-    padding-block: var(--space-1);
-  }
   section {
     container-type: inline-size;
     margin-block-start: var(--space-4);
