@@ -269,9 +269,26 @@ impl From<IcebergError> for RunFailed {
     }
 }
 
+/// What steps 3 to 6 make of one table's requirements and updates.
+enum Built {
+    /// The requirements hold and there are no updates: nothing to write, and the table as it is.
+    Same(TableMetadata),
+    /// A new metadata file.
+    New(Box<NewFile>),
+}
+
+/// A checked metadata file that is not written yet, and what its swap needs.
+struct NewFile {
+    /// Where the file goes.
+    files: Arc<dyn TableFiles>,
+    /// Its bytes.
+    file: Vec<u8>,
+    swap: TableSwap,
+    /// What the file holds, as the commit answers it.
+    metadata: TableMetadata,
+}
+
 /// Steps 3 to 8 for one table: answers the metadata file the table points at now and what it holds.
-/// A caller's updates may not name a branch's ref: only the platform's work removes one. A commit through a branch is
-/// made on the branch's ref, and the answer is the table as the branch shows it.
 /// `first_version` is the format version a staged table's first commit starts from when the updates name none.
 pub(crate) async fn run(
     state: &IcebergState,
@@ -281,10 +298,54 @@ pub(crate) async fn run(
     first_version: Option<i64>,
     support_id: &str,
 ) -> Result<(String, TableMetadata), RunFailed> {
+    let new = match build(state, &step, requirements, updates, first_version).await? {
+        Built::Same(metadata) => return Ok((step.base.unwrap_or_default(), metadata)),
+        Built::New(new) => *new,
+    };
+    let metadata_location = new.swap.metadata_location.clone();
+    let commit = Commit {
+        org_id: step.org_id,
+        workspace_id: step.workspace_id,
+        by: step.by,
+        sent: step.sent,
+        branch_id: step.branch_id,
+        compute_member: None,
+        support_id: support_id.to_owned(),
+        write_started: Instant::now(),
+        tables: vec![new.swap],
+    };
+    let task = tokio::spawn(write_and_swap(
+        state.store.clone(),
+        step.recheck,
+        new.files,
+        commit,
+        new.file,
+        state.failures.clone(),
+        state.commit_limits.write_within,
+    ));
+    // A task that panicked or was stopped leaves the outcome unknown, so this is a `500`, and its file may be there.
+    task.await.map_err(|_| RunFailed {
+        error: IcebergError::Store(sqlx::Error::WorkerCrashed),
+        unrecorded_file: true,
+    })??;
+    Ok((metadata_location, new.metadata))
+}
+
+/// Steps 3 to 6 for one table: checks the commit and makes its metadata file. It writes nothing, so a failure leaves
+/// nothing behind.
+/// A caller's updates may not name a branch's ref: only the platform's work removes one. A commit through a branch is
+/// made on the branch's ref, and the metadata is the table as the branch shows it.
+async fn build(
+    state: &IcebergState,
+    step: &Step1,
+    requirements: &[Requirement],
+    updates: &[Update],
+    first_version: Option<i64>,
+) -> Result<Built, IcebergError> {
     if step.by.work().is_none()
         && let Some(name) = updates.iter().find_map(branch_ref)
     {
-        return Err(IcebergError::BranchRefReserved(name.to_owned()).into());
+        return Err(IcebergError::BranchRefReserved(name.to_owned()));
     }
     let location = TableLocation::parse(&step.table.location)
         .ok_or_else(|| defect("the table's stored location is no address"))?;
@@ -359,19 +420,18 @@ pub(crate) async fn run(
         .map_err(|_| IcebergError::ObjectStore("the commit's reads took too long".to_owned()))??;
     // As Iceberg's reference catalog: requirements that hold and no updates answer the table as it is.
     let Some((new, mut bytes, now_ms)) = changed else {
-        let base = step.base.unwrap_or_default();
-        return Ok((base, seen(through.as_ref(), old)));
+        return Ok(Built::Same(seen(through.as_ref(), old)));
     };
 
     let file = serde_json::to_vec(new.as_map())
         .map_err(|e| defect(&format!("the new metadata is no JSON: {e}")))?;
     if file.len() > limits.max_metadata {
-        return Err(RunFailed::from(IcebergError::BadRequest(format!(
+        return Err(IcebergError::BadRequest(format!(
             "the new metadata file would be {} bytes, above the bound of {}: expire snapshots or remove \
              properties first",
             file.len(),
             limits.max_metadata
-        ))));
+        )));
     }
     bytes.added = bytes
         .added
@@ -392,47 +452,28 @@ pub(crate) async fn run(
         step.next.version,
         step.next.file_id,
     );
-    let commit = Commit {
-        org_id: step.org_id,
-        workspace_id: step.workspace_id,
-        by: step.by,
-        sent: step.sent,
-        branch_id: step.branch_id,
-        compute_member: None,
-        support_id: support_id.to_owned(),
-        write_started: Instant::now(),
-        tables: vec![TableSwap {
-            table_id: step.table.id,
-            schema_id: step.table.schema_id,
-            full_name: step.full_name,
-            staged: step.stage.is_some(),
-            base: step.base,
-            metadata_location: metadata_location.clone(),
-            snapshot_id: new.current_snapshot_id(),
-            added_bytes: i64::try_from(bytes.added).unwrap_or(i64::MAX),
-            write_id: None,
-            last: false,
-            tracking_epoch: passed.tracking_epoch,
-            removed: RemovedSnapshots::new(&old, &new),
-            stats: stats::of(&old, &new),
-            reshaped: old.current_shape() != new.current_shape(),
-        }],
+    let swap = TableSwap {
+        table_id: step.table.id,
+        schema_id: step.table.schema_id,
+        full_name: step.full_name.clone(),
+        staged: step.stage.is_some(),
+        base: step.base.clone(),
+        metadata_location,
+        snapshot_id: new.current_snapshot_id(),
+        added_bytes: i64::try_from(bytes.added).unwrap_or(i64::MAX),
+        write_id: None,
+        last: false,
+        tracking_epoch: passed.tracking_epoch,
+        removed: RemovedSnapshots::new(&old, &new),
+        stats: stats::of(&old, &new),
+        reshaped: old.current_shape() != new.current_shape(),
     };
-    let task = tokio::spawn(write_and_swap(
-        state.store.clone(),
-        step.recheck,
+    Ok(Built::New(Box::new(NewFile {
         files,
-        commit,
         file,
-        state.failures.clone(),
-        limits.write_within,
-    ));
-    // A task that panicked or was stopped leaves the outcome unknown, so this is a `500`, and its file may be there.
-    task.await.map_err(|_| RunFailed {
-        error: IcebergError::Store(sqlx::Error::WorkerCrashed),
-        unrecorded_file: true,
-    })??;
-    Ok((metadata_location, seen(through.as_ref(), new)))
+        swap,
+        metadata: seen(through.as_ref(), new),
+    })))
 }
 
 /// The metadata a commit answers: through a branch, as the branch shows it.
