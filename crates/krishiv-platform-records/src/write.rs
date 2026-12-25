@@ -16,6 +16,13 @@
 //! A live row without a member (the platform wrote it before the submit) gets this one from the first record that
 //! finds it, a stale one, a `Progress` and an end of unknown state too; a query never leaves the member it has.
 //!
+//! **A query the platform submitted** (a console, MCP or load statement, a job's statement): the engine's events name
+//! the engine's own session and the bare id of the user, while the platform's rows name the session `platformd` chose
+//! and the principal as `usr_…` or `sp_…`. `submitted_by_platform` finds the statement or the job attempt by the
+//! query id the platform gave, and the record is then written under the platform's session, principal, name and kind,
+//! so the two sides share one row. `delegated_by` is `platformd`'s own service identity there, not an actor, and is
+//! left out. A record whose statement is gone (expired) keeps the engine's names.
+//!
 //! The history row's statement text, times and "who" columns come from the live row inside `query_history_end`.
 //!
 //! **A running query's samples** (CO-1): a `Progress` keeps its worker's counters in `query_live.progress`, one entry
@@ -60,11 +67,14 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
+use krishiv_platform_api::workspace_token::compute_name;
 use krishiv_platform_collector::event::{Body, QueryEvent, UsageRecord};
 use krishiv_platform_collector::reader::Position;
 use krishiv_platform_collector::run::IngestBatch;
 use krishiv_platform_store::outbox::{self, NewEvent, query_subject_id};
+use krishiv_platform_store::records::job_query::principal;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 use uuid::Uuid;
@@ -83,10 +93,21 @@ pub struct Member {
     pub org_id: Uuid,
     /// The compute's workspace.
     pub workspace_id: Uuid,
-    /// The compute.
+    /// The compute, as its rows hold it: the bare UUID. The engine's events name it by `Member::engine_name`.
     pub compute_id: String,
     /// The member.
     pub member_id: String,
+}
+
+impl Member {
+    /// The name the compute has at its engine; `None` when `compute_id` is no UUID.
+    fn engine_name(&self) -> Option<String> {
+        let compute = self.compute_id.parse().ok()?;
+        Some(compute_name(
+            WorkspaceId::from_uuid(self.workspace_id),
+            ComputeId::from_uuid(compute),
+        ))
+    }
 }
 
 /// What a batch's transaction did.
@@ -151,7 +172,11 @@ pub async fn ingest(
     let stored = stored_position(&mut tx, member).await?;
     let (position, read_before) =
         stored.map_or((None, None), |s| (Some(s.position), s.read_through));
-    let prepared = match prepare(batch, position, &member.compute_id, window) {
+    let engine_name = member.engine_name();
+    let names: Vec<&str> = std::iter::once(member.compute_id.as_str())
+        .chain(engine_name.as_deref())
+        .collect();
+    let prepared = match prepare(batch, position, &names, window) {
         Ok(p) => p,
         Err(refusal) => {
             tx.rollback().await?;
@@ -480,6 +505,60 @@ const KEY: &str =
 const LIVE_KEY: &str = "query_live.org_id = $1 AND query_live.workspace_id = $2 AND query_live.compute_id = $3 \
      AND query_live.session_id = $4 AND query_live.query_id = $5";
 
+/// The platform's own names of a query it submitted.
+struct Submission {
+    session_id: String,
+    /// The principal's id, name and kind; `None` when the principal is gone.
+    principal: Option<(String, String, &'static str)>,
+}
+
+/// The statement or the job attempt that sent this query to the engine, `None` for a query of a client's own session.
+/// Both are found by the id the platform gave the query and only for the principal it ran as: another user of the
+/// compute can send a query under the same id, and must not write onto that row. An attempt's engine session, which
+/// the engine chose, must match too.
+///
+/// A statement is deleted an hour after its end. An event read later than that finds none and is written under the
+/// engine's session, next to the platform's ended row: this role may not read whose that row is, and an owner that is
+/// not checked must not be written over.
+async fn submitted_by_platform(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<Option<Submission>, sqlx::Error> {
+    let found = sqlx::query(
+        "SELECT q.session_id, q.principal, p.kind, p.name FROM ( \
+             SELECT s.session_id::text AS session_id, s.owner_principal AS principal FROM console_statements s \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.compute_id::text = $3 \
+               AND s.operation_id::text = $5 AND s.owner_principal::text = $6 \
+             UNION ALL \
+             SELECT a.engine_session_id::text, r.run_as_principal FROM task_attempts a \
+             JOIN runs r ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
+             WHERE a.org_id = $1 AND a.workspace_id = $2 AND a.compute_id::text = $3 \
+               AND a.engine_server_session_id = $4 AND $5 = ANY(a.query_ids) AND a.engine_session_id IS NOT NULL \
+               AND r.run_as_principal::text = $6 \
+         ) q LEFT JOIN principals p ON p.org_id = $1 AND p.id = q.principal LIMIT 1",
+    )
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&*scrub_str(&event.query.principal))
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = found else {
+        return Ok(None);
+    };
+    let kind: Option<String> = row.try_get("kind")?;
+    let name: Option<String> = row.try_get("name")?;
+    Ok(Some(Submission {
+        session_id: row.try_get("session_id")?,
+        principal: principal(kind.as_deref(), row.try_get("principal")?)
+            .zip(name)
+            .map(|((id, kind), name)| (id, name, kind)),
+    }))
+}
+
 /// Applies one record.
 async fn apply(
     tx: &mut CrossOrgTx,
@@ -488,6 +567,18 @@ async fn apply(
     now_ms: i64,
     written: &mut Written,
 ) -> Result<(), IngestError> {
+    let mut event = Cow::Borrowed(event);
+    let mut who = None;
+    if let Some(found) = submitted_by_platform(tx, member, &event).await? {
+        let query = &mut event.to_mut().query;
+        query.session_id = found.session_id;
+        query.delegated_by = None;
+        if let Some((id, name, kind)) = found.principal {
+            query.principal = id;
+            who = Some(json!({"principal_name": name, "principal_kind": kind}));
+        }
+    }
+    let (event, who) = (&*event, who.as_ref());
     let (session_id, query_id) = (
         scrub_str(&event.query.session_id),
         scrub_str(&event.query.query_id),
@@ -553,6 +644,10 @@ async fn apply(
     let submitted = matches!(event.body, Body::Submitted { .. });
     let step = decide(live.as_ref(), state, seq, submitted);
     let mut cols = live_columns(event, state, seq, emitted.as_deref());
+    if let (true, Some(who)) = (submitted, who) {
+        cols.push(("principal_name", who["principal_name"].clone()));
+        cols.push(("principal_kind", who["principal_kind"].clone()));
+    }
     // The end record's start, only where none was read: the history functions prefer what the end gives.
     let start = run_start(&event.body).filter(|_| live.as_ref().is_none_or(|l| !l.started));
     if let Some(start) = &start {
@@ -582,7 +677,8 @@ async fn apply(
                 // days before, and left the platform's history row (P3).
                 if let Some(old) = platform_end(tx, member, event, before).await? {
                     let row =
-                        history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+                        history_row(tx, member, (event, who), h, seq, emitted.as_deref(), start)
+                            .await?;
                     // `None`: the row went between the two calls (its day dropped); the end is inserted below.
                     if let Some(replaced) = rewrite(tx, member, event, &old, &row, true).await? {
                         written.late += 1;
@@ -618,7 +714,8 @@ async fn apply(
             };
             // The row stays ended; the engine's end and seq replace the platform's (or the lower engine end).
             update_live(tx, member, event, &cols).await?;
-            let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+            let row =
+                history_row(tx, member, (event, who), h, seq, emitted.as_deref(), start).await?;
             let replaced = rewrite(tx, member, event, old_ended_at, &row, true).await?;
             if replaced.is_none() {
                 // The old row is gone (its day dropped, or none was written): the engine's row is inserted from
@@ -678,7 +775,7 @@ async fn apply(
         }
     }
     if let Some(h) = history {
-        let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+        let row = history_row(tx, member, (event, who), h, seq, emitted.as_deref(), start).await?;
         history_end(tx, member, event, &row).await?;
     }
     if let Some(next) = changed {
@@ -851,8 +948,10 @@ async fn state_event(
 }
 
 /// The live columns a `Submitted` sets, and the fill fills.
-const SUBMITTED_COLUMNS: [&str; 5] = [
+const SUBMITTED_COLUMNS: [&str; 7] = [
     "principal_id",
+    "principal_name",
+    "principal_kind",
     "actor_id",
     "statement_class",
     "statement_text",
@@ -1006,12 +1105,13 @@ async fn statement_tags(
 }
 
 /// The history columns an end event gives (no key; `query_history_end` fills the rest from the live row). Its `tags`
-/// are the event's, with the statement's own over a client's ([`statement_tags`]). `start` is the run's start
+/// are the event's, with the statement's `source` and `query_tag` over a client's ([`statement_tags`]). `who` is the principal's name and kind for a query the platform submitted. `start` is the
+/// run's start
 /// when the live row had none ([`run_start`]).
 async fn history_row(
     tx: &mut CrossOrgTx,
     member: &Member,
-    event: &QueryEvent,
+    (event, who): (&QueryEvent, Option<&Value>),
     state: &str,
     seq: i64,
     emitted: Option<&str>,
@@ -1037,6 +1137,9 @@ async fn history_row(
         "trace_id": q.trace_id,
         "tags": tags,
     });
+    if let (Value::Object(row), Some(Value::Object(who))) = (&mut row, who) {
+        row.extend(who.clone());
+    }
     let (usage, more) = match &event.body {
         Body::Finished {
             usage,

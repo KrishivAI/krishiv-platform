@@ -92,6 +92,8 @@ tools and agents. You see your own. With **Monitor** on a compute you also see e
 
 - Filter by person, status, compute, source and time: the last hour, 24 hours, 7 days or 30 days.
 - **Cancel** ends a running or queued query.
-- **Run again** opens the query's text in the SQL editor. The record keeps the text with its values masked, so put
-  the values back before you run it.
+- The text of a query is kept with its values masked: `WHERE region = 'EMEA'` shows as `WHERE region = ?`. This holds
+  for your own queries too. Comments are left out.
+- **Run again** opens that text in the SQL editor. Put the values back before you run it.
+- A query whose text was not recorded shows its id instead.
 - Open a query for its time, memory, spill and data read, its profile and plan, and its error if it failed.

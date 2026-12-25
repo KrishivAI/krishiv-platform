@@ -29,6 +29,10 @@ A stop or a restart of the `platformd` container ends every compute and the quer
 | What the containers are, and what they do not separate or limit | [What an install starts](../reference/install.md) |
 | Put a reverse proxy in front | [Behind a reverse proxy](../reference/reverse-proxy.md) |
 | Replace a lost passkey | [A lost passkey](../reference/install.md#a-lost-passkey) |
+| Change a setting | [Settings](../reference/settings.md) |
+| Watch an install and get alerts | [Monitoring](monitoring.md) |
+| Find out why something does not work | [Troubleshooting](troubleshooting.md) |
+| Try the Helm charts, a preview | [Kubernetes](kubernetes.md) |
 | Metrics that `platformd` exports | [Platform metrics](../reference/platform-metrics.md) |
 | Move an install from 0.1 | [Upgrading from 0.1](upgrade.md) |
 | How long records are kept | [Retention and deletion](retention-and-deletion.md) |

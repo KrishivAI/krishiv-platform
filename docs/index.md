@@ -37,6 +37,9 @@ in review, or the design; its note says which, and values that are only design a
 - [Operations](operations/index.md): checking, stopping and starting an install, and the pages for each task.
 - [Deployment](operations/deployment.md): the Compose form, its ports and data, and whether it fits your use.
 - [Upgrading from 0.1](operations/upgrade.md): before, the steps, the check and going back, for a one-machine install.
+- [Monitoring](operations/monitoring.md): health checks, a Prometheus scrape and the first alerts to set.
+- [Troubleshooting](operations/troubleshooting.md): an install that is not ready, sign-in, computes and uploads.
+- [Kubernetes](operations/kubernetes.md): a preview of the Helm charts, and what they cannot do yet.
 - [Grafana](operations/grafana.md): what works today over Flight SQL; not a supported client.
 - [API overview](reference/api/index.md): the API's roots, errors, paging, idempotency, operations and versions.
 - [Deprecations and compatibility](reference/api/compatibility.md): what a client can rely on between releases.
@@ -47,6 +50,7 @@ in review, or the design; its note says which, and values that are only design a
 - [SQL tasks](reference/jobs/sql-tasks.md): how a job's SQL statements run, what a retry repeats, and outcomes that are not known.
 - [What an install starts](reference/install.md): the containers, where computes run and what is not separated.
 - [What the platform sends](privacy.md): where the platform connects, which setting sends it there, and what checks it.
+- [Settings](reference/settings.md): the environment variables `platformd` reads, with their defaults.
 - [Behind a reverse proxy](reference/reverse-proxy.md): the settings that give `platformd` the caller's address, and why sign-in needs them.
 - [Network allowlist](reference/network-allowlist.md): which public connections a workspace lets in (stored, not yet enforced).
 - [Organizations and workspaces](reference/tenancy/index.md): what each owns, naming rules, deleting and restoring.
