@@ -161,8 +161,8 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/task_logs/tests.rs",
         ".cross_organization()",
     ),
-    // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
-    // touch text, `&'static str` constants the modules register at compile time (catalog's and computes'
+    // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner,
+    // touch and live text, `&'static str` constants the modules register at compile time (catalog's and computes'
     // `OWNED_KINDS`); every value is a `$n` placeholder, never text in the statement.
     (
         "crates/krishiv-platform-store/src/owned.rs",
