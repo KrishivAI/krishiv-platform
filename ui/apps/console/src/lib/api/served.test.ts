@@ -46,8 +46,6 @@ const WAITING: Record<string, readonly string[]> = {
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
-  // Backfill: the same file keeps its button and its progress off the job page.
-  "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
   "ACC-S": [
     "GET /w/{}/access-requests",
@@ -181,7 +179,8 @@ describe("the routes the console calls", () => {
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {
-    expect(BACKFILL_SERVED).toBe(WAITING["JB-2 backfill"]?.every((c) => served.has(c)) ?? true);
+    const routes = ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"];
+    expect(BACKFILL_SERVED).toBe(routes.every((c) => served.has(c)));
     // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
     const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
     if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
