@@ -40,9 +40,11 @@ use crate::branches::{self, BranchTable};
 use crate::iceberg::address::namespace_of_table;
 use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::admission::admit;
-use crate::iceberg::commit::check::{Files, MAX_COMMIT_READ, MAX_FILE, ReadError, check};
+use crate::iceberg::commit::check::{Files, MAX_COMMIT_READ, MAX_FILE, ReadError, check_with};
 use crate::iceberg::commit::create;
-use crate::iceberg::commit::hooks::{self, HookInput, RemovedSnapshots, TableFacts, Writer};
+use crate::iceberg::commit::hooks::{
+    self, CommitBytes, HookInput, RemovedSnapshots, TableFacts, Writer,
+};
 use crate::iceberg::commit::location::TableLocation;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::requirements::{Requirement, check_all};
@@ -53,6 +55,7 @@ use crate::iceberg::commit::swap::{
 use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
+use crate::iceberg::keys::TableKeys;
 use crate::iceberg::routes::{
     Asked, Call, Caught, FailureLog, Found, IcebergState, Scope, Want, body, caller, json,
     no_table, open_any_for, path,
@@ -153,6 +156,11 @@ pub trait Commits: Send + Sync {
 
     /// The managed storage root a new table of the workspace goes under, ending in `/`.
     fn managed_root(&self, org_id: Uuid, workspace_id: Uuid) -> String;
+
+    /// What cuts the keys clients read the tables' files with; `None` where the tables' store gives none.
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        None
+    }
 }
 
 pub(crate) async fn update_table(
@@ -174,24 +182,45 @@ pub(crate) async fn update_table(
 
 /// What steps 1 and 2 read.
 pub(crate) struct Step1 {
-    table: TableRow,
-    full_name: String,
-    by: Committer,
+    pub(super) table: TableRow,
+    pub(super) full_name: String,
+    pub(super) by: Committer,
     /// The request's client, address and user agent, for the audit record.
-    sent: Sent,
+    pub(super) sent: Sent,
     /// The branch the commit is made through, or whose ref it removes; `None` for a commit on the table itself.
     branch_id: Option<Uuid>,
     /// What that branch holds of the table, for a commit made through it.
     held: Option<BranchTable>,
     /// The stored metadata file; `None` for a staged table's first commit.
-    base: Option<String>,
+    pub(super) base: Option<String>,
     /// The staged create this is the first commit of.
     stage: Option<StagedTable>,
-    recheck: Arc<dyn Recheck>,
-    facts: CommitFacts,
+    pub(super) recheck: Arc<dyn Recheck>,
+    pub(super) facts: CommitFacts,
     next: store::NextCommit,
-    org_id: Uuid,
-    workspace_id: Uuid,
+    pub(super) org_id: Uuid,
+    pub(super) workspace_id: Uuid,
+}
+
+/// What is left of the bounds on steps 3 to 6 ([`CommitLimits`]), for every table of a request together.
+pub(super) struct Budget {
+    /// When the reads must have ended.
+    deadline: tokio::time::Instant,
+    /// The bytes of manifest lists and manifests.
+    read: u64,
+    /// The bytes of new metadata files, which are held until they are written.
+    metadata: usize,
+}
+
+impl Budget {
+    /// A whole budget; its clock starts now.
+    pub(super) fn new(limits: &CommitLimits) -> Self {
+        Self {
+            deadline: tokio::time::Instant::now() + limits.check_within,
+            read: limits.max_read,
+            metadata: limits.max_metadata,
+        }
+    }
 }
 
 async fn commit(
@@ -263,9 +292,28 @@ impl From<IcebergError> for RunFailed {
     }
 }
 
+/// What steps 3 to 6 make of one table's requirements and updates.
+pub(super) enum Built {
+    /// The requirements hold and there are no updates: nothing to write, and the table as it is.
+    Same(TableMetadata),
+    /// A new metadata file.
+    New(Box<NewFile>),
+}
+
+/// A checked metadata file that is not written yet, and what its swap needs.
+pub(super) struct NewFile {
+    /// Where the file goes.
+    pub(super) files: Arc<dyn TableFiles>,
+    /// Its bytes.
+    pub(super) file: Vec<u8>,
+    pub(super) swap: TableSwap,
+    /// What the commit adds to the stored bytes, this file included, and what it removes.
+    pub(super) bytes: CommitBytes,
+    /// What the file holds, as the commit answers it.
+    metadata: TableMetadata,
+}
+
 /// Steps 3 to 8 for one table: answers the metadata file the table points at now and what it holds.
-/// A caller's updates may not name a branch's ref: only the platform's work removes one. A commit through a branch is
-/// made on the branch's ref, and the answer is the table as the branch shows it.
 /// `first_version` is the format version a staged table's first commit starts from when the updates name none.
 pub(crate) async fn run(
     state: &IcebergState,
@@ -275,15 +323,74 @@ pub(crate) async fn run(
     first_version: Option<i64>,
     support_id: &str,
 ) -> Result<(String, TableMetadata), RunFailed> {
+    let mut budget = Budget::new(&state.commit_limits);
+    let changes = (requirements, updates);
+    let new = match build(state, &step, changes, first_version, &mut budget).await? {
+        Built::Same(metadata) => return Ok((step.base.unwrap_or_default(), metadata)),
+        Built::New(new) => *new,
+    };
+    let metadata_location = new.swap.metadata_location.clone();
+    let commit = Commit {
+        org_id: step.org_id,
+        workspace_id: step.workspace_id,
+        by: step.by,
+        sent: step.sent,
+        branch_id: step.branch_id,
+        compute_member: None,
+        support_id: support_id.to_owned(),
+        write_started: Instant::now(),
+        tables: vec![new.swap],
+        unchanged: Vec::new(),
+    };
+    land(state, step.recheck, commit, vec![(new.files, new.file)]).await?;
+    Ok((metadata_location, new.metadata))
+}
+
+/// Steps 6a to 8 as a task of their own, which a client that hangs up does not stop. `files` are the new metadata
+/// files of `commit.tables`, in their order, and where each goes.
+pub(super) async fn land(
+    state: &IcebergState,
+    recheck: Arc<dyn Recheck>,
+    commit: Commit,
+    files: Vec<(Arc<dyn TableFiles>, Vec<u8>)>,
+) -> Result<(), RunFailed> {
+    let task = tokio::spawn(write_and_swap(
+        state.store.clone(),
+        recheck,
+        commit,
+        files,
+        state.failures.clone(),
+        state.commit_limits.write_within,
+    ));
+    // A task that panicked or was stopped leaves the outcome unknown, so this is a `500`, and its files may be there.
+    task.await.map_err(|_| RunFailed {
+        error: IcebergError::Store(sqlx::Error::WorkerCrashed),
+        unrecorded_file: true,
+    })?
+}
+
+/// Steps 3 to 6 for one table: checks the commit and makes its metadata file. It writes nothing, so a failure leaves
+/// nothing behind.
+/// A caller's updates may not name a branch's ref: only the platform's work removes one. A commit through a branch is
+/// made on the branch's ref, and the metadata is the table as the branch shows it.
+/// `budget` is the request's; what this table uses is taken from it.
+pub(super) async fn build(
+    state: &IcebergState,
+    step: &Step1,
+    (requirements, updates): (&[Requirement], &[Update]),
+    first_version: Option<i64>,
+    budget: &mut Budget,
+) -> Result<Built, IcebergError> {
     if step.by.work().is_none()
         && let Some(name) = updates.iter().find_map(branch_ref)
     {
-        return Err(IcebergError::BranchRefReserved(name.to_owned()).into());
+        return Err(IcebergError::BranchRefReserved(name.to_owned()));
     }
     let location = TableLocation::parse(&step.table.location)
         .ok_or_else(|| defect("the table's stored location is no address"))?;
     let files = state.commits.files(step.org_id, &step.by, &step.table);
     let limits = state.commit_limits.clone();
+    let left = &mut budget.read;
     let read = async {
         // Waiting for a turn counts against the reads' bound.
         let _turn = limits
@@ -337,36 +444,41 @@ pub(crate) async fn run(
             Some(through) => through.head(&start),
             None => old.as_ref().and_then(TableMetadata::current_snapshot_id),
         };
-        let bytes = check(
+        let bytes = check_with(
             &*files,
             &location,
-            old.as_ref(),
-            &new,
+            (old.as_ref(), &new),
             head,
-            limits.max_read,
+            (limits.max_read, left),
         )
         .await?;
         Ok((start, Some((new, bytes, now_ms)), through))
     };
-    let (old, changed, through) = tokio::time::timeout(limits.check_within, read)
+    let (old, changed, through) = tokio::time::timeout_at(budget.deadline, read)
         .await
         .map_err(|_| IcebergError::ObjectStore("the commit's reads took too long".to_owned()))??;
     // As Iceberg's reference catalog: requirements that hold and no updates answer the table as it is.
     let Some((new, mut bytes, now_ms)) = changed else {
-        let base = step.base.unwrap_or_default();
-        return Ok((base, seen(through.as_ref(), old)));
+        return Ok(Built::Same(seen(through.as_ref(), old)));
     };
 
     let file = serde_json::to_vec(new.as_map())
         .map_err(|e| defect(&format!("the new metadata is no JSON: {e}")))?;
-    if file.len() > limits.max_metadata {
-        return Err(RunFailed::from(IcebergError::BadRequest(format!(
-            "the new metadata file would be {} bytes, above the bound of {}: expire snapshots or remove \
+    let Some(metadata_left) = budget.metadata.checked_sub(file.len()) else {
+        let before = limits.max_metadata.saturating_sub(budget.metadata);
+        let with = if before == 0 {
+            String::new()
+        } else {
+            format!(", with the {before} bytes of the request's other tables")
+        };
+        return Err(IcebergError::BadRequest(format!(
+            "the new metadata file would be {} bytes{with}, above the bound of {}: expire snapshots or remove \
              properties first",
             file.len(),
             limits.max_metadata
-        ))));
-    }
+        )));
+    };
+    budget.metadata = metadata_left;
     bytes.added = bytes
         .added
         .saturating_add(u64::try_from(file.len()).unwrap_or(u64::MAX));
@@ -386,47 +498,29 @@ pub(crate) async fn run(
         step.next.version,
         step.next.file_id,
     );
-    let commit = Commit {
-        org_id: step.org_id,
-        workspace_id: step.workspace_id,
-        by: step.by,
-        sent: step.sent,
-        branch_id: step.branch_id,
-        compute_member: None,
-        support_id: support_id.to_owned(),
-        write_started: Instant::now(),
-        tables: vec![TableSwap {
-            table_id: step.table.id,
-            schema_id: step.table.schema_id,
-            full_name: step.full_name,
-            staged: step.stage.is_some(),
-            base: step.base,
-            metadata_location: metadata_location.clone(),
-            snapshot_id: new.current_snapshot_id(),
-            added_bytes: i64::try_from(bytes.added).unwrap_or(i64::MAX),
-            write_id: None,
-            last: false,
-            tracking_epoch: passed.tracking_epoch,
-            removed: RemovedSnapshots::new(&old, &new),
-            stats: stats::of(&old, &new),
-            reshaped: old.current_shape() != new.current_shape(),
-        }],
+    let swap = TableSwap {
+        table_id: step.table.id,
+        schema_id: step.table.schema_id,
+        full_name: step.full_name.clone(),
+        staged: step.stage.is_some(),
+        base: step.base.clone(),
+        metadata_location,
+        snapshot_id: new.current_snapshot_id(),
+        added_bytes: i64::try_from(bytes.added).unwrap_or(i64::MAX),
+        write_id: None,
+        last: false,
+        tracking_epoch: passed.tracking_epoch,
+        removed: RemovedSnapshots::new(&old, &new),
+        stats: stats::of(&old, &new),
+        reshaped: old.current_shape() != new.current_shape(),
     };
-    let task = tokio::spawn(write_and_swap(
-        state.store.clone(),
-        step.recheck,
+    Ok(Built::New(Box::new(NewFile {
         files,
-        commit,
         file,
-        state.failures.clone(),
-        limits.write_within,
-    ));
-    // A task that panicked or was stopped leaves the outcome unknown, so this is a `500`, and its file may be there.
-    task.await.map_err(|_| RunFailed {
-        error: IcebergError::Store(sqlx::Error::WorkerCrashed),
-        unrecorded_file: true,
-    })??;
-    Ok((metadata_location, seen(through.as_ref(), new)))
+        swap,
+        bytes,
+        metadata: seen(through.as_ref(), new),
+    })))
 }
 
 /// The metadata a commit answers: through a branch, as the branch shows it.
@@ -437,8 +531,7 @@ fn seen(through: Option<&Through>, metadata: TableMetadata) -> TableMetadata {
     }
 }
 
-/// Steps 1 and 2. The transaction ends here, rolled back: it only read. A name with no live table may be a staged
-/// create of the caller's: its first commit.
+/// Steps 1 and 2. The transaction ends here, rolled back: it only read.
 async fn resolve(
     state: &IcebergState,
     caller: Caller,
@@ -453,7 +546,21 @@ async fn resolve(
         verb: Verb::Write,
     };
     let scope = open_any_for(&want, caller, cap, prefix).await?;
-    let (mut scope, schema) = scope.schema_for(&want, namespace).await?;
+    let (scope, step) = resolve_in(&want, scope, &caller, (namespace, name)).await?;
+    scope.tx.rollback().await?;
+    Ok(step)
+}
+
+/// Steps 1 and 2 for one table, in the scope's transaction. A name with no live table may be a staged create of the
+/// caller's: its first commit.
+pub(super) async fn resolve_in(
+    want: &Want<'_>,
+    scope: Scope,
+    caller: &Caller,
+    (namespace, name): (&str, &str),
+) -> Result<(Scope, Step1), IcebergError> {
+    let (state, support_id) = (want.state, want.support_id);
+    let (mut scope, schema) = scope.schema_for(want, namespace).await?;
     let (table, stage) = match scope.look_table(&schema, name).await? {
         Found::Seen(table) => {
             let asked = Asked {
@@ -474,7 +581,7 @@ async fn resolve(
             }
             // The answer to a commit is the table's metadata, as a load's is.
             scope = scope
-                .unpoliced(state, &caller, support_id, &asked, (&schema, &table))
+                .unpoliced(state, caller, support_id, &asked, (&schema, &table))
                 .await?;
             (table, None)
         }
@@ -493,7 +600,7 @@ async fn resolve(
                     Found::Seen(_) | Found::Absent => None,
                 };
                 let absent = no_table(&schema, name);
-                return Err(scope.missing(&want, hidden, absent).await);
+                return Err(scope.missing(want, hidden, absent).await);
             };
             if let Err(no) = scope.require(
                 Verb::Create(Kind::Table),
@@ -514,11 +621,10 @@ async fn resolve(
         }
     };
     let held = scope.held(&table).await?;
-    let mut step = prepare(state, &mut scope, &caller, &schema, table, stage).await?;
+    let mut step = prepare(state, &mut scope, caller, &schema, table, stage).await?;
     step.branch_id = held.as_ref().map(|h| h.branch_id);
     step.held = held;
-    scope.tx.rollback().await?;
-    Ok(step)
+    Ok((scope, step))
 }
 
 /// The rows of a staged create, as a table's.
@@ -707,30 +813,60 @@ async fn admitted(
     })
 }
 
-/// Step 6a and steps 7 and 8.
+/// Step 6a and steps 7 and 8. The files are written at once, and every write has ended before anything else happens:
+/// one that failed stops the commit, and those that are there or may be get a record.
 async fn write_and_swap(
     store: Store,
     recheck: Arc<dyn Recheck>,
-    files: Arc<dyn TableFiles>,
-    commit: Commit,
-    file: Vec<u8>,
+    mut commit: Commit,
+    files: Vec<(Arc<dyn TableFiles>, Vec<u8>)>,
     failures: FailureLog,
     write_within: Duration,
 ) -> Result<(), RunFailed> {
-    let Some(table) = commit.tables.first() else {
-        return Ok(());
-    };
-    let put = files.put_new(&table.metadata_location, file);
-    let refused = match tokio::time::timeout(write_within, put).await {
-        Ok(Ok(())) => swap::swap(&store, &*recheck, &commit).await.err(),
-        Ok(Err(WriteError::NotWritten(message))) => {
+    let deadline = tokio::time::Instant::now() + write_within;
+    let puts: Vec<_> = commit
+        .tables
+        .iter()
+        .zip(files)
+        .map(|(table, (files, file))| {
+            let at = table.metadata_location.clone();
+            tokio::spawn(async move {
+                tokio::time::timeout_at(deadline, files.put_new(&at, file)).await
+            })
+        })
+        .collect();
+    let several = commit.several();
+    let mut failed = None;
+    let mut there = Vec::with_capacity(puts.len());
+    for (table, put) in std::mem::take(&mut commit.tables).into_iter().zip(puts) {
+        let (may_exist, error) = match put.await {
+            Ok(Ok(Ok(()))) => (true, None),
             // No file, so nothing to record and nothing left behind.
-            return Err(IcebergError::ObjectStore(message).into());
+            Ok(Ok(Err(WriteError::NotWritten(message)))) => {
+                (false, Some(IcebergError::ObjectStore(message)))
+            }
+            Ok(Ok(Err(WriteError::MayExist(message)))) => {
+                (true, Some(IcebergError::ObjectStore(message)))
+            }
+            Ok(Err(_)) => (true, Some(IcebergError::CommitDeadline)),
+            Err(_) => (true, Some(IcebergError::Store(sqlx::Error::WorkerCrashed))),
+        };
+        if let Some(error) = error {
+            failed.get_or_insert(if several {
+                error.in_table(&table.full_name)
+            } else {
+                error
+            });
         }
-        Ok(Err(WriteError::MayExist(message))) => {
-            Some(swap::refuse(&store, &commit, IcebergError::ObjectStore(message)).await)
+        if may_exist {
+            there.push(table);
         }
-        Err(_) => Some(swap::refuse(&store, &commit, IcebergError::CommitDeadline).await),
+    }
+    commit.tables = there;
+    let refused = match failed {
+        None => swap::swap(&store, &*recheck, &commit).await.err(),
+        Some(error) if commit.tables.is_empty() => return Err(error.into()),
+        Some(error) => Some(swap::refuse(&store, &commit, error).await),
     };
     let Some(Refused {
         error,

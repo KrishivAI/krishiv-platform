@@ -13,6 +13,7 @@ import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
+import { BUSY_HOME } from "./home-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
@@ -95,7 +96,7 @@ const PAGES: Screen[] = [
     reads: ["/api/v1/me/client-consent"],
   },
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal" },
-  { name: "workspace-home", path: "/w/acme", ready: "Home" },
+  { name: "workspace-home", path: "/w/acme", ready: "Good afternoon, Asha", at: NOW, overrides: BUSY_HOME },
   ...(ONBOARDING_SERVED
     ? [{ name: "workspace-onboarding", path: "/w/acme/onboarding", ready: "Set up with your agent" }]
     : []),

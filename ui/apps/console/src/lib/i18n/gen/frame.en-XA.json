@@ -55,5 +55,9 @@
   "menuApprovals": "[Åppröválš ··]",
   "menuAudit": "[Åüdît ·]",
   "menuUsage": "[Üšágé ·]",
-  "menuSettings": "[Šéttîñgš ··]"
+  "menuSettings": "[Šéttîñgš ··]",
+  "homeMorning": "[Gööd mörñîñg, {name} ······]",
+  "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",
+  "homeEvening": "[Gööd évéñîñg, {name} ······]",
+  "homeNewQuery": "[Ñéw qüérý ··]"
 }
