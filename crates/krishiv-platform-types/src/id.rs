@@ -62,7 +62,7 @@ pub enum IdError {
         expected: &'static str,
     },
     /// The prefix is right but the body is not 26 characters of the id alphabet, or does not fit 128 bits.
-    #[error("malformed {kind} id")]
+    #[error("this is not a {kind} id")]
     Malformed {
         /// The kind that was expected.
         kind: &'static str,

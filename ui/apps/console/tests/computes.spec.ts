@@ -114,14 +114,14 @@ test("a start that the server refuses says why", async ({ page }) => {
       json: {
         error: {
           code: "KRISHIV_COMPUTE_STOPPED",
-          message: "the install's budget of 32 vCPU is used",
+          message: "The install's budget of 32 vCPU is used.",
           support_id: "req_1",
         },
       },
     },
   });
   await page.getByRole("button", { name: "Start bi" }).click();
-  await expect(page.getByRole("alert")).toContainText("bi did not start: the install's budget of 32 vCPU is used");
+  await expect(page.getByRole("alert")).toContainText("bi did not start. The install's budget of 32 vCPU is used.");
 });
 
 test("create XS with an idle stop: POST with an Idempotency-Key, then its page", async ({ page }) => {
@@ -137,7 +137,7 @@ test("create XS with an idle stop: POST with an Idempotency-Key, then its page",
   await expect(page.getByLabel("Size")).toHaveValue("XS");
   await expect(page.getByRole("radio", { name: "30 minutes" })).toBeChecked();
   await page.getByRole("button", { name: "Create compute" }).click();
-  await expect(page.getByText("Give it a name.")).toBeVisible();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
   await expect(page.getByLabel("Name")).toBeFocused();
   await page.getByLabel("Name").fill("reports-s");
   await page.getByRole("radio", { name: "15 minutes" }).check();
@@ -748,7 +748,7 @@ test("the frame's compute picker: default first, the choice kept per workspace, 
 }) => {
   const stubs = await open(page, "/w/acme");
   const picker = page.getByRole("button", { name: /Change compute$/ });
-  await expect(picker).toHaveAccessibleName("default XS, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: default, XS, Running. Change compute");
   expect(stubs.sent.some((s) => new URL(s.request.url()).searchParams.get("usable") === "1")).toBe(true);
   await picker.click();
   const menu = page.getByRole("menu", { name: /Change compute$/ });
@@ -757,11 +757,11 @@ test("the frame's compute picker: default first, the choice kept per workspace, 
   // Open edition: no price an hour.
   await expect(menu).not.toContainText("an hour");
   await menu.getByRole("menuitemradio", { name: /^etl-m/ }).click();
-  await expect(picker).toHaveAccessibleName("etl-m M, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: etl-m, M, Running. Change compute");
   await expect(picker).toBeFocused();
   await page.reload();
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
-    "etl-m M, Running. Change compute",
+    "Compute: etl-m, M, Running. Change compute",
   );
   await page.getByRole("button", { name: /Change compute$/ }).click();
   await page.getByRole("menuitem", { name: "Manage computes" }).click();
@@ -771,13 +771,13 @@ test("the frame's compute picker: default first, the choice kept per workspace, 
 test("a choice saved in another tab shows in this one without a reload", async ({ context, page }) => {
   await open(page, "/w/acme");
   const picker = page.getByRole("button", { name: /Change compute$/ });
-  await expect(picker).toHaveAccessibleName("default XS, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: default, XS, Running. Change compute");
   const other = await context.newPage();
   await stubApi(other);
   await other.goto("/w/acme");
   await other.getByRole("button", { name: /Change compute$/ }).click();
   await other.getByRole("menuitemradio", { name: /^bi/ }).click();
-  await expect(picker).toHaveAccessibleName(/^bi .*Change compute$/);
+  await expect(picker).toHaveAccessibleName(/^Compute: bi, .*Change compute$/);
 });
 
 const DEFAULT_SETTING = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/compute.default";
@@ -785,11 +785,13 @@ const DEFAULT_SETTING = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/co
 test("the picker starts on the workspace's default compute until the person chooses one", async ({ page }) => {
   await open(page, "/w/acme", { [DEFAULT_SETTING]: { json: { ...SETTINGS["compute.default"], value: "cmp-1" } } });
   const picker = page.getByRole("button", { name: /Change compute$/ });
-  await expect(picker).toHaveAccessibleName("etl-m M, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: etl-m, M, Running. Change compute");
   await picker.click();
   await page.getByRole("menuitemradio", { name: /^bi/ }).click();
   await page.reload();
-  await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(/^bi .*Change compute$/);
+  await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
+    /^Compute: bi, .*Change compute$/,
+  );
 });
 
 test("the picker shows no compute while the workspace's default is loading, then starts on it", async ({ page }) => {
@@ -808,7 +810,7 @@ test("the picker shows no compute while the workspace's default is loading, then
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveCount(0);
   answer();
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
-    "etl-m M, Running. Change compute",
+    "Compute: etl-m, M, Running. Change compute",
   );
 });
 
@@ -820,7 +822,7 @@ for (const [what, answer] of [
   test(`a workspace default that ${what} leaves the picker on the compute named default`, async ({ page }) => {
     await open(page, "/w/acme", { [DEFAULT_SETTING]: answer });
     await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
-      "default XS, Running. Change compute",
+      "Compute: default, XS, Running. Change compute",
     );
   });
 }

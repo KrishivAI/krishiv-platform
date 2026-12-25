@@ -60,6 +60,7 @@ mod pipelines;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -93,6 +94,7 @@ const AREAS: &[Area] = &[
     platform::AREA,
     projects::AREA,
     records::AREA,
+    sandboxes::AREA,
 ];
 
 /// One record: its action, outcome, support id and the operation its details name.
@@ -178,6 +180,7 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
