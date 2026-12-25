@@ -33,7 +33,7 @@ pub(crate) const PAGES: &[Page] = &[
     // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
     // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
     ("jobs", None),
-    // Neither routes nor a page yet.
+    // `serve` mounts the routes; there is no page yet.
     ("pipelines", None),
     (
         "computes",

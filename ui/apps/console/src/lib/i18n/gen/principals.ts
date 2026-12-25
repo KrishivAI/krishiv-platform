@@ -9,3 +9,7 @@ register("principals", { "en-XA": () => import("./principals.en-XA.json") });
 export const statePending = (): string => msg("principals", "statePending", "Invited");
 export const stateActive = (): string => msg("principals", "stateActive", "Active");
 export const stateDeactivated = (): string => msg("principals", "stateDeactivated", "Suspended");
+export const roleMember = (): string => msg("principals", "roleMember", "Member, no role");
+export const roleViewer = (): string => msg("principals", "roleViewer", "Viewer");
+export const roleOperator = (): string => msg("principals", "roleOperator", "Operator");
+export const roleAdmin = (): string => msg("principals", "roleAdmin", "Admin");
