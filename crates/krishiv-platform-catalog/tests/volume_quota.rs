@@ -282,6 +282,42 @@ async fn the_limit_is_the_workspaces_setting_and_a_personal_schemas_only() -> Te
 }
 
 #[tokio::test]
+async fn a_quota_row_goes_before_the_setting_and_the_use_and_its_state_are_kept() -> TestResult {
+    let v = personal(Some("1000")).await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    for (holder, limit) in [(None, 5_i64), (Some(v.person), 10)] {
+        sqlx::query(
+            "INSERT INTO quotas (org_id, workspace_id, id, quota, holder_kind, holder_id, limit_value, unit) \
+             VALUES ($1, $2, gen_random_uuid(), 'personal_storage', \
+                     CASE WHEN $3::uuid IS NULL THEN NULL ELSE 'person' END, $3, $4, 'bytes')",
+        )
+        .bind(v.org)
+        .bind(v.ws)
+        .bind(holder)
+        .bind(limit)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    let usage = "SELECT in_use || ' ' || state FROM quota_usage";
+    for (path, size, after) in [
+        ("a", 7, "7 ok"),
+        ("b", 1, "8 warned"),
+        ("c", 2, "10 exceeded"),
+    ] {
+        v.commit(&v.cut(path, None, false).await?, size).await?;
+        let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+        let kept: String = sqlx::query_scalar(usage).fetch_one(&mut *tx).await?;
+        assert_eq!(kept, after);
+    }
+    assert!(matches!(
+        v.commit(&v.cut("d", None, false).await?, 1).await,
+        Err(HandleError::OverQuota(e)) if e == over(10, 0, 1)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_commits_at_once_do_not_pass_the_limit_together() -> TestResult {
     let v = personal(Some("5")).await?;
     let (a, b) = (

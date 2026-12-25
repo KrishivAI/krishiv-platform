@@ -130,6 +130,7 @@ use krishiv_platform_projects::routes::project_entries;
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::Diagnoses;
+use krishiv_platform_records::digests::AuditDigests;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
@@ -1373,6 +1374,7 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(AuditDigests::new(self.store.clone())) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {

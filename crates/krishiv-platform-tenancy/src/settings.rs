@@ -227,7 +227,7 @@ async fn stored(
 /// The live workspace `{ws}` names for `caller`: `404` when it does not see it; for a `change`, `403` for a
 /// caller that is neither an organization admin nor the workspace's admin.
 /// No transaction is held when this returns ([`standing`]).
-async fn workspace_for(
+pub(crate) async fn workspace_for(
     store: &Store,
     caller: Caller,
     ws: &str,

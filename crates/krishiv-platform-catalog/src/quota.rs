@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! A schema's cached byte total and the limit a personal schema has.
+//! A schema's cached byte total and the limit a personal schema has: its holder's quota `personal_storage`
+//! ([`krishiv_platform_store::quotas`]), which counts the holder's personal schemas together.
 //!
 //! `schemas.schema_bytes` is the one source of both: every change to it writes its `schema_byte_deltas` row in the
 //! same transaction (`add_bytes`), which the daily measurement needs.
 //!
 //! **Lock order: the schema before its objects**, as a drop of the schema and an Iceberg commit take them. A change
-//! of a volume's files so begins with `lock_of`.
+//! of a volume's files so begins with `lock_of`. A personal schema's holder is locked after its schema.
 
-use krishiv_platform_store::settings::personal_quota;
+use krishiv_platform_store::quotas;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -45,7 +46,7 @@ pub struct OverQuota {
     pub adding: i64,
 }
 
-/// A schema's total and, for a personal one, its limit.
+/// A schema's total and, for a personal one, its holder's total and limit.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SchemaRoom {
     /// The schema.
@@ -78,14 +79,14 @@ pub(crate) async fn read_of(
     object_id: Uuid,
 ) -> Result<Option<SchemaRoom>, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT s.id, s.schema_bytes, s.personal_of IS NOT NULL AS personal FROM schemas s \
+        "SELECT s.id, s.schema_bytes, s.personal_of FROM schemas s \
          JOIN objects o ON (o.org_id, o.workspace_id, o.schema_id) = (s.org_id, s.workspace_id, s.id) \
          WHERE o.id = $1",
     )
     .bind(object_id)
     .fetch_optional(&mut *conn)
     .await?;
-    room(conn, row).await
+    room(conn, row, false).await
 }
 
 /// The schema `schema_id`, read as it stands: the caller holds its lock, so the total cannot move before the write.
@@ -93,13 +94,11 @@ pub(crate) async fn of_schema(
     conn: &mut PgConnection,
     schema_id: Uuid,
 ) -> Result<Option<SchemaRoom>, sqlx::Error> {
-    let row = sqlx::query(
-        "SELECT id, schema_bytes, personal_of IS NOT NULL AS personal FROM schemas WHERE id = $1",
-    )
-    .bind(schema_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    room(conn, row).await
+    let row = sqlx::query("SELECT id, schema_bytes, personal_of FROM schemas WHERE id = $1")
+        .bind(schema_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    room(conn, row, true).await
 }
 
 /// [`read_of`] with the schema locked against another change of its total until the transaction ends.
@@ -108,36 +107,44 @@ pub(crate) async fn lock_of(
     object_id: Uuid,
 ) -> Result<Option<SchemaRoom>, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT s.id, s.schema_bytes, s.personal_of IS NOT NULL AS personal FROM schemas s \
+        "SELECT s.id, s.schema_bytes, s.personal_of FROM schemas s \
          JOIN objects o ON (o.org_id, o.workspace_id, o.schema_id) = (s.org_id, s.workspace_id, s.id) \
          WHERE o.id = $1 FOR NO KEY UPDATE OF s",
     )
     .bind(object_id)
     .fetch_optional(&mut *conn)
     .await?;
-    room(conn, row).await
+    room(conn, row, true).await
 }
 
 async fn room(
     conn: &mut PgConnection,
     row: Option<sqlx::postgres::PgRow>,
+    lock: bool,
 ) -> Result<Option<SchemaRoom>, sqlx::Error> {
     let Some(row) = row else {
         return Ok(None);
     };
-    let limit = if row.try_get("personal")? {
-        personal_quota(conn).await?
-    } else {
-        None
+    let schema_id = row.try_get("id")?;
+    let (used, limit) = match row.try_get::<Option<Uuid>, _>("personal_of")? {
+        Some(holder) => {
+            if lock {
+                quotas::lock(conn, holder).await?;
+            }
+            let limit = quotas::limit_of(conn, holder).await?;
+            (quotas::in_use(conn, holder).await?, limit)
+        }
+        None => (row.try_get("schema_bytes")?, None),
     };
     Ok(Some(SchemaRoom {
-        schema_id: row.try_get("id")?,
-        used: row.try_get("schema_bytes")?,
+        schema_id,
+        used,
         limit,
     }))
 }
 
-/// Adds `bytes` (negative: takes them off) to the schema's total, with its delta row. Nothing is written for 0.
+/// Adds `bytes` (negative: takes them off) to the schema's total, with its delta row, and for a personal schema
+/// writes its holder's use. Nothing is written for 0.
 pub(crate) async fn add_bytes(
     conn: &mut PgConnection,
     schema_id: Uuid,
@@ -147,16 +154,22 @@ pub(crate) async fn add_bytes(
     if bytes == 0 {
         return Ok(());
     }
-    sqlx::query(
+    let row = sqlx::query(
         "WITH s AS (UPDATE schemas SET schema_bytes = schema_bytes + $2 WHERE id = $1 \
-                    RETURNING org_id, workspace_id, id) \
-         INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
-         SELECT org_id, workspace_id, gen_random_uuid(), id, $2, $3 FROM s",
+                    RETURNING org_id, workspace_id, id, personal_of), \
+         d AS (INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
+               SELECT org_id, workspace_id, gen_random_uuid(), id, $2, $3 FROM s) \
+         SELECT personal_of FROM s",
     )
     .bind(schema_id)
     .bind(bytes)
     .bind(source.column())
-    .execute(conn)
+    .fetch_optional(&mut *conn)
     .await?;
+    if let Some(row) = row
+        && let Some(holder) = row.try_get("personal_of")?
+    {
+        quotas::record(conn, holder).await?;
+    }
     Ok(())
 }

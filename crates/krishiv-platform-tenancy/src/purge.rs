@@ -123,6 +123,8 @@ const ROWS: [(&str, &str); 76] = tables![
     "role_bindings",
     "workspace_members",
     "workspace_settings",
+    "quota_usage",
+    "quotas",
     "workspace_permission_versions",
 ];
 

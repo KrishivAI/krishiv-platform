@@ -167,6 +167,7 @@ const NAME: &[AuditField] = &[AuditField {
 
 /// The change of a quota.
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
+const WORKSPACE_QUOTA: &[AuditField] = &[plain("limit")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
 const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
 
@@ -545,6 +546,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("proposal.reject", &["reject_proposal"]),
     action("proposal.withdraw", &["withdraw_proposal"]),
     action("query.cancel", &["cancel_statement"]),
+    changing("quota.set", &["set_workspace_quota"], WORKSPACE_QUOTA),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),
     changing("retention.delete", &[], RETENTION_DAYS),
