@@ -532,10 +532,15 @@ mod tests {
                 s.slots.used = slots;
                 s.senders.used = senders;
             });
-            let copies = found.first().map(|finding| match finding {
-                SetupFinding::Room { copies, .. } => *copies,
-                other => panic!("{other:?}"),
-            });
+            let copies: Vec<_> = found
+                .iter()
+                .filter_map(|finding| match finding {
+                    SetupFinding::Room { copies, .. } => Some(*copies),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(copies.len(), found.len(), "only room: {found:?}");
+            let copies = copies.first().copied();
             (copies, refused)
         };
         assert_eq!(of(5, 5), (None, false));
