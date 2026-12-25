@@ -7,6 +7,8 @@
 
 pub mod buffer;
 pub mod event;
+pub mod post;
 pub mod reader;
 pub mod retry;
 pub mod run;
+pub mod sidecar;
