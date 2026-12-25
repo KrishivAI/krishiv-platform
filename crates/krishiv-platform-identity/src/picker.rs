@@ -61,12 +61,7 @@ WHERE p.org_id = $1 \
   AND (starts_with(p.name_key, $3) OR (p.kind = 'person' AND starts_with(p.email_key, $3))) \
   AND CASE p.kind \
       WHEN 'person' THEN p.state = 'active' AND ($4 OR EXISTS ( \
-          SELECT 1 FROM workspace_members m \
-          WHERE m.org_id = p.org_id AND m.workspace_id = $2 \
-            AND (m.principal_id = p.id OR EXISTS ( \
-                SELECT 1 FROM team_members t JOIN principals tm ON tm.org_id = t.org_id AND tm.id = t.team_id \
-                WHERE t.org_id = p.org_id AND t.team_id = m.principal_id AND t.principal_id = p.id \
-                  AND tm.state = 'active')))) \
+          SELECT 1 FROM workspace_memberships_of($2, p.id))) \
       WHEN 'team' THEN p.state = 'active' AND ($4 OR EXISTS ( \
           SELECT 1 FROM workspace_members m \
           WHERE m.org_id = p.org_id AND m.workspace_id = $2 AND m.principal_id = p.id)) \

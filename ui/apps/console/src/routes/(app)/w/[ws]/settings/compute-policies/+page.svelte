@@ -14,7 +14,6 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { breakWord, notDone, type Policy, rules } from "#lib/compute-policies/model.ts";
   import { complianceQuery, deletePolicy, policiesKey, policiesQuery } from "#lib/compute-policies/queries.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import { computeSizesQuery } from "#lib/computes/queries.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/compute-policies.ts";
@@ -105,7 +104,8 @@
     asking = true;
   }
 
-  // The form is loaded when opened (U5's budget).
+  // The form and the question are loaded when opened (U5's budget).
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   const policyForm = () => import("#lib/compute-policies/PolicyForm.svelte");
 </script>
 
@@ -266,13 +266,20 @@
   </button>
 {/snippet}
 
-<Confirm
-  bind:open={asking}
-  title={m.deleteTitle({ name: doomed?.name ?? "" })}
-  action={m.remove()}
-  danger
-  busy={remove.isPending}
-  onconfirm={() => doomed && remove.mutate(doomed)}
->
-  <p>{m.deleteBody()}</p>
-</Confirm>
+{#if doomed}
+  {@const which = doomed}
+  <Lazy load={confirm}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={asking}
+        title={m.deleteTitle({ name: which.name })}
+        action={m.remove()}
+        danger
+        busy={remove.isPending}
+        onconfirm={() => remove.mutate(which)}
+      >
+        <p>{m.deleteBody()}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
+{/if}

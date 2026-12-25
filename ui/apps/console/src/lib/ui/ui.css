@@ -420,6 +420,8 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* A button's line is as high as its text size, which cuts the letters' tails. */
+  line-height: 22px;
 }
 .k-nav-ws .k-dd {
   width: 100%;
@@ -1722,6 +1724,14 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.k-tree-item a.nm {
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+}
+.k-tree-item a.nm:hover {
+  text-decoration: underline;
+}
 .k-tree-item .ty {
   margin-left: auto;
   padding-left: 8px;
@@ -2267,6 +2277,15 @@ code {
   font-size: 12px;
   margin-left: auto;
   white-space: nowrap;
+}
+.k-palette .note {
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.k-palette .note:empty {
+  display: none;
 }
 .k-palette footer {
   display: flex;

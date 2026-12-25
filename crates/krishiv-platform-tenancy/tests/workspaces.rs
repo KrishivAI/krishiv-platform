@@ -1292,6 +1292,72 @@ async fn a_workspace_admin_with_no_membership_row_sees_and_renames_it() -> TestR
     Ok(())
 }
 
+/// A member team's people see the workspace without a row of their own, and rename it once the team is its `admin`; a
+/// role of the person's own does not count without its own membership. Neither gives an agent anything.
+#[tokio::test]
+async fn a_teams_admin_role_is_its_peoples_and_not_an_agents() -> TestResult {
+    let f = fixture().await?;
+    let person = f.member().await?;
+    let (team, agent) = (
+        Caller {
+            principal_id: Uuid::new_v4(),
+            ..person
+        },
+        Caller {
+            principal_id: Uuid::new_v4(),
+            ..person
+        },
+    );
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         VALUES ($1, $2, 'team', 'crew', 'crew'), ($1, $3, 'agent', 'bot', 'bot')",
+    )
+    .bind(f.org)
+    .bind(team.principal_id)
+    .bind(agent.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3), ($1, $2, $4)",
+    )
+    .bind(f.org)
+    .bind(team.principal_id)
+    .bind(person.principal_id)
+    .bind(agent.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let ws = f.create_active("ops").await?;
+    f.create_active("sales").await?;
+
+    let body = || Some(json!({"name": "ops2"}));
+    f.bind_admin(person, ws).await?;
+    let read = f.call(person, "GET", &path(ws), None, None).await?;
+    assert_eq!(read.status, StatusCode::NOT_FOUND, "{}", read.body);
+
+    f.join(team, ws).await?;
+    let read = f.call(person, "GET", &path(ws), None, None).await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let list = "/api/v1/org/workspaces";
+    let listed = f.call(person, "GET", list, None, None).await?;
+    assert_eq!(names(&listed.body)?, ["ops"]);
+    let renamed = f.call(person, "PATCH", &path(ws), body(), None).await?;
+    assert_eq!(renamed.status, StatusCode::FORBIDDEN, "{}", renamed.body);
+
+    f.bind_admin(team, ws).await?;
+    let renamed = f.call(person, "PATCH", &path(ws), body(), None).await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let deleted = f.call(person, "DELETE", &path(ws), None, None).await?;
+    assert_eq!(deleted.status, StatusCode::FORBIDDEN);
+
+    let hidden = f.call(agent, "GET", &path(ws), None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    let listed = f.call(agent, "GET", list, None, None).await?;
+    assert!(names(&listed.body)?.is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_restore_that_waits_on_the_lock_past_the_grace_is_refused() -> TestResult {
     let f = fixture().await?;

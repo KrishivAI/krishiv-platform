@@ -264,6 +264,7 @@ mod tests {
                     teams: Vec::new(),
                     org_admin: false,
                     member: true,
+                    own_member: true,
                     roles,
                     agent: false,
                     person: true,

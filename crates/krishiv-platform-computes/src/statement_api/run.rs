@@ -3,13 +3,14 @@
 //! `POST /statements` and the task that submits: the row first, then the gate, then the submit to the
 //! serving member, or a wait on the start that gives up `NOT_RUN` before the resubmit window closes.
 
+use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
-use krishiv_platform_api::{ApiJson, Caller, HttpError};
+use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
@@ -32,11 +33,12 @@ use crate::statements::{
     StatementState, Submitting, Unsubmitted, Waiting,
 };
 
-/// `POST /api/v1/w/{ws}/statements`.
+/// `POST /api/v1/w/{ws}/statements`. With a token, only the scope `write` lets the statement write.
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
     recorder: Recorder,
+    cap: Option<Extension<TokenCap>>,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<RunRequest>,
@@ -63,7 +65,7 @@ pub(super) async fn run(
             catalog: request.catalog,
             schema: request.schema,
             parameters,
-            only_reads: false,
+            only_reads: cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write),
         },
     )
     .await?;
@@ -179,6 +181,7 @@ pub(super) async fn begin(
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,
+        may_write: allowed.may_write && !run.only_reads,
         created_at: now,
     };
     let row = match statements::insert(&api.store, owner, &new).await {

@@ -51,7 +51,8 @@ A **role** is a ready-made set of rights in one workspace:
 | `admin` | `MANAGE` on the workspace, and so on everything in it |
 
 A role does not hand out data by itself: a viewer or an operator still needs `USE` on a schema and `READ` on its tables.
-A member without a role can enter the workspace and sees only what was granted to them.
+A member without a role can enter the workspace and sees only what was granted to them. A team can be the member, or
+hold the role: it then counts for everyone in the team.
 
 > **Draft.** Only an `admin` can make saved queries, dashboards and alerts for now. An operator gets `403`, and a grant
 > does not change that yet. A branch of a whole workspace needs `CREATE BRANCH` on the workspace, which can be granted.
@@ -76,8 +77,8 @@ The console, the API and MCP clients all go through the same steps:
 
 Changes, sign-ins and refusals are written to the audit log, with who, what and when.
 
-> **Draft.** On computes, jobs and the workspace's own pages, only membership and a principal's own role count so far. A
-> role given to a team, or a grant on the workspace, has no effect there yet.
+> **Draft.** On computes, jobs and the workspace's own pages, only membership and roles count so far, a principal's
+> own and those of its teams. A grant on the workspace has no effect there yet.
 
 ## Find out why
 

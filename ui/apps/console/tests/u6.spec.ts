@@ -121,19 +121,19 @@ const PAGES: {
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 23 },
   { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 20 },
-  { path: "/w/acme/approvals", ready: "Access", controls: 19, overrides: APPROVALS_OVERRIDES },
+  { path: "/w/acme/approvals", ready: "Access", controls: 25, overrides: APPROVALS_OVERRIDES },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
     longReady: "update_context_item",
-    controls: 17,
+    controls: 18,
   },
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 28 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 23 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 30, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 31, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 16, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 12 },
   { path: "/me", ready: "My profile", controls: 20 },
@@ -172,33 +172,33 @@ const PAGES: {
   { path: "/w/acme/catalog", ready: "Catalog", controls: 18 },
   {
     path: "/w/acme/catalog/main/sales",
-    ready: "main.sales",
-    longReady: "main.sales",
+    ready: "sales",
+    longReady: "sales",
     controls: 27,
-    part: "form h2",
+    part: ".k-grid",
     overrides: SCHEMA_PAGE,
   },
   {
     path: "/w/acme/catalog/main/sales/order",
-    ready: "main.sales.order",
-    longReady: "main.sales.order",
+    ready: "order",
+    longReady: "order",
     controls: 16,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
-    path: "/w/acme/catalog/main/sales/sales_metrics",
-    ready: "main.sales.sales_metrics",
-    longReady: "main.sales.sales_metrics",
+    path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
+    ready: "sales_metrics",
+    longReady: "sales_metrics",
     controls: 18,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
   {
     path: "/w/acme/catalog/main/raw/landing",
-    ready: "main.raw.landing",
-    longReady: "main.raw.landing",
+    ready: "landing",
+    longReady: "landing",
     controls: 25,
-    part: "[role=tabpanel] input[type=file]",
+    part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/files", ready: "Files", controls: 17, part: ".fp-places ul", overrides: FILES_PAGE },
@@ -289,13 +289,13 @@ const PAGES: {
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
-  // A table's Grants tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
-    ready: "main.sales.order",
-    longReady: "main.sales.order",
+    ready: "order",
+    longReady: "order",
     controls: 25,
-    part: "[role=tabpanel] form h2",
+    part: ".o-panel form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -307,8 +307,8 @@ const PAGES: {
   // A table's History tab: the freshness and size of the table, its trend chart, and the commits.
   {
     path: "/w/acme/catalog/main/sales/order?tab=history",
-    ready: "main.sales.order",
-    longReady: "main.sales.order",
+    ready: "order",
+    longReady: "order",
     controls: 22,
     part: ".db-plot svg",
     overrides: {
@@ -462,7 +462,12 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if (r.width === 0) continue;
       // Hidden (a closed drawer) or visually hidden for screen readers only (1 px, `sr-only`): not laid out text.
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
-      if (r.right > doc.clientWidth + 0.5 || r.left < -0.5) out.push(`off-screen: ${el.tagName} ${r.left}-${r.right}`);
+      // A page's tabs stay in one row that scrolls sideways where they do not fit: the row must be on the screen, and
+      // the open tab in it; the others are a swipe or a Tab away.
+      const strip = el.parentElement?.closest(".k-page-tabs");
+      const open = el.closest('.k-page-tabs [aria-current="page"]');
+      if ((!strip || open) && (r.right > doc.clientWidth + 0.5 || r.left < -0.5))
+        out.push(`off-screen: ${el.tagName} ${r.left}-${r.right}`);
       const s = getComputedStyle(el);
       // `hidden` and `clip` both clip, on either axis.
       const clips = (o: string) => o === "hidden" || o === "clip";
@@ -508,7 +513,7 @@ async function screenProblems(page: Page): Promise<string[]> {
       const right = area.right - r.right;
       if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
     }
-    for (const row of document.querySelectorAll<HTMLElement>("[role=tablist]")) {
+    for (const row of document.querySelectorAll<HTMLElement>("[role=tablist], .k-tabs")) {
       // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
       if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());

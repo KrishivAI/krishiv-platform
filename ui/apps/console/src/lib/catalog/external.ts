@@ -7,7 +7,7 @@
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "./keys.ts";
-import { PAGE_PREFIX } from "./objects.ts";
+import { PAGE_PREFIX } from "./address.ts";
 
 type Schemas = components["schemas"];
 export type Connection = Schemas["Connection"];

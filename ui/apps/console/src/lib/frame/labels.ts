@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Catalog text for the menu's and "+ New"'s ids; an id this console does not know is shown as it is. The Admin area's
-// menu has its own (`admin.ts`).
+// Catalog text for the menu's ids; an id this console does not know is shown as it is. "+ New" has its own (`new.ts`),
+// and so has the Admin area's menu (`admin.ts`).
 import * as m from "#lib/i18n/gen/frame.ts";
 
 const MENU: Record<string, () => string> = {
@@ -37,19 +37,3 @@ const GROUP: Record<string, () => string> = {
 };
 /** A group's heading; a group without one (Home, the Admin area) has none. */
 export const groupLabel = (id: string): string | undefined => GROUP[id]?.();
-
-const NEW: Record<string, () => string> = {
-  query: m.newQuery,
-  notebook: m.newNotebook,
-  dashboard: m.newDashboard,
-  file: m.newFile,
-  job: m.newJob,
-  pipeline: m.newPipeline,
-  alert: m.newAlert,
-  compute: m.newCompute,
-  table: m.newTable,
-  ingest: m.newIngest,
-  catalog: m.newCatalog,
-  connection: m.newConnection,
-};
-export const newLabel = (kind: string): string => NEW[kind]?.() ?? kind;

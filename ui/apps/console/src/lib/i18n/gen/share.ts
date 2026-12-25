@@ -64,6 +64,7 @@ export const levelEdit = (): string => msg("share", "levelEdit", "Can edit");
 export const levelManage = (): string => msg("share", "levelManage", "Can manage");
 export const levelUseBody = (): string => msg("share", "levelUseBody", "Use it for their own work.");
 export const levelUseParentBody = (): string => msg("share", "levelUseParentBody", "Open it and see in it what is shared with them.");
+export const levelViewParentBody = (): string => msg("share", "levelViewParentBody", "Open it and read everything in it, also what is added later.");
 export const levelViewBody = (): string => msg("share", "levelViewBody", "Open and read, including the last results.");
 export const levelRunBody = (): string => msg("share", "levelRunBody", "Run it on a compute they may use, as themselves.");
 export const levelEditBody = (): string => msg("share", "levelEditBody", "Change and save.");
