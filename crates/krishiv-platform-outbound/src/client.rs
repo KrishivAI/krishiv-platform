@@ -33,7 +33,8 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, RootCertStore};
+use rustls::version::{TLS12, TLS13};
+use rustls::{ClientConfig, RootCertStore, SupportedProtocolVersion};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -157,32 +158,68 @@ pub fn webpki_roots() -> RootCertStore {
     }
 }
 
-/// A TLS configuration over aws-lc-rs that trusts `roots` and sends no client certificate.
+/// A TLS 1.3 configuration over aws-lc-rs that trusts `roots` and sends no client certificate.
+///
+/// The hybrid post-quantum key exchange needs TLS 1.3. [`tls_config_with_tls12`] is for the endpoints that may have
+/// nothing newer than TLS 1.2.
 ///
 /// # Errors
-/// [`OutboundError::Tls`] when the provider refuses its default protocol versions (it does not).
+/// [`OutboundError::Tls`] when the provider does not support the protocol version (it does).
 pub fn tls_config(roots: RootCertStore) -> Result<ClientConfig, OutboundError> {
+    config_of(roots, &[&TLS13])
+}
+
+/// As [`tls_config`], also accepting a server that speaks TLS 1.2 only. TLS 1.3 is still chosen with a server that
+/// has it.
+///
+/// Only for endpoints a customer runs and may not be able to upgrade: OIDC identity providers (sign-in and token
+/// exchange) and S3-compatible object stores. Add a new use to this list.
+///
+/// # Errors
+/// As [`tls_config`].
+pub fn tls_config_with_tls12(roots: RootCertStore) -> Result<ClientConfig, OutboundError> {
+    config_of(roots, &[&TLS13, &TLS12])
+}
+
+fn config_of(
+    roots: RootCertStore,
+    versions: &[&'static SupportedProtocolVersion],
+) -> Result<ClientConfig, OutboundError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     Ok(ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|e| OutboundError::Tls(e.to_string()))?
         .with_root_certificates(roots)
         .with_no_client_auth())
 }
 
 impl Client {
-    /// A client with `rules` and `limits` over the system resolver, plain TCP and the webpki roots.
+    /// A client with `rules` and `limits` over the system resolver, plain TCP and the webpki roots, TLS 1.3 only.
     ///
     /// # Errors
     /// As [`tls_config`].
     pub fn new(rules: Rules, limits: Limits) -> Result<Self, OutboundError> {
-        Ok(Self::with_parts(
+        Ok(Self::over(rules, limits, tls_config(webpki_roots())?))
+    }
+
+    /// As [`Client::new`], also accepting a server that speaks TLS 1.2 only: for the endpoints
+    /// [`tls_config_with_tls12`] lists.
+    ///
+    /// # Errors
+    /// As [`tls_config`].
+    pub fn with_tls12(rules: Rules, limits: Limits) -> Result<Self, OutboundError> {
+        let tls = tls_config_with_tls12(webpki_roots())?;
+        Ok(Self::over(rules, limits, tls))
+    }
+
+    fn over(rules: Rules, limits: Limits, tls: ClientConfig) -> Self {
+        Self::with_parts(
             rules,
             limits,
             Arc::new(SystemResolver),
             Arc::new(TcpDial),
-            tls_config(webpki_roots())?,
-        ))
+            tls,
+        )
     }
 
     /// A client from its parts (tests give a resolver, a dial and roots of their own).
