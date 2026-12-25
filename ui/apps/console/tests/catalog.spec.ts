@@ -604,6 +604,7 @@ test.describe("Catalog explorer and object pages", () => {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags": {
       json: { items: [{ ...TAGS.items[0], id: "tag_cert", key: "krishiv.certification" }] },
     },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
   };
   const certifyMenu = async (page: Page) => {
     await page.getByRole("button", { name: "More actions: main.sales.order" }).click();
