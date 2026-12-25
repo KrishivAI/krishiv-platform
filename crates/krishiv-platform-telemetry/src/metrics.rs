@@ -16,6 +16,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+mod sandbox;
+
+pub use sandbox::{SANDBOX_ACTIVE, SANDBOX_ORPHANS, SANDBOX_START_DURATION, SANDBOX_STOPS};
+
 /// The content type of [`Metrics::render`]'s text: Prometheus text exposition 0.0.4.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -69,6 +73,10 @@ pub enum Label {
     Backend,
     /// How something ended.
     Result,
+    /// What a sandbox is for.
+    Profile,
+    /// Which way something was made.
+    Path,
     /// The class of a compute's start in the queue of starts.
     Class,
     /// Why something was refused, or why a run waits, a word of a closed list.
@@ -95,6 +103,8 @@ impl Label {
             Self::Role => "role",
             Self::Backend => "backend",
             Self::Result => "result",
+            Self::Profile => "profile",
+            Self::Path => "path",
             Self::Class => "class",
             Self::Reason => "reason",
             Self::Knob => "knob",
@@ -253,6 +263,16 @@ pub static STARTS_REFUSED: MetricDef = MetricDef {
            install is the cause). A start that was in the queue and lost its place to another one is not in it.",
 };
 
+/// Connections the program TLS listener closed before their handshake because a limit was reached.
+pub static PROGRAMS_TLS_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_programs_tls_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Connections the program TLS listener closed at once because a limit was reached. `reason` is \
+           `peer_cap` (the connections without a verified program certificate from that address), `unproven_cap` (all \
+           connections without one) or `cap` (all connections).",
+};
+
 /// The changes Auto made.
 pub static AUTO_DECISIONS: MetricDef = MetricDef {
     name: "krishiv_platform_auto_decisions_total",
@@ -273,6 +293,18 @@ pub static AUTO_HELD: MetricDef = MetricDef {
            limit is not in force yet, so a change would have no effect; counted for every automatic compute, also one \
            with `concurrency` pinned or no limit set), `spill` or `oom` (the window agreed with a \
            raise, but a query spilled or was aborted out of memory). A held change writes no decision.",
+};
+
+/// Refused access checks.
+pub static ACCESS_CHECK_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_access_check_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Sessions a compute asked about (`access:check`) and was told not to open. `reason` is `no_run` (the \
+           principal holds no `RUN` on the compute, or cannot see it), `token_not_live` or \
+           `actor_mismatch`, each also an audit record, or `unknown_subject` or `program_not_allowed`, which leave none. \
+           The compute is \
+           not a label: its own log names the session. A check answered with an error is not counted here.",
 };
 
 /// Auto's steps that failed.
@@ -375,6 +407,10 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &SANDBOX_ACTIVE,
+    &SANDBOX_START_DURATION,
+    &SANDBOX_STOPS,
+    &SANDBOX_ORPHANS,
     &AGENT_SESSIONS_ENDED,
     &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
@@ -383,6 +419,8 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &STARTS_QUEUED,
     &START_WAIT,
     &STARTS_REFUSED,
+    &PROGRAMS_TLS_REFUSED,
+    &ACCESS_CHECK_REFUSED,
     &AUTO_DECISIONS,
     &AUTO_HELD,
     &AUTO_STEP_ERRORS,
@@ -493,6 +531,7 @@ impl Default for JobSeries {
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
+    sandboxes: Mutex<sandbox::Sandboxes>,
     agent_sessions_ended: AtomicU64,
     product_events_dropped: AtomicU64,
     starts: Mutex<Starts>,
@@ -501,6 +540,8 @@ pub struct Metrics {
     exchanges_limited: Mutex<BTreeMap<&'static str, u64>>,
     /// By step and reason.
     group_errors: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
+    /// By reason.
+    access_refused: Mutex<BTreeMap<&'static str, u64>>,
 }
 
 /// What Auto's loop counted.
@@ -518,6 +559,8 @@ struct AutoCounts {
 struct InstallAuthority {
     failures: BTreeMap<&'static str, u64>,
     not_after: Option<u64>,
+    /// [`PROGRAMS_TLS_REFUSED`], by reason.
+    programs_tls_refused: BTreeMap<&'static str, u64>,
 }
 
 impl Metrics {
@@ -547,6 +590,15 @@ impl Metrics {
         self.authority().not_after = Some(unix_seconds);
     }
 
+    /// Counts one connection the program TLS listener refused, by the limit it reached.
+    pub fn programs_tls_refused(&self, reason: &'static str) {
+        *self
+            .authority()
+            .programs_tls_refused
+            .entry(reason)
+            .or_default() += 1;
+    }
+
     /// Counts engine sessions ended because their agent is suspended.
     pub fn agent_sessions_ended(&self, sessions: u64) {
         self.agent_sessions_ended
@@ -567,14 +619,13 @@ impl Metrics {
         code: &'static str,
         took: Duration,
     ) {
-        let seconds = took.as_secs_f64();
         let mut requests = self.requests();
         let by_route = match requests.get_mut(route) {
             Some(by_route) => by_route,
             None => requests.entry(route.to_owned()).or_default(),
         };
         let series = by_route.entry((method, code)).or_default();
-        series.observe(seconds);
+        series.observe(took.as_secs_f64());
     }
 
     fn starts(&self) -> MutexGuard<'_, Starts> {
@@ -593,6 +644,17 @@ impl Metrics {
     /// Counts one start of a compute that the full queue did not take.
     pub fn start_refused(&self, class: &'static str, reason: &'static str) {
         *self.starts().refused.entry((class, reason)).or_default() += 1;
+    }
+
+    fn access_refusals(&self) -> MutexGuard<'_, BTreeMap<&'static str, u64>> {
+        self.access_refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts one session a compute was told not to open, by reason.
+    pub fn access_check_refused(&self, reason: &'static str) {
+        *self.access_refusals().entry(reason).or_default() += 1;
     }
 
     fn auto(&self) -> MutexGuard<'_, AutoCounts> {
@@ -704,6 +766,7 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+        self.render_sandboxes(&mut out);
         let ended = self.agent_sessions_ended.load(Ordering::Relaxed);
         if ended > 0 {
             let def = &AGENT_SESSIONS_ENDED;
@@ -742,6 +805,22 @@ impl Metrics {
             for ((class, reason), count) in &starts.refused {
                 let labels = label_text(STARTS_REFUSED.labels, &[class, reason]);
                 line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
+            }
+        }
+        if !authority.programs_tls_refused.is_empty() {
+            let def = &PROGRAMS_TLS_REFUSED;
+            header(&mut out, def);
+            for (reason, count) in &authority.programs_tls_refused {
+                let labels = label_text(def.labels, &[reason]);
+                number(&mut out, def.name, &labels, *count);
+            }
+        }
+        let refused = self.access_refusals().clone();
+        if !refused.is_empty() {
+            header(&mut out, &ACCESS_CHECK_REFUSED);
+            for (reason, count) in &refused {
+                let labels = label_text(ACCESS_CHECK_REFUSED.labels, &[reason]);
+                number(&mut out, ACCESS_CHECK_REFUSED.name, &labels, *count);
             }
         }
         let auto = self.auto().clone();
@@ -1016,6 +1095,8 @@ mod tests {
             Label::Role,
             Label::Backend,
             Label::Result,
+            Label::Profile,
+            Label::Path,
             Label::Class,
             Label::Reason,
             Label::State,
@@ -1032,6 +1113,8 @@ mod tests {
                 "role",
                 "backend",
                 "result",
+                "profile",
+                "path",
                 "class",
                 "reason",
                 "state",
@@ -1071,6 +1154,23 @@ mod tests {
         let unread = metrics.render();
         assert!(!unread.contains("start_slots"), "{unread}");
         assert!(!unread.contains("starts_queued"), "{unread}");
+    }
+
+    #[test]
+    fn program_tls_refusals_count_by_reason() {
+        let metrics = Metrics::new();
+        metrics.programs_tls_refused("peer_cap");
+        metrics.programs_tls_refused("peer_cap");
+        metrics.programs_tls_refused("cap");
+        let text = metrics.render();
+        let name = "krishiv_platform_programs_tls_refused_total";
+        for wanted in [
+            format!("# TYPE {name} counter"),
+            format!("{name}{{reason=\"cap\"}} 1"),
+            format!("{name}{{reason=\"peer_cap\"}} 2"),
+        ] {
+            assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
+        }
     }
 
     #[test]
@@ -1188,6 +1288,22 @@ mod tests {
         for want in [
             "# TYPE krishiv_platform_agents_sessions_ended_after_suspend_total counter",
             "krishiv_platform_agents_sessions_ended_after_suspend_total 3",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_refused_access_checks_render_by_reason() {
+        let metrics = Metrics::new();
+        metrics.access_check_refused("token_not_live");
+        metrics.access_check_refused("no_run");
+        metrics.access_check_refused("token_not_live");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_access_check_refused_total counter",
+            "krishiv_platform_access_check_refused_total{reason=\"no_run\"} 1",
+            "krishiv_platform_access_check_refused_total{reason=\"token_not_live\"} 2",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

@@ -30,6 +30,12 @@ test("a first visit offers the sample data, a connection, the laptop and an agen
   );
   await expect(start.getByText("krishiv login", { exact: true })).toBeVisible();
   await expect(start.getByText(/^http.*\/w\/acme\/mcp$/)).toBeVisible();
+  // A long line scrolls inside its box, so the keyboard must reach each box.
+  for (const name of ["Connect from your laptop", "Connect an agent"]) {
+    const box = start.locator("pre").and(page.getByRole("region", { name }));
+    await box.focus();
+    await expect(box).toBeFocused();
+  }
   await expect(main.getByText("Done", { exact: true })).toHaveCount(0);
   await expect(main.getByRole("heading", { name: "Recent work" })).toHaveCount(0);
   await expect(main.getByRole("heading", { name: "Default compute" })).toHaveCount(0);

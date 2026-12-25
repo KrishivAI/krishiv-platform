@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- One catalog tree row (WAI-ARIA treeitem): a click selects it and opens or closes a node, a double click inserts
-     its name. The keyboard is handled once by the tree (treenav.ts). An open node renders its children in a group. -->
+<!-- One catalog tree row (WAI-ARIA treeitem): a click selects it and opens or closes a node, a double click or
+     its Insert button inserts its name. The keyboard is handled once by the tree (treenav.ts). An open node renders its children in a group. -->
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
+  import * as m from "#lib/i18n/gen/sql.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import type { IconName } from "#lib/ui/icons.ts";
   import { getTree } from "./treestate.svelte.ts";
@@ -15,7 +16,9 @@
     icon,
     insert,
     type,
+    kind,
     note,
+    noteTitle,
     children,
     onInsert,
   }: {
@@ -24,8 +27,13 @@
     name: string;
     icon?: IconName;
     insert: string;
+    /** A column's type, as SQL writes it. */
     type?: string;
+    /** An object's kind, in words. */
+    kind?: string;
     note?: string;
+    /** The note as a sentence, on hover. */
+    noteTitle?: string;
     children?: Snippet;
     onInsert: (text: string) => void;
   } = $props();
@@ -63,8 +71,25 @@
     {#if children === undefined}<span class="leaf"></span>{:else}<span class="chev"><Icon name="cr" small /></span>{/if}
     {#if icon}<Icon name={icon} small />{/if}
     <span class="nm" title={name}>{name}</span>
-    {#if note}<span class="note">{note}</span>{/if}
+    {#if note}<span class="note" title={noteTitle}>{note}</span>{/if}
     {#if type}<span class="ty">{type}</span>{/if}
+    {#if kind}<span class="ty ty--word">{kind}</span>{/if}
+    {#if tree.active === key}
+      <!-- For a pointer: the keyboard inserts with Enter on the row, so Tab does not stop here. -->
+      <button
+        type="button"
+        class="k-btn k-btn--sm k-btn--ghost ins"
+        tabindex="-1"
+        aria-label={m.treeInsertLabel({ name })}
+        onclick={(e) => {
+          e.stopPropagation();
+          onInsert(insert);
+        }}
+        ondblclick={(e) => e.stopPropagation()}
+      >
+        {m.treeInsert()}
+      </button>
+    {/if}
   </div>
   {#if open && children}
     <ul role="group">{@render children()}</ul>

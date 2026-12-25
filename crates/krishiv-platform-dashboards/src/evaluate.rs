@@ -11,8 +11,9 @@
 //! `for_seconds` is not waited for, and the statement has 25 seconds because the request waits for it.
 //!
 //! **Records.** An evaluation leaves one audit record on the alert, whatever state it gives; one that is refused
-//! leaves its own. When the store cannot be reached after the statement has run, the request fails and no record is
-//! left.
+//! leaves its own, except a refusal of the limits below, which leaves none: a caller who asks again and again would
+//! fill the audit log with them. When the store cannot be reached after the statement has run, the request fails and
+//! no record is left.
 //!
 //! **Limits:** one at a time for an alert and four for a workspace, counted by each server process by
 //! itself. An evaluation goes on when its caller leaves, so a closed connection does not free its place early.
@@ -106,6 +107,8 @@ impl Evaluations {
         text: String,
     ) -> Result<AlertEvaluation, ApiError> {
         let alert = self.api.readable_alert(&caller, ws, &text).await?;
+        // Before the attempt, so that a refusal of the limits is answered without a record.
+        let place = self.running.enter(ws, alert.id)?;
         let this = self.clone();
         // Detached: a caller who leaves must not leave the statement running past its time, nor the act unrecorded.
         let evaluation = tokio::spawn(async move {
@@ -117,7 +120,7 @@ impl Evaluations {
             };
             let alert_id = AlertId::from_uuid(alert.id).to_string();
             let on = recorded_as(ALERT, Some(&alert_id), &alert.name);
-            let evaluated = this.once(&act, alert.id, &text).await;
+            let evaluated = this.once(&act, place, &text).await;
             // Opened after the statement ended: no connection is held while it runs.
             let mut attempt = this.api.attempt(&act).await?;
             let tx = attempt.tx();
@@ -134,10 +137,15 @@ impl Evaluations {
             .map_err(|_| internal("an alert's evaluation ended without an answer"))?
     }
 
-    /// One evaluation of the alert `id`, in a place of its own among those that run.
-    async fn once(&self, act: &Act<'_>, id: Uuid, text: &str) -> Result<AlertEvaluation, ApiError> {
+    /// One evaluation of the alert that `place` was taken for. It gives the place back when it ends.
+    async fn once(
+        &self,
+        act: &Act<'_>,
+        place: Place,
+        text: &str,
+    ) -> Result<AlertEvaluation, ApiError> {
         let (caller, ws) = (act.caller, act.ws);
-        let _place = self.running.enter(ws, id)?;
+        let (_, id) = place.1;
         let mut tx = self.api.begin(caller, ws).await?;
         let copy = alert_store::copy(&mut tx, (caller.org_id, ws), id)
             .await
