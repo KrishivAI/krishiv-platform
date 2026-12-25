@@ -107,11 +107,11 @@ const PAGES: {
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 21,
+    controls: 24,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 33 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 29 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 22 },

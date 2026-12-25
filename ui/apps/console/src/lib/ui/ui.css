@@ -1058,6 +1058,14 @@ code {
   flex-wrap: wrap;
   gap: 4px 16px;
 }
+/* On a touch screen each choice is a full target. */
+@media (pointer: coarse), (max-width: 767px) {
+  .k-radios .k-check {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
 /* A label with its help beside it. */
 .k-label-row {
   display: flex;
