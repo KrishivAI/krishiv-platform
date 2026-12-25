@@ -121,11 +121,11 @@ const PAGES: {
   },
   { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 22 : 21 },
   { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 23 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 24 : 23 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 28 : 27 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
-  { path: "/w/acme/settings/tags", ready: "Tags", controls: 24 },
-  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 21 },
+  { path: "/w/acme/settings/tags", ready: "Tags", controls: 23 },
+  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 19 },
   { path: "/w/acme/approvals", ready: "Access", controls: 25, overrides: APPROVALS_OVERRIDES },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
@@ -133,32 +133,32 @@ const PAGES: {
     longReady: "update_context_item",
     controls: 18,
   },
-  { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 29 },
+  { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 21 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
-    ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 24 }]
+    ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 22 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 31, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 33, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
   { path: "/org/people", ready: "People", controls: 30 },
-  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
-  { path: "/org/teams", ready: "Teams", controls: 22 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 21 },
+  { path: "/org/teams", ready: "Teams", controls: 23 },
   { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 26 },
   { path: "/org/service-principals", ready: "Service principals", controls: 21 },
   {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 29,
+    controls: 26,
   },
   { path: "/org/agents", ready: "Agents", controls: 24 },
   {
     path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa",
     ready: "sales-helper",
     longReady: "sales-helper",
-    controls: 24,
+    controls: 20,
   },
   {
     // The credentials are on a tab of their own.
@@ -168,15 +168,15 @@ const PAGES: {
     controls: 24,
     part: ".k-grid--cards td button",
   },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 26 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
-  { path: "/org/settings", ready: "Settings", controls: 18 },
-  { path: "/org/quotas", ready: "Quotas", controls: 16 },
-  { path: "/org/flags", ready: "Feature flags", controls: 25 },
-  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
-  { path: "/org/audit", ready: "Audit", controls: 28 },
-  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 17 : 16 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 23 },
+  { path: "/org/settings", ready: "Settings", controls: 22 },
+  { path: "/org/quotas", ready: "Quotas", controls: 18 },
+  { path: "/org/flags", ready: "Feature flags", controls: 26 },
+  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 23 },
+  { path: "/org/audit", ready: "Audit", controls: 30 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 19 : 18 },
   ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 25 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {

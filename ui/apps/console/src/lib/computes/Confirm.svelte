@@ -44,13 +44,12 @@
       dialog.showModal();
     } else if (!open && dialog.open) dialog.close();
   });
-  $effect(
-    () =>
-      dialog &&
-      followHidden(dialog, (hidden) => {
-        if (hidden) open = false;
-      }),
-  );
+  $effect(() => {
+    if (!dialog || !open) return;
+    return followHidden(dialog, (hidden) => {
+      if (hidden) open = false;
+    });
+  });
 
   const ready = $derived(!busy && (typed === undefined || word === typed));
 </script>

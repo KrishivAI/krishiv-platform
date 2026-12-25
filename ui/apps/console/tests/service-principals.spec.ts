@@ -404,6 +404,21 @@ test("Back while a trust rule's Delete asks closes the question with its tab, an
   await page.goForward();
   await expect(page.getByRole("button", { name: "New trust rule" })).toBeVisible();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
+
+  // Hidden before the browser has drawn it: opened and left in one step.
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "New token" })).toBeVisible();
+  await page.evaluate(() => {
+    const press = (what: string, words: string) => {
+      const one = [...document.querySelectorAll<HTMLElement>(what)].find((e) => e.textContent?.trim() === words);
+      if (!one) throw new Error(`no ${words}`);
+      one.click();
+    };
+    press("button", "New token");
+    press("a", "Trust rules");
+  });
+  await expect(page.getByRole("button", { name: "New trust rule" })).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
 });
 
 test("a page that goes to another service principal shows nothing a rename or a delete of the first answered", async ({

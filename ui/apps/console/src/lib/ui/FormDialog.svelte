@@ -56,7 +56,11 @@
   });
 
   let hidden = $state(false);
-  $effect(() => dialog && followHidden(dialog, (now) => (hidden = now)));
+  $effect(() => {
+    if (!dialog || !open) return;
+    hidden = false;
+    return followHidden(dialog, (now) => (hidden = now));
+  });
   $effect(() => {
     if (hidden && !locked) open = false;
   });

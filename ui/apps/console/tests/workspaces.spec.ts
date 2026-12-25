@@ -141,7 +141,7 @@ test("a rename made stale by someone else's change says so; the next save sends 
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("acme-eu");
   delete overrides[key];
   await page.getByRole("button", { name: "Save name" }).click();
-  await expect(page.getByRole("status")).toHaveText("Renamed to acme-eu.");
+  await expect(page.getByRole("status").filter({ hasText: "Renamed to" })).toHaveText("Renamed to acme-eu.");
   expect(await sentTo(stubs, "PATCH", API)[1]?.request.headerValue("If-Match")).toBe('"7"');
 });
 
