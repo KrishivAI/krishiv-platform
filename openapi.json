@@ -13385,6 +13385,261 @@
         ],
         "type": "object"
       },
+      "Sandbox": {
+        "description": "One sandbox: an isolated place where a person's code runs.",
+        "properties": {
+          "compute_id": {
+            "description": "The compute its engine client reaches; null when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu_millis": {
+            "description": "Its share of processors, in thousandths of one.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "description": "When it was asked for, RFC 3339.",
+            "type": "string"
+          },
+          "disk_bytes": {
+            "description": "The disk it may fill, in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "end": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SandboxEnd",
+                "description": "How its code ended; null while that is not known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finished_at": {
+            "description": "When it was gone, RFC 3339; null before that.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Its id, `sbx_…`.",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "description": "When its code last did something, RFC 3339; null before it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_bytes": {
+            "description": "The memory it may use, in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/SandboxPrincipal",
+            "description": "Whose rights its code has."
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SandboxTrouble",
+                "description": "What went wrong; null when nothing did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "description": "`session` (a notebook's kernels) or `task` (one attempt of a run's task).",
+            "type": "string"
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/SandboxFor",
+            "description": "What it was made for."
+          },
+          "state": {
+            "description": "`requested`, `starting`, `running`, `stopping`, `destroyed`, `refused` or `failed`.",
+            "type": "string"
+          },
+          "state_since": {
+            "description": "Since when it is in that state, RFC 3339.",
+            "type": "string"
+          },
+          "stop_reason": {
+            "description": "Why it was stopped: `idle`, `lifetime`, `deadline`, `lease`, `owner`, `admin` or `backend_lost`; null when\nnothing stopped it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "profile",
+          "owner",
+          "requested_by",
+          "state",
+          "state_since",
+          "cpu_millis",
+          "memory_bytes",
+          "disk_bytes",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "SandboxEnd": {
+        "description": "How a sandbox's code ended.",
+        "properties": {
+          "kind": {
+            "description": "The kind of end: `exited` and `signalled` have a value.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The exit code or the signal's number.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "SandboxFor": {
+        "description": "What a sandbox was made for.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass, from 1.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "job_id": {
+            "description": "A run's job.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`notebook`, `run` or `git_operation`.",
+            "type": "string"
+          },
+          "repair_pass": {
+            "description": "The run's repair pass, 0 for the run itself.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "run_id": {
+            "description": "The run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "description": "A notebook's session.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "description": "The key of the run's task in its job.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "SandboxList": {
+        "description": "One page of a workspace's sandboxes.",
+        "properties": {
+          "items": {
+            "description": "The sandboxes, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Sandbox"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "description": "The token of the next page; null on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SandboxPrincipal": {
+        "description": "Whose rights a sandbox's code has.",
+        "properties": {
+          "id": {
+            "description": "Its id, `usr_…` or `sp_…`.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`person` or `service_principal`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name; null when it was removed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "SandboxTrouble": {
+        "description": "What went wrong with a sandbox.",
+        "properties": {
+          "class": {
+            "description": "The problem's stable class, `KRISHIV_SANDBOX_…`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "The problem in words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "message"
+        ],
+        "type": "object"
+      },
       "SavedQuery": {
         "additionalProperties": false,
         "description": "A saved query definition.",
@@ -42212,6 +42467,290 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "create-catalog"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/sandboxes": {
+      "get": {
+        "operationId": "list_sandboxes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at descending, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only sandboxes of this profile: a notebook's `session` or a run's `task`.",
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "enum": [
+                "session",
+                "task"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Only sandboxes whose code runs with the rights of this person or service principal, by its id.",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only sandboxes in this state.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "requested",
+                "starting",
+                "running",
+                "stopping",
+                "destroyed",
+                "refused",
+                "failed"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxList"
+                }
+              }
+            },
+            "description": "One page of sandboxes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's sandboxes, newest first: the caller's own, or all of them for who manages the workspace.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/sandboxes/{sandbox}": {
+      "get": {
+        "operationId": "get_sandbox",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sandbox"
+                }
+              }
+            },
+            "description": "The sandbox.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One sandbox.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/sandboxes/{sandbox}:stop": {
+      "post": {
+        "operationId": "stop_sandbox",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The stop's operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop a sandbox. Its code is ended and its files are deleted; the operation ends when it is gone.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
