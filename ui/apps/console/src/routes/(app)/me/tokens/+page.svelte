@@ -23,6 +23,7 @@
       emptyTitle: m.emptyTitle(),
       emptyBody: m.emptyBody(),
       listLabel: m.listLabel(),
+      maxLine: m.maxLine,
     }}
   >
     {#snippet head({ open, formOpen, ready })}

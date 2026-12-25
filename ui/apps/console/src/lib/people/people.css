@@ -123,6 +123,9 @@
     justify-content: space-between;
     text-align: right;
   }
+  .p-list td:empty {
+    display: none;
+  }
   .p-list td::before {
     content: attr(data-label);
     color: var(--muted);

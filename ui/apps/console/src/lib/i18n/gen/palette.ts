@@ -6,6 +6,12 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("palette", { "en-XA": () => import("./palette.en-XA.json") });
 
+export const paletteLabel = (): string => msg("palette", "paletteLabel", "Search and commands");
+export const paletteCommands = (): string => msg("palette", "paletteCommands", "Commands");
+export const paletteEmpty = (values: { q: string | number }): string => msg("palette", "paletteEmpty", "Nothing you can see matches “{q}”.", values);
+export const paletteHint = (): string => msg("palette", "paletteHint", "↑ ↓ to move, Enter to open, Esc to close");
+export const paletteGo = (values: { page: string | number }): string => msg("palette", "paletteGo", "Go to {page}", values);
+export const paletteTheme = (values: { theme: string | number }): string => msg("palette", "paletteTheme", "Theme: {theme}", values);
 export const paletteRecent = (): string => msg("palette", "paletteRecent", "Recent");
 export const palettePages = (): string => msg("palette", "palettePages", "Pages");
 export const paletteObjects = (): string => msg("palette", "paletteObjects", "Objects");

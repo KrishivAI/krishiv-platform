@@ -9,7 +9,7 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { readsQuery } from "#lib/access/manages.ts";
-  import { kindName, queryable } from "#lib/catalog/kinds.ts";
+  import { kindName, queryable } from "#lib/catalog/kindnames.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";

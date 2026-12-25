@@ -52,6 +52,7 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 | `registerTable` | `POST /v1/{prefix}/namespaces/{namespace}/register` | `CREATE TABLE` on the namespace; always refused today (below) |
 | `loadTable` | `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `READ` on the table |
 | `updateTable` | `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `WRITE` on the table; for the first commit of a staged create, `CREATE TABLE` on the namespace |
+| `reportMetrics` | `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics` | `READ` on the table |
 | `tableExists` | `HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}` | To see the table |
 | `dropTable` | `DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `MANAGE` on the table |
 | `renameTable` | `POST /v1/{prefix}/tables/rename` | `MANAGE` on the table and `CREATE TABLE` on the target namespace |
@@ -76,6 +77,10 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
   External tables are not offered yet, so another catalog answers `501` to a create or a register.
 - **Loading a table** takes `snapshots=refs` for only the snapshots a branch or tag points at, and answers `304` to an
   `If-None-Match` that holds the table's current `ETag`.
+- **Reporting metrics** adds a scan's numbers of data files, delete files, skipped files, bytes and planning time to the
+  table's sums for the day (UTC), which are kept for 90 whole days. The filter, the field names and the metadata of a
+  report are not stored. A commit's report is accepted and not stored, and so is a report type this version does not
+  know. A report is at most 1 MiB. Under load a report can be dropped; the answer is `204` in each case.
 - **Drops go to the trash.** `dropNamespace` drops an empty namespace only; a namespace that still has tables
   is `409 NamespaceNotEmptyException`. A dropped namespace or managed table stays in the trash for 7 days in the
   open edition. Dropping an external table removes only the catalog's rows and never touches its files.

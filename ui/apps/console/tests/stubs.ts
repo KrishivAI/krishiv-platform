@@ -143,6 +143,71 @@ export const HEALTH = {
   ],
 };
 
+/** `GET …/failure-causes`: the week still running with failures not diagnosed yet, two whole ones and a partly kept one. */
+export const FAILURE_CAUSES = {
+  checked_at: "2026-11-28T17:40:56Z",
+  kept_days: 21,
+  weeks: [
+    {
+      starts_at: "2026-11-23T00:00:00Z",
+      ends_at: "2026-11-30T00:00:00Z",
+      current: true,
+      partly_kept: false,
+      failures: 131,
+      explained: 118,
+      unexplained: 11,
+      undiagnosed: 2,
+      causes: [
+        { cause: "not_found", count: 61 },
+        { cause: "query_error", count: 38 },
+        { cause: "out_of_memory", count: 12 },
+        { cause: "time_limit", count: 5 },
+        { cause: "storage", count: 2 },
+      ],
+    },
+    {
+      starts_at: "2026-11-16T00:00:00Z",
+      ends_at: "2026-11-23T00:00:00Z",
+      current: false,
+      partly_kept: false,
+      failures: 1204,
+      explained: 1087,
+      unexplained: 117,
+      undiagnosed: 0,
+      causes: [
+        { cause: "query_error", count: 702 },
+        { cause: "not_found", count: 385 },
+      ],
+    },
+    {
+      starts_at: "2026-11-09T00:00:00Z",
+      ends_at: "2026-11-16T00:00:00Z",
+      current: false,
+      partly_kept: false,
+      failures: 0,
+      explained: 0,
+      unexplained: 0,
+      undiagnosed: 0,
+      causes: [],
+    },
+    {
+      starts_at: "2026-11-02T00:00:00Z",
+      ends_at: "2026-11-09T00:00:00Z",
+      current: false,
+      partly_kept: true,
+      failures: 9,
+      explained: 9,
+      unexplained: 0,
+      undiagnosed: 0,
+      causes: [{ cause: "compute_lost", count: 9 }],
+    },
+  ],
+  unexplained_classes: [
+    { error_class: "KRISHIV_SHUFFLE_FETCH_FAILED", count: 96 },
+    { error_class: "UNSUPPORTED_FEATURE.LATERAL_COLUMN_ALIAS_IN_AGGREGATE_FUNC", count: 32 },
+  ],
+};
+
 /** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
 export const SYSTEM_HEALTH = {
   state: "failing",
@@ -2328,7 +2393,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
 
 /** A name another service principal has, in any case. */
 function servicePrincipalConflict(method: string, path: string, request: Request): boolean {
-  const match = /^\/api\/v1\/org\/service-principals(?:\/([^/]+))?$/.exec(path);
+  const match = /^\/api\/v1\/org\/service-principals(?:\/([^/:]+))?$/.exec(path);
   if (!match || (method !== "POST" && method !== "PATCH")) return false;
   const name = (request.postDataJSON() as { name: string }).name.toLowerCase();
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
@@ -2406,6 +2471,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return OBJECT_ORDER;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
         return HEALTH;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/failure-causes":
+        return FAILURE_CAUSES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
         return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
@@ -2530,6 +2597,10 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       version: 1,
       created_at: NOW,
     };
+  const spState = /^\/api\/v1\/org\/service-principals\/([^/:]+):(deactivate|reactivate)$/.exec(path);
+  const spChanged = spState && SERVICE_PRINCIPALS.items.find((x) => x.id === spState[1]);
+  if (spChanged && method === "POST")
+    return { ...spChanged, deactivated: spState[2] === "deactivate", version: spChanged.version + 1 };
   const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens|\/trust-rules)?$/.exec(path);
   const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
   if (sp && spPath[2] === undefined && method === "GET") return sp;
@@ -2586,6 +2657,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals") return found(url.searchParams);
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings") return WS_ROLES;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/role-bindings") return { items: [] };
   const binding = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/role-bindings\/([^/]+)$/.exec(path);
   if (method === "PUT" && binding) {
     const { roles } = request.postDataJSON() as { roles: string[] };
