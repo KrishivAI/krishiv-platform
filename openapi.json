@@ -24780,6 +24780,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "`deleting`: only the deleted workspaces, for an organization admin; anyone else gets an empty page. Absent: only the ones that are not deleted.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "deleting"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
