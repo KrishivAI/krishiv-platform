@@ -80,6 +80,8 @@ pub fn wall_ports(
         admission: _,
         // It opens no listener: its agents are processes of this machine.
         sandboxes: _,
+        // It opens no listener: it only says where backups are written.
+        backup: _,
         jobs: _,
     } = config;
     let listeners = [
@@ -165,6 +167,7 @@ mod tests {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: krishiv_platform_computes::admission::Admission::default(),
+            backup: crate::backup::targets::BackupSettings::default(),
             limits: RequestLimits::default(),
         }
     }

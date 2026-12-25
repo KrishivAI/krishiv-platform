@@ -16,6 +16,7 @@ import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./da
 import { BUSY_HOME } from "./home-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
+  APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
@@ -131,7 +132,7 @@ const PAGES: Screen[] = [
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
   { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
   { name: "tag", path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", at: NOW },
-  { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
+  { name: "approvals", path: "/w/acme/approvals", ready: "Access", at: NOW, overrides: APPROVALS_OVERRIDES },
   { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
@@ -139,7 +140,7 @@ const PAGES: Screen[] = [
     ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
     : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
-  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Activity", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -170,30 +171,30 @@ const PAGES: Screen[] = [
   {
     name: "catalog-schema",
     path: "/w/acme/catalog/main/sales",
-    ready: "main.sales",
+    ready: "sales",
     at: NOW,
-    part: "form h2",
+    part: "table",
     overrides: SCHEMA_PAGE,
   },
   {
     name: "catalog-table",
     path: "/w/acme/catalog/main/sales/order",
-    ready: "main.sales.order",
+    ready: "order",
     at: NOW,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
     name: "catalog-table-history",
     path: "/w/acme/catalog/main/sales/order?tab=history",
-    ready: "main.sales.order",
+    ready: "order",
     at: NOW,
     part: ".db-plot svg",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
     name: "catalog-metric-view",
-    path: "/w/acme/catalog/main/sales/sales_metrics",
-    ready: "main.sales.sales_metrics",
+    path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
+    ready: "sales_metrics",
     at: NOW,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
@@ -201,9 +202,9 @@ const PAGES: Screen[] = [
   {
     name: "catalog-files",
     path: "/w/acme/catalog/main/raw/landing",
-    ready: "main.raw.landing",
+    ready: "landing",
     at: NOW,
-    part: "[role=tabpanel] input[type=file]",
+    part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
   {
@@ -292,7 +293,7 @@ const PAGES: Screen[] = [
     overrides: historyPage(),
   },
   { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
-  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Activity", at: NOW, overrides: alertPages() },
   { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
   { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },

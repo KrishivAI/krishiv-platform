@@ -33,6 +33,9 @@ todo = "deny"
 # comes in as one pinned git revision, added with the first crate that needs
 # it, together with the `engine-pins` check that will refuse a second one.
 [workspace.dependencies]
+# Encrypts a backup on its way out (the age format, streaming). Without its default `legacy` feature the only key type
+# is the hybrid of ML-KEM-768 and X25519; no ring, no openssl.
+age = { version = "=0.13.0", default-features = false }
 # Password hashing: argon2id, OWASP minimum read 2026-11-30. Result pages of the statement path: Arrow IPC
 # from the member's Spark Connect, read into JSON rows. At the engine's Arrow major (krishiv-engine's
 # workspace).
@@ -94,6 +97,7 @@ krishiv-platform-ext-tests = { path = "crates/krishiv-platform-ext-tests" }
 krishiv-platform-backend-common = { path = "crates/krishiv-platform-backend-common" }
 krishiv-platform-catalog = { path = "crates/krishiv-platform-catalog" }
 krishiv-platform-cdc-setup = { path = "crates/krishiv-platform-cdc-setup" }
+krishiv-platform-backup = { path = "crates/krishiv-platform-backup" }
 krishiv-platform-collector = { path = "crates/krishiv-platform-collector" }
 krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-backend" }
 krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
