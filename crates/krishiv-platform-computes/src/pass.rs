@@ -17,6 +17,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::AdminTrust;
 use uuid::Uuid;
 
 use crate::backend::{
@@ -67,6 +68,14 @@ pub trait Specs: Send + Sync {
     /// the signed act-as assertion.
     fn act_as_path(&self) -> ActAsPath {
         ActAsPath::MemberToken
+    }
+
+    /// The program certificates ([`AdminTrust`]) an engine started now takes, from the settings
+    /// [`member_spec`](Self::member_spec) gives it: written with the member's row, before its object exists, and kept
+    /// for its life. With the router on, a member with a lesser one is replaced like one of an older engine. The default
+    /// records none.
+    fn admin_trust(&self) -> Option<AdminTrust> {
+        None
     }
 
     /// The start-refusal causes that live outside the compute row (the admin run state, the organisation's
@@ -406,6 +415,7 @@ where
                 .await
                 .ok()
                 .flatten();
+            snap.wanted_trust = self.specs.admin_trust();
         }
         let plan = reconcile::plan(&snap, now, &self.policy);
         // In the transaction that read the snapshot: the claim row is held, so no start path wrote since.
@@ -697,6 +707,7 @@ where
                 size: snap.compute.size.clone(),
                 start_cause: cause,
                 accepts_new: true,
+                admin_trust: self.specs.admin_trust(),
                 created_at: now,
             },
             snap.asked,
@@ -1858,6 +1869,7 @@ mod tests {
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,
+            admin_trust: None,
             created_at: Timestamp::UNIX_EPOCH,
             updated_at: Timestamp::UNIX_EPOCH,
         }
