@@ -782,12 +782,16 @@ pub async fn live_of(store: &Store, ids: &[SandboxId]) -> Result<BTreeSet<Sandbo
 }
 
 /// Deletes up to `limit` rows that were over before `before`, and answers how many it deleted. A row that still holds
-/// a local user stays. The metered intervals stay.
+/// a local user stays. The metered intervals stay. Nothing is deleted while the install is held after a restore.
 ///
 /// # Errors
 /// [`StoreError`]; the rows deleted before it stay deleted.
 pub async fn delete_old(store: &Store, before: Timestamp, limit: i64) -> Result<u64, StoreError> {
     let mut tx = store.cross_organization().await?;
+    if krishiv_platform_store::restore::held(&mut tx).await? {
+        tx.rollback().await?;
+        return Ok(0);
+    }
     let old = sqlx::query!(
         "SELECT org_id, workspace_id, id FROM sandboxes
          WHERE state IN ('destroyed', 'refused') AND local_uid IS NULL

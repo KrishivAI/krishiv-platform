@@ -1091,6 +1091,24 @@ async fn the_sweep_deletes_old_rows_and_keeps_their_usage() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_sweep_keeps_old_rows_while_the_install_is_held() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    manager.stop(key, StopReason::Owner).await?;
+    pass(&manager).await?;
+    bench.advance(31 * 24 * 3600);
+    bench.db.hold(bench.now()).await?;
+    manager.0.sweep().await;
+    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+    bench.db.release(bench.now()).await?;
+    manager.0.sweep().await;
+    let error = refused(manager.get(key).await)?;
+    assert_eq!(error.code(), ErrorCode::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_ingest_gets_its_hosts_and_nothing_of_the_cell() -> TestResult {
     let bench = Bench::new().await?;
     let manager = bench.manager_with(endpoints());
