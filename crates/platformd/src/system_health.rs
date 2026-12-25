@@ -30,6 +30,8 @@ use krishiv_platform_store::{PoolFigures, Store, StoreError};
 use uuid::Uuid;
 
 use crate::install_authority::{InstallAuthority, RENEW_WARNING};
+use crate::log_text::log_error;
+use crate::managed::ManagedCommits;
 
 /// The database part's wait for a connection of the app pool.
 pub const ACQUIRE_LIMIT: Duration = Duration::from_millis(500);
@@ -50,7 +52,10 @@ const FIX_STORAGE: &str = "the folder `KRISHIV_STORAGE_ROOT` names must be a fol
                            disk the install chose; see the install guide's storage section";
 const FIX_STORAGE_FULL: &str = "free space on the disk that holds `KRISHIV_STORAGE_ROOT`";
 const FIX_STORAGE_UNSET: &str =
-    "`KRISHIV_STORAGE_ROOT` is unset: Iceberg commits are refused until it names a folder";
+    "`KRISHIV_STORAGE_ROOT` is unset: Iceberg commits are refused until it names a place";
+const FIX_STORAGE_BUCKET: &str = "the object store `KRISHIV_STORAGE_ROOT` is in did not answer: see `platformd`'s log for \
+                                  `storage_not_answering` and `table_keys_not_ready`, and check the store, its bucket, \
+                                  its key and its STS";
 const FIX_AUTHORITY: &str = "see `platformd`'s log for `install_authority_*`";
 const FIX_NOT_INSTALLED: &str = "run `platformd init` with `KRISHIV_AUTHORITY_DIR` set; the authority is read at \
                                  its first use after that";
@@ -253,17 +258,34 @@ impl KeptRoot {
     }
 }
 
-/// The storage root still the started one, writable: a probe file made, synced and removed.
+/// The storage root. A folder: still the started one, writable, a probe file made, synced and removed. A place in
+/// the object store: it answers with the install's key (nothing is written).
 #[derive(Debug, Clone)]
 pub struct StoragePart {
-    root: Option<KeptRoot>,
+    root: Checked,
+}
+
+#[derive(Debug, Clone)]
+enum Checked {
+    Unset,
+    Folder(KeptRoot),
+    Bucket(ManagedCommits),
 }
 
 impl StoragePart {
-    /// Over the root kept at start; `None`: `KRISHIV_STORAGE_ROOT` is unset.
+    /// Over the folder kept at start; `None`: `KRISHIV_STORAGE_ROOT` is unset.
     #[must_use]
-    pub const fn new(root: Option<KeptRoot>) -> Self {
-        Self { root }
+    pub fn new(root: Option<KeptRoot>) -> Self {
+        Self {
+            root: root.map_or(Checked::Unset, Checked::Folder),
+        }
+    }
+
+    /// Over a root in the object store, as the commits reach it.
+    pub(crate) const fn in_bucket(commits: ManagedCommits) -> Self {
+        Self {
+            root: Checked::Bucket(commits),
+        }
     }
 }
 
@@ -373,6 +395,22 @@ fn remove_leftovers(dir: &Path) {
     }
 }
 
+async fn bucket_report(commits: &ManagedCommits) -> PartReport {
+    match commits.answers().await {
+        Ok(()) => report("storage", HealthState::Ok, None, None),
+        Err(e) => {
+            log_error("storage_not_answering", None, &e);
+            let reason = Some(PartReason::Error);
+            report(
+                "storage",
+                HealthState::Failing,
+                reason,
+                Some(FIX_STORAGE_BUCKET),
+            )
+        }
+    }
+}
+
 impl SystemPart for StoragePart {
     fn name(&self) -> &'static str {
         "storage"
@@ -381,10 +419,14 @@ impl SystemPart for StoragePart {
     fn read(&self, _org_id: Uuid) -> SystemPartFuture {
         let root = self.root.clone();
         Box::pin(async move {
-            let Some(root) = root else {
-                let mut out = PartReport::unavailable("storage", PartReason::NotConfigured);
-                out.fix = Some(FIX_STORAGE_UNSET.to_owned());
-                return out.into();
+            let root = match root {
+                Checked::Folder(root) => root,
+                Checked::Bucket(commits) => return bucket_report(&commits).await.into(),
+                Checked::Unset => {
+                    let mut out = PartReport::unavailable("storage", PartReason::NotConfigured);
+                    out.fix = Some(FIX_STORAGE_UNSET.to_owned());
+                    return out.into();
+                }
             };
             match tokio::task::spawn_blocking(move || check_storage(&root)).await {
                 Ok(fault) => storage_report(fault).into(),

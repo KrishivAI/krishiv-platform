@@ -5,6 +5,7 @@
 
 use krishiv_platform_types::WorkspaceId;
 
+use super::views::new_view;
 use super::*;
 
 type Case = (Method, &'static str, Option<Value>, &'static str);
@@ -30,11 +31,17 @@ fn properties() -> Option<Value> {
     Some(json!({"removals": [], "updates": {"k": "v"}}))
 }
 
+fn replace() -> Option<Value> {
+    Some(
+        json!({"requirements": [], "updates": [{"action": "set-properties", "updates": {"k": "v"}}]}),
+    )
+}
+
 fn scan_report() -> Option<Value> {
     Some(json!({"report-type": "scan-report", "metrics": {}}))
 }
 
-/// Every recorded call, on the table `t` of the namespace `n`.
+/// Every recorded call, on the table `t` and the view `v` of the namespace `n`.
 fn recorded() -> Vec<(Method, &'static str, Option<Value>)> {
     vec![
         (Method::DELETE, "/namespaces/n", None),
@@ -49,6 +56,16 @@ fn recorded() -> Vec<(Method, &'static str, Option<Value>)> {
         ),
         (Method::POST, "/namespaces/n/tables/t", Some(set_property())),
         (Method::GET, "/namespaces/n/tables/t", None),
+        (Method::GET, "/namespaces/n/tables/t/credentials", None),
+        (Method::POST, "/namespaces/n/views", Some(new_view("w"))),
+        (Method::GET, "/namespaces/n/views/v", None),
+        (Method::POST, "/namespaces/n/views/v", replace()),
+        (Method::DELETE, "/namespaces/n/views/v", None),
+        (
+            Method::POST,
+            "/views/rename",
+            rename(("n", "v"), ("n", "w")),
+        ),
         (
             Method::POST,
             "/namespaces/n/tables/t/metrics",
@@ -156,6 +173,12 @@ async fn a_404_that_hides_something_is_audited() -> TestResult {
             "table.read denied table Acme.n.t READ",
         ),
         (
+            Method::GET,
+            "/namespaces/n/tables/t/credentials",
+            None,
+            "table.read denied table Acme.n.t READ",
+        ),
+        (
             Method::POST,
             "/namespaces/n/tables/t/metrics",
             scan_report(),
@@ -219,6 +242,87 @@ async fn a_404_that_hides_something_is_audited() -> TestResult {
         ),
     ];
     check(&c, hiding(&["Acme"]), whole).await
+}
+
+/// A view's `404` hides it as a table's does.
+#[tokio::test]
+async fn a_404_that_hides_a_view_is_audited() -> TestResult {
+    let c = catalog().await?;
+    let app = c.app(hiding(&[]), &c.memory);
+    let uri = format!("/iceberg/v1/{}/namespaces/n/views", c.w.prefix());
+    let (status, body) = call(&app, Method::POST, &uri, Some(new_view("v"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let view = vec![
+        (
+            Method::GET,
+            "/namespaces/n/views/V",
+            None,
+            "view.read denied view Acme.n.v READ",
+        ),
+        (
+            Method::POST,
+            "/namespaces/n/views/v",
+            replace(),
+            "object.update denied view Acme.n.v MANAGE",
+        ),
+        (
+            Method::DELETE,
+            "/namespaces/n/views/v",
+            None,
+            "object.drop denied view Acme.n.v MANAGE",
+        ),
+        (
+            Method::POST,
+            "/views/rename",
+            rename(("n", "v"), ("d", "v")),
+            "object.rename denied view Acme.n.v MANAGE",
+        ),
+    ];
+    check(&c, hiding(&["v"]), view).await?;
+    let destination = vec![(
+        Method::POST,
+        "/views/rename",
+        rename(("n", "v"), ("d", "v")),
+        "object.rename denied schema Acme.d CREATE VIEW",
+    )];
+    check(&c, hiding(&["d"]), destination).await?;
+    let namespace = vec![
+        (
+            Method::POST,
+            "/namespaces/n/views",
+            Some(new_view("w")),
+            "object.create denied schema Acme.n CREATE VIEW",
+        ),
+        (
+            Method::GET,
+            "/namespaces/n/views/missing",
+            None,
+            "view.read denied schema Acme.n READ",
+        ),
+    ];
+    check(&c, hiding(&["n"]), namespace).await?;
+    // The existence check and the list leave no record, and neither does a view that is not there.
+    let prefix = c.w.prefix();
+    let quiet = vec![(Method::HEAD, "/namespaces/n/views/v", None)];
+    assert!(left(&c, hiding(&["v"]), &prefix, quiet).await?.is_empty());
+    let absent = vec![
+        (Method::GET, "/namespaces/n/views/x", None),
+        (Method::DELETE, "/namespaces/n/views/x", None),
+        (Method::POST, "/namespaces/n/views/x", replace()),
+        (
+            Method::POST,
+            "/views/rename",
+            rename(("n", "x"), ("n", "w")),
+        ),
+        (
+            Method::POST,
+            "/views/rename",
+            rename(("n", "v"), ("x", "v")),
+        ),
+        (Method::POST, "/namespaces/x/views", Some(new_view("w"))),
+    ];
+    assert!(left(&c, hiding(&[]), &prefix, absent).await?.is_empty());
+    Ok(())
 }
 
 /// What is not there leaves nothing, not even a count; nor do the calls that leave no record of a `403`.
