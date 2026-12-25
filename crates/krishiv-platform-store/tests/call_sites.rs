@@ -49,6 +49,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The pipeline reads are built from fixed column lists and fixed fragments per filter; every value the caller
+    // gives is a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/pipelines.rs",
+        "AssertSqlSafe",
+    ),
     // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
     // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
     ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),

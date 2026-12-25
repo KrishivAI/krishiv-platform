@@ -87,6 +87,8 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/onboarding:dismiss",
   "POST /api/v1/w/{ws}/onboarding:restore",
   "POST /api/v1/w/{ws}/operations/{op}:cancel",
+  "POST /api/v1/w/{ws}/pipelines",
+  "POST /api/v1/w/{ws}/pipelines/{pipeline}:undelete",
   "POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan",
   "POST /api/v1/w/{ws}/projects:suffix",
   "POST /api/v1/w/{ws}/proposals/{proposal}:accept",
