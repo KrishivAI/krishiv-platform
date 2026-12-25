@@ -600,6 +600,11 @@ const backfillRun = (i: number, state: string) =>
     ...(state === "queued" ? { started_at: null, ended_at: null } : state === "running" ? { ended_at: null } : {}),
   });
 
+const openBackfill = async (page: Page) => {
+  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+  await page.getByRole("menuitem", { name: "Backfill" }).click();
+};
+
 test("Backfill 25 days: the plan first, then the runs; the days that succeeded are skipped", async ({ page }) => {
   test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
   const overrides: Overrides = {
@@ -608,7 +613,7 @@ test("Backfill 25 days: the plan first, then the runs; the days that succeeded a
     [BACKFILLS]: { json: { items: [] } },
   };
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats", overrides);
-  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  await openBackfill(page);
   const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
   // The seven days that ended yesterday in the job's zone.
   await expect(dialog.getByLabel("First day")).toHaveValue("2026-11-21");
@@ -660,7 +665,7 @@ test("Backfill: a refused range says why under the dates; wrong fields ask nothi
     [BACKFILLS]: { json: { items: [] } },
   };
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats", overrides);
-  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  await openBackfill(page);
   const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
   await dialog.getByLabel("One run for").selectOption("hour");
   await expect(dialog.getByRole("alert").filter({ hasText: message })).toBeVisible();
@@ -733,7 +738,7 @@ test("the Backfill dialog and a backfill's progress fit every screen size, light
   });
   const panel = page.getByRole("region", { name: "Backfill Nov 1, 2026 to Nov 25, 2026", exact: true });
   await fitsEverywhere(page, panel);
-  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  await openBackfill(page);
   const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
   await expect(dialog).toContainText("These tasks add rows with INSERT INTO: load.");
   await expect(dialog.getByRole("button", { name: "Start 22 runs" })).toBeEnabled();

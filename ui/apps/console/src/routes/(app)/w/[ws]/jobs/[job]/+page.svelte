@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Job, `/w/{ws}/jobs/{job}`: the title with Run now, Share and the "…" menu (Edit, Pause or Resume); the facts
-     (last and next run, compute, who it runs as, version); tabs Runs (`GET …/runs?job=`, read again while a run
+<!-- Job, `/w/{ws}/jobs/{job}`: the title with Run now, Share and the "…" menu (Edit, Backfill, Pause or Resume); the
+     facts (last and next run, compute, who it runs as, version); tabs Runs (`GET …/runs?job=`, read again while a run
      moves), Tasks and Settings (triggers, versions, the definition). Backfill and the progress of open backfills show
      once the server has them (`served.ts`). -->
 <script lang="ts">
@@ -61,6 +61,9 @@
   const backfill = () => import("#lib/jobs/Backfill.svelte");
   const backfills = () => import("#lib/jobs/Backfills.svelte");
   let backfilled = $state<number | undefined>();
+  // The dialog's code is loaded at the first press, and stays for the next one.
+  let backfillAsked = $state(false);
+  let backfillOpen = $state(false);
 
   const tab = $derived(openTab(page.url, ["runs", "tasks", "settings"]));
   const last = $derived(runList[0] ?? (j ? lastRun(j) : undefined));
@@ -159,18 +162,22 @@
         <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
       {/snippet}
     </Lazy>
-    {#if BACKFILL_SERVED}
-      <Lazy load={backfill}>
-        {#snippet children(Backfill)}
-          <Backfill {ws} job={j} onstarted={(n) => (backfilled = n)} />
-        {/snippet}
-      </Lazy>
-    {/if}
     <MoreMenu name={j.name}>
       {#snippet items(close)}
         <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })} onclick={close}>
           {m.editJob()}
         </a>
+        {#if BACKFILL_SERVED}
+          <button
+            role="menuitem"
+            onclick={() => {
+              close();
+              backfillAsked = backfillOpen = true;
+            }}
+          >
+            {m.backfill()}
+          </button>
+        {/if}
         <button
           role="menuitem"
           disabled={act.isPending}
@@ -193,6 +200,13 @@
     {badge}
     {actions}
   />
+  {#if j && backfillAsked}
+    <Lazy load={backfill}>
+      {#snippet children(Backfill)}
+        <Backfill bind:open={backfillOpen} {ws} job={j} onstarted={(n) => (backfilled = n)} />
+      {/snippet}
+    </Lazy>
+  {/if}
 
   {#if job.isPending}
     <Loading lines={6} />

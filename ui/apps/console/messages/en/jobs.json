@@ -161,6 +161,7 @@
   "waitComputeUnreachable": "the compute, which does not answer",
   "newJob": "New job",
   "editJob": "Edit",
+  "backfill": "Backfill",
   "scheduleLink": "Schedule",
   "runParamsForm": "Parameters of this run",
   "startRun": "Start the run",
