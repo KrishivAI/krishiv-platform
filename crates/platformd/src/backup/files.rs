@@ -13,10 +13,13 @@
 //! It deletes and moves nothing, and does not read a table's data files: one whose old files were cleared away after
 //! the backup is found when it is read. A metadata file with the *same* number and another id is a refused commit's,
 //! which every install has, so it says nothing.
+//!
+//! Tables under an `s3://` root are read from one listing of the root's `o/`, as volumes are from the bucket's.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::io::ErrorKind;
+use std::ops::Bound;
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -177,13 +180,18 @@ pub async fn compare(
             "the database has managed tables, and {STORAGE_ROOT} does not say where they lie"
         )));
     }
-    let (mut found, mut there) = match root {
-        Some(root) => {
-            let (root, rows) = (root.clone(), named.tables.clone());
+    if let Some(root) = root {
+        root.check_store(bucket)
+            .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
+    }
+    let (mut found, mut there) = match root.and_then(StorageRoot::folder) {
+        Some(dir) => {
+            let (dir, url) = (dir.to_owned(), root.map_or("", StorageRoot::url).to_owned());
+            let rows = named.tables.clone();
             tokio::task::spawn_blocking(move || {
                 let (mut found, mut there) = (Found::default(), BTreeSet::new());
-                tables(&root, &rows, &mut found)?;
-                folders(root.folder(), &mut Vec::new(), &mut there)?;
+                tables(&url, &rows, &InFolder(&dir), &mut found)?;
+                folders(&dir, &mut Vec::new(), &mut there)?;
                 Ok::<_, ServeError>((found, there))
             })
             .await
@@ -191,15 +199,37 @@ pub async fn compare(
         }
         None => Default::default(),
     };
-    let objects = match (bucket, root) {
+    let objects = match (bucket, root.and_then(StorageRoot::folder)) {
         (Some(bucket), _) => {
             let store = own_store(bucket)?;
             let all = store.list(&folder("o/")?).await.map_err(storage)?;
             there.extend(all.iter().filter_map(|entry| folder_of(&entry.key)));
+            if let Some((root, prefix)) = root.and_then(|root| Some((root, root.bucket_prefix()?)))
+            {
+                let own = if prefix.is_empty() {
+                    None
+                } else {
+                    let under = folder(&format!("{prefix}o/"))?;
+                    Some(store.list(&under).await.map_err(storage)?)
+                };
+                let keys = Listed(
+                    own.as_ref()
+                        .unwrap_or(&all)
+                        .iter()
+                        .filter_map(|entry| entry.key.strip_prefix(prefix))
+                        .collect(),
+                );
+                there.extend(
+                    keys.0
+                        .iter()
+                        .filter_map(|key| Some(format!("{prefix}{}", folder_of(key)?))),
+                );
+                tables(root.url(), &named.tables, &keys, &mut found)?;
+            }
             all
         }
-        (None, Some(root)) => {
-            let store = FolderBackend::new(root.folder());
+        (None, Some(dir)) => {
+            let store = FolderBackend::new(dir);
             let mut all = Vec::new();
             for volume in &named.volumes {
                 all.extend(
@@ -215,16 +245,17 @@ pub async fn compare(
     };
     volumes(&named, &objects, &mut found);
     let url = root.map_or("", StorageRoot::url);
-    let known: BTreeSet<&str> = named
+    let prefix = root.and_then(StorageRoot::bucket_prefix).unwrap_or("");
+    let known: BTreeSet<String> = named
         .tables
         .iter()
-        .map(|table| table.location.strip_prefix(url).unwrap_or(&table.location))
-        .chain(named.volumes.iter().map(|volume| volume.location.as_str()))
-        .map(|location| location.trim_end_matches('/'))
+        .filter_map(|table| Some(format!("{prefix}{}", table.location.strip_prefix(url)?)))
+        .chain(named.volumes.iter().map(|volume| volume.location.clone()))
+        .map(|location| location.trim_end_matches('/').to_owned())
         .collect();
     found.unknown = there
         .into_iter()
-        .filter(|folder| !known.contains(folder.as_str()))
+        .filter(|folder| !known.contains(folder))
         .collect();
     let newer: Vec<(Uuid, i64)> = found
         .newer
@@ -236,28 +267,73 @@ pub async fn compare(
     Ok(found)
 }
 
-/// Compares each table's row with its metadata folder.
-fn tables(root: &StorageRoot, rows: &[TableFiles], found: &mut Found) -> Result<(), ServeError> {
+/// The files under a storage root, by their keys from the root.
+trait Files {
+    fn has(&self, key: &str) -> Result<bool, ServeError>;
+
+    /// The names directly in a folder, whose key ends in `/`; none when it is not there.
+    fn names(&self, folder: &str) -> Result<Vec<String>, ServeError>;
+}
+
+/// The files of a root that is a folder.
+struct InFolder<'a>(&'a Path);
+
+impl Files for InFolder<'_> {
+    fn has(&self, key: &str) -> Result<bool, ServeError> {
+        let file = self.0.join(key);
+        file.try_exists().map_err(|e| at(&file, &e))
+    }
+
+    fn names(&self, folder: &str) -> Result<Vec<String>, ServeError> {
+        names(&self.0.join(folder))
+    }
+}
+
+/// The listed keys of a root in a bucket.
+struct Listed<'a>(BTreeSet<&'a str>);
+
+impl Files for Listed<'_> {
+    fn has(&self, key: &str) -> Result<bool, ServeError> {
+        Ok(self.0.contains(key))
+    }
+
+    fn names(&self, folder: &str) -> Result<Vec<String>, ServeError> {
+        let from = (Bound::Included(folder), Bound::Unbounded);
+        Ok(self
+            .0
+            .range::<str, _>(from)
+            .map_while(|key| key.strip_prefix(folder))
+            .filter(|name| !name.contains('/'))
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
+/// Compares each table's row with its metadata folder under the root `url`.
+fn tables(
+    url: &str,
+    rows: &[TableFiles],
+    files: &impl Files,
+    found: &mut Found,
+) -> Result<(), ServeError> {
     for table in rows {
         let version = table.version.unwrap_or(0);
         let mut lost = |why| found.lost.push((table.name.clone(), table.id, why));
-        let within = |url: &str| {
-            url.strip_prefix(root.url())
-                .map(|key| root.folder().join(key))
-        };
-        let file = table.metadata.as_deref().map(within);
-        let (Some(location), None | Some(Some(_))) = (within(&table.location), &file) else {
+        let file = table.metadata.as_deref().map(|file| file.strip_prefix(url));
+        let (Some(location), None | Some(Some(_))) = (table.location.strip_prefix(url), file)
+        else {
             lost("its files lie outside this installation's storage root");
             continue;
         };
         if let Some(file) = file.flatten()
-            && !file.try_exists().map_err(|e| at(&file, &e))?
+            && !files.has(file)?
         {
             // Its commits fail without a mark: they read that file first.
             lost("its current metadata file is gone");
             continue;
         }
-        let highest = names(&location.join("metadata"))?
+        let highest = files
+            .names(&format!("{}/metadata/", location.trim_end_matches('/')))?
             .iter()
             .filter_map(|name| number(name))
             .max();
@@ -403,6 +479,20 @@ mod tests {
         assert_eq!(number("00000000000000000012-ab-cd.metadata.json"), Some(12));
         assert_eq!(number("snap-12.avro"), None);
         assert_eq!(number("x-1.metadata.json"), None);
+    }
+
+    #[test]
+    fn a_listing_gives_the_names_directly_in_a_folder() -> Result<(), ServeError> {
+        let keys = Listed(BTreeSet::from([
+            "t/1/m/a",
+            "t/1/m/b/c",
+            "t/1/m2",
+            "t/10/m/d",
+        ]));
+        assert_eq!(keys.names("t/1/m/")?, ["a"]);
+        assert!(keys.names("t/2/m/")?.is_empty());
+        assert!(keys.has("t/1/m2")? && !keys.has("t/1/m")?);
+        Ok(())
     }
 
     #[test]

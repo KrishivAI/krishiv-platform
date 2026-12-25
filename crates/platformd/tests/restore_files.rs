@@ -162,6 +162,23 @@ impl Rig {
     }
 }
 
+/// MinIO's bucket as the install's object store.
+fn bucket_of(minio: &Minio) -> Result<ObjectStoreConfig, Box<dyn Error>> {
+    let key = minio.root_key();
+    Ok(ObjectStoreConfig {
+        endpoint: std::env::var(ENDPOINT_VAR)?
+            .trim_end_matches('/')
+            .to_owned(),
+        public_endpoint: None,
+        bucket: minio.bucket().to_owned(),
+        make_bucket: false,
+        region: REGION.to_owned(),
+        keys: StoreKeys::Static,
+        access_key_id: key.access_key_id.clone(),
+        secret_access_key: key.secret_access_key.clone(),
+    })
+}
+
 fn write(root: &Path, key: &str, text: &str) -> TestResult {
     let file = root.join(key);
     fs::create_dir_all(file.parent().ok_or("a key has a folder")?)?;
@@ -321,19 +338,7 @@ async fn volume_files_and_folders_are_compared_in_the_object_store() -> TestResu
     let id = rig.id;
     let volume = rig.volume("files", &["same", "changed", "gone"]).await?;
     let minio = Minio::new().await.map_err(|e| -> Box<dyn Error> { e })?;
-    let key = minio.root_key();
-    let bucket = ObjectStoreConfig {
-        endpoint: std::env::var(ENDPOINT_VAR)?
-            .trim_end_matches('/')
-            .to_owned(),
-        public_endpoint: None,
-        bucket: minio.bucket().to_owned(),
-        make_bucket: false,
-        region: REGION.to_owned(),
-        keys: StoreKeys::Static,
-        access_key_id: key.access_key_id.clone(),
-        secret_access_key: key.secret_access_key.clone(),
-    };
+    let bucket = bucket_of(&minio)?;
     let store = BackupSettings::default()
         .store(INSTALL, Some(&bucket))?
         .ok_or("the install's store")?;
@@ -353,5 +358,64 @@ async fn volume_files_and_folders_are_compared_in_the_object_store() -> TestResu
         [("lake.s.files".to_owned(), (1, 1))]
     );
     assert_eq!(found.unknown.into_iter().collect::<Vec<_>>(), [left]);
+    Ok(())
+}
+
+/// The root at the bucket's top shares the volumes' listing; one under a prefix has its own.
+#[tokio::test]
+async fn tables_and_folders_are_compared_in_a_bucket() -> TestResult {
+    for prefix in ["lake/", ""] {
+        let minio = Minio::new().await.map_err(|e| -> Box<dyn Error> { e })?;
+        let bucket = bucket_of(&minio)?;
+        let store = BackupSettings::default()
+            .store(INSTALL, Some(&bucket))?
+            .ok_or("the install's store")?;
+        let mut rig = Rig::new().await?;
+        let id = rig.id;
+        rig.root = StorageRoot::parse(&format!("s3://{}/{prefix}", bucket.bucket))?;
+        let volume = rig.volume("files", &["same"]).await?;
+        let same = rig.table("same", &[]).await?;
+        let newer = rig.table("newer", &[]).await?;
+        let lost = rig.table("lost", &[]).await?;
+        let folder = |table: Uuid| format!("{prefix}o/{id}/w/{id}/c/{id}/t/{table}");
+        let left = folder(Uuid::now_v7());
+        let mut keys = vec![
+            (format!("{volume}same"), "abc"),
+            (format!("{left}/metadata/x"), "{}"),
+        ];
+        for (table, versions) in [(same, 1..=2), (newer, 1..=4), (lost, 1..=1)] {
+            keys.extend(versions.map(|version: i64| {
+                let file = format!("metadata/{version:020}-{table}.metadata.json");
+                (format!("{}/{file}", folder(table)), "{}")
+            }));
+        }
+        for (key, text) in &keys {
+            store
+                .put_new(&Prefix::key(key)?, text.as_bytes().to_vec())
+                .await?;
+        }
+
+        let found = compare(&mut rig.owner, Some(&rig.root), Some(&bucket)).await?;
+        assert_eq!(
+            found.newer,
+            [("lake.s.newer".to_owned(), newer, 2, 4)],
+            "{prefix}"
+        );
+        assert_eq!(
+            found.lost,
+            [(
+                "lake.s.lost".to_owned(),
+                lost,
+                "its current metadata file is gone"
+            )]
+        );
+        assert!(found.volumes.is_empty(), "{found}");
+        assert_eq!(found.unknown.into_iter().collect::<Vec<_>>(), [left]);
+        assert!(rig.waits(newer).await?);
+        assert!(!rig.waits(same).await? && !rig.waits(lost).await?);
+
+        let without = compare(&mut rig.owner, Some(&rig.root), None).await;
+        assert!(without.is_err(), "a bucket root needs the object store");
+    }
     Ok(())
 }
