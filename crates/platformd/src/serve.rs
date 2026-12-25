@@ -92,6 +92,7 @@ use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
@@ -137,6 +138,9 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::rule_coverage::{
+    RuleCoverageReport, mount_rule_coverage, rule_coverage_entries,
+};
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
@@ -150,6 +154,7 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 use reports::{log_diagnoses_failure, memory_of_size};
 use routes::identity_entries;
 use sizes::{size_cores, size_rates};
+use storage::ManagedStorage;
 
 mod events;
 mod listeners;
@@ -157,11 +162,12 @@ mod parts;
 mod reports;
 mod routes;
 mod sizes;
+mod storage;
 pub use listeners::{check_plain_listener, listen_loopback};
 use listeners::{forwarded, published_on_loopback};
 use parts::{
     api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
-    managed_storage, proposal_routes, with_console,
+    proposal_routes, with_console,
 };
 
 use crate::access_check::SessionAccess;
@@ -514,6 +520,16 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let object_store = ObjectStoreConfig::from_vars(&var)?;
+        let bad_root = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
+        let storage_root = var(STORAGE_ROOT)
+            .filter(|root| !root.is_empty())
+            .map(|root| StorageRoot::parse(&root))
+            .transpose()
+            .map_err(bad_root)?;
+        if let Some(root) = &storage_root {
+            root.check_store(object_store.as_ref()).map_err(bad_root)?;
+        }
         let settings = Settings::from_vars(&var)?;
         let mut config = Self {
             app: url(APP_URL_FILE)?,
@@ -522,7 +538,7 @@ impl ServeConfig {
             housekeeping: url(HOUSEKEEPING_URL_FILE)?,
             public: check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?,
             ops: check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?,
-            object_store: ObjectStoreConfig::from_vars(&var)?,
+            object_store,
             // An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means.
             console_dir: var(CONSOLE_DIR)
                 .filter(|dir| !dir.is_empty())
@@ -539,11 +555,7 @@ impl ServeConfig {
             authority_dir,
             sandboxes,
             computes,
-            storage_root: var(STORAGE_ROOT)
-                .filter(|root| !root.is_empty())
-                .map(|root| StorageRoot::parse(&root))
-                .transpose()
-                .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+            storage_root,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
@@ -685,6 +697,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(alert_rule_entries());
+    entries.extend(rule_coverage_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
@@ -1038,7 +1051,11 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
-    let (kept_root, commits, bundle) = managed_storage(config)?;
+    let ManagedStorage {
+        commits,
+        bundle,
+        health: storage_health,
+    } = ManagedStorage::open(config, &store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work: Vec<Arc<dyn Work>> = vec![
@@ -1066,7 +1083,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         router,
         config,
         &store,
-        kept_root,
+        storage_health,
         authority.as_ref(),
         &samples,
         &browse,
@@ -1176,7 +1193,10 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
-        storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        storage_folder: config
+            .storage_root
+            .as_ref()
+            .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         signer,
         sandbox_manager,
         ingest,
@@ -1209,8 +1229,8 @@ fn rp_id(console_url: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
-/// notebooks.
+/// Mounts a workspace's own pages: home, setup, health, queries, alert rules, audit, usage, budgets, dashboards,
+/// alerts and notebooks.
 fn workspace_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
@@ -1220,7 +1240,7 @@ fn workspace_routes(
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
-    let router = mount_home(router, &home)?;
+    let router = mount_onboarding(mount_home(router, &home)?, store)?;
     // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
     let health = Health::new(store.clone())
         .part(Arc::new(ComputesHealth))
@@ -1228,6 +1248,8 @@ fn workspace_routes(
     let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
+    // How many of its failures the diagnosis rules explained, by week (FD-2).
+    let router = mount_rule_coverage(router, &RuleCoverageReport::new(store.clone()))?;
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
     let alert_rules = AlertRules::new(
         store.clone(),

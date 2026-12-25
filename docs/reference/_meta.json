@@ -1,5 +1,6 @@
 {
   "install": "What an install starts",
+  "settings": "Settings",
   "api": "Platform API",
   "iceberg-rest": "Iceberg REST catalog",
   "identity": "Identity and access",

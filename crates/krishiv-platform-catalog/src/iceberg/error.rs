@@ -5,6 +5,9 @@
 //! variant says which.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
+
+use krishiv_platform_types::log::Cause;
 
 use crate::branches::view::BranchCommitError;
 use crate::iceberg::commit::admission::AdmissionRefusal;
@@ -38,6 +41,18 @@ pub enum IcebergError {
     /// The table does not exist or the caller cannot see it.
     #[error("the table `{0}` does not exist")]
     NoSuchTable(String),
+    /// The view does not exist or the caller cannot see it.
+    #[error("the view `{0}` does not exist")]
+    NoSuchView(String),
+    /// A live table or view of the target schema already has the name asked for a view.
+    #[error("a table or view `{0}` already exists")]
+    ViewExists(String),
+    /// Another replace of the view came first, or it is not the view the client read.
+    #[error("the view changed since it was read: {0}")]
+    ViewChanged(String),
+    /// A change of what a view's text does, or of whose rights it runs with, by someone who does not own it.
+    #[error("only the owner of a view may change {0}")]
+    ViewOwnerOnly(&'static str),
     /// A live namespace already has the name.
     #[error("the namespace `{0}` already exists")]
     NamespaceExists(String),
@@ -91,8 +106,8 @@ pub enum IcebergError {
     /// A commit brought a path outside its table's location.
     #[error("{0}")]
     PathOutsideTable(#[from] PathOutsideTable),
-    /// A create names a location other than the managed table's folder.
-    #[error("a managed table's location is its folder `{0}`; the create named another")]
+    /// A request names a location other than the managed table's or view's folder.
+    #[error("a managed table's or view's location is its folder `{0}`; the request named another")]
     ManagedLocation(String),
     /// A `registerTable` in a managed catalog.
     #[error("a managed catalog does not register tables: create the table and commit to it")]
@@ -119,6 +134,27 @@ pub enum IcebergError {
     /// `ErrorHandlers.CommitErrorHandler`). The cause goes to the log only.
     #[error("the table's storage did not answer; retry the commit")]
     ObjectStore(String),
+    /// The object store or a rule refused a key for the table.
+    #[error("the object store does not give a key for this table")]
+    KeyRefused,
+    /// The object store gives keys, and gave none now. The cause goes to the log only.
+    #[error("the object store gives no keys now; try again")]
+    KeysUnavailable(Cause),
+    /// The principal or the install asked for too many keys.
+    #[error("too many storage keys were asked for; try again later")]
+    TooManyKeys {
+        /// When to ask again.
+        retry_after: Duration,
+    },
+    /// A refusal of a request that names several tables, with the one it is about, as the client or its full name
+    /// has it. Everything but the message and the details is the refusal's own.
+    #[error("the table `{table}`: {source}")]
+    InTable {
+        /// The table.
+        table: String,
+        /// Why; never an `InTable` itself ([`IcebergError::in_table`]).
+        source: Box<IcebergError>,
+    },
     /// The store failed.
     #[error("the catalog's store failed")]
     Store(#[from] sqlx::Error),
@@ -142,13 +178,37 @@ impl From<CheckError> for IcebergError {
 }
 
 impl IcebergError {
+    /// The refusal with the table it is about, for a request that names several. A failure of the catalog's store is
+    /// about no table, and a refusal that names its table already keeps it.
+    #[must_use]
+    pub fn in_table(self, table: &str) -> Self {
+        match self {
+            Self::Store(_) | Self::Transaction(_) | Self::InTable { .. } => self,
+            source => Self::InTable {
+                table: table.to_owned(),
+                source: Box::new(source),
+            },
+        }
+    }
+
+    /// The refusal without the table [`IcebergError::in_table`] put to it.
+    #[must_use]
+    pub fn root(&self) -> &Self {
+        match self {
+            Self::InTable { source, .. } => source.root(),
+            _ => self,
+        }
+    }
+
     /// Whether a commit was refused because the table had changed since its writer read it. An object store that did not
     /// answer is none, though a client is told to try again in the same way.
     #[must_use]
     pub fn is_conflict(&self) -> bool {
         matches!(
-            self,
-            Self::CommitFailed(_) | Self::Branch(BranchCommitError::Stale { .. })
+            self.root(),
+            Self::CommitFailed(_)
+                | Self::ViewChanged(_)
+                | Self::Branch(BranchCommitError::Stale { .. })
         )
     }
 
@@ -156,13 +216,17 @@ impl IcebergError {
     #[must_use]
     pub fn status(&self) -> u16 {
         match self {
+            Self::InTable { source, .. } => source.status(),
             Self::NoSuchWarehouse(_)
             | Self::WarehouseRenamed { .. }
             | Self::NoSuchNamespace(_)
-            | Self::NoSuchTable(_) => 404,
+            | Self::NoSuchTable(_)
+            | Self::NoSuchView(_) => 404,
             Self::NamespaceExists(_)
             | Self::CatalogExists(_)
             | Self::TableExists(_)
+            | Self::ViewExists(_)
+            | Self::ViewChanged(_)
             | Self::NamespaceNotEmpty(_)
             | Self::CommitFailed(_)
             | Self::CommitDeadline
@@ -181,8 +245,12 @@ impl IcebergError {
             Self::NotAuthorized => 401,
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
+            | Self::ViewOwnerOnly(_)
             | Self::PrincipalRequired(_)
-            | Self::PolicyRequiresEngine(_) => 403,
+            | Self::PolicyRequiresEngine(_)
+            | Self::KeyRefused => 403,
+            Self::TooManyKeys { .. } => 429,
+            Self::KeysUnavailable(_) => 503,
             Self::Admission(e) => e.status(),
             Self::Hook(e) => e.status(),
             Self::Store(_) | Self::Transaction(_) => 500,
@@ -193,17 +261,21 @@ impl IcebergError {
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::InTable { source, .. } => source.kind(),
             Self::NoSuchWarehouse(_) | Self::WarehouseRenamed { .. } => "NoSuchWarehouseException",
             Self::Admission(e) => e.kind(),
             Self::NoSuchNamespace(_) => "NoSuchNamespaceException",
             Self::NoSuchTable(_) => "NoSuchTableException",
-            Self::NamespaceExists(_) | Self::CatalogExists(_) | Self::TableExists(_) => {
-                "AlreadyExistsException"
-            }
+            Self::NoSuchView(_) => "NoSuchViewException",
+            Self::NamespaceExists(_)
+            | Self::CatalogExists(_)
+            | Self::TableExists(_)
+            | Self::ViewExists(_) => "AlreadyExistsException",
             Self::NamespaceNotEmpty(_) => "NamespaceNotEmptyException",
-            Self::CommitFailed(_) | Self::CommitDeadline | Self::ObjectStore(_) => {
-                "CommitFailedException"
-            }
+            Self::CommitFailed(_)
+            | Self::ViewChanged(_)
+            | Self::CommitDeadline
+            | Self::ObjectStore(_) => "CommitFailedException",
             Self::NestedNamespace(_)
             | Self::BadName(_)
             | Self::BadRequest(_)
@@ -223,7 +295,11 @@ impl IcebergError {
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
             | Self::PolicyRequiresEngine(_)
+            | Self::KeyRefused
+            | Self::ViewOwnerOnly(_)
             | Self::Hook(_) => "ForbiddenException",
+            Self::TooManyKeys { .. } => "TooManyRequestsException",
+            Self::KeysUnavailable(_) => "ServiceUnavailableException",
             Self::Store(_) | Self::Transaction(_) => "ServiceFailureException",
         }
     }
@@ -232,6 +308,7 @@ impl IcebergError {
     #[must_use]
     pub fn error_class(&self) -> Option<&'static str> {
         match self {
+            Self::InTable { source, .. } => source.error_class(),
             Self::WarehouseRenamed { .. } => Some("KRISHIV_WAREHOUSE_RENAMED"),
             Self::PathOutsideTable(_) => Some("KRISHIV_COMMIT_PATH_OUTSIDE_TABLE"),
             Self::ManagedLocation(_) => Some("KRISHIV_MANAGED_LOCATION_NOT_ALLOWED"),
@@ -249,6 +326,17 @@ impl IcebergError {
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
             Self::PolicyRequiresEngine(_) => Some("KRISHIV_POLICY_REQUIRES_ENGINE"),
+            Self::KeyRefused => Some("KRISHIV_STORAGE_KEY_REFUSED"),
+            Self::KeysUnavailable(_) => Some("KRISHIV_STORAGE_KEYS_UNAVAILABLE"),
+            _ => None,
+        }
+    }
+
+    /// When the client may ask again, for the `Retry-After` header.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self.root() {
+            Self::TooManyKeys { retry_after } => Some(*retry_after),
             _ => None,
         }
     }
@@ -257,6 +345,11 @@ impl IcebergError {
     #[must_use]
     pub fn details(&self) -> BTreeMap<String, String> {
         match self {
+            Self::InTable { table, source } => {
+                let mut details = source.details();
+                details.insert("table".to_owned(), table.clone());
+                details
+            }
             Self::WarehouseRenamed { new, .. } => {
                 BTreeMap::from([("warehouse".to_owned(), new.clone())])
             }
@@ -357,6 +450,26 @@ mod tests {
                 "NoSuchTableException",
             ),
             (
+                IcebergError::NoSuchView("a.b".into()),
+                404,
+                "NoSuchViewException",
+            ),
+            (
+                IcebergError::ViewExists("a.b".into()),
+                409,
+                "AlreadyExistsException",
+            ),
+            (
+                IcebergError::ViewChanged("a.b".into()),
+                409,
+                "CommitFailedException",
+            ),
+            (
+                IcebergError::ViewOwnerOnly("changing its text"),
+                403,
+                "ForbiddenException",
+            ),
+            (
                 IcebergError::NamespaceExists("a".into()),
                 409,
                 "AlreadyExistsException",
@@ -399,6 +512,19 @@ mod tests {
                 "BadRequestException",
             ),
             (IcebergError::ReadOnlyCatalog, 403, "ForbiddenException"),
+            (IcebergError::KeyRefused, 403, "ForbiddenException"),
+            (
+                IcebergError::KeysUnavailable(Cause::new("x")),
+                503,
+                "ServiceUnavailableException",
+            ),
+            (
+                IcebergError::TooManyKeys {
+                    retry_after: std::time::Duration::from_secs(1),
+                },
+                429,
+                "TooManyRequestsException",
+            ),
             (IcebergError::RegisterNotAllowed, 400, "BadRequestException"),
             (
                 IcebergError::NotOffered("x"),
@@ -509,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_changed_table_is_a_conflict() {
+    fn only_a_changed_table_or_view_is_a_conflict() {
         let stale = BranchCommitError::Stale {
             expected: Some(1),
             found: Some(2),
@@ -517,6 +643,7 @@ mod tests {
         for e in [
             IcebergError::CommitFailed(CommitFailed("x".into())),
             IcebergError::Branch(stale),
+            IcebergError::ViewChanged("x".into()),
         ] {
             assert!(e.is_conflict(), "{e:?}");
         }
@@ -529,6 +656,30 @@ mod tests {
             assert_eq!(e.status(), 409, "{e:?}");
             assert!(!e.is_conflict(), "{e:?}");
         }
+    }
+
+    #[test]
+    fn a_refusal_of_one_table_of_several_keeps_its_answer_and_names_the_table() {
+        let plain = || IcebergError::CommitFailed(CommitFailed("x".into()));
+        let named = plain().in_table("Acme.n.u");
+        assert_eq!(
+            (named.status(), named.kind(), named.error_class()),
+            (plain().status(), plain().kind(), plain().error_class())
+        );
+        assert!(named.is_conflict());
+        assert_eq!(
+            named.details().get("table").map(String::as_str),
+            Some("Acme.n.u")
+        );
+        // The first name stays.
+        assert_eq!(
+            named
+                .in_table("Acme.n.t")
+                .details()
+                .get("table")
+                .map(String::as_str),
+            Some("Acme.n.u")
+        );
     }
 
     #[test]

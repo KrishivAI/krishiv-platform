@@ -8,9 +8,9 @@
 //! the other organization, while the caller's own answer shows its own (a list that answers nothing passes no
 //! test). The routes are taken from [`platformd::entries`], not hand-listed: an entry this suite does not classify
 //! fails [`every_get_route_is_classified`], and a route classified as not served yet fails it once this suite's
-//! [`served`] lists the module that mounts it. A module with a mount list of its own (people and teams) is
-//! seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it has one. The
-//! pre-sign-in routes name no organization, so they are classified and not tested by side, except
+//! [`served`] lists the module that mounts it. A module with a mount list of its own (the organization's quotas and
+//! workspaces) is seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it
+//! has one. The pre-sign-in routes name no organization, so they are classified and not tested by side, except
 //! `GET /api/v1/auth/methods`, called once with both organizations in the database.
 //!
 //! Each area of the platform has a file here with the classes of its routes and its own tests, so a new route changes
@@ -39,6 +39,7 @@ use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::limits::mount_limits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation::{ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -64,7 +65,8 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
-    own, routes, token, workspace_member_routes,
+    own, people_routes, routes, service_principal_routes, team_routes, token,
+    workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
@@ -130,6 +132,9 @@ enum Class {
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`organization::the_other_organizations_oidc_providers_are_absent`]).
     Provider,
+    /// A person, a team or a service principal by id, and under it: the other organization's is absent, to a read and
+    /// to a change ([`organization::the_other_organizations_principals_are_absent`]).
+    Principal,
     /// An agent by id, and under it: the other organization's is absent, to a read and to a change
     /// ([`agents::the_other_organizations_agents_are_absent`]).
     Agent,
@@ -189,6 +194,9 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(routes::entries());
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
+    entries.extend(people_routes::entries());
+    entries.extend(team_routes::entries());
+    entries.extend(service_principal_routes::entries());
     entries.extend(agent_routes::entries());
     entries.extend(agent_limits::entries());
     entries.extend(workspace_member_routes::entries());
@@ -456,6 +464,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
+            "INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
+             VALUES ($1, $2, $4, current_date, 1)",
+            vec![table],
+        ),
+        (
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
@@ -631,12 +644,16 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
     // The health page with no part: `unavailable`, `200` for the caller's own workspace.
     let router = mount_health(router, &Health::new(db.store.clone()))?;
+    let router = mount_onboarding(router, &db.store)?;
     let router = mount_limits(router)?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?
         .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
+    let router = people_routes::mount(router)?;
+    let router = team_routes::mount(router)?;
+    let router = service_principal_routes::mount(router)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_storage(with_connections(with_catalog_objects(GrantRoutes::new(
@@ -1007,7 +1024,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 20, "the workspace GETs served");
+    assert_eq!(tested, 21, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1174,7 +1191,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             }
         }
     }
-    assert_eq!(tested, 10, "the organization and own GETs served");
+    assert_eq!(tested, 13, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

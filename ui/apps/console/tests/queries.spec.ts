@@ -61,7 +61,7 @@ test("my queries first: the live block on top, a failure names its error class",
 
 test("with Monitor: everyone's, the running one with its time; Cancel only on my own statement's", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", MONITOR);
-  await expect(page.getByText(/with Monitor on a compute you also see everyone's there/)).toBeVisible();
+  await expect(page.getByText(/and everyone's on computes you can monitor/)).toBeVisible();
   await page.getByLabel("Person").selectOption("everyone");
   await expect(page).toHaveURL(/\/w\/acme\/queries\?person=everyone$/);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("2");
@@ -111,7 +111,7 @@ test("a refused cancel names why", async ({ page }) => {
     },
   });
   await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
-  await expect(page.getByText("Could not cancel the query: The compute is not reachable.")).toBeVisible();
+  await expect(page.getByText("Could not cancel the query. The compute is not reachable.")).toBeVisible();
 });
 
 /** My files on the data plane for a test that only creates: tickets, then `PUT` with `If-None-Match: *`. */
@@ -208,7 +208,7 @@ test("a record with no text cannot run again, and says so in words", async ({ pa
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: null } },
   });
   await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
-  await expect(page.getByText("Could not open the query in the SQL editor: its record holds no text.")).toBeVisible();
+  await expect(page.getByText("Could not open the query in the SQL editor. Its record holds no text.")).toBeVisible();
 });
 
 test("a failed capabilities read is a failed page with a retry, not a skeleton for ever", async ({ page }) => {
