@@ -68,7 +68,7 @@ const PAGES: {
     controls: 1,
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },
-  { path: "/login", ready: "Sign in", controls: 5 },
+  { path: "/login", ready: "Sign in", controls: 4 },
   { path: "/setup/c0de", ready: "Set up Krishiv", controls: 7 },
   {
     path: "/setup/r3c0",

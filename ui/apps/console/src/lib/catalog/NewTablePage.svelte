@@ -9,6 +9,7 @@
      (empty, text, or stop): nothing is coerced silently. The load names the file's version that was previewed, goes
      with an Idempotency-Key, and ends here with what to do next. The server writes the SQL. -->
 <script lang="ts">
+  import { tick } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -63,6 +64,14 @@
 
   const client = useQueryClient();
   let { ws }: { ws: string } = $props();
+
+  /** A pressed button that the page takes away would drop the keyboard's place: it goes to this element instead. A
+      focus the person has put elsewhere stays. */
+  async function keepFocus(id: string) {
+    await tick();
+    if (document.activeElement === null || document.activeElement === document.body)
+      document.getElementById(id)?.focus();
+  }
 
   // Step 1: the file, from the address.
   const opened = { volume: page.url.searchParams.get("volume") ?? "", path: page.url.searchParams.get("path") ?? "" };
@@ -143,6 +152,7 @@
     editing = false;
     aim();
     step = 2;
+    void keepFocus("nt-preview");
     await read();
   }
 
@@ -219,6 +229,7 @@
     // The next file gets a table of its own: its rows must not go into the one named for this file.
     targetTable = "";
     mode = "create";
+    void keepFocus("nt-volume");
   }
 
   // The compute, as the Sample tab picks it (the frame's choice).
@@ -275,6 +286,7 @@
   async function read() {
     if (!compute || starting || asSent) return;
     starting = true;
+    void keepFocus("nt-preview");
     runError = undefined;
     // What a load before this read said is about the columns before it.
     writeError = undefined;
@@ -384,6 +396,7 @@
     const again = unanswered ? writeKey?.load : undefined;
     if (!again && !ready) return;
     writing = true;
+    void keepFocus("nt-before");
     writeError = undefined;
     writeId = undefined;
     const to = target;
@@ -416,6 +429,9 @@
   const busyWriting = $derived(writing || (writeId !== undefined && !ended(writeRun.data)));
   const done = $derived(writeRun.data?.state === "succeeded");
   const asSent = $derived(busyWriting || unanswered || done);
+  $effect(() => {
+    if (done) void keepFocus("nt-after");
+  });
   const at = $derived(step === 1 ? 1 : busyWriting || done ? 3 : 2);
   const writeFailure = $derived(writeRun.data?.state === "failed" ? writeRun.data.error : undefined);
   const fileChanged = $derived(
@@ -459,14 +475,14 @@
     {#each [step === 1 ? m.stepSource() : m.stepSourceIs({ file: path
                 .split("/")
                 .at(-1) ?? path }), m.stepCheck(), m.stepLoad()] as label, i (i)}
-      <li class:done={at > i + 1 || done} aria-current={at === i + 1 ? "step" : undefined}>{label}</li>
+      <li class:done={at > i + 1 || done} aria-current={at === i + 1 && !done ? "step" : undefined}>{label}</li>
     {/each}
   </ol>
 
   {#if step === 1}
     <section class="k-panel n-source">
       <div class="k-panel-body n-form">
-        <Field label={m.volume()} help={m.volumeHelp()}>
+        <Field label={m.volume()} id="nt-volume" help={m.volumeHelp()}>
           {#snippet control(attrs)}
             <input class="k-input" {...attrs} bind:value={volumeInput} placeholder="main.raw.landing" />
           {/snippet}
@@ -525,7 +541,7 @@
         <!-- While a load runs, or may run, its columns, table and mode stay as sent: what it says at its end is about them. -->
         <section class="k-panel" aria-labelledby="nt-preview">
           <div class="k-panel-head">
-            <h2 id="nt-preview">{m.preview()}</h2>
+            <h2 id="nt-preview" tabindex="-1">{m.preview()}</h2>
             <span class="n-grow"></span>
             {#if plans.length > 0 && !stale}
               <button
@@ -597,7 +613,7 @@
 
       {#if done && written}
         <section class="k-panel" aria-labelledby="nt-after">
-          <div class="k-panel-head"><h2 id="nt-after">{m.after()}</h2></div>
+          <div class="k-panel-head"><h2 id="nt-after" tabindex="-1">{m.after()}</h2></div>
           <div class="k-panel-body n-form">
             <p class="n-line" role="status">{m.loaded({ table: written.join(".") })}</p>
             <!-- eslint-disable svelte/no-navigation-without-resolve -- the SQL page resolved, and addresses built by addressOf -->
@@ -615,7 +631,7 @@
         </section>
       {:else}
         <section class="k-panel" aria-labelledby="nt-before">
-          <div class="k-panel-head"><h2 id="nt-before">{m.before()}</h2></div>
+          <div class="k-panel-head"><h2 id="nt-before" tabindex="-1">{m.before()}</h2></div>
           <div class="k-panel-body n-form">
             <dl class="n-facts">
               <div>

@@ -2241,6 +2241,23 @@ test.describe("Load data", () => {
     await expect(page.getByRole("button", { name: "Read again with these options" })).toBeVisible();
   });
 
+  test("the keyboard's place follows the page when the pressed button goes away", async ({ page }) => {
+    await openPage(page);
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#nt-preview")).toBeFocused();
+    await page
+      .getByRole("group", { name: /placed_on/ })
+      .getByLabel(EMPTY)
+      .check();
+    await create(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#nt-after")).toBeFocused();
+    await page.getByRole("button", { name: "Load another file" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#nt-volume")).toBeFocused();
+  });
+
   test("a turned tablet or a resized window keeps what was read and chosen", async ({ page }) => {
     const { runs } = await openPage(page);
     await toLoad(page, EMPTY);

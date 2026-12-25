@@ -6,7 +6,7 @@
   "notAddedTitle": "You have not been added yet.",
   "notAddedBody": "Ask an admin of your organization to add you, then sign in again.",
   "providerFailed": "Sign-in with your provider did not finish. Try again.",
-  "forgot": "Forgot your password? Ask an admin of your organization to reset it.",
+  "forgot": "Forgot it? Ask your organization's admin.",
   "invalid": "Enter your email address and password.",
   "loading": "Loading the ways to sign in…",
   "unavailable": "The sign-in page could not load. Try again in a moment.",

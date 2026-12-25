@@ -5,7 +5,7 @@
      (`auth/password`, then the second step or the forced enrolment), a passkey (`passkey:begin|finish`). The
      provider's callback comes back with `?error=not_added` for a person nobody added: "ask your organization's
      administrator", never a person's name (the route is public) and never "invalid
-     credentials". Who resets a forgotten password is in the password's help. Signed in, the page goes to `next` (nav.ts safeNext) or
+     credentials". Who resets a forgotten password stands under the password. Signed in, the page goes to `next` (nav.ts safeNext) or
      `/`. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- `next` is a checked path of this origin (safeNext) */
@@ -180,7 +180,7 @@
             <input {...at} class="k-input" type="email" autocomplete="username" bind:value={email} required />
           {/snippet}
         </Field>
-        <Field label={auth.password()} id="password" help={m.forgot()}>
+        <Field label={auth.password()} id="password" hint={m.forgot()}>
           {#snippet control(at)}<input
               {...at}
               class="k-input"

@@ -23,13 +23,11 @@ test("shows the provider first, then email and password, and no person's name", 
   await stubApi(page);
   await page.goto("/login");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
-  await expect(page.getByRole("button")).toHaveText(["Continue with Okta", "Help: Password", "Sign in"]);
-  // Who resets a password is one press away, and always in the field's description.
-  const forgot = "Forgot your password? Ask an admin of your organization to reset it.";
-  await expect(page.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(forgot);
-  await expect(page.getByText(forgot)).toBeHidden();
-  await page.getByRole("button", { name: "Help: Password" }).click();
+  await expect(page.getByRole("button")).toHaveText(["Continue with Okta", "Sign in"]);
+  // Who resets a password is on the page, and in the field's description.
+  const forgot = "Forgot it? Ask your organization's admin.";
   await expect(page.getByText(forgot)).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(forgot);
 });
 
 test("no password sign-in hides the form", async ({ page }) => {
