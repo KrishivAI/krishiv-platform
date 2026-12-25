@@ -287,9 +287,8 @@ impl Group {
     }
 }
 
-/// The kinds of task whose queries carry their job. The platform writes that for an SQL task's queries already; `sql`
-/// comes into this list with the engine release that opens and closes a session by its id (E-q), since no SQL task reaches an engine before.
-const METERED_TASK_KINDS: &[&str] = &[];
+/// The kinds of task whose queries carry their job: the platform writes the job on an SQL task's statements.
+const METERED_TASK_KINDS: &[&str] = &["sql"];
 
 /// Which work has its job on its time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
