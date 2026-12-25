@@ -16,6 +16,7 @@ import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./da
 import {
   ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
+  CAPABILITIES_BUDGETS,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
   DROPPED_PAGE,
@@ -106,7 +107,8 @@ const PAGES: Screen[] = [
     path: "/w/acme/usage/budgets",
     ready: "Budgets",
     at: NOW,
-    part: ".bu-list > li:nth-child(2) .bu-alerts",
+    part: ".bu-grid tbody:nth-of-type(2) .bu-state",
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS } },
   },
   {
     name: "compute-new",
@@ -138,7 +140,7 @@ const PAGES: Screen[] = [
     ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
     : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
-  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Activity", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -291,7 +293,7 @@ const PAGES: Screen[] = [
     overrides: historyPage(),
   },
   { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
-  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Activity", at: NOW, overrides: alertPages() },
   { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
   { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },

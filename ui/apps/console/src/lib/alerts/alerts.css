@@ -12,8 +12,48 @@
   margin-block: 0;
 }
 
+/* The fields stay a readable column; from 1280 px the summary stands beside them, below that before the buttons. */
 .al-form {
-  max-width: 880px;
+  max-width: 720px;
+}
+.al-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+@media (min-width: 1280px) {
+  .al-form {
+    max-width: 1064px;
+  }
+  .al-sides {
+    grid-template-columns: minmax(0, 720px) minmax(0, 320px);
+    column-gap: 24px;
+  }
+  .al-sum {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .al-end {
+    grid-column: 1;
+  }
+}
+/* The condition reads as one line: what, of which column, is, the limit. */
+.al-when {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+.al-sql {
+  max-height: 240px;
+  overflow: auto;
+}
+.al-more > summary {
+  min-height: 44px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  cursor: pointer;
 }
 .al-form fieldset {
   border: 0;

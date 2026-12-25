@@ -27,12 +27,16 @@ async function open(page: Page, path: string, overrides: Overrides = alertPages(
   return { sent, bodies };
 }
 const title = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
+/** The list's rows, its head with them. */
+const alertRows = (page: Page) => page.getByRole("table").getByRole("row");
+const more = (page: Page) => page.locator("summary").filter({ hasText: "More options" });
 const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
 const create = (page: Page) => page.getByRole("button", { name: "Create alert" });
 
 test("the list says each alert's state, its last evaluation and its owner", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  await expect(title(page, "Alerts")).toBeVisible();
+  await expect(title(page, "Activity")).toBeVisible();
+  await expect(page.locator(".ac-tabs [aria-current=page]")).toHaveText("Alerts");
   await expect(page.getByRole("navigation").getByRole("link", { name: "Alerts" }).first()).toBeAttached();
   const row = (name: string) => page.getByRole("row").filter({ hasText: name });
   await expect(row("Late orders")).toContainText("Triggered");
@@ -44,7 +48,7 @@ test("the list says each alert's state, its last evaluation and its owner", asyn
   await expect(row("New customers")).toContainText("Not evaluated yet");
   await expect(row("New customers")).toContainText("Never");
   await expect(row("Stock below ten")).toContainText("Off");
-  await expect(page.getByText("6 alerts shown")).toBeVisible();
+  await expect(alertRows(page)).toHaveCount(7);
   await page.getByRole("link", { name: "Late orders" }).click();
   await expect(page).toHaveURL(LATE_PAGE);
 });
@@ -64,7 +68,7 @@ test("a person who may not create alerts is offered none, and the form's page sa
       json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, alert: [] }, pages: [...CAPABILITIES.pages, "alerts"] },
     },
   });
-  await expect(page.getByText("6 alerts shown")).toBeVisible();
+  await expect(alertRows(page)).toHaveCount(7);
   await expect(page.getByRole("link", { name: "New alert" })).toHaveCount(0);
   await page.goto("/w/acme/alerts/new");
   await expect(page.getByText("You cannot create alerts in this workspace.")).toBeVisible();
@@ -73,7 +77,7 @@ test("a person who may not create alerts is offered none, and the form's page sa
 
 test("every alert page says that alerts are not checked on a schedule yet", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  const said = page.getByText("Alerts are not checked on a schedule yet. Until they are");
+  const said = page.getByText("Alerts are not checked on a schedule yet. Open one to evaluate it.");
   for (const path of ["/w/acme/alerts", "/w/acme/alerts/new", LATE_PAGE, `${LATE_PAGE}/edit`]) {
     await page.goto(path);
     await expect(said, path).toBeVisible();
@@ -83,15 +87,15 @@ test("every alert page says that alerts are not checked on a schedule yet", asyn
 test("only the caller's own alerts, and a way back when none is", async ({ page }) => {
   const overrides = alertPages();
   const { sent } = await open(page, "/w/acme/alerts", overrides);
-  await expect(page.getByText("6 alerts shown")).toBeVisible();
+  await expect(alertRows(page)).toHaveCount(7);
   overrides[`GET ${WS}/alerts`] = { json: { items: [] } };
   await page.getByLabel("Mine only").check();
   await expect(page).toHaveURL(/owner=me/);
-  await expect(page.getByText("None of them is yours")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No match" })).toBeVisible();
   expect(sent("GET", `${WS}/alerts`).at(-1)?.url).toContain("created_by=me");
   overrides[`GET ${WS}/alerts`] = { json: { items: ALERTS } };
-  await page.getByRole("button", { name: "Show all" }).click();
-  await expect(page.getByText("6 alerts shown")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(alertRows(page)).toHaveCount(7);
 });
 
 test("a workspace without alerts, and an alert that is not there", async ({ page }) => {
@@ -117,9 +121,13 @@ test("an alert says its condition, what it runs, what that costs and how it went
   const strip = page.getByRole("list", { name: "Recent evaluations, newest first" });
   await expect(strip.getByRole("listitem")).toHaveCount(20);
   const table = page.getByRole("region", { name: "Evaluations", exact: true }).last();
+  await expect(table.getByRole("row")).toHaveCount(11);
   await expect(table.getByRole("row").nth(1)).toContainText("120");
   await expect(table).toContainText("The result has no such column");
   await expect(table.getByRole("link", { name: "Open" }).first()).toHaveAttribute("href", "/w/acme/queries/st-0");
+  await table.getByRole("button", { name: "Show more" }).click();
+  await expect(table.getByRole("row")).toHaveCount(21);
+  await expect(table.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
 test("a saved query that changed since is compared with the copy, and one that is gone is said", async ({ page }) => {
@@ -223,7 +231,7 @@ test("a new alert: what is missing is named, then it is made of the text the for
   expect(bodies("POST", `${WS}/alerts`)).toEqual([]);
 
   await page.getByLabel("Title").fill("Late orders");
-  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("late_orders");
+  await expect(more(page)).toContainText("late_orders");
   await page.getByLabel("Saved query").selectOption({ label: "Late orders by customer" });
   await expect(page.getByRole("region", { name: "Text of Late orders by customer" })).toContainText("sales.orders");
   await page.getByRole("textbox", { name: "region", exact: true }).fill("EU");
@@ -233,10 +241,16 @@ test("a new alert: what is missing is named, then it is made of the text the for
   await expect(page.getByText("Write a number, such as 100 or -2.5.")).toBeVisible();
   await page.getByLabel("Limit").fill("100");
   await page.getByLabel("Evaluate every (minutes)").fill("5");
+  const summary = page.getByRole("complementary", { name: "Summary" });
+  await expect(summary).toContainText("Triggers when the first value of late is above 100.");
+  await expect(summary).toContainText("Every 5 minutes, not running yet");
+  await expect(summary).toContainText("It runs as you, with your rights.");
 
   overrides[`POST ${WS}/alerts`] = refusal(409, "KRISHIV_OBJECT_NAME_TAKEN");
   await create(page).click();
+  // The name is in the closed part: the refusal opens it and the field has the focus.
   await expect(page.getByText("Another alert has this name.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
   overrides[`POST ${WS}/alerts`] = { status: 201, json: held({ version: 1 }) };
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("late_orders_eu");
   await create(page).click();
@@ -262,6 +276,34 @@ test("an alert on any row asks for no column", async ({ page }) => {
   await expect(page.getByLabel("Limit")).toHaveCount(0);
 });
 
+test("a wrong value under More options opens them and takes the focus", async ({ page }) => {
+  await open(page, `${LATE_PAGE}/edit`);
+  await more(page).click();
+  const hold = page.getByLabel("Must hold for (minutes)");
+  await hold.fill("soon");
+  await more(page).click();
+  await expect(hold).toBeHidden();
+  await save(page).click();
+  await expect(page.getByText("Write minutes from 0 to 1440.")).toBeVisible();
+  await expect(hold).toBeFocused();
+});
+
+for (const width of [360, 768, 1280, 1920]) {
+  test(`the alert form at ${width} px: the summary ${width < 1280 ? "is under" : "stands beside"} the fields`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "/w/acme/alerts/new");
+    const fields = await page.getByRole("region", { name: "Condition" }).boundingBox();
+    const summary = await page.getByRole("complementary", { name: "Summary" }).boundingBox();
+    if (!fields || !summary) throw new Error("the form is not drawn");
+    if (width < 1280) expect(summary.y).toBeGreaterThan(fields.y + fields.height);
+    else expect(summary.x).toBeGreaterThan(fields.x + fields.width);
+    expect(fields.width).toBeLessThanOrEqual(720);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
 test("without a saved query the form says where to save one", async ({ page }) => {
   await open(page, "/w/acme/alerts/new", { ...alertPages(), [`GET ${WS}/saved-queries`]: { json: { items: [] } } });
   await expect(page.getByText("There are no saved queries you can open.")).toBeVisible();
@@ -275,6 +317,7 @@ test("a query that changes while the form is open is shown before the alert take
   const { bodies } = await open(page, `${LATE_PAGE}/edit`, overrides);
   await expect(title(page, "Edit Late orders")).toBeVisible();
   await page.getByLabel("Limit").fill("150");
+  await more(page).click();
   await page.getByLabel("Note about this change").fill("Fewer calls at night");
   overrides[`GET ${WS}/saved-queries`] = { json: { items: [query(3)] } };
   overrides[`GET ${WS}/saved-queries/${QUERY}`] = { json: { ...query(3), document: text(3) } };

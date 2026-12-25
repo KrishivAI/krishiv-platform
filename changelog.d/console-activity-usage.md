@@ -1,0 +1,3 @@
+- Changed: the console's Activity page holds a workspace's runs, queries, alerts and monitoring in tabs. The old addresses open the matching tab.
+- Changed: the Usage and Budgets pages show their list first, with help behind a small "i"; usage by day is a bar chart.
+- Changed: the alert form asks for the condition first and keeps the rarely used settings under **More options**.

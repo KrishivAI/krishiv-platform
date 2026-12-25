@@ -995,10 +995,10 @@ code {
 .k-tab:hover {
   color: var(--text);
 }
-.k-tab[aria-selected="true"] {
+.k-tab:is([aria-selected="true"], [aria-current="page"]) {
   color: var(--text);
 }
-.k-tab[aria-selected="true"]::after {
+.k-tab:is([aria-selected="true"], [aria-current="page"])::after {
   content: "";
   position: absolute;
   left: 8px;
@@ -2460,4 +2460,48 @@ progress.k-heat::-webkit-progress-value {
   color: var(--text);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* What a page is about, on a press: `<details class="k-help">` among the head's actions. Its text takes room of its
+   own, so it covers nothing; the button stays where it was pressed. */
+.k-help[open] {
+  flex: 0 1 320px;
+  min-width: 0;
+}
+.k-page-head:has(.k-help[open]),
+.k-page-head .actions:has(.k-help[open]) {
+  align-items: flex-start;
+}
+.k-help summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.k-help summary::-webkit-details-marker {
+  display: none;
+}
+.k-help p {
+  margin: 4px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: 13px;
+  overflow-wrap: break-word;
+}
+@media (max-width: 767px) {
+  .k-help[open] {
+    flex: 1 1 100%;
+  }
+  .k-help summary {
+    width: 40px;
+    height: 40px;
+    margin-left: 0;
+  }
 }

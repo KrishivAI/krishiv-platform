@@ -264,18 +264,6 @@ export function zoneText(at: number): string {
   return `UTC${sign}${hh}:${mm}`;
 }
 
-const WINDOW_WORD: Record<TimeWindow, () => string> = {
-  "1h": m.windowHour,
-  "24h": m.windowDay,
-  "7d": m.windowWeek,
-  "30d": m.windowMonth,
-};
-
-/** `last 24 hours`: the window in the list's foot line. */
-export function windowWord(t: TimeWindow): string {
-  return WINDOW_WORD[t]();
-}
-
 /** When it started: the clock for today, the date and the clock for an earlier day (the window reaches 30 days). */
 export function startedText(iso: string, now: number, locale?: string): string {
   const t = Date.parse(iso);
