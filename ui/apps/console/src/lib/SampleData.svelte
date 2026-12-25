@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The sample-data button, on Home and on the agent setup page. The install's own operation says how it goes; a `409` without a class of its own means the sample is
-     there already, and so does the look at the catalog when the page opens: the button is only there without it. -->
+     there already, and so does the look at the catalog when the page opens: the button is only there without it, and
+     only for a person who may create a catalog. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
   import { operationQuery, SAMPLE_QUERY, sampleInstallState, sampleLoadedQuery } from "#lib/sample.ts";
   import { keys } from "#lib/query.ts";
+  import { capabilitiesQuery, sampleRefused } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -23,6 +25,9 @@
   const operation = createQuery(() => operationQuery(ws, install.data));
   const loaded = createQuery(() => sampleLoadedQuery(ws));
   const state = $derived(sampleInstallState(install, operation, loaded));
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  // The first answer is waited for, so the button does not come and go; a report that failed hides nothing.
+  const asking = $derived(caps.isPending && caps.failureCount === 0);
   // Kept for the next visit, whose own look at the catalog starts from it.
   $effect(() => {
     if (state === "installed") client.setQueryData(keys.sampleLoaded(ws), true);
@@ -32,7 +37,7 @@
 </script>
 
 <section class="stack">
-  {#if state === "checking"}
+  {#if state === "checking" || (state === "absent" && asking)}
     <Loading lines={1} />
   {:else if state === "installing"}
     <p role="status" aria-busy="true">{m.sampleInstalling()}</p>
@@ -40,6 +45,8 @@
     <p role="status"><Icon name="check" small /> {state === "installed" ? m.sampleInstalled() : m.samplePresent()}</p>
     <p>{m.sampleQuery()}</p>
     <pre class="k-code">{SAMPLE_QUERY}</pre>
+  {:else if state === "absent" && sampleRefused(caps.data)}
+    <p class="help">{m.sampleNoRight()}</p>
   {:else}
     {#if state === "failed"}<ErrorState error={failure} title={m.sampleFailed()} />{/if}
     {#if state === "unknown"}<ErrorState error={operation.error} title={m.sampleUnknown()} />{/if}

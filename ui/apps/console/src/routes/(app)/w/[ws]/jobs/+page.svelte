@@ -29,6 +29,7 @@
   } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
   import { startedText } from "#lib/queries/model.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -39,6 +40,9 @@
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const fires = createQuery(() => jobFiresQuery(ws));
   const soonest = $derived(firstFires(fires.data?.fires ?? []));
+  // As "+ New" does: only with the right, and only in a release whose engine runs a job.
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const canCreate = $derived(caps.data?.create.includes("job") ?? false);
   const nf = $derived(new Intl.NumberFormat(locale()));
   const loc = $derived(locale());
   let now = $state(Date.now());
@@ -80,7 +84,9 @@
     <div class="actions">
       <a class="k-btn" href={resolve("/(app)/w/[ws]/projects", { ws })}>{m.projects()}</a>
       <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/schedule", { ws })}>{m.scheduleLink()}</a>
-      <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
+      {#if canCreate}
+        <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
+      {/if}
     </div>
   </div>
 
