@@ -995,10 +995,10 @@ code {
 .k-tab:hover {
   color: var(--text);
 }
-.k-tab[aria-selected="true"] {
+.k-tab:is([aria-selected="true"], [aria-current="page"]) {
   color: var(--text);
 }
-.k-tab[aria-selected="true"]::after {
+.k-tab:is([aria-selected="true"], [aria-current="page"])::after {
   content: "";
   position: absolute;
   left: 8px;

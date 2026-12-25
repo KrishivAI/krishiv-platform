@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* The Usage page: its two choices in a row that wraps, and its quiet lines. */
+/* The Usage page: its choices in a row that wraps, its quiet lines, and the chart per day. */
 .us-filters {
   display: flex;
   flex-wrap: wrap;
@@ -36,61 +36,74 @@
 .us-totals dd {
   white-space: normal;
 }
-/* With hours and cost the table has eight columns. From 1024 px its headers and names wrap; they do not fit a tablet,
-   so from 768 to 1023 px the list is cards too, as `.k-grid--cards` makes it below 768 px (the same rules, ui.css). */
-@media (min-width: 1024px) {
-  .us-wide th,
-  .us-wide td.lead {
-    white-space: normal;
-  }
+/* What the figures mean, on a press. */
+.us-help {
+  position: relative;
 }
-@media (min-width: 768px) and (max-width: 1023px) {
-  .us-wide thead,
-  .us-wide thead th {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
+.us-help summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.us-help summary::-webkit-details-marker {
+  display: none;
+}
+.us-help p {
+  position: absolute;
+  z-index: 2;
+  top: 36px;
+  right: 0;
+  width: min(320px, calc(100vw - 32px));
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+}
+.us-day {
+  margin: var(--space-3) 0 var(--space-4);
+}
+.us-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.us-day-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+/* The plot fills a flex column of this height, as it fills a panel on a dashboard. */
+.us-day-plot {
+  display: flex;
+  flex-direction: column;
+  height: 220px;
+}
+.us-day-table {
+  max-height: 260px;
+  overflow: auto;
+}
+/* On a phone a row is the name and the chosen figure. */
+@media (max-width: 767px) {
+  .us-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .us-wide,
-  .us-wide tbody,
-  .us-wide tr,
-  .us-wide td {
-    display: block;
-    width: 100%;
-  }
-  .us-wide tr {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--border);
-  }
-  .us-wide tbody tr:last-child {
-    border-bottom: 0;
-  }
-  .us-wide td {
-    height: auto;
-    border: 0;
-    padding: 2px 0;
-    white-space: normal;
-    display: flex;
-    gap: 12px;
-    justify-content: space-between;
-    text-align: right;
-  }
-  .us-wide td::before {
-    content: attr(data-label);
-    color: var(--muted);
-    font: 500 13px/20px var(--font-text);
-    text-align: left;
-  }
-  .us-wide td.lead {
-    display: block;
-    text-align: left;
-    padding-bottom: 6px;
-  }
-  .us-wide td.lead::before {
+  .us-table[data-at="2"] tbody td:not(.lead, :nth-child(2)),
+  .us-table[data-at="3"] tbody td:not(.lead, :nth-child(3)),
+  .us-table[data-at="4"] tbody td:not(.lead, :nth-child(4)),
+  .us-table[data-at="5"] tbody td:not(.lead, :nth-child(5)),
+  .us-table[data-at="6"] tbody td:not(.lead, :nth-child(6)),
+  .us-table[data-at="7"] tbody td:not(.lead, :nth-child(7)),
+  .us-table[data-at="8"] tbody td:not(.lead, :nth-child(8)) {
     display: none;
   }
 }

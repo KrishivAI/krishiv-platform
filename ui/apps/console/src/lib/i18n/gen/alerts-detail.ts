@@ -48,7 +48,6 @@ export const holdFor = (values: { duration: string | number }): string => msg("a
 export const noDataStays = (): string => msg("alerts-detail", "noDataStays", "The state is No data");
 export const noDataOk = (): string => msg("alerts-detail", "noDataOk", "Counts as OK");
 export const noDataTriggered = (): string => msg("alerts-detail", "noDataTriggered", "Counts as Triggered");
-export const nothingSent = (): string => msg("alerts-detail", "nothingSent", "Nothing is sent when the state changes: notification destinations do not exist yet. This page and the list show the state.");
 export const costTitle = (): string => msg("alerts-detail", "costTitle", "What it runs on");
 export const costNamed = (values: { compute: string | number }): string => msg("alerts-detail", "costNamed", "Each evaluation runs the query on the compute {compute}.", values);
 export const costDefault = (): string => msg("alerts-detail", "costDefault", "Each evaluation runs the query on the workspace's default compute.");
@@ -57,7 +56,6 @@ export const costPrice = (values: { price: string | number }): string => msg("al
 export const costKeeps = (values: { idle: string | number }): string => msg("alerts-detail", "costKeeps", "It stops after {idle} without work. Once alerts are checked on a schedule, this one asks more often than that, so it keeps the compute running.", values);
 export const costStops = (values: { idle: string | number }): string => msg("alerts-detail", "costStops", "It stops again after {idle} without work.", values);
 export const costNever = (): string => msg("alerts-detail", "costNever", "It never stops by itself, so once started it runs until somebody stops it.");
-export const costRefused = (): string => msg("alerts-detail", "costRefused", "If a person stopped the compute, or it reached its spending cap, the query does not run, and Evaluate now says why.");
 export const queryTitle = (): string => msg("alerts-detail", "queryTitle", "Query");
 export const queryCopy = (values: { version: string | number; query: string | number }): string => msg("alerts-detail", "queryCopy", "The alert runs this copy, version {version} of {query}. A change of the saved query does not change the alert.", values);
 export const queryChanged = (values: { query: string | number }): string => msg("alerts-detail", "queryChanged", "{query} has changed since this alert was saved. The alert still runs the older copy. To run the new text, edit the alert and save it.", values);

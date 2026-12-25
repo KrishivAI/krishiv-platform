@@ -176,7 +176,6 @@
               <dd>{m.panelOf({ dashboard: doc.dashboard })}</dd>
             {/if}
           </dl>
-          <p class="help">{m.nothingSent()}</p>
         </div>
       </section>
 

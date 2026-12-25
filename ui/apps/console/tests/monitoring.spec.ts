@@ -18,7 +18,8 @@ async function open(page: Page, overrides: Overrides = {}) {
   await page.goto("/w/acme/monitoring");
   await health;
   await stubs.settled();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Monitoring");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
+  await expect(page.locator(".ac-tabs [aria-current=page]")).toHaveText("Health");
   const reads = () => stubs.sent.filter((s) => s.path === `${WS}/health`).length;
   return { stubs, all, reads };
 }
@@ -32,7 +33,10 @@ const stat = (page: Page, name: string, label: string) =>
 
 test("each part has its state, its reason, its counts and the way to look closer", async ({ page }) => {
   await open(page);
-  await expect(page.locator(".hl-overall")).toContainText("Something needs attention.");
+  const head = page.locator(".hl-line");
+  await expect(head.locator(".k-badge")).toHaveText("Needs attention");
+  await expect(head.getByRole("status")).toHaveText("Something needs attention.");
+  await expect(head).toContainText(/Checked at \d/);
   const computes = part(page, "Computes");
   await expect(computes).toContainText("Needs attention");
   await expect(computes).toContainText("1 compute has failed or cannot be reached.");
@@ -123,6 +127,25 @@ test("a workspace where no query ran says so", async ({ page }) => {
   await expect(part(page, "Queries")).toContainText("No query ended in this window.");
 });
 
+for (const [width, panels, numbers] of [
+  [360, 1, 2],
+  [1024, 2, 3],
+  [1440, 2, 3],
+] as const)
+  test(`at ${width} px the panels and their numbers use the width`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    // How many boxes stand on the first one's line.
+    const inFirstRow = async (selector: string) => {
+      const tops = await page.locator(selector).evaluateAll((all) => all.map((e) => e.getBoundingClientRect().top));
+      return tops.filter((top) => Math.abs(top - (tops[0] ?? 0)) < 2).length;
+    };
+    await expect(part(page, "Queries")).toBeVisible();
+    expect(await inFirstRow(".hl-part")).toBe(panels);
+    expect(await inFirstRow("[aria-labelledby=part-queries] dl > div")).toBeGreaterThanOrEqual(numbers);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+
 const refused = { status: 503, json: { error: { code: "unavailable", message: "refused", support_id: "stub-1" } } };
 
 test("a later check that fails keeps the figures and says they may be old", async ({ page }) => {
@@ -156,6 +179,7 @@ test("the menu has the entry only when the capability report names it", async ({
   await page.reload();
   await report;
   await stubs.settled();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Monitoring");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
+  await expect(page.locator(".ac-tabs [aria-current=page]")).toHaveText("Health");
   await expect(entry).toHaveCount(0);
 });

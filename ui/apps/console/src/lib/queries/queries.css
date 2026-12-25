@@ -40,17 +40,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.k-grid.qy-list th,
-.k-grid.qy-list td:not(.num) {
-  white-space: normal;
-}
-.k-grid td.qy-cell-text {
-  min-width: 24ch;
-  padding-block: 8px;
-}
-.qy-cell-text .qy-text {
-  display: block;
-}
 .qy-meta,
 .qy-quiet,
 .qy-zone {
@@ -62,9 +51,6 @@
   margin-top: 2px;
   color: var(--err);
   font-size: 12px;
-}
-.k-grid-foot .qy-zone {
-  margin-left: auto;
 }
 .qy-crumb {
   display: flex;
