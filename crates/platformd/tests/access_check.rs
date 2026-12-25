@@ -963,7 +963,7 @@ async fn a_session_says_once_that_it_opened_and_once_that_it_closed() -> TestRes
     let opened = (subject, 1, person.clone(), w.changed("opened", None));
     assert_eq!(
         events,
-        [opened.clone()],
+        std::slice::from_ref(&opened),
         "a renewal and a new grant say nothing"
     );
 
