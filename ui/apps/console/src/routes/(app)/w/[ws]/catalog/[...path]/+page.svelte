@@ -5,6 +5,7 @@
      schema) by id. A table and a function may share a name: the first (relations come first) is
      shown, the others are links with `?kind=`. -->
 <script lang="ts">
+  import { beforeNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
@@ -75,6 +76,12 @@
   let certifyFor = $state.raw({ object: "", time: 0 });
   let certifySaid = $state("");
   let copied = $state(false);
+  // The page stays mounted from object to object: neither the open form nor what was said belongs to the next one.
+  beforeNavigate(() => {
+    certifying = false;
+    certifySaid = "";
+    copied = false;
+  });
   async function copyName(text: string) {
     copied = false;
     await navigator.clipboard.writeText(text).then(
