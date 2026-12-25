@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM lineage_view_edges WHERE org_id = $1 AND workspace_id = $2 AND view_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ccc04580a6b1ebbdf67a1da70cde7a038c4239ca21ffde8a6a503986046cd778"
+}

@@ -535,6 +535,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.update", &["update_person"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),
+    // Written by the apply loop, which no request starts.
+    action("project_deployment.apply_resource", &[]),
+    action("project_deployment.cancel", &["cancel_project_deployment"]),
+    action("project_deployment.create", &["create_project_deployment"]),
     AuditAction {
         audited_read: true,
         ..action(
@@ -542,6 +546,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("project_deployment.end", &[]),
+    // Written beside the record of an upload, a plan or a deploy that took the files, so no operation makes it.
+    action("project_deployment.lose_files", &[]),
     action("project_target.create", &["plan_project_deployment"]),
     action("project_target_name.create", &[]),
     action("proposal.accept", &["accept_proposal"]),
@@ -635,6 +642,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),
     action("trust_rule.delete", &["delete_trust_rule"]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("volume.credentials", &["get_volume_credentials"])
+    },
     changing("webhook.create", &["create_webhook"], WEBHOOK),
     action("webhook.delete", &["delete_webhook"]),
     changing("webhook.update", &["update_webhook"], WEBHOOK),

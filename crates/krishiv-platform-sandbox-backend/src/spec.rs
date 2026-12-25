@@ -540,7 +540,7 @@ fn is_plain(path: &Path) -> bool {
 }
 
 /// A host name of the DNS in lower case: no wildcard, no address, no port.
-fn is_host_name(name: &str) -> bool {
+pub(crate) fn is_host_name(name: &str) -> bool {
     let label_ok = |label: &str| {
         (1..=63).contains(&label.len())
             && !label.starts_with('-')
@@ -706,6 +706,24 @@ mod tests {
             ..session()
         };
         assert_eq!(no_hosts.validate(), Ok(()));
+    }
+
+    /// What the setting's write takes, a sandbox takes too: a list that was stored never fails the task that reads it.
+    #[test]
+    fn a_stored_list_of_hosts_is_accepted() {
+        let longest = [["a"; 63].concat(), ["b"; 63].concat(), "example".into()].join(".");
+        let stored = serde_json::json!([
+            {"name": "pypi.org", "port": null},
+            {"name": "packages.example.com", "port": 1},
+            {"name": "packages.example.com", "port": 65535},
+            {"name": "localhost"},
+            {"name": longest},
+        ]);
+        let spec = AllowedHost::list(&stored).map(|hosts| SandboxSpec {
+            egress: Egress::Allowlist(hosts),
+            ..task()
+        });
+        assert_eq!(spec.map(|s| s.validate()), Ok(Ok(())));
     }
 
     #[test]

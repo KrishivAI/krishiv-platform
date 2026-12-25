@@ -12,7 +12,9 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Path, RawQuery, Request};
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::project_kind::ProjectKind;
@@ -30,8 +32,10 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
+use crate::by::By;
 use crate::compare::compare;
-use crate::download::{self, By, Files};
+use crate::deploy;
+use crate::download::{self, Files};
 use crate::plan::{self, BUNDLE_GONE, Kinds, PLAN_BYTES, PlanRequest, ProjectPlan};
 use crate::planned::{self, Maker, NewPlan};
 use crate::reads::{
@@ -227,6 +231,64 @@ pub static PLAN: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The plan.", schema::<ProjectPlan>)],
 });
 
+/// `POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments`. It takes an `Idempotency-Key`: the same key
+/// again answers the first `202` and the same deployment.
+pub static DEPLOY: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::Action(deploy::ACCEPT),
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "create_project_deployment",
+    summary: "Deploys a stored plan of the caller's: checks the rights again, and that neither the target nor an \
+              object it changes moved since the plan, then starts the deployment. `409` names what moved.",
+    request: Some(schema::<DeployRequest>),
+    answers: &[Answer::json(
+        202,
+        "The deployment, applying (or done at once when the plan changes nothing).",
+        schema::<ProjectDeploymentDetail>,
+    )],
+});
+
+/// `POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel`. The owner, the person of
+/// a per-person row, or an admin of the workspace with `?person=`: those who see the target.
+pub static CANCEL: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::Action(deploy::CANCEL),
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "cancel_project_deployment",
+    summary: "Cancels a deployment that is applying: the resource in progress finishes, the others are not run, and \
+              it ends `cancelled`. What was applied stays. Asking again changes nothing; `409` once it has ended.",
+    request: None,
+    answers: &[Answer::json(
+        202,
+        "The deployment, still applying until the loop takes the cancel.",
+        schema::<ProjectDeploymentDetail>,
+    )],
+});
+
+/// The body of [`DEPLOY`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeployRequest {
+    /// The plan to deploy (`ppl_...`), as `deployments:plan` answered it.
+    pub plan: String,
+}
+
 /// The entries of this module.
 #[must_use]
 pub fn project_entries() -> Vec<&'static RouteEntry> {
@@ -239,6 +301,8 @@ pub fn project_entries() -> Vec<&'static RouteEntry> {
         &GET_DEPLOYMENT,
         &GET_BUNDLE,
         &PLAN,
+        &DEPLOY,
+        &CANCEL,
     ]
 }
 
@@ -319,10 +383,11 @@ impl Projects {
 
     async fn put_bundle(
         &self,
-        caller: &Caller,
+        by: By,
         (ws, project, version): (&str, &str, &str),
         request: Request,
     ) -> Result<(), ApiError> {
+        let caller = &by.caller;
         let workspace = workspace_of(ws)?.as_uuid();
         self.may_upload(caller, ws, project).await?;
         if !is_name(project) {
@@ -377,13 +442,7 @@ impl Projects {
                 NotStored::Full(full) => self.full(full),
                 NotStored::Store(e) => store_error(e),
             })?;
-        // piece 3: each deployment that lost its files needs an audit record in this transaction. No route makes a
-        // deployment yet; the deploy route (piece 3) replaces this check, a no-op in a release build, with the
-        // records.
-        debug_assert!(
-            removed.lost.is_empty(),
-            "an upload took a deployment's files and wrote no record"
-        );
+        deploy::lost(&mut tx, &removed.lost, "upload", Some(by)).await?;
         tx.commit().await.map_err(store_error)
     }
 
@@ -504,10 +563,11 @@ impl Projects {
     /// A plan of `at` for the caller: see [`crate::plan`] and [`crate::planned`].
     async fn plan(
         &self,
-        caller: &Caller,
+        by: By,
         at: &TargetPath,
         request: PlanRequest,
     ) -> Result<ProjectPlan, ApiError> {
+        let caller = &by.caller;
         let workspace = workspace_of(&at.ws)?.as_uuid();
         if !(is_name(&at.project) && is_name(&at.target)) {
             return Err(ApiError::not_found());
@@ -522,6 +582,7 @@ impl Projects {
                 .map_err(|e| store_error(e.into()))?;
         let maker = Maker {
             sees,
+            by,
             org: caller.org_id,
             workspace,
             project: &at.project,
@@ -569,7 +630,7 @@ impl Projects {
             drift: serde_json::to_value(&compared.drift)
                 .map_err(|_| store_error(plan::odd("a drift list that is not JSON")))?,
         };
-        let expires_at = planned::store(&mut tx, (caller.org_id, workspace), new, self.limits)
+        let expires_at = planned::store(&mut tx, (caller.org_id, workspace), new, self.limits, by)
             .await
             .map_err(|e| match e {
                 planned::NotStored::Full(full) => self.full(full),
@@ -591,6 +652,81 @@ impl Projects {
             unchanged,
             expires_at,
         })
+    }
+
+    /// Deploys the plan of `request` on `at`: see [`crate::deploy`]. The answer is stored under the request's
+    /// `Idempotency-Key` in the same transaction.
+    async fn deploy(
+        &self,
+        by: By,
+        at: &TargetPath,
+        person: Option<&str>,
+        request: DeployRequest,
+        reservation: Option<&Reservation>,
+    ) -> Result<StoredAnswer, ApiError> {
+        let caller = &by.caller;
+        let workspace = workspace_of(&at.ws)?.as_uuid();
+        let plan = request
+            .plan
+            .parse::<ProjectPlanId>()
+            .map_err(|_| invalid("The plan is not valid.", "plan", "is not the id of a plan"))?
+            .as_uuid();
+        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let Some(target) = found.row else {
+            return Err(deploy::plan_gone());
+        };
+        let accept = deploy::Accept {
+            org: caller.org_id,
+            workspace,
+            ws: &at.ws,
+            target,
+            plan,
+        };
+        let id = deploy::accept(
+            &mut tx,
+            (&self.kinds, &*self.holds),
+            by,
+            accept,
+            self.limits,
+        )
+        .await
+        .map_err(|e| match e {
+            planned::NotStored::Full(full) => self.full(full),
+            planned::NotStored::Refused(e) => e,
+        })?;
+        let id = ProjectDeploymentId::from_uuid(id).to_string();
+        let detail = reads::one_deployment(&mut tx, &found, &id).await?;
+        let body = serde_json::to_value(&detail)
+            .map_err(|_| store_error(plan::odd("a deployment that is not JSON")))?;
+        let mut location = format!(
+            "/api/v1/w/{}/projects/{}/targets/{}/deployments/{id}",
+            at.ws, at.project, at.target
+        );
+        if let Some(person) = person {
+            location.push_str("?person=");
+            location.push_str(person);
+        }
+        let answer = StoredAnswer::new(StatusCode::ACCEPTED, body).location(location);
+        idempotency::commit(tx, reservation, &answer).await?;
+        Ok(answer)
+    }
+
+    /// Asks to cancel a deployment; see [`CANCEL`].
+    async fn cancel(
+        &self,
+        by: By,
+        at: &TargetPath,
+        id: &str,
+        person: Option<&str>,
+    ) -> Result<(StatusCode, ApiJson<ProjectDeploymentDetail>), ApiError> {
+        let caller = &by.caller;
+        let deployment = reads::deployment_id(id)?.as_uuid();
+        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let target = found.row.ok_or_else(ApiError::not_found)?;
+        deploy::cancel(&mut tx, by, target, deployment).await?;
+        let detail = reads::one_deployment(&mut tx, &found, id).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok((StatusCode::ACCEPTED, ApiJson(detail)))
     }
 
     /// The `400` of a request with problems, with the names among its checked resources that another object holds
@@ -626,26 +762,9 @@ impl Projects {
         ws: &str,
         compared: &crate::compare::Compared,
     ) -> Result<(), ApiError> {
-        let mut missing = Vec::new();
-        for change in &compared.changes {
-            let Some(kind) = self.kinds.get(change.kind.as_str()) else {
-                continue;
-            };
-            let name = change.address.split_once('/').map_or("", |(_, name)| name);
-            for right in kind.rights(ws, plan::kind_action(change.action), name) {
-                if !self
-                    .holds
-                    .holds(caller, right.verb, right.resource_kind, &right.params)
-                    .await?
-                {
-                    missing.push(serde_json::json!({
-                        "address": change.address,
-                        "verb": right.verb,
-                        "resource_kind": right.resource_kind,
-                    }));
-                }
-            }
-        }
+        let missing =
+            deploy::missing_rights(&*self.holds, caller, ws, &self.kinds, &compared.changes)
+                .await?;
         if missing.is_empty() {
             return Ok(());
         }
@@ -790,10 +909,16 @@ where
     let router = router.mount(
         &PUT_BUNDLE,
         move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
               Path((ws, project, version)): Path<(String, String, String)>,
               request: Request| async move {
             upload
-                .put_bundle(&signed_in(caller)?, (&ws, &project, &version), request)
+                .put_bundle(
+                    by_of(caller, token, support)?,
+                    (&ws, &project, &version),
+                    request,
+                )
                 .await
                 .map(|()| StatusCode::NO_CONTENT)
                 .map_err(HttpError)
@@ -804,12 +929,59 @@ where
     let router = router.mount(
         &PLAN,
         move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
               Path(at): Path<TargetPath>,
               ApiJson(request): ApiJson<PlanRequest>| async move {
             planner
-                .plan(&signed_in(caller)?, &at, request)
+                .plan(by_of(caller, token, support)?, &at, request)
                 .await
                 .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
+    let deployer = projects.clone();
+    let router = router.mount(
+        &DEPLOY,
+        move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
+              IdempotentRequest(reservation): IdempotentRequest,
+              Path(at): Path<TargetPath>,
+              ApiQuery(query): ApiQuery<TargetQuery>,
+              ApiJson(request): ApiJson<DeployRequest>| async move {
+            deployer
+                .deploy(
+                    by_of(caller, token, support)?,
+                    &at,
+                    query.person.as_deref(),
+                    request,
+                    reservation.as_ref(),
+                )
+                .await
+                .map(IntoResponse::into_response)
+                .map_err(HttpError)
+        },
+    )?;
+    let canceller = projects.clone();
+    let router = router.mount(
+        &CANCEL,
+        move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
+              Path((ws, project, target, id)): Path<(String, String, String, String)>,
+              ApiQuery(query): ApiQuery<TargetQuery>,
+              body: Bytes| async move {
+            let by = by_of(caller, token, support)?;
+            no_fields(&body).map_err(HttpError)?;
+            let at = TargetPath {
+                ws,
+                project,
+                target,
+            };
+            canceller
+                .cancel(by, &at, &id, query.person.as_deref())
+                .await
                 .map_err(HttpError)
         },
     )?;
@@ -826,6 +998,19 @@ where
                 .map_err(HttpError)
         },
     )
+}
+
+/// Who sent the request, from what the frame put on it.
+fn by_of(
+    caller: Option<Extension<Caller>>,
+    token: Option<Extension<CallerToken>>,
+    support: Option<Extension<SupportId>>,
+) -> Result<By, HttpError> {
+    Ok(By {
+        caller: signed_in(caller)?,
+        token: token.map(|Extension(token)| token),
+        support: support.map(|Extension(support)| support),
+    })
 }
 
 fn mount_reads<S>(router: ApiRouter<S>, projects: &Projects) -> Result<ApiRouter<S>, MountError>
@@ -886,11 +1071,7 @@ where
               support: Option<Extension<SupportId>>,
               Path((ws, project, target, id)): Path<(String, String, String, String)>,
               ApiQuery(query): ApiQuery<TargetQuery>| async move {
-            let by = By {
-                caller: signed_in(caller)?,
-                token: token.map(|Extension(token)| token),
-                support: support.map(|Extension(support)| support),
-            };
+            let by = by_of(caller, token, support)?;
             let at = TargetPath {
                 ws,
                 project,
