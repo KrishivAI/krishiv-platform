@@ -20,6 +20,7 @@ pub mod proposals;
 pub mod quality;
 pub mod quota;
 pub mod samples;
+pub mod slots;
 pub mod storage;
 pub mod trash;
 pub mod vended_keys;

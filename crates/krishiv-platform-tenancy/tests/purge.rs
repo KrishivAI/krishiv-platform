@@ -249,6 +249,50 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(f.person)
     .execute(&mut *tx)
     .await?;
+    let (pipeline, version) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+         current_version_id, created_by) VALUES ($1, $2, $3, 'p', 'p', $4, $5, $6, $4)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(pipeline)
+    .bind(f.person)
+    .bind(format!("s3://b/{ws}/{pipeline}"))
+    .bind(version)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) \
+         VALUES ($1, $2, $3, $4, 1, '[]', 'api', $5)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(version)
+    .bind(pipeline)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) \
+         VALUES ($1, $2, sha256('x'), 'x', 1)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(f.org)
+    .bind(format!("s3://b/{ws}/{pipeline}"))
+    .bind(ws)
+    .bind(pipeline)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -298,10 +342,15 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "objects",
         "schemas",
         "catalogs",
+        "pipelines",
+        "pipeline_versions",
+        "pipeline_files",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
     }
+    // Of the organization's two claims, the purged workspace's is gone.
+    assert_eq!(f.count(young, "pipeline_storage_claims").await?, 1);
     // The registry is read per organization: both entries stay.
     assert_eq!(f.count(due, "workspaces").await?, 2);
     assert!(said(&held).is_empty());
