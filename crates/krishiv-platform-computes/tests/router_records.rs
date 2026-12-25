@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The router's records (RT-T3) over the program-internal router against a migrated
 //! Postgres: only the router reaches the routes, a refusal becomes its audit record until a cap stops it, and a
 //! count or a usage record sent twice is taken once.

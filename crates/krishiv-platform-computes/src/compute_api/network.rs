@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace's network allowlist: `GET` and `PUT /api/v1/w/{ws}/network/allowlist` and
 //! `POST .../network/allowlist:test`, all `MANAGE` on the workspace, which the route's own access check decides.
 //! The stored list and its way into the router's rows are [`crate::allowlist`]'s.

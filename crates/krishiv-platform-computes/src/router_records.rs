@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the router reports to `platformd`, on the program-internal
 //! listener, for `krishiv-router` only. The router has no path into Postgres and sends again whatever it got no
 //! `2xx` for, so both routes may be called twice with one message.

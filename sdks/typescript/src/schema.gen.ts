@@ -312,6 +312,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's request limits and how much of them is left. This call costs no points. */
+        get: operations["get_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -1654,11 +1671,11 @@ export interface paths {
         get: operations["get_alert"];
         put?: never;
         post?: never;
-        /** Deletes an alert. `If-Match` takes the `version`. */
+        /** Deletes an alert. `If-Match` takes the `version`. One that a project declares is `409`. */
         delete: operations["delete_alert"];
         options?: never;
         head?: never;
-        /** Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). */
+        /** Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). A new document for an alert that a project declares is `409` too. */
         patch: operations["update_alert"];
         trace?: never;
     };
@@ -1671,6 +1688,23 @@ export interface paths {
         };
         /** The alert's recent evaluations, newest first. */
         get: operations["list_alert_evaluations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/alerts/{alert}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One alert as a `krishiv.yaml` project writes it: its address and its spec. */
+        get: operations["export_alert"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2303,11 +2337,11 @@ export interface paths {
         get: operations["get_dashboard"];
         put?: never;
         post?: never;
-        /** Deletes a dashboard; its name is free at once. `If-Match` takes the `version`. */
+        /** Deletes a dashboard; its name is free at once. `If-Match` takes the `version`. One that a project declares is `409`. */
         delete: operations["delete_dashboard"];
         options?: never;
         head?: never;
-        /** Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). */
+        /** Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a project declares is `409`. */
         patch: operations["update_dashboard"];
         trace?: never;
     };
@@ -2320,6 +2354,23 @@ export interface paths {
         };
         /** What changed from one kept version to another, by path; a text of several lines also line by line. */
         get: operations["diff_dashboard_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/dashboards/{dashboard}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One dashboard as a `krishiv.yaml` project writes it: its address and its spec. */
+        get: operations["export_dashboard"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3442,11 +3493,11 @@ export interface paths {
         get: operations["get_saved_query"];
         put?: never;
         post?: never;
-        /** Deletes a saved query; its name is free at once. `If-Match` takes the `version`. */
+        /** Deletes a saved query; its name is free at once. `If-Match` takes the `version`. One that a project declares is `409`. */
         delete: operations["delete_saved_query"];
         options?: never;
         head?: never;
-        /** Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). */
+        /** Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a project declares is `409`. */
         patch: operations["update_saved_query"];
         trace?: never;
     };
@@ -3459,6 +3510,23 @@ export interface paths {
         };
         /** What changed from one kept version to another, by path; a text of several lines also line by line. */
         get: operations["diff_saved_query_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/saved-queries/{saved_query}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One saved query as a `krishiv.yaml` project writes it: its address and its spec. */
+        get: operations["export_saved_query"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4032,6 +4100,23 @@ export interface paths {
         get: operations["get_file_upload"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}:credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Gives a short-lived key of the object store for one folder or file of a volume. A key that writes or deletes needs `write` on the volume. */
+        post: operations["get_volume_credentials"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5966,6 +6051,46 @@ export interface components {
             /** @description Every credential, passwords first. */
             items: components["schemas"]["Credential"][];
         };
+        /**
+         * @description A short-lived key of the object store. It works until `expires_at`, also when the caller's access is taken away
+         *     before.
+         */
+        CredentialsAnswer: {
+            /** @description The access key's id. */
+            access_key_id: string;
+            /** @description The bucket. */
+            bucket: string;
+            /** @description The object store's address. */
+            endpoint: string;
+            /**
+             * Format: date-time
+             * @description When the key stops working.
+             */
+            expires_at: string;
+            /** @description The prefix in the bucket the key covers: everything below it when it ends in `/`, one exact key otherwise. */
+            prefix: string;
+            /** @description The region to sign for. */
+            region: string;
+            /** @description The secret key. */
+            secret_access_key: string;
+            /** @description The session token, sent with every request. */
+            session_token: string;
+        };
+        /**
+         * @description What a key of a volume may do.
+         * @enum {string}
+         */
+        CredentialsMode: "read" | "write_files" | "delete_files";
+        /** @description `POST /volumes/{vol}:credentials`. */
+        CredentialsRequest: {
+            /** @description What the key may do. */
+            mode: components["schemas"]["CredentialsMode"];
+            /**
+             * @description The place in the volume: a folder when it ends in `/`, one exact file otherwise; empty or absent for the whole
+             *     volume.
+             */
+            prefix?: string;
+        };
         /** @description A dashboard definition. */
         Dashboard: {
             /** @description The compute the panels run on, by name; `None` means the workspace's default compute. */
@@ -7023,6 +7148,13 @@ export interface components {
              */
             tool_calls_per_minute?: number | null;
         };
+        /** @description The body of `GET /api/v1/limits`. */
+        LimitsBody: {
+            /** @description Whether this install limits requests. When it does not, there are no limits to show. */
+            enabled: boolean;
+            organization?: components["schemas"]["PointsBody"] | null;
+            principal?: components["schemas"]["PointsBody"] | null;
+        };
         /** @description What happened to a line. */
         LineKind: ("same" | "added" | "removed") | string;
         /** @description A kernel of the workspace's list. */
@@ -7580,6 +7712,15 @@ export interface components {
              */
             to: number;
         };
+        /** @description An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing. */
+        ObjectExport: {
+            /** @description `<kind>/<name>`, as the project's deployment names the object. */
+            address: string;
+            /** @description The fields of the object's document. */
+            spec: {
+                [key: string]: unknown;
+            };
+        };
         /** @description The grants of one object (`GET …/grants?object=<kind>/<id>`). */
         ObjectGrants: {
             /** @description The rows the caller may see. */
@@ -8110,6 +8251,24 @@ export interface components {
             rollback?: Record<string, never> | null;
             /** @description The identity the target's jobs run as: the caller's own id or a service principal's. Absent, the deployer. */
             run_as?: string | null;
+        };
+        /** @description One holder's limit and what is left of it. */
+        PointsBody: {
+            /**
+             * Format: int32
+             * @description The most points there can be at once.
+             */
+            burst: number;
+            /**
+             * Format: int32
+             * @description The points that come back each minute.
+             */
+            per_minute: number;
+            /**
+             * Format: int32
+             * @description The points left now.
+             */
+            remaining: number;
         };
         /** @description One principal the Share picker offers: nothing else of it (no state, credentials or bindings). */
         PrincipalChoice: {
@@ -10746,6 +10905,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuedToken"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limits of the caller and of their organization. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitsBody"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -15715,6 +15907,44 @@ export interface operations {
             };
         };
     };
+    export_alert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                alert: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and the spec. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectExport"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     evaluate_alert: {
         parameters: {
             query?: never;
@@ -18493,6 +18723,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ObjectDiff"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    export_dashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                dashboard: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and the spec. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectExport"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -22394,6 +22662,44 @@ export interface operations {
             };
         };
     };
+    export_saved_query: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                saved_query: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and the spec. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectExport"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_saved_query_versions: {
         parameters: {
             query?: {
@@ -24606,6 +24912,62 @@ export interface operations {
                 };
             };
             /** @description The upload has ended, or this install's storage takes no uploads. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_volume_credentials: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialsRequest"];
+            };
+        };
+        responses: {
+            /** @description The key. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsAnswer"];
+                };
+            };
+            /** @description This install's object store gives no keys to clients. */
             409: {
                 headers: {
                     /** @description The request's support id. */

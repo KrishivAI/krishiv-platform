@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE lineage_views SET next_attempt_at = clock_timestamp()\n             WHERE org_id = $1 AND workspace_id = $2 AND view_id IN (\n                 SELECT v.view_id FROM lineage_views v\n                 WHERE v.org_id = $1 AND v.workspace_id = $2 AND v.reason = 'source_view'\n                   AND EXISTS (SELECT 1 FROM lineage_view_edges e\n                               WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.view_id = v.view_id\n                                 AND e.source_id = $3)\n                 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "59c2942d6dabd5516e75d32a70d9a42d96dbdc47aa02bea6d40c62310c4c3e04"
+}
