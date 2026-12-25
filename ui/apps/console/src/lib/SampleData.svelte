@@ -12,7 +12,17 @@
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
-  let { ws, editor }: { ws: string; /** The SQL editor's address. */ editor: string } = $props();
+  let {
+    ws,
+    editor,
+    quiet = false,
+  }: {
+    ws: string;
+    /** The SQL editor's address. */
+    editor: string;
+    /** The page has a main button of its own. */
+    quiet?: boolean;
+  } = $props();
 
   const client = useQueryClient();
   const install = createMutation(() => ({
@@ -45,7 +55,7 @@
     {#if state === "failed"}<ErrorState error={failure} title={m.sampleFailed()} />{/if}
     {#if state === "unknown"}<ErrorState error={operation.error} title={m.sampleUnknown()} />{/if}
     <div>
-      <button class="k-btn k-btn--primary" onclick={() => install.mutate()}>
+      <button class={["k-btn", !quiet && "k-btn--primary"]} onclick={() => install.mutate()}>
         {state === "absent" ? m.sampleLoad() : m.sampleRetry()}
       </button>
     </div>
