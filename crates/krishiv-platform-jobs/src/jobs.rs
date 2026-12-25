@@ -32,20 +32,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::Extension;
-use axum::body::Bytes;
-use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::HoldsCheck;
-use krishiv_platform_api::audited::{Attempt, Recorder};
-use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
+use krishiv_platform_api::audited::Attempt;
+use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
-    MountError, RouteEntry, VersionField, store_error, time_text,
+    ApiJson, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method, RouteEntry, VersionField,
+    store_error, time_text,
 };
 use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{Store, TenantTx, outbox};
@@ -76,6 +73,10 @@ use crate::outcome;
 use crate::record::By;
 use crate::runs::{CANCEL_RUN, actor, holder};
 use crate::scheduler::{ACTIVE, DATABASE_NOW};
+
+mod mount;
+
+pub use mount::mount_jobs;
 
 /// `KRISHIV_JOB_NOT_FOUND`: no job of that id or name the caller may read.
 pub const KRISHIV_JOB_NOT_FOUND: &str = "KRISHIV_JOB_NOT_FOUND";
@@ -1924,173 +1925,5 @@ pub(crate) fn with_etag(job: Job) -> Response {
     (tag, ApiJson(job)).into_response()
 }
 
-/// Mounts the job routes.
-///
-/// # Errors
-/// [`MountError`] as [`ApiRouter::mount`].
-pub fn mount_jobs<S>(router: ApiRouter<S>, jobs: &Jobs) -> Result<ApiRouter<S>, MountError>
-where
-    S: Clone + Send + Sync + 'static,
-{
-    let (list, create, get, patch, delete, versions) = (
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-    );
-    router
-        .mount(
-            &LIST_JOBS,
-            move |caller: Option<Extension<Caller>>,
-                  Path(ws): Path<String>,
-                  RawQuery(raw): RawQuery,
-                  ApiQuery(query): ApiQuery<ListQuery>| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                list.list(caller, ws, &query, raw.as_deref())
-                    .await
-                    .map(|page| ApiJson(page).into_response())
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &CREATE_JOB,
-            move |caller: Option<Extension<Caller>>,
-                  recorder: Recorder,
-                  Path(ws): Path<String>,
-                  IdempotentRequest(reservation): IdempotentRequest,
-                  body: Bytes| async move {
-                let by = By::of(caller, recorder).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                create
-                    .create(by, ws, &body, reservation)
-                    .await
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &GET_JOB,
-            move |caller: Option<Extension<Caller>>, Path((ws, job)): Path<(String, String)>| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                get.get(caller, ws, &job)
-                    .await
-                    .map(with_etag)
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &PATCH_JOB,
-            move |caller: Option<Extension<Caller>>,
-                  recorder: Recorder,
-                  Path((ws, job)): Path<(String, String)>,
-                  if_match: IfMatch,
-                  body: Bytes| async move {
-                let by = By::of(caller, recorder).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                patch
-                    .patch(by, ws, &job, &if_match, &body)
-                    .await
-                    .map(with_etag)
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &DELETE_JOB,
-            move |caller: Option<Extension<Caller>>,
-                  recorder: Recorder,
-                  Path((ws, job)): Path<(String, String)>,
-                  ApiQuery(query): ApiQuery<DeleteQuery>,
-                  if_match: IfMatch| async move {
-                let by = By::of(caller, recorder).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                delete
-                    .delete(by, ws, &job, &if_match, query.cancel_runs)
-                    .await
-                    .map(|()| StatusCode::NO_CONTENT.into_response())
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &LIST_VERSIONS,
-            move |caller: Option<Extension<Caller>>,
-                  Path((ws, job)): Path<(String, String)>,
-                  RawQuery(raw): RawQuery,
-                  ApiQuery(query): ApiQuery<PageQuery>| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                versions
-                    .versions(caller, ws, &job, &query, raw.as_deref())
-                    .await
-                    .map(|page| ApiJson(page).into_response())
-                    .map_err(HttpError)
-            },
-        )
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_body_error_names_no_submitted_value() {
-        #[derive(Debug, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Body {
-            #[expect(dead_code, reason = "read by serde only")]
-            timeout_seconds: u32,
-        }
-        let said = |body: &str| {
-            object_body::<Body>(body.as_bytes(), "a job")
-                .err()
-                .map(|e| format!("{e:?}"))
-                .unwrap_or_default()
-        };
-        let typed = said(r#"{"timeout_seconds": "s3cret"}"#);
-        assert!(!typed.contains("s3cret"), "{typed}");
-        assert!(typed.contains("line 1 column"), "{typed}");
-        assert!(said("{}").contains("missing field `timeout_seconds`"));
-        assert!(said(r#"{"other": 1}"#).contains("unknown field `other`"));
-    }
-
-    #[test]
-    fn a_name_is_checked_and_folded() {
-        assert_eq!(
-            name_key("Nightly Load").ok().as_deref(),
-            Some("nightly load")
-        );
-        for bad in ["", "   ", "a\nb", &"x".repeat(129)] {
-            assert_eq!(
-                name_key(bad).err().map(|e| e.status()),
-                Some(400),
-                "{bad:?}"
-            );
-        }
-        assert!(name_key(&"é".repeat(128)).is_ok());
-    }
-
-    #[test]
-    fn a_list_token_key_round_trips_and_a_bad_one_is_refused() {
-        let id = Uuid::nil();
-        assert_eq!(after_of(&[json!(5), json!(id.to_string())]), Some((5, id)));
-        assert_eq!(after_of(&[json!("5"), json!(id.to_string())]), None);
-        assert_eq!(after_of(&[json!(5), json!("x")]), None);
-        assert_eq!(after_of(&[]), None);
-        assert_eq!(after_of(&[json!(-1), json!(id.to_string())]), None);
-        assert_eq!(after_of(&[json!(i64::MAX), json!(id.to_string())]), None);
-    }
-
-    #[test]
-    fn a_principal_reads_by_its_kind() {
-        let id = Uuid::nil();
-        assert!(principal(id, Some("service"), None).id.starts_with("sp_"));
-        assert!(principal(id, None, None).id.starts_with("usr_"));
-        assert_eq!(principal(id, None, Some(String::new())).name, None);
-        assert_eq!(principal(id, Some("agent"), None).kind, "agent");
-        let person = PersonId::from_uuid(id).to_string();
-        assert_eq!(principal_uuid(&person), Some(id));
-        assert_eq!(principal_uuid("job_x"), None);
-    }
-}
+mod tests;
