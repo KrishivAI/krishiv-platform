@@ -13,6 +13,7 @@
   import { branchesQuery } from "#lib/catalog/branches.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
+  import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -55,7 +56,9 @@
   <PageHead title={m.explorerTitle()} lead={m.explorerIntro({ ws })} tabsLabel={m.explorerPages()}>
     {#snippet actions()}
       {#if canConnect}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>{x.connectTitle()}</a>
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>
+          {FOREIGN_CATALOGS_SERVED ? x.connectTitle() : x.connectNew()}
+        </a>
       {/if}
     {/snippet}
     {#snippet tabs()}
@@ -117,13 +120,32 @@
 
   {#if linked.length > 0}
     <h2>{x.connections()}</h2>
-    <ul class="e-list" aria-label={x.connections()}>
-      {#each linked as c (c.id)}
-        <li>
-          <a href={resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: c.id })}>{c.name}</a>
-        </li>
-      {/each}
-    </ul>
+    <div class="k-grid-wrap">
+      <table class="k-grid k-grid--rows" aria-label={x.connections()}>
+        <thead>
+          <tr>
+            <th scope="col">{m.listName()}</th>
+            <th scope="col">{x.fieldHost()}</th>
+            <th scope="col">{x.fieldDatabase()}</th>
+            <th scope="col">{m.listCreated()}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each linked as c (c.id)}
+            <tr>
+              <td class="lead">
+                <a href={resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: c.id })}>
+                  {c.name}
+                </a>
+              </td>
+              <td data-label={x.fieldHost()}>{c.options.host}</td>
+              <td data-label={x.fieldDatabase()}>{c.options.database}</td>
+              <td data-label={m.listCreated()}>{when.format(new Date(c.created_at))}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
     <More list={connections} label={m.folderMore()} />
   {:else if connectionsFailed}
     <h2>{x.connections()}</h2>
@@ -137,11 +159,5 @@
   }
   .count {
     color: var(--muted);
-  }
-  .e-list {
-    display: grid;
-    gap: var(--space-2);
-    padding: 0;
-    list-style: none;
   }
 </style>

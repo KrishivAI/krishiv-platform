@@ -4,6 +4,7 @@
      gets the counts alone. A source the person may not see is its name as text, never a link. -->
 <script lang="ts">
   import * as m from "#lib/i18n/gen/catalog.ts";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
   import { fieldCounts, metricDefinition, type MetricField } from "./metricview.ts";
   import { addressOf, nameParts, type CatalogColumn } from "./objects.ts";
 
@@ -27,30 +28,32 @@
 {/snippet}
 
 {#snippet fields(id: string, title: string, none: string, rows: MetricField[])}
-  <section aria-labelledby={id}>
-    <h2 {id}>{title}</h2>
-    {#if rows.length === 0}
-      <p>{none}</p>
-    {:else}
-      <div class="k-grid-wrap">
-        <table class="k-grid k-grid--cards" aria-labelledby={id}>
-          <thead><tr><th>{m.colName()}</th><th>{m.mvExpr()}</th><th>{m.colType()}</th></tr></thead>
-          <tbody>
-            {#each rows as f (f.name)}
-              <tr>
-                <td class="lead">
-                  {f.name}{#if f.column}<span class="mv-column">{m.mvColumn({ name: f.column })}</span>{/if}
-                </td>
-                <td data-label={m.mvExpr()}><code class="mv-expr">{f.expr}</code></td>
-                <td data-label={m.colType()}>
-                  {#if f.type}<code>{f.type}</code>{/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
+  <section class="k-panel" class:k-panel--flush={rows.length > 0} aria-labelledby={id}>
+    <div class="k-panel-head"><h2 {id}>{title}</h2></div>
+    <div class="k-panel-body">
+      {#if rows.length === 0}
+        <p>{none}</p>
+      {:else}
+        <div class="k-grid-wrap">
+          <table class="k-grid k-grid--rows" aria-labelledby={id}>
+            <thead><tr><th>{m.colName()}</th><th>{m.mvExpr()}</th><th>{m.colType()}</th></tr></thead>
+            <tbody>
+              {#each rows as f (f.name)}
+                <tr>
+                  <td class="lead">
+                    {f.name}{#if f.column}<span class="mv-column">{m.mvColumn({ name: f.column })}</span>{/if}
+                  </td>
+                  <td><code class="mv-expr">{f.expr}</code></td>
+                  <td>
+                    {#if f.type}<code>{f.type}</code>{/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </div>
   </section>
 {/snippet}
 
@@ -60,36 +63,36 @@
     {@render fields("mv-dimensions", m.mvDimensions(), m.mvNoDimensions(), d.dimensions)}
     {#if d.source}
       {@const source = d.source}
-      <section aria-labelledby="mv-source">
-        <h2 id="mv-source">{m.mvSource()}</h2>
-        {#if source.query}
-          {@render code(source.text)}
-          {#if source.objects.length > 0}
-            <p>{m.mvReadsFrom()}</p>
-            <ul>
-              {#each source.objects as o (o.id)}<li>{@render link(o.full_name)}</li>{/each}
-            </ul>
-          {/if}
-        {:else}
-          {#each source.objects as o (o.id)}
-            <p>{@render link(o.full_name)}</p>
+      <section class="k-panel" aria-labelledby="mv-source">
+        <div class="k-panel-head">
+          <h2 id="mv-source">{m.mvSource()}</h2>
+          <HelpTip topic={m.mvSource()} help={m.mvSourceAccess()} />
+        </div>
+        <div class="k-panel-body">
+          {#if source.query}
+            {@render code(source.text)}
+            {#if source.objects.length > 0}
+              <p>{m.mvReadsFrom()}</p>
+              <ul>
+                {#each source.objects as o (o.id)}<li>{@render link(o.full_name)}</li>{/each}
+              </ul>
+            {/if}
           {:else}
-            <p>{source.text}</p>
-          {/each}
-        {/if}
-        <p>{m.mvSourceAccess()}</p>
+            {#each source.objects as o (o.id)}
+              <p>{@render link(o.full_name)}</p>
+            {:else}
+              <p>{source.text}</p>
+            {/each}
+          {/if}
+        </div>
       </section>
     {/if}
     {#if d.filter}
-      <section aria-labelledby="mv-filter">
-        <h2 id="mv-filter">{m.mvFilter()}</h2>
-        {@render code(d.filter)}
+      <section class="k-panel" aria-labelledby="mv-filter">
+        <div class="k-panel-head"><h2 id="mv-filter">{m.mvFilter()}</h2></div>
+        <div class="k-panel-body">{@render code(d.filter)}</div>
       </section>
     {/if}
-    <section aria-labelledby="mv-used">
-      <h2 id="mv-used">{m.mvWhereUsed()}</h2>
-      <p>{m.mvWhereUsedNone()}</p>
-    </section>
     {#if d.yaml}
       <details>
         <summary>{m.mvYaml()}</summary>
@@ -97,25 +100,25 @@
       </details>
     {/if}
   {:else}
-    <ul>
-      <li>{m.mvMeasureCount({ count: n.measures })}</li>
-      <li>{m.mvDimensionCount({ count: n.dimensions })}</li>
-    </ul>
-    <p>{m.mvNeedsRead()}</p>
+    <div class="k-panel">
+      <div class="k-panel-body">
+        <ul>
+          <li>{m.mvMeasureCount({ count: n.measures })}</li>
+          <li>{m.mvDimensionCount({ count: n.dimensions })}</li>
+        </ul>
+        <p>{m.mvNeedsRead()}</p>
+      </div>
+    </div>
   {/if}
 </div>
 
 <style>
   .mv {
     display: grid;
-    gap: var(--space-6);
+    gap: var(--space-4);
   }
   .mv > :global(*) {
     min-width: 0;
-  }
-  h2 {
-    margin: 0 0 var(--space-2);
-    font-size: 16px;
   }
   p,
   ul {
@@ -126,6 +129,11 @@
     margin: 0 0 var(--space-2);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  p:last-child,
+  ul:last-child,
+  pre:last-child {
+    margin-bottom: 0;
   }
   .mv-expr {
     white-space: pre-wrap;

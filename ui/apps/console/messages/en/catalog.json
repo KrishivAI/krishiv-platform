@@ -166,8 +166,6 @@
   "mvSourceAccess": "To query this metric view, you also need access to read its source.",
   "mvFilter": "Filter",
   "mvYaml": "Definition as YAML",
-  "mvWhereUsed": "Where used",
-  "mvWhereUsedNone": "Not tracked yet",
   "mvDimensionCount": {
     "one": "{count} dimension",
     "other": "{count} dimensions"

@@ -5,16 +5,20 @@
      the caller's grants. With no compute to ask, the page says so and leads to one. Nothing here is a copy, so there
      is no comment, history or Recently deleted. -->
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import ForeignView from "#lib/catalog/ForeignView.svelte";
   import { addressName, addressParts, lookupQuery } from "#lib/catalog/objects.ts";
+  import * as c from "#lib/i18n/gen/catalog.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { capabilitiesQuery } from "#lib/session.ts";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const parts = $derived(addressParts(page.url.pathname).slice(1));
@@ -28,11 +32,45 @@
   const found = $derived(lookup.data?.items[0]);
   // No visible catalog of that name is the lookup's 404: a retry cannot change it.
   const missing = $derived(lookup.error instanceof ApiError && lookup.error.status === 404);
+
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const canQuery = $derived(
+    found?.kind === "foreign" && parts.length === 3 && caps.data?.menu.includes("sql") === true,
+  );
+  const queryHref = $derived(
+    `${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(addressName(parts) ?? "")}`,
+  );
+  const home = $derived({ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.explorerTitle() });
+  /** The steps above a schema or a table: Catalog, the database, its schema. */
+  const crumbs = $derived([
+    home,
+    ...parts.slice(0, -1).map((label, i) => ({
+      label,
+      href: resolve("/(app)/w/[ws]/catalog/__database/[...path]", {
+        ws,
+        path: parts
+          .slice(0, i + 1)
+          .map(encodeURIComponent)
+          .join("/"),
+      }),
+    })),
+  ]);
 </script>
 
 <svelte:head><title>{parts.at(-1)} · {ws} · {f.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head"><h1>{parts.join(".")}</h1></div>
+  {#snippet kind()}<span class="k-badge">{m.external()}</span>{/snippet}
+  {#snippet query()}
+    <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus its query string -->
+    <a class="k-btn k-btn--primary" href={queryHref}>{c.query()}</a>
+  {/snippet}
+  <PageHead
+    title={parts.at(-1) ?? ""}
+    back={parts.length > 1 ? undefined : home}
+    crumbs={parts.length > 1 ? crumbs : undefined}
+    badge={found?.kind === "foreign" ? kind : undefined}
+    actions={canQuery ? query : undefined}
+  />
   {#if !known || missing || (lookup.isSuccess && !found)}
     <Empty title={m.dbNothing()} body={m.dbNothingBody()} icon="db" />
   {:else if lookup.isPending}

@@ -22,8 +22,17 @@
   import Facts from "#lib/ui/Facts.svelte";
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
-  import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
-  import { withoutDefinition } from "./metricview.ts";
+  import {
+    addressOf,
+    branchable,
+    detailRows,
+    HAS_COLUMNS,
+    keepsVersions,
+    nameParts,
+    SAMPLED,
+    setComment,
+  } from "./objects.ts";
+  import { metricDefinition, withoutDefinition } from "./metricview.ts";
   import SampleView from "./SampleView.svelte";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
   import { rowCount, statsQuery } from "./tablestats.ts";
@@ -81,6 +90,8 @@
   // Rows and size as the last commit recorded them; a table whose statistics cannot be read shows neither.
   const stats = createInfiniteQuery(() => ({ ...statsQuery(ws, id), enabled: isTable, retry: false }));
   const last = $derived(stats.data?.pages[0]?.items[0]);
+  /** What a metric view reads, as far as the person may see it. */
+  const sources = $derived(isMetricView ? (metricDefinition(o?.details, o?.columns)?.source?.objects ?? []) : []);
   const WHY = { missing: t.rowsMissing, deletes: t.rowsDeletes, inconsistent: t.rowsInconsistent };
   const measured = $derived.by(() => {
     if (!last) return [];
@@ -231,6 +242,12 @@
                   {schemaParts.join(".")}
                 </a>
               </dd>
+            {/if}
+            {#if sources.length > 0}
+              <dt>{m.mvReadsFrom()}</dt>
+              {#each sources as from (from.id)}
+                <dd><a href={addressOf(ws, ...nameParts(from.full_name))}>{from.full_name}</a></dd>
+              {/each}
             {/if}
             {#if last}
               <dt>{m.connectedChange()}</dt>

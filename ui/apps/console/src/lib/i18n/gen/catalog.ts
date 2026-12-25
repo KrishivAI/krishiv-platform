@@ -146,8 +146,6 @@ export const mvReadsFrom = (): string => msg("catalog", "mvReadsFrom", "Reads fr
 export const mvSourceAccess = (): string => msg("catalog", "mvSourceAccess", "To query this metric view, you also need access to read its source.");
 export const mvFilter = (): string => msg("catalog", "mvFilter", "Filter");
 export const mvYaml = (): string => msg("catalog", "mvYaml", "Definition as YAML");
-export const mvWhereUsed = (): string => msg("catalog", "mvWhereUsed", "Where used");
-export const mvWhereUsedNone = (): string => msg("catalog", "mvWhereUsedNone", "Not tracked yet");
 export const mvDimensionCount = (values: { count: number }): string => plural("catalog", "mvDimensionCount", {"one":"{count} dimension","other":"{count} dimensions"} as { other: string }, values);
 export const mvMeasureCount = (values: { count: number }): string => plural("catalog", "mvMeasureCount", {"one":"{count} measure","other":"{count} measures"} as { other: string }, values);
 export const mvNeedsRead = (): string => msg("catalog", "mvNeedsRead", "You need READ on this metric view to see its definition.");
