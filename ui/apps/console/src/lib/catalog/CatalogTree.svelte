@@ -188,7 +188,7 @@
         name={cat.name}
         icon="db"
         insert={qualified(cat.name)}
-        type={linked && cat.kind === "foreign" ? x.external() : undefined}
+        type={linked && cat.kind === "foreign" ? x.externalTag() : undefined}
         {...cat.kind === "foreign" ? database(cat.name) : page(cat.name)}
         {onInsert}
       >

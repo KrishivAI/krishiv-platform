@@ -163,6 +163,26 @@ test("an untouched new query is never saved; a typed one becomes the first free 
   await expect(fs.editor).toContainText("SELECT 42");
 });
 
+test("a table's Query opens a new query with the table, past the remembered tab, saved only once edited", async ({
+  page,
+}) => {
+  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 0", token: "t0" } });
+  await expect(fs.editor).toContainText("SELECT 0");
+  await page.goto("/w/acme/sql?from=main.sales.order");
+  await expect(page).toHaveURL(/\/w\/acme\/sql\/?$/);
+  await expect(tabNames(page)).toHaveText(["a.sql", "New query"]);
+  await expect(fileName(page)).toHaveText("New query");
+  await expect(fs.editor).toContainText("FROM main.sales.`order`");
+  await expect(fs.editor).not.toContainText("current_date");
+  await page.waitForTimeout(2_500);
+  expect(fs.puts).toEqual([]);
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("0");
+  await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled\.sql$/, { timeout: 5_000 });
+  expect(fs.puts.map((p) => p.text)).toEqual(["SELECT *\nFROM main.sales.`order`\nLIMIT 1000"]);
+});
+
 test("a file saved by someone else since stops the saving; Save mine as a copy keeps both", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/late.sql", { "late.sql": { text: "SELECT 1", token: "t1" } });
   await expect(saved(page)).toHaveText("Saved");

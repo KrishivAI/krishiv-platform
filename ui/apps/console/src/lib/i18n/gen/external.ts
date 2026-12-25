@@ -77,6 +77,7 @@ export const sessionsSince = (): string => msg("external", "sessionsSince", "Sin
 export const connectionRegister = (): string => msg("external", "connectionRegister", "Register a database with it");
 export const connections = (): string => msg("external", "connections", "Connections");
 export const external = (): string => msg("external", "external", "External database");
+export const externalTag = (): string => msg("external", "externalTag", "External");
 export const dbRefresh = (): string => msg("external", "dbRefresh", "Read the lists again");
 export const dbRefreshed = (values: { when: string | number }): string => msg("external", "dbRefreshed", "Lists read again at {when}.", values);
 export const dbRefreshedRecently = (values: { when: string | number }): string => msg("external", "dbRefreshedRecently", "The lists were read again at {when}. A table made since then may be missing. Try again in a few seconds.", values);

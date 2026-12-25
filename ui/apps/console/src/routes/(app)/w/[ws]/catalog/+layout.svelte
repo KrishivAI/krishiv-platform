@@ -38,12 +38,16 @@
   $effect(() => {
     if (open) dialog?.showModal();
   });
+  // The drawer goes with its width, without a close event; it does not open by itself when that width is back.
+  $effect(() => {
+    if (!drawer.current) open = false;
+  });
   afterNavigate(() => dialog?.close());
 </script>
 
-<!-- The page is rendered in one place at every width: rendered per branch, a turned tablet or a resized window would
-     build it again and lose what was typed in it. -->
-<div class={{ ex: beside.current }}>
+<!-- The page is drawn in one place at every width: a second place would build it anew when the window is resized or
+     the tablet turned, and lose an open dialog and what was typed. -->
+<div class="ex" class:beside={beside.current}>
   {#if beside.current}
     <div class="side">
       <div class="field">
@@ -80,7 +84,7 @@
 </div>
 
 <style>
-  .ex {
+  .beside {
     display: grid;
     grid-template-columns: 280px minmax(0, 1fr);
     min-height: calc(100dvh - var(--topbar-h));
@@ -138,7 +142,7 @@
     margin: 0;
   }
   @media (min-width: 1600px) {
-    .ex {
+    .beside {
       grid-template-columns: 320px minmax(0, 1fr);
     }
   }
