@@ -1722,7 +1722,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`. */
+        /** Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`, which leaves no audit record. */
         post: operations["evaluate_alert"];
         delete?: never;
         options?: never;
@@ -8947,7 +8947,8 @@ export interface components {
             /**
              * @description The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a
              *     `/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not
-             *     included; every panel of a run has the same two instants.
+             *     included; every panel of a run has the same two instants. When it is absent and
+             *     the document's own does not read, the run is refused with `400` on `document`.
              */
             time_range?: string | null;
             /**
