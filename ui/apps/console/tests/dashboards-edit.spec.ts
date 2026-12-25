@@ -3,6 +3,7 @@
 // DB2-2: the dashboard editor: make one, add panels, place them with the keys and the pointer, filters, undo, and a save
 // that is refused, late or against somebody else's.
 import { expect, test, type Page } from "@playwright/test";
+import { refuseNewChunks } from "./chunks";
 import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -267,6 +268,32 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
   await page.getByRole("link", { name: "Done" }).click();
   await ask.getByRole("button", { name: "Leave without saving" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
+});
+
+test("after staying with unsaved changes, resting the pointer on a link whose page is missing keeps them", async ({
+  page,
+}) => {
+  const chunks = await refuseNewChunks(page);
+  await open(page);
+  const title = settings(page).getByLabel("Title", { exact: true });
+  await title.fill("Half done");
+  await page.getByRole("link", { name: "Done" }).click();
+  await page
+    .getByRole("dialog", { name: "Leave without saving?" })
+    .getByRole("button", { name: "Keep editing" })
+    .click();
+  const documents: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
+  });
+  chunks.failing = true;
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).hover();
+  await expect.poll(() => chunks.refused).toBeGreaterThan(0);
+  // A load from the server would start at once: long enough to see one.
+  await page.waitForTimeout(500);
+  expect(documents).toEqual([]);
+  await expect(page).toHaveURL(`${SALES_PAGE}/edit`);
+  await expect(title).toHaveValue("Half done");
 });
 
 test("a phone is sent to the view", async ({ page }) => {

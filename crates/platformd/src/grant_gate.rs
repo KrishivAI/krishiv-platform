@@ -146,6 +146,15 @@ fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
             path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
             path.push(node(NodeKind::Table, table.id, table.owner_id));
         }
+        Object::View {
+            catalog: c,
+            schema,
+            view,
+        } => {
+            path.push(catalog(c));
+            path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
+            path.push(node(NodeKind::View, view.id, view.owner_id));
+        }
     }
     path
 }
@@ -158,6 +167,7 @@ fn access_verb(verb: Verb) -> AccessVerb {
         Verb::Write => AccessVerb::Write,
         Verb::Create(Kind::Schema) => AccessVerb::Create(NodeKind::Schema),
         Verb::Create(Kind::Table) => AccessVerb::Create(NodeKind::Table),
+        Verb::Create(Kind::View) => AccessVerb::Create(NodeKind::View),
         Verb::Manage => AccessVerb::Manage,
     }
 }
@@ -182,8 +192,23 @@ impl View for GrantView {
         let kind = match parent {
             Object::Catalog(_) => NodeKind::Schema,
             Object::Schema { .. } => NodeKind::Table,
-            Object::Table { .. } => return Children::None,
+            Object::Table { .. } | Object::View { .. } => return Children::None,
         };
+        self.below(parent, kind)
+    }
+
+    fn views(&self, schema: Object<'_>) -> Children {
+        self.below(schema, NodeKind::View)
+    }
+
+    fn permission_version(&self) -> i64 {
+        self.read.stamp.permissions
+    }
+}
+
+impl GrantView {
+    /// The objects of `kind` below `parent` that the caller may see.
+    fn below(&self, parent: Object<'_>, kind: NodeKind) -> Children {
         let path = path(self.workspace, parent);
         match self.read.children(self.workspace, &path, kind) {
             Held::All => Children::All,
@@ -194,10 +219,6 @@ impl View for GrantView {
                 owner,
             },
         }
-    }
-
-    fn permission_version(&self) -> i64 {
-        self.read.stamp.permissions
     }
 }
 

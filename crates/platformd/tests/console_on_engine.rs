@@ -104,6 +104,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
                 log_writer: None,
             },
         })),
+        sandboxes: None,
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
