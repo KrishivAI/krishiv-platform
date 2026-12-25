@@ -36,37 +36,6 @@
 .us-totals dd {
   white-space: normal;
 }
-/* What the figures mean, on a press. */
-.us-help {
-  position: relative;
-}
-.us-help summary {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
-}
-.us-help summary::-webkit-details-marker {
-  display: none;
-}
-.us-help p {
-  position: absolute;
-  z-index: 2;
-  top: 36px;
-  right: 0;
-  width: min(320px, calc(100vw - 32px));
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-pop);
-  font-size: 13px;
-}
 .us-day {
   margin: var(--space-3) 0 var(--space-4);
 }

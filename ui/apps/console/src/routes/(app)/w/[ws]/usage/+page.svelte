@@ -197,7 +197,7 @@
     <h1>{m.title()}</h1>
     <div class="actions">
       <a class="k-btn" href={resolve("/(app)/w/[ws]/usage/budgets", { ws })}>{m.budgets()}</a>
-      <details class="us-help">
+      <details class="k-help">
         <summary aria-label={m.helpLabel()}><Icon name="info" small /></summary>
         <p>{m.help()}</p>
       </details>
