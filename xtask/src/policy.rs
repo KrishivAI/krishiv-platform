@@ -386,10 +386,10 @@ pub(crate) const SAME_REPO_GUARD: &str = "${{ github.event_name != 'pull_request
 /// fork's pull request runs on a GitHub-hosted runner, as with [`SAME_REPO_GUARD`]; a trusted run (a pull request from
 /// a branch of this repository, a push, the merge queue) on a Celesto microVM of the `celesto-memory` size (2 vCPU,
 /// 8 GB; one job per microVM, deleted after it); every other event (the nightly's `schedule`, `workflow_dispatch`) on
-/// vps2. The repository variable `KRISHIV_CELESTO` set to `off` sends every job back to exactly what
-/// [`SAME_REPO_GUARD`] gives: the credit has no fallback, and with none left a Celesto job stays queued. A stranger's
+/// a GitHub-hosted runner (vps2 was shut down on 2026-12-15). The repository variable `KRISHIV_CELESTO` set to `off`
+/// sends every job to a GitHub-hosted runner: the credit has no fallback, and with none left a Celesto job stays queued. A stranger's
 /// job never runs on, or is billed to, a runner we pay for. Compared whole, like [`SAME_REPO_GUARD`].
-pub(crate) const CELESTO_GUARD: &str = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
+pub(crate) const CELESTO_GUARD: &str = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}";
 
 /// The part every Celesto runner label has (`celesto-memory` and the other sizes). Only [`CELESTO_GUARD`] may name one.
 const CELESTO_LABEL: &str = "celesto";
@@ -403,12 +403,9 @@ const CELESTO_LABEL: &str = "celesto";
 /// and runs the default branch only, never PR code. Compared whole, like [`SAME_REPO_GUARD`].
 pub(crate) const CLA_GUARD: &str = "${{ github.event.repository.private && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'issue_comment' && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.comment.author_association))) && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
 
-/// The runner label of the release jobs (decision B): one vps2 runner carries it, and only the release
-/// workflows, started by a tag push or by hand, may name it.
-pub(crate) const RELEASE_RUNNER: &str = "vps2-release";
-
-/// The workflows that may run on [`RELEASE_RUNNER`].
-const RELEASE_WORKFLOWS: &[&str] = &["release.yml", "release-bundle.yml"];
+/// The runner of the release jobs: a GitHub-hosted runner (the self-hosted `vps2-release` runner was shut down on
+/// 2026-12-15, and public repositories use GitHub-hosted runners only).
+pub(crate) const RELEASE_RUNNER: &str = "ubuntu-latest";
 
 /// The one workflow that may use [`CLA_GUARD`]: it checks out and runs the default branch only.
 const CLA_WORKFLOW: &str = "cla.yml";
@@ -526,7 +523,7 @@ pub(crate) fn release_identity(file: &str, text: &str) -> Vec<String> {
 /// local); a self-hosted runner only as `vps2`, never on a workflow a stranger can start (but as exactly
 /// [`CLA_GUARD`] in `cla.yml`), on a `pull_request` workflow only as exactly [`SAME_REPO_GUARD`] or
 /// [`CELESTO_GUARD`]; a Celesto runner only as exactly [`CELESTO_GUARD`], never on a workflow a stranger can start;
-/// and [`RELEASE_RUNNER`] only in the release workflows. Line-based over our own workflow style; `zizmor` reads the
+/// Line-based over our own workflow style; `zizmor` reads the
 /// YAML properly.
 pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {
     let mut errors = Vec::new();
@@ -547,17 +544,7 @@ pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {
             continue;
         }
         let at = format!("{file}:{}", n + 1);
-        // Any mention outside the release workflows, a runner from an expression (`- runner: vps2-release` in a
-        // matrix, a default input) included: the `runs-on:` arm below sees only literal labels.
-        if trimmed.contains(RELEASE_RUNNER)
-            && !RELEASE_WORKFLOWS.iter().any(|w| is_workflow(file, w))
-        {
-            errors.push(format!(
-                "{at}: the release runner `{RELEASE_RUNNER}` outside {}",
-                RELEASE_WORKFLOWS.join(", ")
-            ));
-        }
-        // Any mention, as with the release runner: a literal label in any form, a matrix value, an expression of
+        // Any mention: a literal label in any form, a matrix value, an expression of
         // another shape. Labels are compared without case, as GitHub does.
         // A composite action picks no runner (no `runs-on`); the setup action matches Celesto's runner names.
         if !is_action

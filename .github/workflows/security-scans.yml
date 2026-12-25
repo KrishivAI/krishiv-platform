@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
       runner:
-        description: 'the runner of the jobs, as JSON (a label or a list); empty = vps2 (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
+        description: 'the runner of the jobs, as JSON (a label or a list); empty = ubuntu-latest (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
         type: string
         default: ""
 permissions: {}
