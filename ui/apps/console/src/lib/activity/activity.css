@@ -4,3 +4,7 @@
 .ac-tabs {
   margin-bottom: var(--space-4);
 }
+/* A notice above a tab's list stands clear of the list's own controls. */
+.ac-tabs ~ .k-callout {
+  margin-bottom: var(--space-3);
+}

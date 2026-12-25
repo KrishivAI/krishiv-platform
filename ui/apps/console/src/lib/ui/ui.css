@@ -1299,6 +1299,10 @@ code {
   margin-bottom: var(--space-3);
 }
 .k-table-bar .filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
   flex: 1 1 0;
   min-width: 0;
 }

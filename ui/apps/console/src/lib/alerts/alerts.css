@@ -55,6 +55,9 @@
   gap: 4px 12px;
   cursor: pointer;
 }
+.al-more:not([open]) > summary {
+  border-bottom: 0;
+}
 .al-form fieldset {
   border: 0;
   margin-inline: 0;
