@@ -5,7 +5,19 @@
 import { expect, type Page, test } from "@playwright/test";
 import { LINEAGE_SERVED } from "../src/lib/catalog/served";
 import { NOW, OBJECT_ORDER, type Overrides, stubApi } from "./stubs";
-import { API, BRANCHED, GRAPH, IMPACT, LINEAGE_PATH, lineagePage, NARROW, NO_IMPACT, NOTHING, STEP, WITH_COPIES } from "./stubs-lineage";
+import {
+  API,
+  BRANCHED,
+  GRAPH,
+  IMPACT,
+  LINEAGE_PATH,
+  lineagePage,
+  NARROW,
+  NO_IMPACT,
+  NOTHING,
+  STEP,
+  WITH_COPIES,
+} from "./stubs-lineage";
 
 test.skip(!LINEAGE_SERVED, "the lineage routes are not served yet");
 
@@ -140,6 +152,7 @@ test("a change is checked before it is made, and hidden effects are always named
   const stubs = await open(page);
   await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop a column" });
   await page.getByLabel("Column", { exact: true }).selectOption("amount");
+  await expect(page.getByText("Lineage is recorded for whole objects, not for columns.")).toBeVisible();
   const answer = page.getByRole("status").filter({ hasText: "This affects" });
   await expect(answer).toContainText("This affects 3 objects:");
   await expect(answer).toContainText("main.sales.v_revenue");
@@ -156,6 +169,14 @@ test("a list that is cut says there are more, and counts what it shows", async (
   const answer = page.getByRole("status").filter({ hasText: "This affects 3 objects:" });
   await expect(answer.locator("dd li")).toHaveCount(3);
   await expect(answer).toContainText("There are more than the list holds.");
+});
+
+test("a cut answer without a visible object does not say that nothing depends on it", async ({ page }) => {
+  await open(page, lineagePage(GRAPH, { ...IMPACT, groups: [], truncated: true }));
+  await page.getByLabel("Change", { exact: true }).selectOption("rename");
+  await expect(page.getByText("There is more lineage than could be read")).toBeVisible();
+  await expect(page.getByText("No dependent object is recorded.")).toHaveCount(0);
+  await expect(page.getByText("There may be effects on objects you cannot see.")).toBeVisible();
 });
 
 test("effects the reader may not ask for are said to be unread, not absent", async ({ page }) => {

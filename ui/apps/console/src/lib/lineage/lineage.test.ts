@@ -35,12 +35,16 @@ describe("graphOf", () => {
 
 describe("pageOf", () => {
   it("leads to an object's page, whatever its name holds", () => {
-    expect(pageOf("acme", { name: "main.sales.orders", dropped: false, branch_id: null })).toBe("/w/acme/catalog/main/sales/orders");
+    expect(pageOf("acme", { name: "main.sales.orders", dropped: false, branch_id: null })).toBe(
+      "/w/acme/catalog/main/sales/orders",
+    );
     expect(pageOf("acme", { name: "main.sales.`a.b`", dropped: false, branch_id: null })).toContain("a.b");
+    expect(pageOf("acme", { name: "main.sales.orders", dropped: false })).toBe("/w/acme/catalog/main/sales/orders");
   });
 
   it("leads nowhere for an object without a name, a dropped one or a branch", () => {
     expect(pageOf("acme", { name: null, dropped: false, branch_id: null })).toBeUndefined();
+    expect(pageOf("acme", { dropped: false })).toBeUndefined();
     expect(pageOf("acme", { name: "main.sales.orders", dropped: true, branch_id: null })).toBeUndefined();
     expect(pageOf("acme", { name: "main.sales.orders", dropped: false, branch_id: "br_1" })).toBeUndefined();
   });
@@ -54,6 +58,8 @@ describe("titleOf", () => {
     });
     expect(titleOf({ id: "table:a", name: null })).toEqual({ title: "table:a", within: "" });
     expect(nameOf({ id: "table:a", name: null })).toBe("table:a");
+    expect(titleOf({ id: "table:a" })).toEqual({ title: "table:a", within: "" });
+    expect(nameOf({ id: "table:a" })).toBe("table:a");
   });
 });
 

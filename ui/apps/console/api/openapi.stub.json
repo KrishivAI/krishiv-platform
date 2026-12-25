@@ -9995,7 +9995,7 @@
     "/api/v1/w/{ws}/lineage/graph": {
       "get": {
         "operationId": "getLineageGraph",
-        "summary": "What a node reads from and what reads it, as far as the caller may see. Draft shape: not yet in openapi.json.",
+        "summary": "What a node reads from and what reads it, as far as the caller may see.",
         "parameters": [
           {
             "name": "ws",
@@ -10028,7 +10028,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer"
+              "type": "string"
             },
             "description": "Steps from the node; 3 when left out."
           },
@@ -10037,7 +10037,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "boolean"
+              "type": "string",
+              "enum": ["true", "false"]
             },
             "description": "Whether the platform's own copies are part of the answer; not when left out."
           }
@@ -10069,7 +10070,7 @@
     "/api/v1/w/{ws}/lineage/impact": {
       "get": {
         "operationId": "getLineageImpact",
-        "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change. Draft shape: not yet in openapi.json.",
+        "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change.",
         "parameters": [
           {
             "name": "ws",
@@ -34212,7 +34213,7 @@
       "LineageGraphNode": {
         "type": "object",
         "description": "One object data is read from or written to.",
-        "required": ["id", "kind", "name", "branch_id", "dropped"],
+        "required": ["id", "kind", "dropped"],
         "properties": {
           "id": {
             "type": "string",
@@ -34224,11 +34225,11 @@
           },
           "name": {
             "type": ["string", "null"],
-            "description": "The object's full name; for a dropped one the last that was recorded, or null."
+            "description": "The object's full name; for a dropped one the last that was recorded. Left out when none was."
           },
           "branch_id": {
             "type": ["string", "null"],
-            "description": "The branch; null for the table's main line."
+            "description": "The branch; left out for the table's main line."
           },
           "dropped": {
             "type": "boolean"

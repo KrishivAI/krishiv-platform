@@ -1819,7 +1819,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** What a node reads from and what reads it, as far as the caller may see. Draft shape: not yet in openapi.json. */
+    /** What a node reads from and what reads it, as far as the caller may see. */
     get: operations["getLineageGraph"];
     put?: never;
     post?: never;
@@ -1836,7 +1836,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. Draft shape: not yet in openapi.json. */
+    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. */
     get: operations["getLineageImpact"];
     put?: never;
     post?: never;
@@ -9348,10 +9348,10 @@ export interface components {
       id: string;
       /** @description `table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`. */
       kind: string;
-      /** @description The object's full name; for a dropped one the last that was recorded, or null. */
-      name: string | null;
-      /** @description The branch; null for the table's main line. */
-      branch_id: string | null;
+      /** @description The object's full name; for a dropped one the last that was recorded. Left out when none was. */
+      name?: string | null;
+      /** @description The branch; left out for the table's main line. */
+      branch_id?: string | null;
       dropped: boolean;
     };
     /** @description Data went from one node to another. */
@@ -14964,9 +14964,9 @@ export interface operations {
         node: string;
         direction?: "up" | "down" | "both";
         /** @description Steps from the node; 3 when left out. */
-        depth?: number;
+        depth?: string;
         /** @description Whether the platform's own copies are part of the answer; not when left out. */
-        copies?: boolean;
+        copies?: "true" | "false";
       };
       header?: never;
       path: {

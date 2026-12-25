@@ -26,4 +26,4 @@ export const sourceText = (source: string): string => FROM[source]?.() ?? source
 export const branchText = (branch: string): string => m.branch({ name: branch.slice(0, 8) });
 /** A node's name where it is read alone. A branch has the name of its main line, so it says which one it is. */
 export const labelOf = (n: Pick<LineageNode, "id" | "name" | "branch_id">): string =>
-  n.branch_id === null ? nameOf(n) : `${nameOf(n)} (${branchText(n.branch_id)})`;
+  n.branch_id ? `${nameOf(n)} (${branchText(n.branch_id)})` : nameOf(n);

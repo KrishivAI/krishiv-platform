@@ -23,7 +23,7 @@
     <p>{m.affectsFailed()}</p>
   {:else}
     {#if count === 0}
-      <p>{m.affectsNone()}</p>
+      <p>{impact.data.truncated ? m.affectsCut() : m.affectsNone()}</p>
     {:else}
       <p>{m.affects({ count })}</p>
       <dl>
