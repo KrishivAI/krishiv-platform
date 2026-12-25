@@ -1,6 +1,7 @@
 {
-  "title": "[Möñîtörîñg ··]",
-  "intro": "[Whéthér {ws} îš héálthý, párt bý párt. Évérý mémbér šééš thé šámé fîgüréš. ····························]",
+  "title": "[Héálth ·]",
+  "intro": "[Whéthér {ws} îš héálthý, párt bý párt. ··············]",
+  "rules": "[Évérý mémbér öf thé wörkšpáçé šééš thé šámé fîgüréš. ···················]",
   "overallOk": "[Évérýthîñg çhéçkéd îš wörkîñg. ··········]",
   "overallAttention": "[Šöméthîñg ñéédš áttéñtîöñ. ·········]",
   "overallFailing": "[Šöméthîñg háš fáîléd. ·······]",
