@@ -139,6 +139,21 @@ class AlertEvaluation(TypedDict):
     statement_id: NotRequired[Union[str, None]]
 
 
+class AlertEventItem(TypedDict):
+    """`GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules."""
+
+    figures: NotRequired[Union[dict[str, Any], None]]
+    fired_at: Required[str]
+    id: Required[int]
+    kind: Required[str]
+    resolved_at: NotRequired[Union[str, None]]
+    rule_id: NotRequired[Union[str, None]]
+    rule_name: NotRequired[Union[str, None]]
+    subject_hidden: Required[bool]
+    subject_id: NotRequired[Union[str, None]]
+    subject_kind: Required[str]
+
+
 class AlertObject(TypedDict):
     """An alert with its current document and state."""
 
@@ -3692,6 +3707,7 @@ __all__ = [
     "AgentState",
     "Alert",
     "AlertEvaluation",
+    "AlertEventItem",
     "AlertKind",
     "AlertObject",
     "AlertRule",
@@ -4316,6 +4332,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
+    "list_alert_events": ("GET", "/api/v1/w/{ws}/alert-events"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),

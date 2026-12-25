@@ -134,6 +134,33 @@ Workspace admins also have the **Access** page:
   <img src="../assets/console/catalog/access-light.png" alt="The Access page on its Members tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
 </picture>
 
+## Late and unusual loads
+
+Krishiv watches the loads of each managed Iceberg table and records an event when one is late or looks wrong. There is
+nothing to set up. The console has no page for these events yet and nothing is sent: read them through the API.
+
+| Event | When it opens | When it closes |
+|---|---|---|
+| `Late` | No new data for more than 3 times the usual time between loads, and for at least 1 hour | At the next load |
+| `Volume drop` | A load that added rows leaves the table with fewer than half of the rows it had before | After the next load that does not drop the count that far |
+| `Small load` | A load appends less than a tenth of the rows that a load usually appends | After the next load of a normal size |
+
+"Usual" is the median of the table's last loads, 20 at most. The rules start after five loads, and their limits cannot
+be changed.
+
+Commits that are close together count as one load. An append, an overwrite and a delete count; compaction, a rollback
+and a commit on a branch do not. The counts come from the table's metadata, and no data file is read. A table with
+delete files can have a row count that is not known until it is compacted. The rules that need the count then wait.
+
+`GET /api/v1/w/{ws}/alert-events` lists the events of the workspace, newest first. `?state=open` keeps the open ones,
+and `?rule=` with a table's id keeps those of one table. Every member of the workspace can call it, but the name of the
+table shows only to those who may see the table. The numbers of an event need `READ` on the table, and do not show
+to someone whom a row filter or a column mask on the table applies to. A closed event is kept for 30 days.
+
+To stop the rules for one table, call `PUT /api/v1/w/{ws}/tables/{id}/stats/mute`. You need to own the table or have
+`MANAGE` on it. This closes the table's open events. `DELETE` on the same address turns the rules on again, from the
+next load.
+
 ## Branches
 
 A branch is a copy of tables to try changes on. Creating one copies no data, and what you write on it does not reach

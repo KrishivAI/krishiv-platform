@@ -23,9 +23,10 @@ use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 
 use super::wire::{
-    BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList,
-    LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer,
-    RenameRequest, SchemaCreate, SchemaItem, TableHealth, TableStats, UndropAnswer, UndropRequest,
+    AlertEventItem, BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer,
+    DroppedList, LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch,
+    PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, TableHealth, TableStats, UndropAnswer,
+    UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -118,6 +119,18 @@ const DROPPED_QUERY: &[QueryParam] = &[
         "name",
         "Only rows whose own (last) name part is this, compared as names are, not quoted. Several drops \
          of one name come newest first; `UNDROP` by name takes the first.",
+    ),
+];
+
+const ALERT_EVENTS_QUERY: &[QueryParam] = &[
+    QueryParam::optional(
+        "rule",
+        "Only the events of this rule id; for a table's freshness and volume rules, the table's id.",
+    ),
+    QueryParam::one_of(
+        "state",
+        "Only events that are still open, or only resolved ones.",
+        &["open", "resolved"],
     ),
 ];
 
@@ -502,6 +515,29 @@ pub static WORKSPACE_MAINTENANCE_PUT: RouteEntry = RouteEntry::new(
     ],
 });
 
+/// `GET /api/v1/w/{ws}/alert-events?rule=&state=&page_size=&page_token=`.
+pub static ALERT_EVENTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/alert-events",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["fired_at", "id"])
+.query(ALERT_EVENTS_QUERY)
+.doc(Doc {
+    operation_id: "list_alert_events",
+    summary: "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event \
+              whose subject the caller may not see is in the list without the subject and its figures, with \
+              `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask \
+              that applies to the caller.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of events.", page_of::<AlertEventItem>),
+        NOT_VISIBLE,
+    ],
+});
+
 /// `PUT /api/v1/w/{ws}/tables/{id}/stats/mute`.
 pub static TABLE_MUTE: RouteEntry = RouteEntry::new(
     Method::Put,
@@ -512,8 +548,8 @@ pub static TABLE_MUTE: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "mute_table_stats",
-    summary: "Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume \
-              checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+    summary: "Mutes the table's freshness and volume alerts: its open events close, and no rule looks at it until it is \
+              unmuted. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
     request: None,
     answers: &[
         Answer::json(200, "The table's mute.", schema::<MuteAnswer>),

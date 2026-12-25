@@ -9,7 +9,8 @@
 //! to their byte totals, and two commits that both held `FOR SHARE` would deadlock on that write), the caller's
 //! rows ([`Recheck`]), the live tables' `objects` rows in id order (`FOR SHARE`), then the staged tables' rows and
 //! the swaps in id order. A branch create takes the `tables` rows `FOR SHARE` in the same order
-//! (`crate::branches::store`); a swap that removes snapshots reads the table's branches after it has the row.
+//! (`crate::branches::store`); a swap that removes snapshots reads the table's branches after it has the row. After a
+//! table's swap, what its rules read (`crate::quality`).
 //!
 //! A commit refused here leaves the metadata file of step 6a behind, so the refusal is recorded in
 //! `refused_commits` in a transaction of its own. A failure of the database is not: before `COMMIT` the insert
@@ -35,6 +36,7 @@ use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::trace::{self, Act, Subject};
+use crate::quality;
 use crate::quota::{ByteSource, add_bytes, of_schema};
 
 /// Step 7 begins within this of the metadata write's start.
@@ -290,6 +292,12 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
         audit(&mut tx, commit, table, &swapped).await?;
         if let Some(stats) = &table.stats {
             record_stats(&mut tx, commit, table.table_id, swapped.seq, stats).await?;
+            let key = quality::Key {
+                org: commit.org_id,
+                workspace: commit.workspace_id,
+                table: table.table_id,
+            };
+            quality::apply(&mut tx, key, stats, None).await?;
         }
         let total = added.entry(table.schema_id).or_default();
         *total = total.saturating_add(table.added_bytes);

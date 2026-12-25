@@ -1605,6 +1605,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/alert-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. */
+        get: operations["list_alert_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/alert-rules": {
         parameters: {
             query?: never;
@@ -3837,7 +3854,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it. */
+        /** Mutes the table's freshness and volume alerts: its open events close, and no rule looks at it until it is unmuted. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it. */
         put: operations["mute_table_stats"];
         post?: never;
         /** Puts a muted table back under the freshness and volume checks. Unmuting a table that is not muted changes nothing. Needs ownership of the table or `MANAGE` on it. */
@@ -4555,6 +4572,35 @@ export interface components {
             state: string;
             /** @description The statement it ran (`stmt_…`). */
             statement_id?: string | null;
+        };
+        /** @description `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules. */
+        AlertEventItem: {
+            /**
+             * @description The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+             *     and no row filter or column mask that applies to the caller).
+             */
+            figures?: Record<string, never> | null;
+            /** @description When (RFC 3339). */
+            fired_at: string;
+            /**
+             * Format: int64
+             * @description The event's id.
+             */
+            id: number;
+            /** @description What was found, such as `table_late`, `table_volume_drop` or `table_small_load`. */
+            kind: string;
+            /** @description When it ended, `null` while it is open. */
+            resolved_at?: string | null;
+            /** @description The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see. */
+            rule_id?: string | null;
+            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is. */
+            rule_name?: string | null;
+            /** @description `true` when the caller may not see the subject: the event is listed without what would name it. */
+            subject_hidden: boolean;
+            /** @description What the event is about, `null` when the caller may not see it. */
+            subject_id?: string | null;
+            /** @description What `subject_id` names, such as `table`. */
+            subject_kind: string;
         };
         /** @description What an alert is about. */
         AlertKind: ("threshold" | "forecast" | "anomaly" | "incomplete") | string;
@@ -15550,6 +15596,65 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentLimitsAnswer"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_alert_events: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id. */
+                page_token?: string;
+                /** @description Only the events of this rule id; for a table's freshness and volume rules, the table's id. */
+                rule?: string;
+                /** @description Only events that are still open, or only resolved ones. */
+                state?: "open" | "resolved";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of events. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["AlertEventItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

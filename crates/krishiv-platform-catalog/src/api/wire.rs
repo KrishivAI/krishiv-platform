@@ -555,6 +555,33 @@ pub struct MuteAnswer {
     pub muted_at: Option<String>,
 }
 
+/// `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct AlertEventItem {
+    /// The event's id.
+    pub id: i64,
+    /// The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see.
+    pub rule_id: Option<String>,
+    /// The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is.
+    pub rule_name: Option<String>,
+    /// What was found, such as `table_late`, `table_volume_drop` or `table_small_load`.
+    pub kind: String,
+    /// When (RFC 3339).
+    pub fired_at: String,
+    /// When it ended, `null` while it is open.
+    pub resolved_at: Option<String>,
+    /// What `subject_id` names, such as `table`.
+    pub subject_kind: String,
+    /// What the event is about, `null` when the caller may not see it.
+    pub subject_id: Option<String>,
+    /// `true` when the caller may not see the subject: the event is listed without what would name it.
+    pub subject_hidden: bool,
+    /// The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+    /// and no row filter or column mask that applies to the caller).
+    #[schema(value_type = Option<Object>)]
+    pub figures: Option<serde_json::Value>,
+}
+
 /// `GET /dropped` item: one soft-deleted securable, as the console's "Recently deleted" and the engine's
 /// `SHOW ... DROPPED` show it. Shown to its owner, a workspace admin, and whoever dropped it while they still hold
 /// the right they dropped it with; to anyone else it is absent here and `404` on `:undrop` and `:purge`.
