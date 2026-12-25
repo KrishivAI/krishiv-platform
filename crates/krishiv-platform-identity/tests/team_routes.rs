@@ -932,7 +932,8 @@ async fn a_delete_takes_the_teams_memberships_grants_and_bindings_with_it() -> T
             "org_grants": "2",
             "grants": "1",
             "role_bindings": "1",
-            "workspace_memberships": "1"
+            "workspace_memberships": "1",
+            "workspace_defaults": "0"
         })]
     );
     // The events went out before the row: one per member (by id), then the state change.
@@ -1027,6 +1028,83 @@ async fn a_team_bound_to_the_organization_admin_role_is_not_deleted() -> TestRes
         .call(&t, "GET", &format!("{BASE}/{team}"), None, None)
         .await?;
     assert_eq!(still.status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_team_that_costs_are_charged_to_is_not_deleted() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let (team, team_id) = w.team(&t, "Data").await?;
+    let uri = format!("{BASE}/{team}");
+    let (sales, gone) = (w.workspace("sales").await?, w.workspace("gone").await?);
+    for ws in [sales, gone] {
+        w.exec(
+            Some(ws),
+            "INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, \
+                               created_by, owner_team_id) \
+             VALUES ($1, $2, gen_random_uuid(), 'secret', 'secret', $3, $3, $3, $4)",
+            &[w.org, ws, w.asha, team_id],
+        )
+        .await?;
+    }
+    let mut tx = w.db.store.workspace(w.org, sales).await?;
+    sqlx::query(
+        "INSERT INTO workspace_settings (org_id, workspace_id, key, value) \
+         VALUES ($1, $2, 'owner_team.default', $3)",
+    )
+    .bind(w.org)
+    .bind(sales)
+    .bind(json!(team).to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(PRINCIPAL_IN_USE));
+    assert_eq!(
+        refused.body.pointer("/error/message"),
+        Some(&json!(
+            "Costs are charged to this team: 2 jobs and 1 workspace default."
+        ))
+    );
+    // Counts only: whoever deletes a team may not see the workspaces.
+    let text = refused.body.to_string();
+    assert!(
+        !text.contains("secret") && !text.contains("sales"),
+        "{text}"
+    );
+    assert_eq!(w.failed("team.delete").await?, 1);
+
+    // The default alone holds the team, until its workspace is deleted.
+    for ws in [sales, gone] {
+        w.exec(
+            Some(ws),
+            "DELETE FROM jobs WHERE org_id = $1 AND workspace_id = $2",
+            &[w.org, ws],
+        )
+        .await?;
+    }
+    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    w.exec(
+        None,
+        "UPDATE workspaces SET state = 'deleting', deleted_at = now() WHERE org_id = $1 AND id = $2",
+        &[w.org, sales],
+    )
+    .await?;
+    let deleted = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+
+    // The default went with the team, so the workspace names no team that is gone when it is restored.
+    let mut tx = w.db.store.workspace(w.org, sales).await?;
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_settings WHERE key = 'owner_team.default'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(left, 0);
     Ok(())
 }
 

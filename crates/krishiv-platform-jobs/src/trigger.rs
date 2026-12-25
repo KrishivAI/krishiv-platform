@@ -30,6 +30,7 @@ use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
 use crate::metrics::RunEnd;
 use crate::model::{AttemptState, OverlapPolicy, RunState, TriggerKind};
+use crate::new_run::{self, Start};
 use crate::outcome;
 use crate::record;
 use crate::runs::{ADMISSION, MAX_ACTIVE_RUNS};
@@ -440,31 +441,22 @@ impl JobOf {
         } else {
             RunState::Queued
         };
-        let parameters = json!(self.definition.parameters);
-        let id: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
-                               trigger_id, fire_time, run_as_principal, parameters, overlap_outcome, skip_reason, \
-                               ended_at, queued_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10::bigint), $11, $12, $13, $14, \
-                     CASE WHEN $14::text IS NOT NULL THEN now() END, clock_timestamp()) \
-             ON CONFLICT (org_id, workspace_id, trigger_id, fire_time) DO NOTHING RETURNING id",
-        )
-        .bind(key.org_id)
-        .bind(key.workspace_id)
-        .bind(Uuid::now_v7())
-        .bind(key.job_id)
-        .bind(&self.name)
-        .bind(self.version_id)
-        .bind(state.as_str())
-        .bind(TriggerKind::Cron.as_str())
-        .bind(key.trigger_id)
-        .bind(new.at.as_second())
-        .bind(self.run_as)
-        .bind(parameters)
-        .bind(new.overlap_outcome)
-        .bind(new.skip)
-        .fetch_optional(&mut **tx)
-        .await?;
+        let run = new_run::NewRun {
+            org_id: key.org_id,
+            workspace_id: key.workspace_id,
+            job_id: key.job_id,
+            job_name: &self.name,
+            job_version_id: self.version_id,
+            run_as: self.run_as,
+            parameters: json!(self.definition.parameters),
+            start: Start::Fire {
+                trigger_id: key.trigger_id,
+                at: new.at.as_second(),
+                overlap_outcome: new.overlap_outcome,
+                skip: new.skip,
+            },
+        };
+        let id = new_run::insert(tx, run).await?;
         let Some(id) = id else { return Ok(None) };
         let mut detail =
             json!({ "state": state.as_str(), "trigger_kind": TriggerKind::Cron.as_str() });

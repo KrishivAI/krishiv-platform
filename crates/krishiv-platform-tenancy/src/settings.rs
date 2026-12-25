@@ -17,10 +17,14 @@
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
 //! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
 //! | `statement.read_threshold_bytes` | bytes `>= 0` | 10 GB (`computes.md`, UI8) |
+//! | `owner_team.default` | a team's id, or `null` | `null` (`krishiv_platform_store::owner_team`) |
+//! | `owner_team.required` | boolean | `false` (the same) |
 //! | `package_hosts` | a list of `{name, port}`, at most 100 | `[]` (`sandboxes.md`) |
 //!
 //! `compute.default` is checked for an id's form only; that the compute exists is the reader's to check (a
-//! compute removed later leaves the setting as it was).
+//! compute removed later leaves the setting as it was). `owner_team.default` must name a team of the organization
+//! (`400` with the field `value` for any other id): the write locks the team's row, and the delete of a team is
+//! refused while a workspace names it.
 //!
 //! `package_hosts` are the hosts a task that installs packages may reach. [`AllowedHost::list`] checks the list here
 //! and is what its reader uses (no sandbox reads it yet): an exact lower-case host name each, with one port over
@@ -49,9 +53,14 @@ use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_sandbox_backend::AllowedHost;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
-use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
-use krishiv_platform_store::{Store, TenantTx};
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
+use krishiv_platform_store::settings::{
+    DEFAULT_PERSONAL_QUOTA_BYTES, OWNER_TEAM_DEFAULT_KEY, OWNER_TEAM_REQUIRED_KEY,
+    PERSONAL_QUOTA_KEY,
+};
+use krishiv_platform_store::{Store, TenantTx, owner_team};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, PlatformId as _, TeamId, has_id_form,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -65,6 +74,8 @@ pub enum Shape {
     Bool,
     /// A compute id, or `null`.
     ComputeOrNull,
+    /// A team's id, or `null`.
+    TeamOrNull,
     /// A byte count `>= 0`, or `null`.
     BytesOrNull,
     /// A byte count `>= 0`.
@@ -112,6 +123,8 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         Shape::Bytes,
         Initial::Int(10 * GB),
     ),
+    (OWNER_TEAM_DEFAULT_KEY, Shape::TeamOrNull, Initial::Null),
+    (OWNER_TEAM_REQUIRED_KEY, Shape::Bool, Initial::Bool(false)),
     ("package_hosts", Shape::Hosts, Initial::EmptyList),
 ];
 
@@ -156,6 +169,10 @@ fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
             value.is_null() || value.as_str().is_some_and(has_id_form),
             "a compute id or null",
         ),
+        Shape::TeamOrNull => (
+            value.is_null() || team_of(value).is_some(),
+            "a team's id or null",
+        ),
         Shape::BytesOrNull => (
             value.is_null() || count_from(0),
             "a whole number of bytes, 0 or more, or null",
@@ -170,13 +187,27 @@ fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
     if ok {
         return Ok(());
     }
-    Err(HttpError(ApiError::invalid_fields(
+    Err(bad_value(
         "The setting's value has the wrong shape.",
+        problem,
+    ))
+}
+
+/// `400` on the field `value`.
+fn bad_value(message: &str, problem: &str) -> HttpError {
+    HttpError(ApiError::invalid_fields(
+        message,
         vec![FieldProblem {
             field: "value".to_owned(),
             problem: problem.to_owned(),
         }],
-    )))
+    ))
+}
+
+/// The team that a value names, when it has the form of a team's id.
+fn team_of(value: &Value) -> Option<Uuid> {
+    let id: TeamId = value.as_str()?.parse().ok()?;
+    Some(id.as_uuid())
 }
 
 /// A `workspace_settings` row as the API reads it.
@@ -368,6 +399,17 @@ async fn put_in(
     if_match: &IfMatch,
     recorder: &Recorder,
 ) -> Result<Written, HttpError> {
+    if key == OWNER_TEAM_DEFAULT_KEY
+        && let Some(team) = team_of(&parse(value)?)
+        && !owner_team::lock_team(tx, caller.org_id, team)
+            .await
+            .map_err(sql_error)?
+    {
+        return Err(bad_value(
+            "The default owner team is not a team of your organization.",
+            "no team of your organization has this id",
+        ));
+    }
     // A first write of a key that another writer is making locks nothing on the read and then finds the other's
     // row: a conditional `PUT` is `412` then, one without `If-Match` reads again (the row is there now, and
     // `FOR UPDATE` holds it) and writes once more.
@@ -453,6 +495,8 @@ mod tests {
             default_of("statement.read_threshold_bytes"),
             Some(json!(10_000_000_000_i64))
         );
+        assert_eq!(default_of("owner_team.default"), Some(Value::Null));
+        assert_eq!(default_of("owner_team.required"), Some(Value::Bool(false)));
         assert_eq!(default_of("RUN_CODE"), None);
         for (key, shape, _) in KEYS {
             let default = default_of(key).unwrap_or_default();
@@ -473,6 +517,12 @@ mod tests {
         );
         assert!(check_value(Shape::ComputeOrNull, &json!("not an id")).is_err());
         assert!(check_value(Shape::ComputeOrNull, &json!(7)).is_err());
+        let team = TeamId::from_uuid(Uuid::now_v7()).to_string();
+        assert!(check_value(Shape::TeamOrNull, &json!(team)).is_ok());
+        assert!(check_value(Shape::TeamOrNull, &Value::Null).is_ok());
+        let compute = json!("cmp_0123456789abcdefghjkmnpqrs");
+        assert!(check_value(Shape::TeamOrNull, &compute).is_err());
+        assert!(check_value(Shape::TeamOrNull, &json!(true)).is_err());
         assert!(check_value(Shape::BytesOrNull, &Value::Null).is_ok());
         assert!(check_value(Shape::BytesOrNull, &json!(-1)).is_err());
         assert!(check_value(Shape::Bytes, &json!(0)).is_ok());

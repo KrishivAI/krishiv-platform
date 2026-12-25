@@ -5975,10 +5975,20 @@ export interface components {
         };
         /** @description `POST /jobs`. */
         CreateJob: {
+            /** @description Its cost tags. Each key is one that the organization declared. */
+            cost_tags?: {
+                [key: string]: string;
+            };
             /** @description The definition of version 1. */
             definition: Record<string, never>;
             /** @description Unique in the workspace (case-folded). */
             name: string;
+            /**
+             * @description The team its cost belongs to (`team_…`): one the caller is in, or any for an admin of the workspace. When absent
+             *     or `null`, the workspace's `owner_team.default`; with none and `owner_team.required` on, `400`
+             *     `KRISHIV_OWNER_TEAM_REQUIRED`.
+             */
+            owner_team_id?: string | null;
             /**
              * @description The principal runs execute as (`usr_…` or `sp_…`); the creator when absent. *(Mine, this release:)* only
              *     the creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is
@@ -6978,6 +6988,10 @@ export interface components {
         };
         /** @description A job as the API answers it. */
         Job: {
+            /** @description Its cost tags, by key. A key that the organization no longer declares can still be here; it does not count. */
+            cost_tags: {
+                [key: string]: string;
+            };
             /** @description When it was created (RFC 3339). */
             created_at: string;
             /**
@@ -6995,6 +7009,8 @@ export interface components {
             name: string;
             /** @description Who owns it: its creator. */
             owner: components["schemas"]["JobPrincipal"];
+            /** @description The team its cost belongs to; absent when it has none. */
+            owner_team?: components["schemas"]["JobTeam"];
             /** @description Whether its triggers are off. */
             paused: boolean;
             /** @description Its last runs, newest first, at most 10. A new run does not change the job's `version`. */
@@ -7037,6 +7053,13 @@ export interface components {
             kind: string;
             /** @description Its name today; absent when the principal has no row any more. */
             name?: string;
+        };
+        /** @description The team a job's cost belongs to. */
+        JobTeam: {
+            /** @description `team_…`. */
+            id: string;
+            /** @description Its name today. */
+            name: string;
         };
         /** @description One version in `GET /jobs/{job}/versions`, newest first. */
         JobVersion: {
@@ -8122,10 +8145,22 @@ export interface components {
          *     into the old one) and makes a new version.
          */
         PatchJob: {
+            /**
+             * @description Cost tags to set, by key; `null` takes one away, and the keys that are not sent stay. It makes no version, and
+             *     runs already made keep their tags.
+             */
+            cost_tags?: {
+                [key: string]: string | null;
+            };
             /** @description The definition of the next version, whole. */
             definition?: Record<string, never> | null;
             /** @description A new name, unique in the workspace (case-folded). */
             name?: string | null;
+            /**
+             * @description The team its cost belongs to, as at a create; `null` takes the team away, or gives the default one where
+             *     `owner_team.required` is on. It makes no version, and runs already made keep their team.
+             */
+            owner_team_id?: string | null;
             /**
              * @description The principal later runs execute as: only the caller (`usr_…` or `sp_…`), else `403`
              *     `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`. A `definition` for a job that runs as someone else needs it. It makes no

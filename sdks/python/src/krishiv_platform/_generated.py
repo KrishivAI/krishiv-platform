@@ -944,8 +944,10 @@ class CreateDashboard(TypedDict):
 class CreateJob(TypedDict):
     """`POST /jobs`."""
 
+    cost_tags: NotRequired[dict[str, str]]
     definition: Required[dict[str, Any]]
     name: Required[str]
+    owner_team_id: NotRequired[Union[str, None]]
     run_as: NotRequired[Union[str, None]]
 
 
@@ -1544,6 +1546,7 @@ class IssuedToken(TypedDict):
 class Job(TypedDict):
     """A job as the API answers it."""
 
+    cost_tags: Required[dict[str, str]]
     created_at: Required[str]
     current_version: Required[int]
     definition: Required[dict[str, Any]]
@@ -1551,6 +1554,7 @@ class Job(TypedDict):
     managed_by: Required[str]
     name: Required[str]
     owner: Required["JobPrincipal"]
+    owner_team: NotRequired["JobTeam"]
     paused: Required[bool]
     recent_runs: Required[list["RunBrief"]]
     run_as: Required["JobPrincipal"]
@@ -1581,6 +1585,13 @@ class JobPrincipal(TypedDict):
     id: Required[str]
     kind: Required[str]
     name: NotRequired[str]
+
+
+class JobTeam(TypedDict):
+    """The team a job's cost belongs to."""
+
+    id: Required[str]
+    name: Required[str]
 
 
 class JobVersion(TypedDict):
@@ -2238,8 +2249,10 @@ class PatchJob(TypedDict):
     """`PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged
     into the old one) and makes a new version."""
 
+    cost_tags: NotRequired[dict[str, Union[str, None]]]
     definition: NotRequired[Union[dict[str, Any], None]]
     name: NotRequired[Union[str, None]]
+    owner_team_id: NotRequired[Union[str, None]]
     run_as: NotRequired[Union[str, None]]
 
 
@@ -3822,6 +3835,7 @@ __all__ = [
     "JobAttribution",
     "JobFire",
     "JobPrincipal",
+    "JobTeam",
     "JobVersion",
     "Kernel",
     "KernelList",

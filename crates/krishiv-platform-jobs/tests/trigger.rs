@@ -506,3 +506,40 @@ async fn a_broken_trigger_leaves_the_others_to_fire_and_a_disabled_one_is_not_du
     assert!(texts(&db, &off, RUNS).await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn the_run_of_a_fire_is_charged_as_its_job_is_then() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, "a").await?;
+    job(&db, &w, &[cron("0 2 * * *", "queue")], FIRE).await?;
+    exec(
+        &db,
+        &w,
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, gen_random_uuid(), 'team', 'mine', 'mine' FROM jobs",
+    )
+    .await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE jobs SET owner_team_id = p.id, cost_tags = '{\"project\": \"x\"}' FROM principals p \
+         WHERE p.org_id = jobs.org_id AND p.name = 'mine'",
+    )
+    .await?;
+    let metrics = Metrics::new();
+    trigger::pass(&db.store, &metrics, FIRE.parse()?).await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE jobs SET owner_team_id = NULL, cost_tags = '{}'",
+    )
+    .await?;
+    trigger::pass(&db.store, &metrics, "2026-12-02T01:00:00Z".parse()?).await?;
+    let charged = "SELECT concat_ws(' ', coalesce(p.name, 'none'), r.cost_tags::text) \
+                   FROM runs r LEFT JOIN principals p ON p.id = r.owner_team_id ORDER BY r.fire_time";
+    assert_eq!(
+        texts(&db, &w, charged).await?,
+        ["mine {\"project\": \"x\"}", "none {}"]
+    );
+    Ok(())
+}

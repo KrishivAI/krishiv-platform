@@ -4510,6 +4510,16 @@
         "additionalProperties": false,
         "description": "`POST /jobs`.",
         "properties": {
+          "cost_tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its cost tags. Each key is one that the organization declared.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "definition": {
             "description": "The definition of version 1.",
             "type": "object"
@@ -4517,6 +4527,13 @@
           "name": {
             "description": "Unique in the workspace (case-folded).",
             "type": "string"
+          },
+          "owner_team_id": {
+            "description": "The team its cost belongs to (`team_…`): one the caller is in, or any for an admin of the workspace. When absent\nor `null`, the workspace's `owner_team.default`; with none and `owner_team.required` on, `400`\n`KRISHIV_OWNER_TEAM_REQUIRED`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "run_as": {
             "description": "The principal runs execute as (`usr_…` or `sp_…`); the creator when absent. *(Mine, this release:)* only\nthe creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is\nchecked (A2).",
@@ -6832,6 +6849,16 @@
       "Job": {
         "description": "A job as the API answers it.",
         "properties": {
+          "cost_tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its cost tags, by key. A key that the organization no longer declares can still be here; it does not count.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "created_at": {
             "description": "When it was created (RFC 3339).",
             "type": "string"
@@ -6861,6 +6888,10 @@
           "owner": {
             "$ref": "#/components/schemas/JobPrincipal",
             "description": "Who owns it: its creator."
+          },
+          "owner_team": {
+            "$ref": "#/components/schemas/JobTeam",
+            "description": "The team its cost belongs to; absent when it has none."
           },
           "paused": {
             "description": "Whether its triggers are off.",
@@ -6895,6 +6926,7 @@
           "paused",
           "owner",
           "run_as",
+          "cost_tags",
           "managed_by",
           "created_at",
           "updated_at",
@@ -6984,6 +7016,24 @@
         "required": [
           "kind",
           "id"
+        ],
+        "type": "object"
+      },
+      "JobTeam": {
+        "description": "The team a job's cost belongs to.",
+        "properties": {
+          "id": {
+            "description": "`team_…`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name today.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -10076,6 +10126,19 @@
         "additionalProperties": false,
         "description": "`PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged\ninto the old one) and makes a new version.",
         "properties": {
+          "cost_tags": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Cost tags to set, by key; `null` takes one away, and the keys that are not sent stay. It makes no version, and\nruns already made keep their tags.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "definition": {
             "description": "The definition of the next version, whole.",
             "type": [
@@ -10085,6 +10148,13 @@
           },
           "name": {
             "description": "A new name, unique in the workspace (case-folded).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner_team_id": {
+            "description": "The team its cost belongs to, as at a create; `null` takes the team away, or gives the default one where\n`owner_team.required` is on. It makes no version, and runs already made keep their team.",
             "type": [
               "string",
               "null"

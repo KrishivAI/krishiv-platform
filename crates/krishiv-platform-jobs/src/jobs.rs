@@ -18,6 +18,9 @@
 //! execute as the caller, already or from this change on (`run_as` naming the caller): with `WRITE` alone, a person
 //! could run their SQL as the job's creator. The owner is held to it too. Names, pauses and deletes are not.
 //!
+//! **What its cost is charged to** is not part of what it does: [`crate::charge`] has the rules of the owner team and
+//! the cost tags. A change of either raises the job's `version` and makes no new job version.
+//!
 //! **Decisions of this module** *(mine; the API documents state them)*: a name is 1 to 128 characters with no
 //! control character, unique in the workspace by its lower case (`409` `KRISHIV_JOB_NAME_TAKEN`); `{job}` is a
 //! `job_…` id or a name; `run_as` other than the caller is refused (`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`) until `USE`
@@ -50,7 +53,7 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId, PlatformId,
-    RunId, ServicePrincipalId, WorkspaceId, has_id_form,
+    RunId, ServicePrincipalId, TeamId, WorkspaceId, has_id_form,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,7 +61,10 @@ use sha2::{Digest, Sha256};
 use sqlx::Row as _;
 use uuid::Uuid;
 
-use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob, RunBrief, run_state_text};
+use crate::api::{
+    CreateJob, Job, JobPrincipal, JobTeam, JobVersion, PatchJob, RunBrief, run_state_text,
+};
+use crate::charge;
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
 use crate::metrics::RunEnd;
@@ -284,6 +290,9 @@ pub(crate) struct Row {
     pub(crate) run_as: Uuid,
     pub(crate) run_as_kind: Option<String>,
     pub(crate) run_as_name: Option<String>,
+    pub(crate) owner_team: Option<Uuid>,
+    pub(crate) owner_team_name: Option<String>,
+    pub(crate) cost_tags: String,
     pub(crate) version: i64,
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
@@ -311,7 +320,8 @@ const FAILING: &str = "(SELECT r.state IN ('failed', 'timed_out') FROM runs r \
 /// its runs, so its last 10 come with it (one read of the index `runs_job` per job).
 const ROW_SELECT: &str = "\
     SELECT j.id, j.name, j.paused, j.managed_by, j.owner_principal, op.kind AS owner_kind, op.name AS owner_name, \
-           j.run_as_principal, rp.kind AS run_as_kind, rp.name AS run_as_name, j.version, \
+           j.run_as_principal, rp.kind AS run_as_kind, rp.name AS run_as_name, \
+           j.owner_team_id, tp.name AS owner_team_name, j.cost_tags::text AS cost_tags, j.version, \
            (extract(epoch FROM j.created_at) * 1000000)::bigint AS created_us, \
            (extract(epoch FROM j.updated_at) * 1000000)::bigint AS updated_us, \
            v.number, v.id AS version_id, v.definition::text AS definition, \
@@ -323,7 +333,8 @@ const ROW_SELECT: &str = "\
     FROM jobs j \
     JOIN job_versions v ON v.org_id = j.org_id AND v.workspace_id = j.workspace_id AND v.id = j.current_version_id \
     LEFT JOIN principals op ON op.org_id = j.org_id AND op.id = j.owner_principal \
-    LEFT JOIN principals rp ON rp.org_id = j.org_id AND rp.id = j.run_as_principal";
+    LEFT JOIN principals rp ON rp.org_id = j.org_id AND rp.id = j.run_as_principal \
+    LEFT JOIN principals tp ON tp.org_id = j.org_id AND tp.id = j.owner_team_id";
 
 pub(crate) fn row_of(r: &sqlx::postgres::PgRow) -> Result<Row, sqlx::Error> {
     Ok(Row {
@@ -337,6 +348,9 @@ pub(crate) fn row_of(r: &sqlx::postgres::PgRow) -> Result<Row, sqlx::Error> {
         run_as: r.try_get("run_as_principal")?,
         run_as_kind: r.try_get("run_as_kind")?,
         run_as_name: r.try_get("run_as_name")?,
+        owner_team: r.try_get("owner_team_id")?,
+        owner_team_name: r.try_get("owner_team_name")?,
+        cost_tags: r.try_get("cost_tags")?,
         version: r.try_get("version")?,
         created_us: r.try_get("created_us")?,
         updated_us: r.try_get("updated_us")?,
@@ -403,6 +417,11 @@ pub(crate) fn stored_definition(text: &str) -> Result<JobDefinition, ApiError> {
     serde_json::from_str(text).map_err(|_| internal("a stored job definition does not parse"))
 }
 
+/// The public id of the team `id`.
+fn team_text(id: Uuid) -> String {
+    TeamId::from_uuid(id).to_string()
+}
+
 pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
     Ok(Job {
         id: JobId::from_uuid(row.id).to_string(),
@@ -417,6 +436,11 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
             row.run_as_kind.as_deref(),
             row.run_as_name.clone(),
         ),
+        owner_team: row.owner_team.map(|id| JobTeam {
+            id: team_text(id),
+            name: row.owner_team_name.clone().unwrap_or_default(),
+        }),
+        cost_tags: charge::read(&row.cost_tags)?,
         managed_by: row.managed_by.clone(),
         created_at: time_text(row.created_us)?,
         updated_at: time_text(row.updated_us)?,
@@ -728,6 +752,14 @@ impl Jobs {
         self.holds.holds(caller, verb, "job", &params).await
     }
 
+    /// Whether `caller` is an admin of workspace `ws`.
+    pub(crate) async fn manages(&self, caller: &Caller, ws: WorkspaceId) -> Result<bool, ApiError> {
+        let params = [("ws".to_owned(), ws.to_string())];
+        self.holds
+            .holds(caller, "manage", "workspace", &params)
+            .await
+    }
+
     /// Whether `caller` may `verb` the job `row`: its owner may, anyone else as [`Self::holds`].
     pub(crate) async fn may(
         &self,
@@ -939,14 +971,21 @@ impl Jobs {
         if let Some(run_as) = &body.run_as {
             names_caller(&caller, run_as)?;
         }
+        let team = body
+            .owner_team_id
+            .as_deref()
+            .map(charge::team_id)
+            .transpose()?;
         let tx = self
             .store
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
-        let made =
-            Self::create_in(attempt.tx(), &by, ws, (&body, &key), reservation.as_ref()).await;
+        let asked = (&body, key.as_str(), team);
+        let made = self
+            .create_in(attempt.tx(), &by, ws, asked, reservation.as_ref())
+            .await;
         let object = Object {
             kind: "job",
             id: None,
@@ -958,10 +997,11 @@ impl Jobs {
 
     /// The create, in its transaction, with its answer.
     async fn create_in(
+        &self,
         tx: &mut TenantTx,
         by: &By,
         ws: Uuid,
-        (body, key): (&CreateJob, &str),
+        (body, key, team): (&CreateJob, &str, Option<Uuid>),
         reservation: Option<&idempotency::Reservation>,
     ) -> Result<StoredAnswer, ApiError> {
         let caller = &by.caller;
@@ -985,14 +1025,22 @@ impl Jobs {
             .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
             .with_hint("Delete a job you no longer need."));
         }
+        let team = self.team_at_create(tx, caller, ws, team).await?;
+        let set = body
+            .cost_tags
+            .iter()
+            .map(|(k, v)| (k.clone(), Some(v.clone())));
+        let tags = charge::tag_change(tx, caller.org_id, ws, &BTreeMap::new(), &set.collect())
+            .await?
+            .unwrap_or_default();
         // The job's foreign key to its current version is deferred; the version's to the job is not, so the
         // job goes first.
         let id = Uuid::now_v7();
         let version = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO jobs (org_id, workspace_id, id, name, name_key, current_version_id, owner_principal, \
-                               run_as_principal, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7)",
+                               run_as_principal, created_by, owner_team_id, cost_tags) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7, $8, $9::jsonb)",
         )
         .bind(caller.org_id)
         .bind(ws)
@@ -1001,6 +1049,8 @@ impl Jobs {
         .bind(key)
         .bind(version)
         .bind(caller.principal_id)
+        .bind(team)
+        .bind(charge::stored(&tags)?)
         .execute(&mut **tx)
         .await
         .map_err(|e| taken(e, &body.name))?;
@@ -1010,8 +1060,27 @@ impl Jobs {
         let row = Self::find(tx, &job_text, false)
             .await?
             .ok_or_else(|| internal("the job just inserted is not found"))?;
+        // What the costs are charged to is on the record from the start, so each later change has its "before".
+        let team_is = row.owner_team.map(team_text);
+        let mut changes = Vec::new();
+        if team_is.is_some() {
+            changes.push(Change {
+                field: "owner_team_id",
+                before: None,
+                after: team_is.as_deref(),
+                secret: false,
+            });
+        }
+        if !tags.is_empty() {
+            changes.push(Change {
+                field: "cost_tags",
+                before: None,
+                after: Some(&row.cost_tags),
+                secret: false,
+            });
+        }
         let version = [("definition_version", "1")];
-        by.job(tx, &CREATE_JOB, (id, &row.name), &[], &version)
+        by.job(tx, &CREATE_JOB, (id, &row.name), &changes, &version)
             .await?;
         let job = job_of(&row)?;
         let location = format!("/api/v1/w/{}/jobs/{}", WorkspaceId::from_uuid(ws), job.id);
@@ -1151,6 +1220,11 @@ impl Jobs {
         if let Some(definition) = &patch.definition {
             checked_definition(definition)?;
         }
+        let team = match &patch.owner_team_id {
+            Some(Some(text)) => Some(Some(charge::team_id(text)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
         let mut tx = self
             .store
             .workspace(caller.org_id, ws)
@@ -1165,7 +1239,7 @@ impl Jobs {
                 ws,
                 job,
                 if_match,
-                (&patch, key.as_deref()),
+                (&patch, key.as_deref(), team),
             )
             .await;
         by.end(attempt, &PATCH_JOB, target.object(), made).await
@@ -1179,7 +1253,7 @@ impl Jobs {
         ws: Uuid,
         job: &str,
         if_match: &IfMatch,
-        (patch, key): (&PatchJob, Option<&str>),
+        (patch, key, team): (&PatchJob, Option<&str>, Option<Option<Uuid>>),
     ) -> Result<Job, ApiError> {
         let caller = &by.caller;
         let row = self.readable(tx, caller, ws, job, true).await?;
@@ -1206,7 +1280,23 @@ impl Jobs {
             .map_err(|HttpError(e)| e)?;
         // The name it has already is no change.
         let new_name = patch.name.as_ref().filter(|name| **name != row.name);
-        if new_name.is_none() && patch.definition.is_none() && !new_run_as {
+        let team = self
+            .team_change(tx, caller, ws, row.owner_team, team)
+            .await?;
+        let tags = charge::tag_change(
+            tx,
+            caller.org_id,
+            ws,
+            &charge::read(&row.cost_tags)?,
+            &patch.cost_tags,
+        )
+        .await?;
+        if new_name.is_none()
+            && patch.definition.is_none()
+            && !new_run_as
+            && team.is_none()
+            && tags.is_none()
+        {
             return job_of(&row);
         }
         if let (Some(name), Some(key)) = (new_name, &key) {
@@ -1222,6 +1312,26 @@ impl Jobs {
             sqlx::query("UPDATE jobs SET run_as_principal = $2 WHERE id = $1")
                 .bind(row.id)
                 .bind(caller.principal_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+        }
+        if let Some(team) = team {
+            sqlx::query("UPDATE jobs SET owner_team_id = $2 WHERE id = $1 AND org_id = $3 AND workspace_id = $4")
+                .bind(row.id)
+                .bind(team)
+                .bind(caller.org_id)
+                .bind(ws)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+        }
+        if let Some(tags) = &tags {
+            sqlx::query("UPDATE jobs SET cost_tags = $2::jsonb WHERE id = $1 AND org_id = $3 AND workspace_id = $4")
+                .bind(row.id)
+                .bind(charge::stored(tags)?)
+                .bind(caller.org_id)
+                .bind(ws)
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
@@ -1264,6 +1374,24 @@ impl Jobs {
                 field: "run_as",
                 before: Some(&ran_as),
                 after: Some(&runs_as),
+                secret: false,
+            });
+        }
+        let team_was = before.owner_team.map(team_text);
+        let team_is = row.owner_team.map(team_text);
+        if team_was != team_is {
+            changes.push(Change {
+                field: "owner_team_id",
+                before: team_was.as_deref(),
+                after: team_is.as_deref(),
+                secret: false,
+            });
+        }
+        if before.cost_tags != row.cost_tags {
+            changes.push(Change {
+                field: "cost_tags",
+                before: Some(&before.cost_tags),
+                after: Some(&row.cost_tags),
                 secret: false,
             });
         }
