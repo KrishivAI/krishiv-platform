@@ -13,13 +13,12 @@
   import { kindWord, membersQuery, roleWord, rolesQuery, rows, VERBS } from "#lib/access/model.ts";
   import { api, ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { workspacePage } from "#lib/audit/queries.ts";
   import { NO_FILTERS } from "#lib/audit/search.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { lastSignIn, personQuery, stateWord } from "#lib/people/model.ts";
+  import { lastSignIn, personQuery, stateWord } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -35,7 +34,7 @@
 
   // Each is loaded when it is opened (U5's budget).
   const reachTab = () => import("#lib/access/ReachTab.svelte");
-  const trail = () => import("#lib/audit/Trail.svelte");
+  const trail = () => import("#lib/audit/WorkspaceTrail.svelte");
   const giveForm = () => import("#lib/access/GrantDialog.svelte");
   const question = () => import("#lib/computes/Confirm.svelte");
 
@@ -239,13 +238,7 @@
         <Lazy load={trail}>
           {#snippet children(Trail)}
             {#key `${ws} ${who.id}`}
-              <Trail
-                scope={ws}
-                read={workspacePage(ws)}
-                search={page.url.search}
-                principal={who.id}
-                onnavigate={search}
-              />
+              <Trail {ws} search={page.url.search} principal={who.id} onnavigate={search} />
             {/key}
           {/snippet}
         </Lazy>
