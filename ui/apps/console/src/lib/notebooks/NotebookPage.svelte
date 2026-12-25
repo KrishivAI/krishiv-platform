@@ -93,6 +93,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const props: { ws: string; file: string } = $props();
   // Fixed for this page's life: a save or a release that ends after the person left is still this notebook's.
@@ -792,23 +793,19 @@
 <svelte:head>
   <title>{title} · {ws} · {frame.productName()}</title>
 </svelte:head>
-<div class="k-page nb-page">
+<div class="k-page k-page--wide">
   {#if loading && !nb}
     <h1 class="sr-only">{m.loading()}</h1>
     <Loading lines={6} />
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if notFound}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" />
+    <Empty heading={1} title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" />
   {:else if openError !== undefined}
     <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read title={m.openFailed()} error={openError} onRetry={() => void open()} />
   {:else if nb && meta}
-    <div class="k-page-head nb-head">
-      <div>
-        <h1>{title}</h1>
-        <p class="nb-where">{m.inVolume({ path: meta.path, volume: meta.volume })}</p>
-      </div>
+    {#snippet saved()}
       {#if editable || saveState.kind !== "saved"}
         <span class="nb-saved" role="status" aria-live="polite">
           {#if saveState.kind === "saved"}
@@ -822,7 +819,8 @@
           {/if}
         </span>
       {/if}
-    </div>
+    {/snippet}
+    <PageHead {title} lead={m.inVolume({ path: meta.path, volume: meta.volume })} badge={saved} />
 
     {#if saveState.kind === "changed"}
       <div class="k-callout k-callout--warn nb-alert" role="alert">

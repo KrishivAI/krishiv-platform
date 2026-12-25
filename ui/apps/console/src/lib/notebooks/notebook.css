@@ -2,22 +2,10 @@
 /* Copyright 2026 Krishiv AI */
 /* The notebook page's layout: header, toolbar, the list of cells,
    each with its bar (counter, kind, run, tools), its editor and its output. */
-.nb-page {
-  max-width: 1100px;
-}
-.nb-head {
-  align-items: flex-start;
-}
-.nb-where {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-}
 .nb-saved {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
   color: var(--muted);
   font-size: 13px;
 }

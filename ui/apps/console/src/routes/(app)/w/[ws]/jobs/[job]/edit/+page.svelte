@@ -106,6 +106,7 @@
       { href: resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }), label: shown },
     ]}
     lead={base && !isManaged(base) ? em.editSub({ next: base.current_version + 1 }) : undefined}
+    help={base && !isManaged(base) ? em.editRunAs({ who: base.run_as.name ?? base.run_as.id }) : undefined}
   />
   {#if missing}
     <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />

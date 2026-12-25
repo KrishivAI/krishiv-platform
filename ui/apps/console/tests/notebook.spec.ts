@@ -159,7 +159,7 @@ async function open(
 }
 
 /** The header's save state (the kernel's state is a status of its own). */
-const saveState = (page: Page) => page.locator(".nb-head").getByRole("status");
+const saveState = (page: Page) => page.locator(".k-page-head").getByRole("status");
 const cells = (page: Page) => page.getByRole("list", { name: "Cells" }).getByRole("listitem");
 
 test("the notebook opens from the relay with an edit ticket and never the cookie", async ({ page }) => {

@@ -39,7 +39,11 @@
 
 <svelte:head><title>{em.newTitle()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <PageHead title={em.newTitle()} back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }} />
+  <PageHead
+    title={em.newTitle()}
+    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
+    help={em.formRunAs()}
+  />
   <JobForm
     bind:values
     {ws}

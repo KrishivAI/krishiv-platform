@@ -249,6 +249,50 @@
 .jb-form {
   max-width: 720px;
 }
+/* What the form holds so far, in view beside it from 1280 px; below that the form itself is all there is room for. */
+.jb-summary {
+  display: none;
+}
+@media (min-width: 1280px) {
+  .jb-form {
+    max-width: calc(720px + var(--space-4) + 300px);
+  }
+  .jb-summary {
+    display: block;
+    position: sticky;
+    top: var(--space-4);
+  }
+}
+@media (min-width: 1600px) {
+  .jb-form {
+    max-width: calc(720px + var(--space-4) + 380px);
+  }
+}
+.jb-summary dl {
+  margin: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.jb-summary dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.jb-summary dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+/* Cancel and Save stay in view on a long form; a field that takes focus scrolls clear of them. */
+.jb-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  padding-block: var(--space-3);
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.jb-form :is(input, select, textarea, button, summary) {
+  scroll-margin-bottom: 88px;
+}
 /* Only the inline margin: a block margin here would outrank `.stack > * + *` and close the gap above a nested
    fieldset (Runs after, Parameters, the next task). */
 .jb-form fieldset {
