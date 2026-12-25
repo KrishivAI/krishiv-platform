@@ -337,7 +337,7 @@
     {/if}
 
     {#if showsFinished(filters)}
-      <section aria-labelledby="qy-finished-title">
+      <section class="qy-finished" aria-labelledby="qy-finished-title">
         <h2 id="qy-finished-title">{m.finishedTitle()}</h2>
         <DataTable
           label={m.listLabel()}

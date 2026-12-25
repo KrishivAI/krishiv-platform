@@ -50,4 +50,13 @@
   .k-grid td.ap-change {
     min-width: 11rem;
   }
+  .k-grid td.ap-decide .k-btn {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+  }
+  .k-grid td.ap-decide .k-btn + .k-btn {
+    margin-block-start: var(--space-2);
+    margin-inline-start: 0;
+  }
 }

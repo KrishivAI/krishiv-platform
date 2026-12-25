@@ -16,6 +16,7 @@
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { usageKeys as keys } from "#lib/usage/keys.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -54,7 +55,7 @@
   const PAGE = 50;
 
   const ws = $derived(page.params.ws ?? "");
-  const view = $derived(parseView(page.url.searchParams));
+  const view = $derived(parseView(shownUrl().searchParams));
   const loc = $derived(locale());
   const nf = $derived(new Intl.NumberFormat(loc));
   const hf = $derived(new Intl.NumberFormat(loc, { maximumFractionDigits: 2 }));
@@ -102,7 +103,7 @@
     return [...GROUPS, ...[...new Set(chosen ? [...declared, chosen] : declared)].map((k) => `tag:${k}` as const)];
   });
   const rows = $derived(rowsOf(usage.data?.groups ?? [], view.by, loc));
-  const chosen = $derived(parseMeasure(page.url.searchParams.get("measure")));
+  const chosen = $derived(parseMeasure(shownUrl().searchParams.get("measure")));
   const measure = $derived(usage.data ? measureOf(chosen, usage.data) : (chosen ?? "queries"));
   const measures = $derived(usage.data ? measuresOf(usage.data) : [measure]);
   const unmetered = $derived(new Set(usage.data?.not_metered_computes.map((c) => c.id)));
@@ -152,7 +153,7 @@
           : "queries",
     desc: true,
   });
-  const sort = $derived(parseSort(page.url.searchParams, columns, { complete, server: false }) ?? first);
+  const sort = $derived(parseSort(shownUrl().searchParams, columns, { complete, server: false }) ?? first);
   const sorted = $derived(
     complete
       ? sortRows(
@@ -172,7 +173,7 @@
   /** Another group has other columns to sort by, so its order starts afresh; the period and the figure keep it. */
   function choose(change: Partial<View>, figure = chosen) {
     const next = { ...view, ...change };
-    const order = next.by === view.by ? page.url.searchParams.get("sort") : null;
+    const order = next.by === view.by ? shownUrl().searchParams.get("sort") : null;
     let search = viewSearch(next, figure);
     if (order) search += `${search ? "&" : "?"}sort=${encodeURIComponent(order)}`;
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved; the rule does not see through `+`

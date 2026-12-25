@@ -77,7 +77,7 @@ test("a person who may not create alerts is offered none, and the form's page sa
 
 test("every alert page says that alerts are not checked on a schedule yet", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  const said = page.getByText("Alerts are not checked on a schedule yet. Until they are");
+  const said = page.getByText("Alerts are not checked on a schedule yet. Open one to evaluate it.");
   for (const path of ["/w/acme/alerts", "/w/acme/alerts/new", LATE_PAGE, `${LATE_PAGE}/edit`]) {
     await page.goto(path);
     await expect(said, path).toBeVisible();

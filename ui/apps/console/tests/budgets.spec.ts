@@ -67,7 +67,7 @@ test("each budget says what it counts and how its month stands", async ({ page }
 
   const tag = row(page, "Nightly project");
   await expect(tag).toContainText("Tag project = nightly");
-  await expect(tag.locator(".k-badge")).toHaveText(["On its way over", "Tag not declared"]);
+  await expect(tag.locator(".k-badge")).toHaveText(["Tag not declared", "On its way over"]);
   await expect(tag).toContainText("Reaches the amount on Nov 30, 2026");
 });
 

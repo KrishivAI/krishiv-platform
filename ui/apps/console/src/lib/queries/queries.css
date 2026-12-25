@@ -203,3 +203,13 @@ td.qy-op.qy-depth-7 {
 td.qy-op.qy-depth-8 {
   padding-inline-start: 140px;
 }
+/* "Run again" is words, not an icon: on a phone it stands under the row's text, not over it. */
+@media (max-width: 767px) {
+  .qy-finished .k-grid--rows tbody tr {
+    padding-right: 14px;
+  }
+  .qy-finished .k-grid--rows tbody td.acts {
+    position: relative;
+    inset: auto;
+  }
+}

@@ -11,6 +11,7 @@
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as t from "#lib/i18n/gen/table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import DataTable from "#lib/ui/DataTable.svelte";
@@ -52,7 +53,7 @@
     me: { id: string; name: string } | undefined;
   } = $props();
 
-  const params = $derived(page.url.searchParams);
+  const params = $derived(shownUrl().searchParams);
   const filters = $derived(filtersOf(params));
   /** The address's search without the open record: opening or closing a record must read nothing. */
   const own = $derived(searchOf(filters));

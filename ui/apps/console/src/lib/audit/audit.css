@@ -33,6 +33,10 @@
   .au-more summary {
     padding: 12px 0;
   }
+  /* A record is two lines; what it was done to is in the opened record. */
+  .au-list tbody td:nth-child(4) {
+    display: none;
+  }
 }
 .au-buttons {
   display: flex;

@@ -178,7 +178,7 @@ test("the chart shows core hours for each day, read with the arrow keys or as a 
   const spoken = plot.locator("[aria-live]");
   await expect(spoken).toHaveText("");
   // By keyboard the last day is read at once.
-  await page.getByLabel("Figure").focus();
+  await page.getByLabel("Figure", { exact: true }).focus();
   while (!(await plot.evaluate((e) => e === document.activeElement))) await page.keyboard.press("Tab");
   await expect(spoken).toHaveText(/28.*: 176$/);
   await expect(plot.locator(".db-tip")).toContainText("176");
@@ -202,7 +202,7 @@ test("the chart shows core hours for each day, read with the arrow keys or as a 
 test("another figure is charted, kept in the address, and an unknown day is not drawn as zero", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");
-  await page.getByLabel("Figure").selectOption({ label: "Cost" });
+  await page.getByLabel("Figure", { exact: true }).selectOption({ label: "Cost" });
   await expect(page).toHaveURL(/\/usage\?measure=cost$/);
   const chart = page.getByRole("region", { name: "Cost per day" });
   await expect(chart.locator("path.bar")).toHaveCount(29);
