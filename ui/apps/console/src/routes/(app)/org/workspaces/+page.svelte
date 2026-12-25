@@ -14,6 +14,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const list = createQuery(() => workspacesQuery());
   $effect(() => getLive()?.watch(WORKSPACE_EVENTS));
@@ -25,20 +26,15 @@
   <title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={list.data ? m.lead({ count: list.data.length }) : undefined} />
   {#if list.isPending}
     <Loading lines={4} />
   {:else if forbidden}
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if list.isError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if list.data.length === 0}
-    <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="layers" />
+    <Empty heading={2} title={m.emptyTitle()} body={m.emptyBody()} icon="layers" />
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
