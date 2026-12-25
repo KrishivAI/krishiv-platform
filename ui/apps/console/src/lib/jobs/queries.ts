@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The Jobs pages' reads: the job list a page at a time.
-import { api, body } from "#lib/api/client.ts";
+import { api, body, ifMatch } from "#lib/api/client.ts";
 import { jobKeys } from "#lib/jobs/keys.ts";
 import type { Attempt, Job, JobFire, JobVersion, Run } from "./model.ts";
 
@@ -136,3 +136,10 @@ export const firePreviewQuery = (ws: string, expression: string, zone: string) =
   retry: false,
   staleTime: 60_000,
 });
+
+/** Deletes a job with its versions and schedules; its runs stay. Refused (409) while a run is active. */
+export async function deleteJob(ws: string, job: Pick<Job, "id" | "version">): Promise<void> {
+  await api.DELETE("/api/v1/w/{ws}/jobs/{job}", {
+    params: { path: { ws, job: job.id }, header: ifMatch(job.version) },
+  });
+}
