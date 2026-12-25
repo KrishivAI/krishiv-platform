@@ -207,6 +207,31 @@ const COPY_WAITS: [Duration; 6] = [
 /// What a read's record says was done.
 const READ_ACTION: &str = "file.download";
 
+/// Why the store gives no URL to read a file with.
+fn url_refusal(error: &StorageError) -> ApiError {
+    match error {
+        StorageError::Unsupported { .. } => ApiError::new(
+            ErrorCode::NotReady,
+            "This install keeps its files in a folder, which gives no download URLs.",
+        )
+        .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
+        .with_hint("Ask the person who runs the install to give it an object store."),
+        StorageError::NoPublicAddress { .. } => ApiError::new(
+            ErrorCode::NotReady,
+            "The public address of this install's object store is not set, so it gives no download URLs.",
+        )
+        .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
+        .with_hint(NO_PUBLIC_ADDRESS_HINT),
+        StorageError::PatternInPath { .. } => ApiError::new(
+            ErrorCode::NotReady,
+            "This install's object store gives no download URL for a path with `*`, `?` or `${` in it.",
+        )
+        .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
+        .with_hint("Move the file to a path without them, then read it there."),
+        e => storage_refusal(e),
+    }
+}
+
 /// What a read answers from.
 struct ToRead {
     file: File,
@@ -453,9 +478,16 @@ impl<B: StorageBackend> Files<B> {
         recorder: &Recorder,
     ) -> Result<FileRead, ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
+        let mut found = self.to_read(caller, workspace_id, volume_id, &path).await?;
+        if found.copy_pending {
+            // A store that gives no URL is refused now, not after the waits below.
+            let staged = Prefix::key(&found.file.head_object).map_err(|e| storage_refusal(&e))?;
+            self.backend
+                .gives_read_urls(&staged)
+                .map_err(|e| url_refusal(&e))?;
+        }
         // The copy worker deletes the staged object once it is copied, which ends a URL of it. So a read right
         // after a commit waits for the copy, with no transaction open, and looks the file up again.
-        let mut found = self.to_read(caller, workspace_id, volume_id, &path).await?;
         for wait in COPY_WAITS {
             if !found.copy_pending {
                 break;
@@ -488,27 +520,7 @@ impl<B: StorageBackend> Files<B> {
             .backend
             .read_url(&request, &key, file_name, MAX_PART_URL_SECS)
             .await
-            .map_err(|e| match e {
-                StorageError::Unsupported { .. } => ApiError::new(
-                    ErrorCode::NotReady,
-                    "This install keeps its files in a folder, which gives no download URLs.",
-                )
-                .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
-                .with_hint("Ask the person who runs the install to give it an object store."),
-                StorageError::NoPublicAddress { .. } => ApiError::new(
-                    ErrorCode::NotReady,
-                    "The public address of this install's object store is not set, so it gives no download URLs.",
-                )
-                .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
-                .with_hint(NO_PUBLIC_ADDRESS_HINT),
-                StorageError::PatternInPath { .. } => ApiError::new(
-                    ErrorCode::NotReady,
-                    "This install's object store gives no download URL for a path with `*`, `?` or `${` in it.",
-                )
-                .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
-                .with_hint("Move the file to a path without them, then read it there."),
-                e => storage_refusal(&e),
-            })?;
+            .map_err(|e| url_refusal(&e))?;
         let of = records::Of {
             volume_id,
             file_id: Some(file.file_id),

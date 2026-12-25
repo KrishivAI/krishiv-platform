@@ -166,6 +166,9 @@ pub struct ObjectStat {
     pub metadata: Vec<(String, String)>,
 }
 
+/// What a store without URLs of its own refuses.
+const NO_READ_URL: &str = "a read URL (the store has no HTTP endpoint)";
+
 /// A store under the platform's storage root. The catalog calls it after its access check; content never passes
 /// through it except the bounded cases of (server-side copies stay inside the store).
 pub trait StorageBackend: Send + Sync {
@@ -326,6 +329,20 @@ pub trait StorageBackend: Send + Sync {
         expires_secs: u32,
     ) -> impl Future<Output = Result<PartUrl, StorageError>> + Send;
 
+    /// Whether [`StorageBackend::read_url`] can give a URL for `key` at all, without cutting a key or sending a request:
+    /// for a caller with something to wait for before it asks for the URL. `Ok` does not promise a URL:
+    /// [`StorageBackend::read_url`] may still refuse the key. A backend that overrides one of the two overrides both.
+    ///
+    /// # Errors
+    /// [`StorageError::Unsupported`] on a store with no URL of its own, this default's answer;
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`].
+    fn gives_read_urls(&self, key: &Prefix) -> Result<(), StorageError> {
+        Err(StorageError::Unsupported {
+            what: NO_READ_URL,
+            key: key.to_string(),
+        })
+    }
+
     /// A pre-signed URL that reads the object at the exact key `key` as a download named `file_name`, signed with a
     /// key cut for `request` (mode `read` on `key` alone) and valid `expires_secs` (at most [`MAX_PART_URL_SECS`]).
     /// The object is not looked for: a key with nothing at it answers the URL's reader `404`.
@@ -341,7 +358,7 @@ pub trait StorageBackend: Send + Sync {
         let _ = (file_name, expires_secs);
         let answer = check_read_url(request, key).and_then(|()| {
             Err(StorageError::Unsupported {
-                what: "a read URL (the store has no HTTP endpoint)",
+                what: NO_READ_URL,
                 key: key.to_string(),
             })
         });
