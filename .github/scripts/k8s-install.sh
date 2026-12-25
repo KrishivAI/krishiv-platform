@@ -128,6 +128,28 @@ esac
 step "the charts"
 helm --kube-context "$context" install krishiv-crds charts/krishiv-crds -n "$ns" --wait
 k wait --for=condition=Established crd/krishivcomputes.compute.krishiv.ai --timeout=60s
+# A stand-in for the engine's definition of KrishivCluster, at the revision the chart asks for: no release of the engine
+# has its chart of definitions yet. This run makes no KrishivCluster, so it says nothing about the real definition.
+revision="$(sed -n '/define "krishiv.clusterCrdRevision"/{n;p;}' charts/krishiv/templates/_helpers.tpl)"
+[ -n "$revision" ] || fail "the chart names no revision for KrishivCluster"
+k apply -f - <<EOF
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: krishivclusters.cluster.krishiv.ai
+  annotations: {krishiv.ai/crd-revision: "$revision"}
+spec:
+  group: cluster.krishiv.ai
+  scope: Namespaced
+  names: {kind: KrishivCluster, plural: krishivclusters, singular: krishivcluster}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
+EOF
+k wait --for=condition=Established crd/krishivclusters.cluster.krishiv.ai --timeout=60s
 # `--wait` holds until platformd's readiness probe (`/readyz`) passes and the operator runs.
 if ! helm --kube-context "$context" install krishiv charts/krishiv -n "$ns" --wait --timeout 4m \
   --set images.tag="$tag" --set installId=install-test --set platformd.consoleUrl=https://console.example \
