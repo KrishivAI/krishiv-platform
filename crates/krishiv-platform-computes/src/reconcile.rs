@@ -678,6 +678,7 @@ mod tests {
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,
+            admin_trust: None,
             created_at: at(0),
             updated_at: at(ended),
         }
@@ -689,6 +690,7 @@ mod tests {
             members,
             asked,
             wanted_engine: None,
+            wanted_trust: None,
             operation: None,
             start_turn: None,
             queued_cause: None,

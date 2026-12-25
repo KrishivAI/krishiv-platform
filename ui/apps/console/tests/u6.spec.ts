@@ -83,7 +83,7 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Home", controls: 21 },
+  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 21 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   ...(ONBOARDING_SERVED
     ? [

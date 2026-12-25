@@ -214,7 +214,8 @@ pub trait StorageBackend: Send + Sync {
     /// `sts` a key scoped by lock 1, so not the backend's own; `static` the one configured key ([`KeyGrant::Key`]), the
     /// backend's own, so there only [`check_put_new`] keeps the write in its folder; the folder store no key at all.
     /// Refused with [`StorageError::AlreadyExists`] when the object exists. Cutting the key and writing together take
-    /// at most [`WRITE_TIMEOUT`], then [`StorageError::WriteTimeout`].
+    /// at most [`WRITE_TIMEOUT`], then [`StorageError::KeyTimeout`] while the key is being cut and
+    /// [`StorageError::WriteTimeout`] after it.
     ///
     /// **What a failure leaves** ([`StorageError::write_is_unknown`], for the caller's `refused_commits`): after
     /// `WriteTimeout` and [`StorageError::WriteUnknown`] the object may be there, now or later. After every other
@@ -502,6 +503,41 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
         Err(StorageError::OutsideKey {
             key: key.to_string(),
             prefix: request.prefix.to_string(),
+        })
+    }
+}
+
+/// The shape of a key `put_new_data` writes, on a folder and on S3: `o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>`,
+/// every segment non-empty, `name` one segment not starting with `.` (so no `.` or `..` and no temporary name).
+/// platformd's `managed::data_key` builds the same shape with UUID segments; change the two together.
+fn check_put_new_data(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "c", catalog, "t", table, "data", name]
+            if [org, ws, catalog, table, name].iter().all(|s| !s.is_empty())
+                && !name.starts_with('.')
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one data file of a catalog table, o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>",
+        })
+    }
+}
+
+/// The shape of a key `put_staged_events` writes, on a folder and on S3: a file directly under
+/// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), its name not starting with `.`.
+fn check_staged_events(key: &Prefix) -> Result<(), StorageError> {
+    let name = key.as_str().strip_prefix(crate::EVENT_STAGING_PREFIX);
+    if name.is_some_and(|n| !n.is_empty() && !n.contains('/') && !n.starts_with('.')) {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one file of staged events, system/product_events/_staging/<name>",
         })
     }
 }
