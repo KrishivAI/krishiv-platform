@@ -2970,6 +2970,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's setup steps in the workspace, each computed on read from the install's records, and the workspace's sample. No route sets a step. */
+        get: operations["get_onboarding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/onboarding:dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hides the setup page for the caller in the workspace. Sets no step. */
+        post: operations["dismiss_onboarding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/onboarding:restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shows the caller the setup page again: undoes `:dismiss`. */
+        post: operations["restore_onboarding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/operations/{op}": {
         parameters: {
             query?: never;
@@ -7864,6 +7915,42 @@ export interface components {
          * @enum {string}
          */
         OnNoData: "no_data" | "ok" | "triggered";
+        /** @description The answer of `GET /api/v1/w/{ws}/onboarding`. */
+        Onboarding: {
+            /** @description The caller hid the page (`:dismiss`). */
+            dismissed: boolean;
+            /** @description The workspace's sample. */
+            sample: components["schemas"]["OnboardingSample"];
+            /** @description The five steps in the page's order. */
+            steps: components["schemas"]["OnboardingStep"][];
+            /** @description The workspace (`ws_...`). */
+            workspace_id: string;
+        };
+        /** @description The workspace's sample. */
+        OnboardingSample: {
+            /** @description The install's operation id while one runs or after it failed. */
+            operation: string | null;
+            /** @description Where it stands. */
+            state: components["schemas"]["OnboardingSampleState"];
+        };
+        /** @description Where the workspace's sample stands. */
+        OnboardingSampleState: ("absent" | "installing" | "installed" | "failed") | string;
+        /** @description One setup step. */
+        OnboardingStep: {
+            /**
+             * Format: date-time
+             * @description When it was done (RFC 3339); null while it is not.
+             */
+            at: string | null;
+            /** @description Whether it is done. */
+            done: boolean;
+            /** @description The record the step reads (for people, not parsed). */
+            from: string;
+            /** @description Its name. */
+            step: components["schemas"]["OnboardingStepName"];
+        };
+        /** @description A setup step's name. */
+        OnboardingStepName: ("installed" | "organization" | "mcp_connected" | "data_connected" | "first_query") | string;
         /** @description A one-use code shown once to the admin: an invitation or a reset. */
         OneUseCode: {
             /** @description The code, shown once. */
@@ -20993,6 +21080,120 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_onboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's setup steps. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Onboarding"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    dismiss_onboarding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hidden; also when it already was. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    restore_onboarding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shown; also when it already was. */
             204: {
                 headers: {
                     /** @description The request's support id. */

@@ -2086,6 +2086,33 @@ class OidcProviderPatch(TypedDict):
     owns_email_domains: NotRequired[bool]
 
 
+class Onboarding(TypedDict):
+    """The answer of `GET /api/v1/w/{ws}/onboarding`."""
+
+    dismissed: Required[bool]
+    sample: Required["OnboardingSample"]
+    steps: Required[list["OnboardingStep"]]
+    workspace_id: Required[str]
+
+
+class OnboardingSample(TypedDict):
+    """The workspace's sample."""
+
+    operation: Required[Union[str, None]]
+    state: Required["OnboardingSampleState"]
+
+
+OnboardingStep = TypedDict(
+    "OnboardingStep",
+    {
+        "at": "Required[Union[str, None]]",
+        "done": "Required[bool]",
+        "from": "Required[str]",
+        "step": "Required[\"OnboardingStepName\"]",
+    },
+)
+
+
 class OneUseCode(TypedDict):
     """A one-use code shown once to the admin: an invitation or a reset."""
 
@@ -3489,6 +3516,10 @@ OidcProviderId: TypeAlias = str
 
 OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
+OnboardingSampleState: TypeAlias = Union[Literal["absent", "installing", "installed", "failed"], str]
+
+OnboardingStepName: TypeAlias = Union[Literal["installed", "organization", "mcp_connected", "data_connected", "first_query"], str]
+
 OperationId: TypeAlias = str
 
 OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
@@ -3865,6 +3896,11 @@ __all__ = [
     "OidcProviderId",
     "OidcProviderPatch",
     "OnNoData",
+    "Onboarding",
+    "OnboardingSample",
+    "OnboardingSampleState",
+    "OnboardingStep",
+    "OnboardingStepName",
     "OneUseCode",
     "Operation",
     "OperationId",
@@ -4147,6 +4183,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
+    "dismiss_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:dismiss"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -4188,6 +4225,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
+    "get_onboarding": ("GET", "/api/v1/w/{ws}/onboarding"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
@@ -4327,6 +4365,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),
+    "restore_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),

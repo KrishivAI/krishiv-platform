@@ -35,7 +35,7 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_outbound::{OutboundError, Resolve, Rules};
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
-use krishiv_platform_store::{Store, StoreError, TenantTx, outbox};
+use krishiv_platform_store::{Store, StoreError, TenantTx, onboarding, outbox};
 use krishiv_platform_types::names::resource_name_key;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId, Secret,
@@ -458,6 +458,12 @@ fn events_of(events: &[String]) -> Result<Vec<String>, ApiError> {
         return Err(bad_field(
             "events",
             "takes 1 to 100 event types, each as `compute.state`",
+        ));
+    }
+    if kept.iter().any(|e| *e == onboarding::CHANGED) {
+        return Err(bad_field(
+            "events",
+            "cannot take `onboarding.changed`: it carries one person's own setup steps",
         ));
     }
     Ok(kept.into_iter().cloned().collect())

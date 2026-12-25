@@ -10671,13 +10671,13 @@
     },
     "/api/v1/w/{ws}/onboarding": {
       "get": {
-        "operationId": "wsOnboarding",
-        "summary": "The caller's onboarding steps in the workspace, each computed on read from the install's records (AO1-2). No route sets a step. Not yet routed (AO1-2): the shape is section 3a's.",
-        "description": "Live: a change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{\"type\": \"onboarding\", \"id\": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.",
+        "operationId": "get_onboarding",
+        "description": "A change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{\"type\": \"onboarding\", \"id\": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id or its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
@@ -10686,14 +10686,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Onboarding"
                 }
               }
-            }
+            },
+            "description": "The caller's setup steps."
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -10705,17 +10705,22 @@
               }
             }
           }
+        },
+        "summary": "The caller's setup steps in the workspace, each computed on read from the install's records, and the workspace's sample. No route sets a step.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
     "/api/v1/w/{ws}/onboarding:dismiss": {
       "post": {
-        "operationId": "wsOnboardingDismiss",
-        "summary": "Hides the page for the caller (member preference onboarding.dismissed); sets no step. Not yet routed (AO1-2).",
+        "operationId": "dismiss_onboarding",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id or its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
@@ -10724,7 +10729,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Done, no body."
+            "description": "Hidden; also when it already was."
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -10736,17 +10741,22 @@
               }
             }
           }
+        },
+        "summary": "Hides the setup page for the caller in the workspace. Sets no step.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
     "/api/v1/w/{ws}/onboarding:restore": {
       "post": {
-        "operationId": "wsOnboardingRestore",
-        "summary": "Undoes :dismiss. Not yet routed (AO1-2).",
+        "operationId": "restore_onboarding",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id or its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
@@ -10755,7 +10765,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Done, no body."
+            "description": "Shown; also when it already was."
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -10767,6 +10777,11 @@
               }
             }
           }
+        },
+        "summary": "Shows the caller the setup page again: undoes `:dismiss`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
@@ -28579,58 +28594,79 @@
         }
       },
       "OnboardingStep": {
+        "description": "One setup step.",
         "type": "object",
-        "required": ["step", "done", "at"],
+        "required": ["step", "done", "at", "from"],
         "properties": {
           "step": {
-            "type": "string",
-            "enum": ["installed", "organization", "mcp_connected", "data_connected", "first_query"]
+            "$ref": "#/components/schemas/OnboardingStepName",
+            "description": "Its name."
           },
           "done": {
+            "description": "Whether it is done.",
             "type": "boolean"
           },
           "at": {
+            "description": "When it was done (RFC 3339); null while it is not.",
             "type": ["string", "null"],
-            "format": "date-time",
-            "description": "When the step was done; null while it is not."
+            "format": "date-time"
           },
           "from": {
-            "type": "string",
-            "description": "The record the step reads (for people, not parsed)."
+            "description": "The record the step reads (for people, not parsed).",
+            "type": "string"
           }
         }
       },
+      "OnboardingStepName": {
+        "description": "A setup step's name.",
+        "type": "string",
+        "enum": ["installed", "organization", "mcp_connected", "data_connected", "first_query"],
+        "x-krishiv-open": true
+      },
+      "OnboardingSample": {
+        "description": "The workspace's sample.",
+        "type": "object",
+        "required": ["state", "operation"],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/OnboardingSampleState",
+            "description": "Where it stands."
+          },
+          "operation": {
+            "description": "The install's operation id while one runs or after it failed.",
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "OnboardingSampleState": {
+        "description": "Where the workspace's sample stands.",
+        "type": "string",
+        "enum": ["absent", "installing", "installed", "failed"],
+        "x-krishiv-open": true
+      },
       "Onboarding": {
+        "description": "The answer of `GET /api/v1/w/{ws}/onboarding`.",
         "type": "object",
         "required": ["workspace_id", "steps", "sample", "dismissed"],
         "properties": {
           "workspace_id": {
+            "description": "The workspace (`ws_...`).",
             "type": "string"
           },
           "steps": {
+            "description": "The five steps in the page's order.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OnboardingStep"
-            },
-            "description": "The five steps in the page's order."
-          },
-          "sample": {
-            "type": "object",
-            "required": ["state", "operation"],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": ["absent", "installing", "installed", "failed"]
-              },
-              "operation": {
-                "type": ["string", "null"],
-                "description": "The install's operation id while one runs or after it failed."
-              }
             }
           },
+          "sample": {
+            "$ref": "#/components/schemas/OnboardingSample",
+            "description": "The workspace's sample."
+          },
           "dismissed": {
-            "type": "boolean",
-            "description": "The caller hid the page (:dismiss)."
+            "description": "The caller hid the page (`:dismiss`).",
+            "type": "boolean"
           }
         }
       },
