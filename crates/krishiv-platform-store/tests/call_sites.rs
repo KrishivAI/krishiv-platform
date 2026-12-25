@@ -52,6 +52,29 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/trigger.rs",
         "AssertSqlSafe",
     ),
+    // Who may read a watched volume: the dynamic texts join a constant and a constant.
+    ("crates/platformd/src/job_volumes.rs", "AssertSqlSafe"),
+    // The jobs event triggers: the search for triggers with an event to read, over every organization. The
+    // dynamic texts join constants only.
+    (
+        "crates/krishiv-platform-jobs/src/feed.rs",
+        ".cross_organization()",
+    ),
+    ("crates/krishiv-platform-jobs/src/feed.rs", "AssertSqlSafe"),
+    // The jobs backfill pass finds the unfinished backfills of every organization and advances each under its
+    // tenant's settings.
+    (
+        "crates/krishiv-platform-jobs/src/backfill/advance.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/backfill/advance.rs",
+        "AssertSqlSafe",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/backfill.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs Dispatch loop finds the ready attempts of every organization with no
     // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
     (

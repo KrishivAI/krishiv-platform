@@ -1764,6 +1764,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/backfills/{backfill}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One backfill. */
+        get: operations["get_backfill"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/backfills/{backfill}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged. */
+        post: operations["cancel_backfill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/branches": {
         parameters: {
             query?: never;
@@ -2657,6 +2691,23 @@ export interface paths {
         patch: operations["update_job"];
         trace?: never;
     };
+    "/api/v1/w/{ws}/jobs/{job}/backfills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The job's backfills, newest first. */
+        get: operations["list_backfills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/jobs/{job}/versions": {
         parameters: {
             query?: never;
@@ -2668,6 +2719,23 @@ export interface paths {
         get: operations["list_job_versions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/jobs/{job}:backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start. */
+        post: operations["backfill_job"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3352,7 +3420,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`. */
+        /** The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`, `backfill` (a `bf_…` id). */
         get: operations["list_runs"];
         put?: never;
         post?: never;
@@ -4837,6 +4905,114 @@ export interface components {
             /** @description The next page's token, or null on the last page. */
             next_page_token?: string | null;
         };
+        /** @description One backfill. */
+        Backfill: {
+            /**
+             * Format: date-time
+             * @description When it was accepted.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The instant it stops before.
+             */
+            end: string;
+            /**
+             * Format: date-time
+             * @description When it ended.
+             */
+            ended_at?: string;
+            /** @description Its id (`bf_...`). */
+            id: string;
+            /** @description The job. */
+            job_id: string;
+            /**
+             * Format: int32
+             * @description Runs at once.
+             */
+            max_concurrency: number;
+            /** @description The operation that follows it. */
+            operation_id: string;
+            /** @description Its runs. */
+            runs: components["schemas"]["BackfillRuns"];
+            /** @description Whether succeeded steps were left out. */
+            skip_succeeded: boolean;
+            /**
+             * Format: date-time
+             * @description The first instant.
+             */
+            start: string;
+            /**
+             * Format: date-time
+             * @description When its first run was made.
+             */
+            started_at?: string;
+            /** @description `creating`, `running`, `stopping`, `stopped`, `finished` or `unknown`. */
+            state: string;
+            /** @description How long one step is. */
+            step: string;
+            /**
+             * Format: int32
+             * @description How many were.
+             */
+            succeeded_steps: number;
+            /** @description The zone the steps are cut in. */
+            time_zone: string;
+        };
+        /** @description A guess at a backfill's duration. */
+        BackfillEstimate: {
+            /** @description The succeeded runs the median comes from. */
+            basis_runs: number;
+            /**
+             * Format: int64
+             * @description The median run time times the runs, over the concurrency.
+             */
+            duration_seconds: number;
+        };
+        /** @description What a dry run answers. */
+        BackfillPlan: {
+            estimate: components["schemas"]["BackfillEstimate"] | null;
+            /** @description `used`, `no_cron` or `skipped_too_many_fires`. */
+            fire_match: string;
+            /** @description The runs that would start. */
+            runs: number;
+            /** @description The steps of the range. */
+            steps_total: number;
+            /** @description Steps the job's cron would not have fired in; they are not left out. */
+            steps_without_fire: number | null;
+            /** @description Where they start, the first 1,000. */
+            succeeded_step_starts: string[];
+            /** @description Steps that already succeeded and would be left out. */
+            succeeded_steps: number;
+        };
+        /** @description The runs a backfill has made, by where they are. */
+        BackfillRuns: {
+            /**
+             * Format: int64
+             * @description Cancelled or skipped.
+             */
+            cancelled: number;
+            /**
+             * Format: int64
+             * @description Ended badly.
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Not started yet.
+             */
+            queued: number;
+            /**
+             * Format: int64
+             * @description Started, not over.
+             */
+            running: number;
+            /**
+             * Format: int64
+             * @description Ended well.
+             */
+            succeeded: number;
+        };
         /** @description The console's events. */
         BeaconBatch: {
             /** @description At most 100. */
@@ -5088,6 +5264,11 @@ export interface components {
         };
         /** @description The unit of a budget's amounts. */
         BudgetUnit: ("core_hours" | "cost") | string;
+        /** @description What `POST /backfills/{backfill}:cancel` takes. */
+        CancelBackfill: {
+            /** @description Cancel the running runs too. */
+            force?: boolean;
+        };
         /** @description What the caller may do in a workspace. */
         CapabilityReport: {
             /** @description The console pages that are not, with the reason. */
@@ -8899,7 +9080,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "report token" | "tag policy") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "report token" | "backfill" | "tag policy") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
@@ -9032,6 +9213,7 @@ export interface components {
             state: string;
             /** @description What started it ([`crate::model::TriggerKind`]). */
             trigger_kind: string;
+            trigger_ref?: components["schemas"]["TriggerRef"] | null;
             /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
             wait_reason?: string | null;
         };
@@ -9410,6 +9592,30 @@ export interface components {
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
         /** @description As whom somebody suspends or resumes an agent. An organization admin who also owns it acts as an admin. */
         Standing: ("owner" | "org_admin") | string;
+        /** @description What `POST /jobs/{job}:backfill` takes. */
+        StartBackfill: {
+            /** @description Only say what would start. */
+            dry_run?: boolean;
+            /**
+             * Format: date-time
+             * @description The instant it stops before (RFC 3339).
+             */
+            end: string | null;
+            /**
+             * Format: int32
+             * @description Runs at once, 1 to 50; 2 when absent.
+             */
+            max_concurrency?: number;
+            /** @description Leave out the steps that already succeeded. */
+            skip_succeeded?: boolean;
+            /**
+             * Format: date-time
+             * @description The first instant (RFC 3339).
+             */
+            start: string | null;
+            /** @description How long one step is: `<n>d`, `<n>h` or `<n>m`, at least a minute. `1d` when absent. */
+            step?: string;
+        };
         /** @description A statement as the routes answer it. */
         StatementBody: {
             /** @description The compute's name. */
@@ -9841,6 +10047,31 @@ export interface components {
         TransferAgent: {
             /** @description The new owner. */
             owner: components["schemas"]["AgentOwner"];
+        };
+        /**
+         * @description What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
+         *     started joined it.
+         */
+        TriggerRef: {
+            /** @description The time before which events were removed unread (a `skipped` run with the reason `events_removed`). */
+            before?: string | null;
+            /**
+             * Format: int64
+             * @description How many files arrived.
+             */
+            file_count?: number;
+            /**
+             * @description The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page
+             *     names them, to who may read the volume.
+             */
+            files?: string[];
+            /**
+             * Format: int64
+             * @description How many more runs or files there were.
+             */
+            more: number;
+            /** @description `run_…`, at most 100, in the order they ended. */
+            runs: string[];
         };
         /** @description Who issues the outside token. */
         TrustProvider: ("github" | "gitlab" | "kubernetes") | string;
@@ -16182,6 +16413,91 @@ export interface operations {
             };
         };
     };
+    get_backfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                backfill: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backfill */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backfill"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_backfill: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                backfill: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelBackfill"];
+            };
+        };
+        responses: {
+            /** @description The backfill */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backfill"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_branches: {
         parameters: {
             query?: {
@@ -19824,6 +20140,54 @@ export interface operations {
             };
         };
     };
+    list_backfills: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of backfills */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Backfill"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_job_versions: {
         parameters: {
             query?: {
@@ -19857,6 +20221,64 @@ export interface operations {
                         /** @description The token for the next page; absent on the last. */
                         next_page_token?: components["schemas"]["PageToken"];
                     };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    backfill_job: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBackfill"];
+            };
+        };
+        responses: {
+            /** @description What a dry run found */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillPlan"];
+                };
+            };
+            /** @description The operation that follows the backfill */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -22158,10 +22580,12 @@ export interface operations {
                 page_token?: string;
                 /** @description Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id. */
                 job?: string;
+                /** @description Only this backfill's runs: `bf_…`. */
+                backfill?: string;
                 /** @description Only runs in this state. */
                 state?: "queued" | "waiting" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
                 /** @description Only runs this kind of trigger started. */
-                trigger?: "cron" | "manual";
+                trigger?: "cron" | "manual" | "job_finished" | "file_arrived" | "backfill";
             };
             header?: never;
             path: {

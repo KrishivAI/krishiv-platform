@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -17,16 +19,27 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::openapi::{Surface, document_text};
 use krishiv_platform_api::page::encode;
+use krishiv_platform_api::placement::{
+    ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, PlacementRequest, ReleaseFuture,
+};
+use krishiv_platform_api::volumes::{NoVolumes, VolumeFuture, VolumeReader, WatchedVolume};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::OWNED_KINDS;
+use krishiv_platform_jobs::backfill::{self, backfill_entries, mount_backfills};
+use krishiv_platform_jobs::feed::FeedHold;
 use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
+use krishiv_platform_jobs::loops::{Loops, Periods, Report};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
+use krishiv_platform_jobs::trigger;
+use krishiv_platform_store::outbox::Hold as _;
+use krishiv_platform_store::outbox::relay::Relay;
+use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::owned;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PersonId, PlatformId, RunId, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId, RunId, VolumeId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -121,7 +134,7 @@ fn app(
     caller: &Caller,
     holds: &'static [&'static str],
 ) -> Result<Router, Box<dyn Error>> {
-    app_with(f, caller, holds, None)
+    app_with(f, caller, holds, None, Arc::new(NoVolumes))
 }
 
 /// [`app`], with the idempotency cache in front of the routes when `keys` is given.
@@ -130,10 +143,12 @@ fn app_with(
     caller: &Caller,
     holds: &'static [&'static str],
     keys: Option<Idempotency>,
+    volumes: Arc<dyn VolumeReader>,
 ) -> Result<Router, Box<dyn Error>> {
     let mut entries = job_entries();
     entries.extend(run_entries());
     entries.extend(fire_entries());
+    entries.extend(backfill_entries());
     let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
@@ -148,8 +163,10 @@ fn app_with(
         Arc::new(Holds(holds)),
         Arc::clone(&f.metrics),
     )
-    .rates(f.rates.clone());
+    .rates(f.rates.clone())
+    .with_volumes(volumes);
     let router = mount_fires(mount_runs(mount_jobs(router, &jobs)?, &jobs)?, &jobs)?;
+    let router = mount_backfills(router, &jobs)?;
     Ok(router.finish((), FrameConfig::default())?)
 }
 
@@ -304,6 +321,12 @@ async fn a_bad_definition_a_cycle_and_another_run_as_are_refused() -> Result<(),
     );
     let pointer = r.body.to_string();
     assert!(pointer.contains("/definition/tasks/0"), "{pointer}");
+
+    // A trigger kind this build cannot run is refused, not saved to never start.
+    let mut event = sql_job("e");
+    event["definition"]["triggers"] = json!([{ "kind": "webhook" }]);
+    let r = send(&app, "POST", &jobs, Some(event), None).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
 
     let mut run_as = sql_job("d");
     run_as["run_as"] = json!(PersonId::from_uuid(f.other.principal_id).to_string());
@@ -1547,6 +1570,7 @@ fn the_documents_name_every_query_parameter() -> Result<(), Box<dyn Error>> {
             "get /jobs/fires/preview count integer",
             "get /jobs/fires/preview expression! string",
             "get /jobs/fires/preview time_zone! string",
+            "get /runs backfill string",
             "get /runs job string",
             "get /runs state string",
             "get /runs trigger string",
@@ -1633,7 +1657,7 @@ async fn a_repeat_is_the_cached_answer_first_and_the_run_it_made_after()
     let f = fixture().await?;
     let clock = Arc::new(ManualClock::at(jiff::Timestamp::now()));
     let keys = Idempotency::new(f.db.store.clone(), clock);
-    let owner = app_with(&f, &f.owner, &[], Some(keys))?;
+    let owner = app_with(&f, &f.owner, &[], Some(keys), Arc::new(NoVolumes))?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     created(&owner, &jobs, sql_job("Nightly")).await?;
     let uri = format!("{jobs}/nightly:run");
@@ -1898,6 +1922,154 @@ async fn a_refused_change_leaves_a_denied_record_that_names_its_object()
     Ok(())
 }
 
+/// A job that runs after `upstream`, when a run of it ends in one of `states`.
+fn after(name: &str, upstream: &str, states: &[&str]) -> Value {
+    let mut job = sql_job(name);
+    job["definition"]["triggers"] =
+        json!([{"kind": "job_finished", "job": upstream, "states": states}]);
+    job
+}
+
+/// Ends a new run of the job `nightly` as `cancelled`, and gives its event a position.
+async fn nightly_ends(
+    app: &Router,
+    f: &Fixture,
+    relay: &mut Relay,
+) -> Result<String, Box<dyn Error>> {
+    let run = new_run(app, &format!("/api/v1/w/{}/jobs", f.ws)).await?;
+    let cancel = format!("/api/v1/w/{}/runs/{run}:cancel", f.ws);
+    let ended = send(app, "POST", &cancel, None, None).await?;
+    assert!(ended.status.is_success(), "{} {}", ended.status, ended.body);
+    relay.pass().await?;
+    Ok(run)
+}
+
+fn relay(f: &Fixture) -> Relay {
+    Relay::new(f.db.store.clone(), Arc::new(SystemClock), Uuid::new_v4())
+}
+
+async fn trigger_pass(f: &Fixture) -> Result<trigger::Pass, Box<dyn Error>> {
+    Ok(trigger::pass(&f.db.store, &f.metrics, jiff::Timestamp::now()).await?)
+}
+
+/// The text column of `sql`'s rows in the workspace.
+async fn texts(f: &Fixture, sql: &'static str) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let rows = sqlx::query_scalar(sql).fetch_all(&mut *tx).await?;
+    tx.rollback().await?;
+    Ok(rows)
+}
+
+async fn exec(f: &Fixture, sql: &'static str) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query(sql).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The runs events started, oldest first: the state, the overlap outcome and how many ended runs each names.
+const FOLLOWING: &str = "SELECT concat_ws(' ', job_name, state, overlap_outcome, \
+                                jsonb_array_length(trigger_ref->'runs')) \
+                         FROM runs WHERE trigger_kind = 'job_finished' ORDER BY id";
+
+#[tokio::test]
+async fn an_ended_run_starts_the_job_that_follows_it_once() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    created(
+        &owner,
+        &jobs,
+        after("report", "nightly", &["failed", "cancelled"]),
+    )
+    .await?;
+    created(
+        &owner,
+        &jobs,
+        after("other states", "nightly", &["succeeded"]),
+    )
+    .await?;
+
+    let ended = nightly_ends(&owner, &f, &mut relay).await?;
+    let (one, two) = tokio::join!(trigger_pass(&f), trigger_pass(&f));
+    let (one, two) = (one?, two?);
+    assert!(
+        one.failed.is_empty() && two.failed.is_empty(),
+        "{one:?} {two:?}"
+    );
+    assert_eq!(one.fired.len() + two.fired.len(), 1, "{one:?} {two:?}");
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    assert_eq!(
+        texts(
+            &f,
+            "SELECT concat_ws(' ', trigger_ref->'runs'->>0, fire_time, \
+                    (SELECT count(*) FROM task_attempts a WHERE a.run_id = r.id)) \
+             FROM runs r WHERE trigger_kind = 'job_finished'"
+        )
+        .await?,
+        [format!("{ended} 1")]
+    );
+
+    let uri = format!("/api/v1/w/{}/runs?trigger=job_finished", f.ws);
+    let listed = send(&owner, "GET", &uri, None, None).await?.body;
+    assert_eq!(
+        listed["items"][0]["trigger_ref"],
+        json!({"runs": [ended], "more": 0}),
+        "{listed}"
+    );
+    // A shape this release does not know reads as absent, and the list still answers.
+    exec(
+        &f,
+        "UPDATE runs SET trigger_ref = jsonb_build_object('v', 2, 'was', trigger_ref) WHERE trigger_ref IS NOT NULL",
+    )
+    .await?;
+    let listed = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(
+        listed.body["items"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        listed.body
+    );
+    assert_eq!(listed.body["items"][0]["trigger_ref"], Value::Null);
+    exec(
+        &f,
+        "UPDATE runs SET trigger_ref = trigger_ref->'was' WHERE trigger_ref IS NOT NULL",
+    )
+    .await?;
+
+    // The run has not started: what ends now joins it, also two runs at once.
+    nightly_ends(&owner, &f, &mut relay).await?;
+    nightly_ends(&owner, &f, &mut relay).await?;
+    trigger_pass(&f).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 3"]);
+    let timeline = "SELECT concat_ws(' ', e.seq, e.kind, jsonb_array_length(e.detail->'trigger_ref'->'runs')) \
+                    FROM job_run_events e JOIN runs r ON r.id = e.run_id \
+                    WHERE r.trigger_kind = 'job_finished' ORDER BY e.run_id, e.seq";
+    assert_eq!(
+        texts(&f, timeline).await?,
+        ["1 run.state 1", "2 run.joined 2"]
+    );
+
+    // It runs: the next end starts a run that waits for it, and the one after joins that.
+    exec(
+        &f,
+        "UPDATE runs SET state = 'running' WHERE trigger_kind = 'job_finished'",
+    )
+    .await?;
+    for _ in 0..2 {
+        nightly_ends(&owner, &f, &mut relay).await?;
+        trigger_pass(&f).await?;
+    }
+    let want = ["report running 3", "report queued queued 2"];
+    assert_eq!(texts(&f, FOLLOWING).await?, want);
+    assert!(trigger_pass(&f).await?.fired.is_empty());
+    assert_eq!(texts(&f, FOLLOWING).await?, want);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_name_is_looked_up_by_its_normalised_key_and_a_nul_names_no_job()
 -> Result<(), Box<dyn Error>> {
@@ -2013,6 +2185,133 @@ async fn correct(
 }
 
 #[tokio::test]
+async fn an_edit_loses_no_event_and_a_pause_takes_none() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    let report = created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let uri = format!("{jobs}/report");
+    let ids = "SELECT id::text FROM job_triggers WHERE kind = 'job_finished'";
+    let id = texts(&f, ids).await?;
+
+    nightly_ends(&owner, &f, &mut relay).await?;
+    let mut change = after("report", "nightly", &["cancelled", "failed"]);
+    change.as_object_mut().ok_or("an object")?.remove("name");
+    let tag = format!("\"{}\"", report["version"]);
+    let r = send(&owner, "PATCH", &uri, Some(change), Some(&tag)).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, ids).await?, id, "the trigger keeps its row");
+    trigger_pass(&f).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    exec(&f, "DELETE FROM runs WHERE trigger_kind = 'job_finished'").await?;
+
+    for (action, runs) in [("pause", 0), ("resume", 0)] {
+        let r = send(&owner, "POST", &format!("{uri}:{action}"), None, None).await?;
+        assert!(r.status.is_success(), "{action}: {} {}", r.status, r.body);
+        if action == "pause" {
+            nightly_ends(&owner, &f, &mut relay).await?;
+        }
+        trigger_pass(&f).await?;
+        assert_eq!(texts(&f, FOLLOWING).await?.len(), runs, "{action}");
+    }
+    nightly_ends(&owner, &f, &mut relay).await?;
+    trigger_pass(&f).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    Ok(())
+}
+
+/// The trigger that follows a job: its id, the job it follows and its place.
+const FOLLOWS: &str = "SELECT concat_ws(' ', id, upstream_job_id, feed_position) FROM job_triggers \
+                       WHERE kind = 'job_finished'";
+
+#[tokio::test]
+async fn a_trigger_follows_its_job_after_a_rename_whoever_edits_the_rest()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let first = created(&owner, &jobs, sql_job("nightly")).await?;
+    let report = created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let follows = texts(&f, FOLLOWS).await?;
+    let save = async |definition: &Value, version: u32| {
+        let uri = format!("{jobs}/report");
+        let body = json!({ "definition": definition });
+        let tag = format!("\"{version}\"");
+        send(&owner, "PATCH", &uri, Some(body), Some(&tag)).await
+    };
+    let rename = json!({"name": "nightly_v1"});
+    let r = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/nightly"),
+        Some(rename),
+        Some("\"1\""),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Nobody has the name now; then another job has it.
+    let mut definition = report["definition"].clone();
+    definition["timeout_seconds"] = json!(600);
+    let r = save(&definition, 1).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, FOLLOWS).await?, follows);
+    let second = created(&owner, &jobs, sql_job("nightly")).await?;
+    definition["timeout_seconds"] = json!(700);
+    let r = save(&definition, 2).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, FOLLOWS).await?, follows);
+
+    // Who may change the job but not read the followed one changes the rest of it.
+    exec(
+        &f,
+        "UPDATE jobs SET owner_principal = gen_random_uuid() WHERE name = 'nightly_v1'",
+    )
+    .await?;
+    definition["timeout_seconds"] = json!(800);
+    let r = save(&definition, 3).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, FOLLOWS).await?, follows);
+
+    // A `job` that changed is looked up, and so is the name of a job that was deleted.
+    definition["triggers"][0]["job"] = second["id"].clone();
+    let r = save(&definition, 4).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let upstream = "SELECT upstream_job_id::text FROM job_triggers WHERE kind = 'job_finished'";
+    let id_of = "SELECT id::text FROM jobs WHERE name = 'nightly'";
+    assert_ne!(first["id"], second["id"]);
+    assert_eq!(texts(&f, upstream).await?, texts(&f, id_of).await?);
+    let deleted = send(
+        &owner,
+        "DELETE",
+        &format!("{jobs}/nightly"),
+        None,
+        Some("\"1\""),
+    )
+    .await?;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    let r = save(&definition, 5).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_DEFINITION_INVALID");
+    Ok(())
+}
+
+/// What the outbox's removal does when it has passed every event there is.
+async fn events_removed(f: &Fixture) -> Result<(), Box<dyn Error>> {
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::raw_sql(
+        "UPDATE outbox_floor SET (removed_through, removing_through) = \
+             (SELECT max(position), max(position) FROM outbox); \
+         DELETE FROM outbox WHERE position IS NOT NULL",
+    )
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_shows_the_cost_of_its_own_compute_and_of_its_queries_elsewhere()
 -> Result<(), Box<dyn Error>> {
     let mut f = fixture().await?;
@@ -2070,5 +2369,1237 @@ async fn a_run_shows_the_cost_of_its_own_compute_and_of_its_queries_elsewhere()
     charge(&f, &own, "XL", 1, true, None).await?;
     let unknown = send(&owner, "GET", &one, None, None).await?;
     assert_eq!(unknown.body["cost"], Value::Null, "{}", unknown.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn events_removed_before_they_were_read_leave_one_skipped_run() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    created(&owner, &jobs, after("quiet", "nightly", &["succeeded"])).await?;
+    let runs = "SELECT concat_ws(' ', job_name, state, skip_reason, trigger_ref->'runs') \
+                FROM runs WHERE trigger_kind = 'job_finished' ORDER BY id";
+
+    // An event that was read and then removed was not missed.
+    let read = nightly_ends(&owner, &f, &mut relay).await?;
+    trigger_pass(&f).await?;
+    events_removed(&f).await?;
+    let pass = trigger_pass(&f).await?;
+    assert!(pass.fired.is_empty() && pass.failed.is_empty(), "{pass:?}");
+    let mut want = vec![format!("report queued [\"{read}\"]")];
+    assert_eq!(texts(&f, runs).await?, want);
+    exec(
+        &f,
+        "UPDATE runs SET state = 'running' WHERE trigger_kind = 'job_finished'",
+    )
+    .await?;
+    want[0] = format!("report running [\"{read}\"]");
+
+    // Two that were not: one run names both, and the one still there starts its own.
+    let lost = [
+        nightly_ends(&owner, &f, &mut relay).await?,
+        nightly_ends(&owner, &f, &mut relay).await?,
+    ];
+    events_removed(&f).await?;
+    let kept = nightly_ends(&owner, &f, &mut relay).await?;
+    let pass = trigger_pass(&f).await?;
+    assert!(pass.failed.is_empty(), "{pass:?}");
+    assert_eq!(pass.fired.len(), 1, "the quiet trigger missed nothing");
+    assert_eq!(pass.fired[0].1.missed, 1);
+    want.push(format!(
+        "report skipped missed_window [\"{}\", \"{}\"]",
+        lost[0], lost[1]
+    ));
+    want.push(format!("report queued [\"{kept}\"]"));
+    assert_eq!(texts(&f, runs).await?, want);
+
+    assert!(trigger_pass(&f).await?.fired.is_empty());
+    assert_eq!(texts(&f, runs).await?, want);
+    let behind = "SELECT t.id::text FROM job_triggers t, outbox_floor f WHERE t.feed_position < f.removed_through";
+    assert!(texts(&f, behind).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_follows_a_job_the_caller_reads_and_never_itself() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let other = app(&f, &f.other, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("a")).await?;
+    created(&owner, &jobs, after("b", "a", &["succeeded"])).await?;
+    let c = created(&owner, &jobs, after("c", "B", &["succeeded"])).await?;
+    let c = c["id"].as_str().ok_or("an id")?;
+
+    // Absent, and someone else's: the same answer.
+    for (app, upstream) in [(&owner, "nothing"), (&other, "a")] {
+        let r = send(
+            app,
+            "POST",
+            &jobs,
+            Some(after("d", upstream, &["failed"])),
+            None,
+        )
+        .await?;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+        assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_DEFINITION_INVALID");
+        assert_eq!(
+            r.body["error"]["details"][0]["field"],
+            "/definition/triggers/0/job"
+        );
+    }
+    let r = send(
+        &owner,
+        "POST",
+        &jobs,
+        Some(after("d", "d", &["failed"])),
+        None,
+    )
+    .await?;
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_CYCLE", "{}", r.body);
+    // a -> c closes a, b, c.
+    let change = json!({ "definition": after("a", c, &["succeeded"])["definition"] });
+    let r = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/a"),
+        Some(change),
+        Some("\"1\""),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_CYCLE");
+    assert_eq!(count(&f, "jobs").await?, 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_is_held_until_its_run_is_written() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let position = "SELECT feed_position::text FROM job_triggers WHERE kind = 'job_finished'";
+    let before = texts(&f, position).await?;
+    let held = async || -> Result<Option<i64>, Box<dyn Error>> {
+        let mut tx = f.db.store.cross_organization().await?;
+        let held = FeedHold
+            .oldest_needed(&mut tx, jiff::Timestamp::now())
+            .await?;
+        tx.rollback().await?;
+        Ok(held)
+    };
+    assert_eq!(held().await?, None);
+
+    // A fire that fails leaves the event where it is; the next pass takes it.
+    nightly_ends(&owner, &f, &mut relay).await?;
+    exec(
+        &f,
+        "UPDATE jobs SET current_version_id = NULL WHERE name = 'report'",
+    )
+    .await?;
+    let failed = trigger_pass(&f).await?;
+    assert_eq!(
+        (failed.fired.len(), failed.failed.len()),
+        (0, 1),
+        "{failed:?}"
+    );
+    assert_eq!(texts(&f, position).await?, before);
+    assert!(held().await? > before[0].parse().ok());
+    exec(
+        &f,
+        "UPDATE jobs j SET current_version_id = v.id FROM job_versions v WHERE v.job_id = j.id",
+    )
+    .await?;
+    assert_eq!(trigger_pass(&f).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    assert_eq!(held().await?, None);
+
+    // Far behind with nothing for it, the position moves and no run starts.
+    let read = texts(&f, position).await?;
+    exec(
+        &f,
+        "UPDATE job_triggers SET feed_position = -2000, upstream_job_id = gen_random_uuid() \
+         WHERE kind = 'job_finished'",
+    )
+    .await?;
+    assert!(trigger_pass(&f).await?.fired.is_empty());
+    assert!(texts(&f, position).await?[0].parse::<i64>()? >= read[0].parse()?);
+    assert_eq!(texts(&f, FOLLOWING).await?.len(), 1);
+    Ok(())
+}
+
+/// A placement no run of these tests gets to.
+struct NoCompute;
+
+impl ComputePlacement for NoCompute {
+    fn place<'a>(&'a self, _: &'a PlacementRequest) -> PlaceFuture<'a> {
+        Box::pin(std::future::pending())
+    }
+
+    fn held(&self) -> HeldFuture<'_> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn release<'a>(&'a self, _: &'a HeldCompute) -> ReleaseFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Waits until the metric `trigger.lag` is as `wanted`.
+async fn lag_becomes(f: &Fixture, wanted: fn(f64) -> bool) -> Result<(), Box<dyn Error>> {
+    let mut last = None;
+    for _ in 0..1000 {
+        last = f
+            .metrics
+            .render()
+            .lines()
+            .find_map(|l| l.strip_prefix("krishiv_platform_jobs_trigger_lag_seconds "))
+            .map(str::parse)
+            .transpose()?;
+        if last.is_some_and(wanted) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(format!("the lag stays {last:?}").into())
+}
+
+#[tokio::test]
+async fn a_stamped_event_wakes_the_trigger_loop_and_one_not_read_is_its_lag()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let (passed, mut passes) = tokio::sync::mpsc::unbounded_channel();
+    let hour = Duration::from_secs(3600);
+    let loops = Loops {
+        periods: Periods {
+            trigger: hour,
+            dispatch: hour,
+            reaper: Duration::from_millis(50),
+            sweeper: hour,
+        },
+        ..Loops::new(
+            Uuid::new_v4(),
+            f.db.store.clone(),
+            Arc::new(NoCompute),
+            Vec::new(),
+            Arc::new(move |report| {
+                if matches!(report, Report::Trigger(Ok(_))) {
+                    let _ = passed.send(());
+                }
+            }),
+            Arc::clone(&f.metrics),
+        )
+    };
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serving = tokio::spawn(loops.serve(async {
+        let _ = stopped.await;
+    }));
+    // The first tick's pass; the next tick is an hour away.
+    passes.recv().await.ok_or("the loops ended")?;
+    lag_becomes(&f, |s| s == 0.0).await?;
+
+    // Ended, but the relay has given the event no position: it cannot be read, and it is late.
+    let run = new_run(&owner, &jobs).await?;
+    let cancel = format!("/api/v1/w/{}/runs/{run}:cancel", f.ws);
+    let ended = send(&owner, "POST", &cancel, None, None).await?;
+    assert!(ended.status.is_success(), "{} {}", ended.status, ended.body);
+    lag_becomes(&f, |s| s > 0.0).await?;
+    assert!(texts(&f, FOLLOWING).await?.is_empty());
+
+    relay.pass().await?;
+    lag_becomes(&f, |s| s == 0.0).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(30), serving).await??;
+    Ok(())
+}
+
+/// One volume, `/Volumes/c/s/v`, that its asker reads while `open`, except the `barred` principal.
+struct OneVolume {
+    id: Uuid,
+    open: AtomicBool,
+    barred: OnceLock<Uuid>,
+}
+
+impl OneVolume {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            id: Uuid::now_v7(),
+            open: AtomicBool::new(true),
+            barred: OnceLock::new(),
+        })
+    }
+}
+
+impl VolumeReader for OneVolume {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: Uuid,
+        path: &'a str,
+    ) -> VolumeFuture<'a, Option<WatchedVolume>> {
+        let found = path
+            .strip_prefix("/Volumes/c/s/v")
+            .filter(|_| self.open.load(Ordering::SeqCst))
+            .map(|folder| WatchedVolume {
+                volume_id: self.id,
+                prefix: folder.trim_matches('/').to_owned(),
+            });
+        Box::pin(async move { Ok(found) })
+    }
+
+    fn may_read<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _: Uuid,
+        volume_id: Uuid,
+    ) -> VolumeFuture<'a, bool> {
+        let readable = volume_id == self.id
+            && self.open.load(Ordering::SeqCst)
+            && self.barred.get() != Some(&caller.principal_id);
+        Box::pin(async move { Ok(readable) })
+    }
+}
+
+/// The event the volumes' copy worker writes when a file is at its path, with a position.
+async fn written(
+    f: &Fixture,
+    relay: &mut Relay,
+    volume: Uuid,
+    path: &str,
+) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let volume = VolumeId::from_uuid(volume).to_string();
+    let event = NewEvent {
+        id: Uuid::now_v7(),
+        kind: "file.written".to_owned(),
+        workspace_id: Some(f.workspace),
+        subject_type: "file".to_owned(),
+        subject_id: Uuid::now_v7(),
+        seq: 1,
+        actor: "{}".to_owned(),
+        data: json!({ "volume_id": volume, "path": path, "version_seq": 1 }).to_string(),
+        schema: 1,
+    };
+    outbox::append(&mut tx, &event).await?;
+    tx.commit().await?;
+    relay.pass().await?;
+    Ok(())
+}
+
+fn on_files(name: &str, path: &str) -> Value {
+    let mut job = sql_job(name);
+    job["definition"]["triggers"] =
+        json!([{"kind": "file_arrived", "path": path, "glob": "*.csv"}]);
+    job
+}
+
+async fn file_pass(f: &Fixture, volumes: &OneVolume) -> Result<trigger::Pass, Box<dyn Error>> {
+    let pass = trigger::pass_with(&f.db.store, &f.metrics, volumes, jiff::Timestamp::now()).await?;
+    assert!(pass.failed.is_empty(), "{:?}", pass.failed);
+    Ok(pass)
+}
+
+/// The runs files started, oldest first: the state, why it was skipped and the files it names.
+const FILE_RUNS: &str = "SELECT concat_ws(' ', state, skip_reason, trigger_ref->>'files') \
+                         FROM runs WHERE trigger_kind = 'file_arrived' ORDER BY id";
+
+#[tokio::test]
+async fn a_written_file_starts_one_run_at_most_once_an_interval() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
+
+    // Another folder, another kind of file and another volume start nothing.
+    written(&f, &mut relay, volumes.id, "out/a.csv").await?;
+    written(&f, &mut relay, volumes.id, "in/a.txt").await?;
+    written(&f, &mut relay, Uuid::now_v7(), "in/a.csv").await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert!(texts(&f, FILE_RUNS).await?.is_empty());
+
+    written(&f, &mut relay, volumes.id, "in/a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?, [r#"queued ["in/a.csv"]"#]);
+    // What arrives while the run is queued joins it, also inside the interval.
+    written(&f, &mut relay, volumes.id, "in/b.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(
+        texts(&f, FILE_RUNS).await?,
+        [r#"queued ["in/a.csv", "in/b.csv"]"#]
+    );
+
+    // Once it has ended, the next file waits for the interval and is not lost.
+    exec(&f, "UPDATE runs SET state = 'succeeded', ended_at = now()").await?;
+    written(&f, &mut relay, volumes.id, "in/c.csv").await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert_eq!(texts(&f, FILE_RUNS).await?.len(), 1);
+    exec(
+        &f,
+        "UPDATE runs SET queued_at = queued_at - interval '61 seconds'",
+    )
+    .await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?[1], r#"queued ["in/c.csv"]"#);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_right_to_read_the_volume_is_asked_at_the_save_and_at_every_fire()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    let load = created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+
+    // A volume that is not there, one the caller may not read and no volumes at all answer the same.
+    let refusal = |answer: Answer| {
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+        answer.body["error"]["details"].clone()
+    };
+    let missing = on_files("other", "/Volumes/c/s/nothing");
+    let missing = refusal(send(&owner, "POST", &jobs, Some(missing), None).await?);
+    let unwired = app(&f, &f.owner, &[])?;
+    let unwired_answer = on_files("other", "/Volumes/c/s/v");
+    let unwired_answer = refusal(send(&unwired, "POST", &jobs, Some(unwired_answer), None).await?);
+    assert_eq!(missing, unwired_answer);
+    assert_eq!(missing[0]["field"], "/definition/triggers/0/path");
+
+    volumes.open.store(false, Ordering::SeqCst);
+    let closed = on_files("other", "/Volumes/c/s/v");
+    assert_eq!(
+        refusal(send(&owner, "POST", &jobs, Some(closed), None).await?),
+        missing
+    );
+    // A path the job has already is asked about again.
+    let again = json!({ "definition": on_files("load", "/Volumes/c/s/v")["definition"] });
+    let path = format!("{jobs}/load");
+    let version = load["version"].as_u64().ok_or("no version")?;
+    let tag = format!("\"{version}\"");
+    let patched = send(&owner, "PATCH", &path, Some(again), Some(&tag)).await?;
+    assert_eq!(refusal(patched), missing);
+
+    written(&f, &mut relay, volumes.id, "a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    // Skipped, and no file is named.
+    assert_eq!(texts(&f, FILE_RUNS).await?, ["skipped volume_not_readable"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_joins_no_queued_run_whose_principal_may_not_read_the_volume()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let holds: &'static [&'static str] = &["read", "write", "run"];
+    let writer = app_with(&f, &f.other, holds, None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+    written(&f, &mut relay, volumes.id, "a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+
+    // The job now runs as one who may read; the run that waits still runs as one who may not.
+    let them = PersonId::from_uuid(f.other.principal_id).to_string();
+    let path = format!("{jobs}/load");
+    let taken = send(&writer, "PATCH", &path, Some(json!({"run_as": them})), None).await?;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    let _ = volumes.barred.set(f.owner.principal_id);
+    written(&f, &mut relay, volumes.id, "b.csv").await?;
+    file_pass(&f, &volumes).await?;
+    assert_eq!(
+        texts(&f, FILE_RUNS).await?,
+        [r#"queued ["a.csv"]"#, "skipped volume_not_readable"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_waits_for_the_admission_lock_then_queues_behind_a_manual_run()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    nightly_ends(&owner, &f, &mut relay).await?;
+
+    // A manual run of the job is being admitted: the event is left to be read again.
+    let mut admitting = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('jobs.admission:' || id::text, 0)) \
+         FROM jobs WHERE name = 'report'",
+    )
+    .execute(&mut *admitting)
+    .await?;
+    let pass = trigger_pass(&f).await?;
+    assert!(pass.fired.is_empty() && pass.failed.is_empty(), "{pass:?}");
+    assert!(texts(&f, FOLLOWING).await?.is_empty());
+    admitting.rollback().await?;
+
+    run_now(&owner, &format!("{jobs}/report")).await?;
+    assert_eq!(trigger_pass(&f).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued queued 1"]);
+    // The audit record names what started it.
+    let started: Vec<_> = records(&f)
+        .await?
+        .into_iter()
+        .filter(|r| r["action"] == "job.run" && r["details"]["actor"] == "scheduler")
+        .map(|r| r["details"]["trigger"].clone())
+        .collect();
+    assert_eq!(started, [json!("job_finished")]);
+    Ok(())
+}
+
+/// The same event for `count` files under `path`, written together.
+async fn written_many(
+    f: &Fixture,
+    relay: &mut Relay,
+    volume: Uuid,
+    path: &str,
+    count: usize,
+) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let volume = VolumeId::from_uuid(volume).to_string();
+    for i in 0..count {
+        let event = NewEvent {
+            id: Uuid::now_v7(),
+            kind: "file.written".to_owned(),
+            workspace_id: Some(f.workspace),
+            subject_type: "file".to_owned(),
+            subject_id: Uuid::now_v7(),
+            seq: 1,
+            actor: "{}".to_owned(),
+            data:
+                json!({ "volume_id": volume, "path": format!("{path}/{i}.csv"), "version_seq": 1 })
+                    .to_string(),
+            schema: 1,
+        };
+        outbox::append(&mut tx, &event).await?;
+    }
+    tx.commit().await?;
+    for _ in 0..20 {
+        relay.pass().await?;
+    }
+    Ok(())
+}
+
+/// What the outbox's removal does before it cuts, as if it were `later` from now.
+async fn hold_after(f: &Fixture, later: Duration) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.cross_organization().await?;
+    let now = jiff::Timestamp::now().checked_add(jiff::SignedDuration::try_from(later)?)?;
+    FeedHold.oldest_needed(&mut tx, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn past_the_interval(f: &Fixture) -> Result<(), Box<dyn Error>> {
+    exec(
+        f,
+        "UPDATE runs SET state = CASE state WHEN 'queued' THEN 'succeeded' ELSE state END, \
+         ended_at = now(), queued_at = queued_at - interval '61 seconds'",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_file_behind_more_than_one_batch_of_events_is_read_by_one_pass()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
+
+    written_many(&f, &mut relay, volumes.id, "out", 1_100).await?;
+    written(&f, &mut relay, volumes.id, "in/a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?, [r#"queued ["in/a.csv"]"#]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_right_is_written_down_once() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+
+    volumes.open.store(false, Ordering::SeqCst);
+    written(&f, &mut relay, volumes.id, "a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    past_the_interval(&f).await?;
+    written(&f, &mut relay, volumes.id, "b.csv").await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert_eq!(texts(&f, FILE_RUNS).await?, ["skipped volume_not_readable"]);
+
+    // Back: the files that arrived meanwhile are gone, the next one starts a run.
+    volumes.open.store(true, Ordering::SeqCst);
+    written(&f, &mut relay, volumes.id, "c.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?[1], r#"queued ["c.csv"]"#);
+    Ok(())
+}
+
+#[tokio::test]
+async fn files_removed_unread_leave_one_run_and_an_idle_trigger_none() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
+    let day = Duration::from_secs(25 * 3600);
+
+    written(&f, &mut relay, volumes.id, "out/a.csv").await?;
+    hold_after(&f, day).await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert!(texts(&f, FILE_RUNS).await?.is_empty());
+
+    written(&f, &mut relay, volumes.id, "in/a.csv").await?;
+    hold_after(&f, day).await?;
+    hold_after(&f, day).await?;
+    file_pass(&f, &volumes).await?;
+    file_pass(&f, &volumes).await?;
+    let runs = texts(&f, FILE_RUNS).await?;
+    // The record of the loss does not hold back the files that are still there.
+    assert_eq!(runs, ["skipped events_removed", r#"queued ["in/a.csv"]"#]);
+    assert_eq!(
+        texts(
+            &f,
+            "SELECT (trigger_ref->>'before' IS NOT NULL)::text FROM runs WHERE state = 'skipped'"
+        )
+        .await?,
+        ["true"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_who_may_read_the_volume_sees_the_paths_of_a_run() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+    written(&f, &mut relay, volumes.id, "secret-a.csv").await?;
+    file_pass(&f, &volumes).await?;
+    written(&f, &mut relay, volumes.id, "secret-b.csv").await?;
+    file_pass(&f, &volumes).await?;
+
+    let runs = format!("/api/v1/w/{}/runs", f.ws);
+    let run = texts(&f, "SELECT id::text FROM runs").await?;
+    let run = RunId::from_uuid(run.first().ok_or("no run")?.parse()?).to_string();
+    let one = format!("{runs}/{run}");
+
+    let list = send(&owner, "GET", &runs, None, None).await?;
+    let events = send(&owner, "GET", &format!("{one}/events"), None, None).await?;
+    for answer in [&list, &events] {
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let text = answer.body.to_string();
+        assert!(!text.contains("secret"), "{text}");
+        assert!(text.contains("file_count"), "{text}");
+    }
+
+    let read = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(
+        read.body["trigger_ref"]["files"],
+        json!(["secret-a.csv", "secret-b.csv"]),
+        "{}",
+        read.body
+    );
+
+    volumes.open.store(false, Ordering::SeqCst);
+    let closed = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(closed.status, StatusCode::OK, "{}", closed.body);
+    assert_eq!(
+        closed.body["trigger_ref"]["file_count"], 2,
+        "{}",
+        closed.body
+    );
+    assert!(
+        !closed.body.to_string().contains("secret"),
+        "{}",
+        closed.body
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_triggers_on_one_folder_keep_their_own_place_when_reordered()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let csv = json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": "*.csv"});
+    let parquet = json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": "*.parquet"});
+    let mut job = sql_job("load");
+    job["definition"]["triggers"] = json!([csv, parquet]);
+    let load = created(&owner, &jobs, job.clone()).await?;
+    let rows =
+        "SELECT concat_ws(' ', id, spec->>'glob', feed_position) FROM job_triggers ORDER BY 1";
+    let before = texts(&f, rows).await?;
+
+    job["definition"]["triggers"] = json!([parquet, csv]);
+    let version = load["version"].as_u64().ok_or("no version")?;
+    let change = json!({ "definition": job["definition"] });
+    let patched = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/load"),
+        Some(change),
+        Some(&format!("\"{version}\"")),
+    )
+    .await?;
+    assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+    assert_eq!(texts(&f, rows).await?, before);
+    Ok(())
+}
+
+/// The files that wait follow their own trigger when the list changes around it.
+#[tokio::test]
+async fn waiting_files_stay_with_their_trigger_when_the_list_changes() -> Result<(), Box<dyn Error>>
+{
+    let on = |glob: &str| json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": glob});
+    for (old, new) in [
+        (vec!["*.csv"], vec!["*.parquet", "*.csv"]),
+        (vec!["*.parquet", "*.csv"], vec!["*.csv"]),
+        (vec!["*.parquet", "*.csv"], vec!["*.csv", "*.parquet"]),
+    ] {
+        let f = fixture().await?;
+        let volumes = OneVolume::new();
+        let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+        let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+        let mut relay = relay(&f);
+        let mut job = sql_job("load");
+        job["definition"]["triggers"] = old.iter().map(|g| on(g)).collect();
+        let load = created(&owner, &jobs, job.clone()).await?;
+        written(&f, &mut relay, volumes.id, "a.csv").await?;
+
+        job["definition"]["triggers"] = new.iter().map(|g| on(g)).collect();
+        let version = load["version"].as_u64().ok_or("no version")?;
+        let change = json!({ "definition": job["definition"] });
+        let patched = send(
+            &owner,
+            "PATCH",
+            &format!("{jobs}/load"),
+            Some(change),
+            Some(&format!("\"{version}\"")),
+        )
+        .await?;
+        assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+        file_pass(&f, &volumes).await?;
+        assert_eq!(
+            texts(&f, FILE_RUNS).await?,
+            [r#"queued ["a.csv"]"#],
+            "{old:?} -> {new:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_longest_file_interval_leaves_a_stop_time_to_read() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut job = on_files("load", "/Volumes/c/s/v");
+    job["definition"]["triggers"][0]["min_interval_seconds"] = json!(43_201);
+    let refused = send(&owner, "POST", &jobs, Some(job.clone()), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    job["definition"]["triggers"][0]["min_interval_seconds"] = json!(43_200);
+    created(&owner, &jobs, job).await?;
+    Ok(())
+}
+
+/// Three whole days of a job whose cron fires at 02:00 in Europe/Berlin.
+fn three_days() -> Value {
+    json!({"start": "2026-03-01T00:00:00+01:00", "end": "2026-03-04T00:00:00+01:00"})
+}
+
+/// The runs of a backfill, oldest step first, as (id, state, `run.date`).
+async fn backfill_runs(
+    app: &Router,
+    ws: &str,
+    backfill: &str,
+) -> Result<Vec<(String, String, String)>, Box<dyn Error>> {
+    let uri = format!("/api/v1/w/{ws}/runs?backfill={backfill}");
+    let answer = send(app, "GET", &uri, None, None).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let text = |run: &Value, field: &str| run[field].as_str().unwrap_or_default().to_owned();
+    let mut runs: Vec<(String, String, String)> = answer.body["items"]
+        .as_array()
+        .ok_or("no items")?
+        .iter()
+        .map(|run| {
+            let date = text(&run["parameters"], "run.date");
+            (text(run, "id"), text(run, "state"), date)
+        })
+        .collect();
+    runs.sort_by(|a, b| a.2.cmp(&b.2));
+    Ok(runs)
+}
+
+/// The runs of a backfill take the owner team and the cost tags of the job as they are when each run is made.
+#[tokio::test]
+async fn a_backfill_run_keeps_the_team_and_tags_its_job_had() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let mut admin = f.db.connect_admin().await?;
+    for change in [
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, gen_random_uuid(), 'team', 'mine', 'mine' FROM jobs",
+        "UPDATE jobs SET owner_team_id = p.id, cost_tags = '{\"project\": \"x\"}' FROM principals p \
+         WHERE p.org_id = jobs.org_id AND p.name = 'mine'",
+    ] {
+        sqlx::query(change).execute(&mut admin).await?;
+    }
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let accepted = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+
+    // Two runs are made at once; the third is made after the job lost its team and tags.
+    sqlx::query("UPDATE jobs SET owner_team_id = NULL, cost_tags = '{}'")
+        .execute(&mut admin)
+        .await?;
+    sqlx::query("UPDATE runs SET state = 'succeeded', ended_at = now()")
+        .execute(&mut admin)
+        .await?;
+    backfill::pass(&f.db.store).await?;
+    let charged: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', r.priority, coalesce(p.name, 'none'), r.cost_tags::text) \
+         FROM runs r LEFT JOIN principals p ON p.id = r.owner_team_id ORDER BY r.step_start",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(
+        charged,
+        [
+            "backfill mine {\"project\": \"x\"}",
+            "backfill mine {\"project\": \"x\"}",
+            "backfill none {}"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backfill_runs_each_step_and_finishes() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let start = format!("{jobs_uri}/Nightly:backfill");
+
+    let mut dry = three_days();
+    dry["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(dry), None).await?;
+    assert_eq!(plan.status, StatusCode::OK, "{}", plan.body);
+    assert_eq!(plan.body["steps_total"], 3, "{}", plan.body);
+    assert_eq!(plan.body["runs"], 3, "{}", plan.body);
+    assert_eq!(count(&f, "runs").await?, 0);
+    assert_eq!(count(&f, "backfills").await?, 0);
+
+    let accepted = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    let list = send(
+        &app,
+        "GET",
+        &format!("{jobs_uri}/Nightly/backfills"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let id = list.body["items"][0]["id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned();
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+
+    // Two at a time by default: the third waits for a free place.
+    let first = backfill_runs(&app, &f.ws, &id).await?;
+    let dates: Vec<&str> = first.iter().map(|run| run.2.as_str()).collect();
+    assert_eq!(dates, ["2026-03-01", "2026-03-02"]);
+    backfill::pass(&f.db.store).await?;
+    assert_eq!(backfill_runs(&app, &f.ws, &id).await?.len(), 2);
+
+    for (run, _, _) in &first {
+        end_run(&f, run, "succeeded", "now()").await?;
+    }
+    backfill::pass(&f.db.store).await?;
+    let all = backfill_runs(&app, &f.ws, &id).await?;
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[2].2, "2026-03-03");
+    let running = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(running.body["state"], "running", "{}", running.body);
+
+    end_run(&f, &all[2].0, "succeeded", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let done = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(done.body["state"], "finished", "{}", done.body);
+    assert_eq!(done.body["runs"]["succeeded"], 3, "{}", done.body);
+    assert!(done.body["ended_at"].is_string(), "{}", done.body);
+
+    // A second backfill of the range finds every step done.
+    let mut again = three_days();
+    again["skip_succeeded"] = json!(true);
+    again["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(again), None).await?;
+    assert_eq!(plan.body["succeeded_steps"], 3, "{}", plan.body);
+    assert_eq!(plan.body["runs"], 0, "{}", plan.body);
+
+    // Without `skip_succeeded` they are listed and run again.
+    let mut listed = three_days();
+    listed["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(listed), None).await?;
+    assert_eq!(plan.body["succeeded_steps"], 3, "{}", plan.body);
+    assert_eq!(plan.body["runs"], 3, "{}", plan.body);
+    Ok(())
+}
+
+/// Starts a backfill of `range` of the job `Nightly`; its id.
+async fn backfilled(app: &Router, ws: &str, range: Value) -> Result<String, Box<dyn Error>> {
+    let jobs = format!("/api/v1/w/{ws}/jobs/Nightly");
+    let accepted = send(app, "POST", &format!("{jobs}:backfill"), Some(range), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    let list = send(app, "GET", &format!("{jobs}/backfills"), None, None).await?;
+    Ok(list.body["items"][0]["id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned())
+}
+
+async fn cancels_audited(f: &Fixture) -> Result<i64, Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM audit_records WHERE action = 'backfill.cancel'")
+            .fetch_one(&mut *tx)
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn a_cancel_ends_waiting_runs_and_a_second_one_is_recorded_only_when_it_adds_force()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let id = backfilled(&app, &f.ws, three_days()).await?;
+    let runs = backfill_runs(&app, &f.ws, &id).await?;
+    start(&f, &runs[0].0).await?;
+    end_run(&f, &runs[1].0, "waiting", "NULL").await?;
+
+    let cancel = format!("/api/v1/w/{}/backfills/{id}:cancel", f.ws);
+    let first = send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(first.body["state"], "stopping", "{}", first.body);
+    assert_eq!(first.body["runs"]["cancelled"], 1, "{}", first.body);
+    assert_eq!(cancels_audited(&f).await?, 1);
+    send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(cancels_audited(&f).await?, 1);
+
+    for _ in 0..2 {
+        let forced = send(&app, "POST", &cancel, Some(json!({"force": true})), None).await?;
+        assert_eq!(forced.status, StatusCode::OK, "{}", forced.body);
+    }
+    assert_eq!(cancels_audited(&f).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_has_at_most_five_backfills_that_are_not_over() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    for _ in 0..5 {
+        backfilled(&app, &f.ws, three_days()).await?;
+    }
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let refused = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(
+        refused.body["error"]["class"], "KRISHIV_JOB_LIMIT_EXCEEDED",
+        "{}",
+        refused.body
+    );
+    let mut dry = three_days();
+    dry["dry_run"] = json!(true);
+    let plan = send(&app, "POST", &start, Some(dry), None).await?;
+    assert_eq!(plan.status, StatusCode::OK, "{}", plan.body);
+    assert_eq!(count(&f, "backfills").await?, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_with_a_backfill_that_is_not_over_is_deleted_only_with_its_runs_cancelled()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let id = backfilled(&app, &f.ws, three_days()).await?;
+    // No run is active, but the third step is still to start.
+    for (run, _, _) in backfill_runs(&app, &f.ws, &id).await? {
+        end_run(&f, &run, "succeeded", "now()").await?;
+    }
+
+    let job = format!("{jobs_uri}/Nightly");
+    let refused = send(&app, "DELETE", &job, None, Some("\"1\"")).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert!(refused.body.to_string().contains(&id), "{}", refused.body);
+    let forced = format!("{job}?cancel_runs=true");
+    let deleted = send(&app, "DELETE", &forced, None, Some("\"1\"")).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(cancels_audited(&f).await?, 1);
+    backfill::pass(&f.db.store).await?;
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    // A deleted job's backfill is read through the workspace grant.
+    let reader = self::app(&f, &f.owner, &["read"])?;
+    let kept = send(&reader, "GET", &uri, None, None).await?;
+    assert_eq!(kept.body["state"], "stopped", "{}", kept.body);
+    assert_eq!(count(&f, "runs").await?, 2);
+
+    // Its backfills are still listed by the job's id, and cancelling one needs RUN.
+    let job_id = kept.body["job_id"].as_str().ok_or("no job id")?;
+    let list = format!("{jobs_uri}/{job_id}/backfills");
+    let listed = send(&reader, "GET", &list, None, None).await?;
+    assert_eq!(listed.body["items"][0]["id"], id, "{}", listed.body);
+    let hidden = send(&app, "GET", &list, None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    let cancel = format!("{uri}:cancel");
+    let unseen = send(&app, "POST", &cancel, None, None).await?;
+    assert_eq!(unseen.status, StatusCode::NOT_FOUND, "{}", unseen.body);
+    assert!(
+        unseen
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_NOT_FOUND"),
+        "{}",
+        unseen.body
+    );
+    let denied = send(&reader, "POST", &cancel, None, None).await?;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    let runner = self::app(&f, &f.owner, &["read", "run"])?;
+    let ended = send(&runner, "POST", &cancel, None, None).await?;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repair_of_a_backfill_run_opens_its_backfill_again() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let day = json!({"start": "2026-03-01T00:00:00+01:00", "end": "2026-03-02T00:00:00+01:00"});
+    let id = backfilled(&app, &f.ws, day).await?;
+    let run = backfill_runs(&app, &f.ws, &id).await?.remove(0).0;
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    end_run(&f, &run, "failed", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let done = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(done.body["state"], "finished", "{}", done.body);
+
+    let repair = format!("/api/v1/w/{}/runs/{run}:repair", f.ws);
+    let repaired = send(&app, "POST", &repair, None, None).await?;
+    assert_eq!(repaired.status, StatusCode::ACCEPTED, "{}", repaired.body);
+    let open = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(open.body["state"], "running", "{}", open.body);
+    assert!(open.body["ended_at"].is_null(), "{}", open.body);
+
+    end_run(&f, &run, "succeeded", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let again = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(again.body["state"], "finished", "{}", again.body);
+    assert_eq!(again.body["runs"]["succeeded"], 1, "{}", again.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repaired_backfill_ends_after_its_operation_was_removed() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let day = json!({"start": "2026-03-01T00:00:00+01:00", "end": "2026-03-02T00:00:00+01:00"});
+    let id = backfilled(&app, &f.ws, day).await?;
+    let run = backfill_runs(&app, &f.ws, &id).await?.remove(0).0;
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    end_run(&f, &run, "failed", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let done = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(done.body["state"], "finished", "{}", done.body);
+
+    let repair = format!("/api/v1/w/{}/runs/{run}:repair", f.ws);
+    let repaired = send(&app, "POST", &repair, None, None).await?;
+    assert_eq!(repaired.status, StatusCode::ACCEPTED, "{}", repaired.body);
+    let open = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(open.body["state"], "running", "{}", open.body);
+    assert!(open.body["ended_at"].is_null(), "{}", open.body);
+
+    end_run(&f, &run, "succeeded", "now()").await?;
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query("DELETE FROM operations")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    backfill::pass(&f.db.store).await?;
+    let again = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(again.body["state"], "finished", "{}", again.body);
+    assert_eq!(again.body["runs"]["succeeded"], 1, "{}", again.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_forced_delete_stops_a_backfill_once_its_running_run_ends() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let id = backfilled(&app, &f.ws, three_days()).await?;
+    let run = backfill_runs(&app, &f.ws, &id).await?.remove(0).0;
+    start(&f, &run).await?;
+
+    let forced = format!("{jobs_uri}/Nightly?cancel_runs=true");
+    let deleted = send(&app, "DELETE", &forced, None, Some("\"1\"")).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let uri = format!("/api/v1/w/{}/backfills/{id}", f.ws);
+    // A deleted job's backfill is read through the workspace grant only, as its runs are.
+    let hidden = send(&app, "GET", &uri, None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    assert!(
+        hidden
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_NOT_FOUND"),
+        "{}",
+        hidden.body
+    );
+    let reader = self::app(&f, &f.owner, &["read"])?;
+    let stopping = send(&reader, "GET", &uri, None, None).await?;
+    assert_eq!(stopping.body["state"], "stopping", "{}", stopping.body);
+
+    end_run(&f, &run, "cancelled", "now()").await?;
+    backfill::pass(&f.db.store).await?;
+    let stopped = send(&reader, "GET", &uri, None, None).await?;
+    assert_eq!(stopped.body["state"], "stopped", "{}", stopped.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_a_backfill_ends_its_queued_runs_and_starts_no_more()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let accepted = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    let list = send(
+        &app,
+        "GET",
+        &format!("{jobs_uri}/Nightly/backfills"),
+        None,
+        None,
+    )
+    .await?;
+    let id = list.body["items"][0]["id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned();
+
+    let cancel = format!("/api/v1/w/{}/backfills/{id}:cancel", f.ws);
+    let cancelled = send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(cancelled.status, StatusCode::OK, "{}", cancelled.body);
+    assert_eq!(cancelled.body["state"], "stopped", "{}", cancelled.body);
+    assert_eq!(cancelled.body["runs"]["cancelled"], 2, "{}", cancelled.body);
+    backfill::pass(&f.db.store).await?;
+    assert_eq!(count(&f, "runs").await?, 2);
+
+    // Cancelling an ended backfill changes nothing.
+    let again = send(&app, "POST", &cancel, Some(json!({})), None).await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["state"], "stopped", "{}", again.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backfill_refuses_a_bad_range_and_an_unknown_id() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let day = "2026-03-01T00:00:00Z";
+    for body in [
+        json!({}),
+        json!({"start": day, "end": day}),
+        json!({"start": "yesterday", "end": day}),
+        json!({"start": "2026-02-28T00:00:00.5Z", "end": day}),
+        json!({"start": day, "end": "2026-03-02T00:00:00Z", "max_concurrency": 51}),
+        json!({"start": day, "end": "2026-03-02T00:00:00Z", "step": "often"}),
+    ] {
+        let answer = send(&app, "POST", &start, Some(body.clone()), None).await?;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {}",
+            answer.body
+        );
+    }
+    let body = json!({"start": day, "end": "2026-04-01T00:00:00Z", "step": "1m"});
+    let answer = send(&app, "POST", &start, Some(body), None).await?;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert!(
+        answer
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_TOO_LARGE"),
+        "{}",
+        answer.body
+    );
+    let unknown = format!("/api/v1/w/{}/backfills/nothing", f.ws);
+    let answer = send(&app, "GET", &unknown, None, None).await?;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert!(
+        answer
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_NOT_FOUND"),
+        "{}",
+        answer.body
+    );
+    assert_eq!(count(&f, "backfills").await?, 0);
     Ok(())
 }

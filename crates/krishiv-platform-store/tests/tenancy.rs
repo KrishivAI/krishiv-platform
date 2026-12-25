@@ -558,7 +558,12 @@ const JOBS_WORKSPACE_ROWS: &str = "\
                                           task_kind, job_version_id) \
                SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
          tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
-                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r) \
+                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r), \
+         bf AS (INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal, \
+                                       run_as_principal, operation_id, state, start_at, end_at, step, time_zone, \
+                                       max_concurrency, skip_succeeded, succeeded_steps, parameters) \
+                SELECT {org}, {ws}, gen_random_uuid(), job_id, 'nightly', id, {p}, {p}, gen_random_uuid(), 'running', \
+                       now(), now() + interval '1 day', '1d', 'UTC', 1, false, 0, '{}' FROM v) \
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
@@ -687,6 +692,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("task_attempts", "org_id", "executor_ref = 'renamed'"),
     ("task_values", "org_id", "value = '2'"),
     ("job_run_events", "org_id", "kind = 'renamed'"),
+    ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),

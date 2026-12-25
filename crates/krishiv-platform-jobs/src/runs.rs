@@ -35,7 +35,8 @@ use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, JobId, Page, PageSize, PageToken, PlatformId, RunId, WorkspaceId,
+    ApiError, BackfillId, ErrorCode, JobId, Page, PageSize, PageToken, PlatformId, RunId, VolumeId,
+    WorkspaceId,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -141,7 +142,10 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["queued_at, newest first", "id"])
-.query(&[QueryParam::optional("job", "Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id.")])
+.query(&[
+    QueryParam::optional("job", "Only this job's runs: its id (`job_…`) or its name; a deleted job's by its id."),
+    QueryParam::optional("backfill", "Only this backfill's runs: `bf_…`."),
+])
 .text_query(&[
     TextParam {
         name: "state",
@@ -158,7 +162,7 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 ])
 .doc(Doc {
     operation_id: "list_runs",
-    summary: "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`.",
+    summary: "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`, `backfill` (a `bf_…` id).",
     request: None,
     answers: &[Answer::json(200, "One page of runs.", page_of::<Run>)],
 });
@@ -243,6 +247,7 @@ struct RunsQuery {
     job: Option<String>,
     state: Option<String>,
     trigger: Option<String>,
+    backfill: Option<String>,
 }
 
 /// A run's sub-list query.
@@ -264,7 +269,7 @@ const RUN_SELECT: &str = "\
                        AND a.repair_pass = 0 LIMIT 1), v.number) AS first_number, \
            r.state, r.wait_reason, r.trigger_kind, \
            (extract(epoch FROM r.fire_time) * 1000000)::bigint AS fire_us, r.parameters::text AS parameters, \
-           r.actor_principal, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
+           r.actor_principal, r.trigger_ref::text AS trigger_ref, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
            (extract(epoch FROM r.queued_at) * 1000000)::bigint AS queued_us, \
            (extract(epoch FROM r.started_at) * 1000000)::bigint AS started_us, \
            (extract(epoch FROM r.ended_at) * 1000000)::bigint AS ended_us \
@@ -277,6 +282,16 @@ const OWN_RUNS: &str = "r.job_id IN (SELECT id FROM jobs WHERE owner_principal =
 
 fn optional_time(micros: Option<i64>) -> Result<Option<String>, ApiError> {
     micros.map(time_text).transpose()
+}
+
+/// `trigger_ref` with the number of its files in place of their paths.
+fn numbered(mut referred: crate::api::TriggerRef) -> crate::api::TriggerRef {
+    // Files past the named ones, or none named at all, are only in `more`; run ends are not files.
+    if referred.runs.is_empty() {
+        referred.file_count = referred.files.len() as u64 + referred.more;
+        referred.files.clear();
+    }
+    referred
 }
 
 /// A run row's API form, and its queue time (micros) for the cursor.
@@ -293,6 +308,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let state: String = r.try_get("state").map_err(get)?;
     let wait: Option<String> = r.try_get("wait_reason").map_err(get)?;
     let parameters: String = r.try_get("parameters").map_err(get)?;
+    let trigger_ref: Option<String> = r.try_get("trigger_ref").map_err(get)?;
     let actor: Option<Uuid> = r.try_get("actor_principal").map_err(get)?;
     let actor_kind: Option<String> = r.try_get("actor_kind").map_err(get)?;
     let actor_name: Option<String> = r.try_get("actor_name").map_err(get)?;
@@ -310,6 +326,10 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
             TriggerKind::parse(t).map(TriggerKind::as_str)
         }),
         fire_time: optional_time(r.try_get("fire_us").map_err(get)?)?,
+        // What a newer release wrote does not fail the list.
+        trigger_ref: trigger_ref
+            .and_then(|t| serde_json::from_str::<crate::api::TriggerRef>(&t).ok())
+            .map(numbered),
         parameters: serde_json::from_str(&parameters)
             .map_err(|_| internal("a stored run's parameters do not parse"))?,
         actor: actor.map(|a| principal(a, actor_kind.as_deref(), actor_name)),
@@ -512,7 +532,8 @@ impl Jobs {
                 .ok_or_else(|| internal("a run started by hand was not inserted"))?;
             // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
             let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+                "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE} \
+                 AND trigger_kind <> 'backfill'"
             )))
             .bind(row.id)
             .fetch_one(&mut **tx)
@@ -738,6 +759,15 @@ impl Jobs {
     ) -> Result<Page<Run>, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
         let job = query.job.as_deref().map(JobFilter::parse).transpose()?;
+        let backfill = query
+            .backfill
+            .as_deref()
+            .map(|text| {
+                text.parse::<BackfillId>()
+                    .map(|id| id.as_uuid())
+                    .map_err(|_| bad_field("backfill", "is a `bf_` id"))
+            })
+            .transpose()?;
         if let Some(state) = query.state.as_deref()
             && RunState::parse(state).is_none()
         {
@@ -784,6 +814,9 @@ impl Jobs {
         if query.trigger.is_some() {
             text.push_str(&format!(" AND r.trigger_kind = ${}", next()));
         }
+        if backfill.is_some() {
+            text.push_str(&format!(" AND r.backfill_id = ${}", next()));
+        }
         if after.is_some() {
             let (a, b) = (next(), next());
             text.push_str(&format!(
@@ -806,6 +839,9 @@ impl Jobs {
         }
         if let Some(trigger) = &query.trigger {
             sql = sql.bind(trigger);
+        }
+        if let Some(backfill) = backfill {
+            sql = sql.bind(backfill);
         }
         if let Some((micros, id)) = after {
             sql = sql.bind(micros).bind(id);
@@ -902,7 +938,38 @@ impl Jobs {
             .as_microsecond();
         self.add_costs(&mut tx, std::iter::once((&mut found, queued)))
             .await?;
+        let stored: Option<Value> =
+            sqlx::query_scalar("SELECT trigger_ref FROM runs WHERE id = $1")
+                .bind(
+                    found
+                        .id
+                        .parse::<RunId>()
+                        .map_err(|_| internal("a run id does not read"))?
+                        .as_uuid(),
+                )
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(sql_error)?;
         tx.rollback().await.map_err(store_error)?;
+        // The count is taken again from this read: a file may have joined the queued run since the first one, and the
+        // count and the paths must agree.
+        found.trigger_ref = stored
+            .clone()
+            .and_then(|s| serde_json::from_value(s).ok())
+            .map(numbered);
+        // The paths, for who may read the volume.
+        let volume = stored
+            .as_ref()
+            .and_then(|s| s["volume"].as_str())
+            .and_then(|v| v.parse::<VolumeId>().ok());
+        if let Some(volume) = volume
+            && self.volumes.may_read(&caller, ws, volume.as_uuid()).await?
+            && let Some(referred) = found.trigger_ref.as_mut()
+        {
+            referred.files = stored
+                .and_then(|s| serde_json::from_value(s["files"].clone()).ok())
+                .unwrap_or_default();
+        }
         Ok(found)
     }
 
@@ -1228,6 +1295,19 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krishiv_platform_api::access::capped;
+    use krishiv_platform_api::{CapScope, TokenCap};
+
+    #[test]
+    fn a_run_token_starts_and_cancels_runs_and_no_more() {
+        let cap = TokenCap {
+            scope: CapScope::Run,
+            workspaces: Vec::new().into(),
+        };
+        let covered = |entry: &RouteEntry| capped(&cap, entry, "use", "workspace", &[]).is_none();
+        assert!(covered(&RUN_JOB) && covered(&CANCEL_RUN));
+        assert!(!covered(&REPAIR_RUN) && !covered(&crate::jobs::CREATE_JOB));
+    }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs

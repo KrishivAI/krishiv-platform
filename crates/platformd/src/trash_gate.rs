@@ -17,9 +17,11 @@ use krishiv_platform_access::grant_read::principal_refs;
 use krishiv_platform_access::grant_routes::principal_party;
 use krishiv_platform_access::policy::read::applied;
 use krishiv_platform_access::purge::direct_grants;
-use krishiv_platform_access::read::{Read, lock_permissions, lock_principal, read_workspace_in};
+use krishiv_platform_access::read::{
+    self, Read, lock_permissions, lock_principal, read_workspace_in,
+};
 use krishiv_platform_api::Caller;
-use krishiv_platform_catalog::api::trash_gate::{Need, Step, TrashGate, TrashRights};
+use krishiv_platform_catalog::api::trash_gate::{Children, Need, Step, TrashGate, TrashRights};
 use krishiv_platform_catalog::api::wire::SecurableKind;
 use krishiv_platform_catalog::trash::BoxFuture;
 use krishiv_platform_store::records::audit::PrincipalKind;
@@ -224,7 +226,160 @@ impl TrashRights for Rights {
         self.decide(&nodes, verb) == Outcome::Allowed
     }
 
+    fn children(&self, parent: &[Step], foreign: bool, kinds: &[SecurableKind]) -> Children {
+        let parent = nodes(self.workspace, parent, foreign);
+        let mut asked: Vec<(&'static str, Option<NodeKind>)> =
+            kinds.iter().map(|k| (k.word(), node_kind(*k))).collect();
+        if kinds.contains(&SecurableKind::Catalog) {
+            asked.push(("foreign", Some(NodeKind::ForeignCatalog)));
+        }
+        let manages = self.decide(&parent, Verb::Manage) == Outcome::Allowed;
+        let (mut whole, mut ids, mut some) = (Vec::new(), Vec::new(), false);
+        for (word, kind) in &asked {
+            let Some(kind) = kind else {
+                // No grant can name one: `MANAGE` on the parent shows them all, as in `may`.
+                if manages {
+                    whole.push(*word);
+                }
+                continue;
+            };
+            match self.read.children(self.workspace, &parent, *kind) {
+                read::Children::All => whole.push(*word),
+                read::Children::Only { ids: held, .. } => {
+                    some = true;
+                    // A row whose id is no uuid is on nothing of the catalog.
+                    ids.extend(held.iter().filter_map(|id| id.parse::<Uuid>().ok()));
+                }
+                read::Children::None => {}
+            }
+        }
+        if whole.len() == asked.len() {
+            Children::All
+        } else if some || !whole.is_empty() {
+            Children::Only {
+                kinds: whole,
+                ids,
+                owner: self.read.subject.id,
+            }
+        } else {
+            Children::None
+        }
+    }
+
     fn party(&self) -> (&str, PrincipalKind) {
         (&self.party.0, self.party.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_access::decision::{State, Subject};
+    use krishiv_platform_access::read::{HeldGrant, Stamp};
+
+    use super::*;
+
+    const VIEWS: [SecurableKind; 2] = [SecurableKind::View, SecurableKind::Index];
+
+    /// The rights of an active member who holds `held`, and the steps down to a schema of another owner.
+    fn rights(held: impl Fn(Uuid, Uuid) -> Vec<(NodeKind, Uuid, Verb)>) -> (Rights, [Step; 2]) {
+        let me = Uuid::from_u128(1);
+        let [catalog, schema] = [2, 3].map(Uuid::from_u128);
+        let owner = Uuid::from_u128(4);
+        let rights = Rights {
+            read: Read {
+                subject: Subject {
+                    id: me,
+                    state: State::Active,
+                    teams: Vec::new(),
+                    org_admin: false,
+                    member: true,
+                    roles: vec![(Role::Viewer, me)],
+                    agent: false,
+                    person: true,
+                },
+                live: true,
+                rows: held(catalog, schema)
+                    .into_iter()
+                    .map(|(kind, id, verb)| HeldGrant {
+                        kind,
+                        id: id.to_string(),
+                        verb,
+                        grantee: me,
+                        expires_at: None,
+                        tag: None,
+                    })
+                    .collect(),
+                holds_for: None,
+                stamp: Stamp {
+                    permissions: 1,
+                    principal: 0,
+                    principal_version: 0,
+                },
+            },
+            workspace: Uuid::from_u128(5),
+            party: (String::new(), PrincipalKind::Person),
+        };
+        let step = |kind, id| Step { kind, id, owner };
+        let path = [
+            step(SecurableKind::Catalog, catalog),
+            step(SecurableKind::Schema, schema),
+        ];
+        (rights, path)
+    }
+
+    fn only(kinds: Vec<&'static str>, ids: Vec<Uuid>) -> Children {
+        Children::Only {
+            kinds,
+            ids,
+            owner: Uuid::from_u128(1),
+        }
+    }
+
+    #[test]
+    fn a_list_reads_the_kinds_and_rows_the_caller_can_see() {
+        let view = Uuid::from_u128(6);
+        let (some, path) = rights(|_, schema| {
+            vec![
+                (NodeKind::Schema, schema, Verb::Use),
+                (NodeKind::View, view, Verb::Read),
+            ]
+        });
+        assert_eq!(
+            some.children(&path, false, &VIEWS),
+            only(vec![], vec![view])
+        );
+
+        // `READ` on the schema shows every view, and no index: no grant names one.
+        let (reads, path) = rights(|_, schema| {
+            vec![
+                (NodeKind::Schema, schema, Verb::Use),
+                (NodeKind::Schema, schema, Verb::Read),
+            ]
+        });
+        assert_eq!(
+            reads.children(&path, false, &VIEWS),
+            only(vec!["view"], vec![])
+        );
+        assert_eq!(reads.children(&path, false, &VIEWS[..1]), Children::All);
+        assert_eq!(reads.children(&path, false, &VIEWS[1..]), Children::None);
+
+        let (manages, path) = rights(|_, schema| {
+            vec![
+                (NodeKind::Schema, schema, Verb::Use),
+                (NodeKind::Schema, schema, Verb::Manage),
+            ]
+        });
+        assert_eq!(manages.children(&path, false, &VIEWS), Children::All);
+    }
+
+    #[test]
+    fn a_list_of_catalogs_asks_for_the_foreign_ones_by_their_own_kind() {
+        let foreign = Uuid::from_u128(7);
+        let (rights, _) = rights(|_, _| vec![(NodeKind::ForeignCatalog, foreign, Verb::Use)]);
+        // The viewer role shows every catalog but a foreign one, which takes a grant of its own.
+        assert_eq!(
+            rights.children(&[], false, &[SecurableKind::Catalog]),
+            only(vec!["catalog"], vec![foreign])
+        );
     }
 }
