@@ -57,6 +57,17 @@ test("a list read a page at a time does not sort, and the focus stays when the l
   await expect(page.getByRole("region", { name: "Jobs" })).toBeFocused();
 });
 
+test("a first page without rows can be read on, and is not shown as loading or empty", async ({ page }) => {
+  await page.goto("/table-pages-none-yet");
+  await expect(page.getByRole("status")).toHaveText("0 rows shown");
+  await expect(page.getByText("No jobs yet.")).toHaveCount(0);
+  await expect(page.getByRole("table")).toHaveCount(0);
+  const more = page.getByRole("button", { name: "Show more" });
+  await more.press("Enter");
+  await expect(names(page)).toHaveText(["orders", "Billing", "customers"]);
+  await expect(more).toBeFocused();
+});
+
 test("the server's order is asked for and not changed", async ({ page }) => {
   await page.goto("/table-server-sort");
   await expect(header(page, "Name")).toHaveAttribute("aria-sort", "ascending");
