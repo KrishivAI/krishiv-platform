@@ -96,7 +96,10 @@ the next restore: a later check doesn't ask again for that table.
 - volumes with files that are gone or have another size;
 - folders that belong to no table or volume, such as those of a table made after the backup. Nothing deletes them.
 
-It reads the metadata file of each table, not every data file. If a compaction or a cleanup deleted old data files after
+With `KRISHIV_STORAGE_ROOT` in an object store, the comparison lists the bucket, so it needs the same
+`KRISHIV_OBJECT_STORE_*` settings as `platformd`.
+
+It looks for the metadata file of each table, not for every data file. If a compaction or a cleanup deleted old data files after
 the backup, a query of that table can fail with a missing file although the check found nothing.
 
 ## End the hold, or go back

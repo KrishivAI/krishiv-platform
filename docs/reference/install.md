@@ -258,7 +258,7 @@ KRISHIV_STORAGE_ROOT=s3://<bucket>/<prefix>/
 - The bucket must be the one `KRISHIV_OBJECT_STORE_BUCKET` names, and the `KRISHIV_OBJECT_STORE_*` settings give its
   address and keys. `platformd` does not start with another bucket, or without those settings.
 - The prefix may be left out. It is made of letters, digits, `.`, `_`, `-` and `/`, and cannot be `o` or start with
-  `o/`, where the files of volumes are.
+  `o/`, where the files of volumes are, or be `_krishiv_backups` or start with `_krishiv_backups/`, where backups are.
 - With `KRISHIV_OBJECT_STORE_KEY_MODE=sts`, each commit writes under a key cut for its one table. Commits are refused
   until the store's STS has answered; the log word is `table_keys_not_ready`, and the system health shows storage as
   failing. With `KRISHIV_OBJECT_STORE_STS_DIALECT=minio` such a key could also overwrite files of that table, because
