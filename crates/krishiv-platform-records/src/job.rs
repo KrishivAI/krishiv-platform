@@ -12,9 +12,10 @@ use sqlx::Row as _;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-/// The runs some queries name, each with the principal it acts as; both as the records hold them.
+/// The runs some queries name, each with the principal it acts as, in the two forms a query's record holds it: the
+/// platform's id (`usr_…`, `sp_…`), and the bare UUID the engine reports, which the platform sends it as the act-as user.
 #[derive(Debug, Default)]
-pub(crate) struct Runs(BTreeMap<String, String>);
+pub(crate) struct Runs(BTreeMap<String, [String; 2]>);
 
 impl Runs {
     /// The runs that `found` names in `job_run_id`. One that is gone, or that is no run's id, is not among them.
@@ -49,8 +50,8 @@ impl Runs {
         Ok(Self(
             rows.into_iter()
                 .filter_map(|(run, run_as, kind)| {
-                    let (run_as, _) = principal(Some(&kind), run_as)?;
-                    Some((RunId::from_uuid(run).to_string(), run_as))
+                    let (id, _) = principal(Some(&kind), run_as)?;
+                    Some((RunId::from_uuid(run).to_string(), [id, run_as.to_string()]))
                 })
                 .collect(),
         ))
@@ -62,10 +63,12 @@ impl Runs {
         let (Some(job), Some(run)) = (text("job_id")?, text("job_run_id")?) else {
             return Ok(None);
         };
+        let ran_as = text("principal_id")?;
         let own = self
             .0
             .get(&run)
-            .is_some_and(|run_as| text("principal_id").is_ok_and(|p| p.as_ref() == Some(run_as)));
+            .zip(ran_as)
+            .is_some_and(|(run_as, ran_as)| run_as.contains(&ran_as));
         Ok(own.then_some((job, run)))
     }
 }
