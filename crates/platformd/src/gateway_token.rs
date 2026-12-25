@@ -265,15 +265,7 @@ impl SessionAccess {
         };
         let principal = grant.map(|g| g.principal_id);
         let refused = answer.as_ref().err().copied();
-        record(
-            &mut tx,
-            recorder,
-            principal,
-            compute,
-            request,
-            refused,
-        )
-        .await?;
+        record(&mut tx, recorder, principal, compute, request, refused).await?;
         tx.commit().await.map_err(|e| failure(&e))?;
         answer.map_err(Refusal::error)
     }
