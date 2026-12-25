@@ -51,6 +51,7 @@ http-body-util = { version = "0.1.5", default-features = false }
 # webpki roots; all were in the lock through axum, sqlx and tonic.
 hyper = { version = "1.13", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
+log = { version = "0.4", default-features = false }
 tokio-rustls = { version = "0.26.6", default-features = false }
 webpki-roots = { version = "1.0.12", default-features = false }
 # The names in a certificate that rustls has already checked; the version rustls itself uses.
@@ -101,6 +102,7 @@ krishiv-platform-computes = { path = "crates/krishiv-platform-computes" }
 krishiv-platform-cost = { path = "crates/krishiv-platform-cost" }
 krishiv-platform-egress = { path = "crates/krishiv-platform-egress" }
 krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
+krishiv-platform-external-postgres = { path = "crates/krishiv-platform-external-postgres" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
 krishiv-platform-jobs = { path = "crates/krishiv-platform-jobs" }
 krishiv-platform-kernel-relay = { path = "crates/krishiv-platform-kernel-relay" }
@@ -149,6 +151,9 @@ sqlx = { version = "0.9.1", default-features = false, features = [
 ] }
 thiserror = { version = "2.0", default-features = false }
 tokio = { version = "1.53", default-features = false }
+# The customer's Postgres, never ours (that is sqlx): only krishiv-platform-external-postgres may depend on it
+# (xtask/layers.toml), which puts a guard in front of it. Without `runtime` the driver cannot open a socket itself.
+tokio-postgres = { version = "0.7.19", default-features = false }
 tower = { version = "0.5.3", default-features = false }
 # The one name fold (`krishiv-platform-types::names`, NFC on both sides of the lower case).
 unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
