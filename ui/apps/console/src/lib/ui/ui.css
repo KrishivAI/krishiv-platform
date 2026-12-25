@@ -1472,8 +1472,13 @@ code {
   .k-grid--rows tbody .k-row-link {
     margin-block: -4px;
   }
+  /* What comes below the link, in its cell or as a state that wraps, stays clear of those 4 px. */
+  .k-grid--rows tbody .k-row-link + * {
+    margin-top: 4px;
+  }
   .k-grid--rows tbody td.state {
     order: 1;
+    margin-block: 4px;
   }
   .k-grid--rows tbody td.wide,
   .k-grid--rows tbody td.none,

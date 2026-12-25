@@ -75,9 +75,17 @@
     width: 1%;
     white-space: nowrap;
   }
+  .bu-grid .bu-forecast {
+    min-width: 8rem;
+  }
+  .bu-acts {
+    justify-content: flex-end;
+  }
+}
+/* On a tablet the two buttons stand on top of each other, which leaves the forecast room for whole lines. */
+@media (min-width: 1024px) {
   .bu-acts {
     flex-wrap: nowrap;
-    justify-content: flex-end;
   }
 }
 @media (max-width: 767px) {
