@@ -896,6 +896,45 @@ async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> Tes
     Ok(())
 }
 
+/// What a token's scope lets a statement do is part of its request: the same key and text sent with a token that may
+/// write does not answer the statement that could only read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeat_with_a_token_that_may_write_is_a_mismatch() -> TestResult {
+    let w = World::new("stmtscoperep").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let send = |scope: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/w/{}/statements", w.ws()))
+            .header("x-test-org", w.key.org_id.to_string())
+            .header("x-test-principal", w.principal.to_string())
+            .header("x-test-scope", scope)
+            .header("idempotency-key", "same")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(select("SELECT 1").to_string()))
+    };
+    let mut ids = Vec::new();
+    for (scope, status) in [
+        ("read", StatusCode::OK),
+        ("run", StatusCode::OK),
+        ("write", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let response = w.app.clone().oneshot(send(scope)?).await?;
+        let got = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(got, status, "{scope}: {body}");
+        if got == StatusCode::OK {
+            ids.push(id_of(&body)?);
+        } else {
+            assert_eq!(body["error"]["code"], "idempotency_mismatch");
+        }
+    }
+    assert_eq!(ids[0], ids[1], "neither token may write: one statement");
+    Ok(())
+}
+
 /// A token without the scope `write` cancels an open statement that only reads, and none that may write: neither one that
 /// waits for a member nor one that runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
