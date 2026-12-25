@@ -107,6 +107,30 @@ test("nothing to show and every step done leaves one line", async ({ page }) => 
   await expect(main.getByRole("region")).toHaveCount(0);
 });
 
+test("the page says nothing runs only after every list has answered", async ({ page }) => {
+  await stubApi(page, {
+    [at("home")]: { json: { ...QUIET, first_steps: steps(true) } },
+    [at("queries")]: EMPTY,
+    [at("catalogs")]: { json: { items: [{ name: "samples", kind: "managed" }] } },
+    [at("lookup")]: { json: {} },
+  });
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(/\/api\/v1\/w\/[^/]+\/runs\?/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const asked = page.waitForRequest(/\/runs\?/);
+  const home = page.waitForResponse(/\/api\/v1\/w\/[^/]+\/home$/);
+  await page.goto("/w/acme");
+  await Promise.all([asked, home]);
+  const nothing = page.getByRole("main").getByText("Nothing needs you, and nothing is running.");
+  await page.waitForTimeout(500);
+  await expect(nothing).toHaveCount(0);
+  answer();
+  await expect(nothing).toBeVisible();
+});
+
 test("a query list that cannot be read says so and leaves the recent work without names", async ({ page }) => {
   await stubApi(page, { [at("queries")]: FAILS });
   await page.goto("/w/acme");
@@ -116,6 +140,19 @@ test("a query list that cannot be read says so and leaves the recent work withou
   await expect(recent).toHaveCount(5);
   await expect(recent.nth(1)).toContainText("Query");
   await expect(main.getByText("Nothing needs you, and nothing is running.")).toHaveCount(0);
+});
+
+test("a person who cannot be read is an error, not an empty Home", async ({ page }) => {
+  await stubApi(page, {
+    "GET /api/v1/me": FAILS,
+    [at("home")]: { json: { ...QUIET, first_steps: steps(true) } },
+    [at("queries")]: EMPTY,
+    [at("catalogs")]: { json: { items: [{ name: "samples", kind: "managed" }] } },
+    [at("lookup")]: { json: {} },
+  });
+  await page.goto("/w/acme");
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await expect(page.getByText("Nothing needs you, and nothing is running.")).toHaveCount(0);
 });
 
 test("Home that cannot be read says so and still offers the start", async ({ page }) => {

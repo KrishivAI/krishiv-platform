@@ -78,7 +78,7 @@
       .map((r) => recentRow(r, queries.data ?? [])),
   );
   // One message for the page: a part that could not be read must not look as if it had nothing.
-  const unread = $derived([home, alerts, live, running].filter((q) => q.isError));
+  const unread = $derived([home, me, alerts, live, running].filter((q) => q.isError));
 
   let clock = $state(Date.now());
   $effect(() => {
@@ -97,6 +97,11 @@
   const dataDone = $derived(stepDone(home.data, "data_connected"));
   const agentDone = $derived(stepDone(home.data, "mcp_connected"));
   const settled = $derived(!home.isPending && !caps.isPending && sample?.ws === ws);
+  // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
+  const reading = $derived(
+    [me, alerts, live, running].some((q) => q.isPending && q.fetchStatus !== "idle") ||
+      (alerts.hasNextPage && !alerts.isError),
+  );
   const starting = $derived(settled && !(sampleDone && agentDone && (dataDone || !mayConnect)));
 
   function address(t: Target): string {
@@ -264,7 +269,7 @@
         </div>
       </div>
     </section>
-  {:else if settled && !unread.length && !attention.length && !recent.length && !now.length}
+  {:else if settled && !reading && !unread.length && !attention.length && !recent.length && !now.length}
     <p class="help">{m.homeNothing()}</p>
   {/if}
 </div>
