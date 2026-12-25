@@ -114,6 +114,10 @@ impl ProjectKind for Schemas {
         Vec::new()
     }
 
+    fn lock<'a>(&'a self, _: &'a mut TenantTx, _: Uuid) -> KindFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn apply<'a>(
         &'a self,
         _: &'a mut TenantTx,

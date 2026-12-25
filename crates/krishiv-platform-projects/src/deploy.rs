@@ -164,6 +164,8 @@ pub async fn accept(
     }
     for same in &stored.same {
         let kind = kind_of(kinds, &same.kind)?;
+        // Held to the commit, which writes `hold = 'declared'`: a hand edit cannot fall between.
+        kind.lock(tx, same.object_id).await?;
         let now = kind.read(tx, same.object_id).await?;
         if now.map(|object| object.version).as_deref() != Some(same.seen.as_str()) {
             return Err(object_moved(&same.address).into());

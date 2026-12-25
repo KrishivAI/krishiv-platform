@@ -96,6 +96,10 @@ where
         rights(D::KIND.word(), ws, action)
     }
 
+    fn lock<'a>(&'a self, tx: &'a mut TenantTx, id: Uuid) -> KindFuture<'a, ()> {
+        Box::pin(async move { store::lock_by_id(tx, D::KIND, id).await.map_err(refused) })
+    }
+
     fn apply<'a>(
         &'a self,
         _tx: &'a mut TenantTx,
@@ -147,6 +151,10 @@ impl ProjectKind for AlertKind {
 
     fn rights(&self, ws: &str, action: KindAction, _name: &str) -> Vec<NeededRight> {
         rights(ALERT, ws, action)
+    }
+
+    fn lock<'a>(&'a self, tx: &'a mut TenantTx, id: Uuid) -> KindFuture<'a, ()> {
+        Box::pin(async move { alert_store::lock_by_id(tx, id).await.map_err(refused) })
     }
 
     fn apply<'a>(

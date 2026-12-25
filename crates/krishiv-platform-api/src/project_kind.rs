@@ -97,12 +97,22 @@ pub trait ProjectKind: Send + Sync + 'static {
     /// The rights that `action` on the object `name` of the workspace `ws` needs from the person who plans it.
     fn rights(&self, ws: &str, action: KindAction, name: &str) -> Vec<NeededRight>;
 
+    /// Locks the row of the object `id` until `tx` ends; nothing for an object that is gone. A hand edit looks under
+    /// that lock whether a project declares the object, so none runs between a read made after this and the commit.
+    ///
+    /// # Errors
+    /// The store refused.
+    fn lock<'a>(&'a self, tx: &'a mut TenantTx, id: Uuid) -> KindFuture<'a, ()>;
+
     /// Makes `change` in `tx`, against the managed version the plan saw, and answers the object as it is after it
     /// (`None` after a delete). Safe to repeat: a create whose object exists with the chosen id takes it, and a delete
     /// of an object that is gone does nothing.
     ///
-    /// The loop has checked the deployer's rights of [`ProjectKind::rights`], not `run_as`: a kind that stores
-    /// `change.run_as` checks here that the deployer holds `USE` on it.
+    /// Takes the object's row lock (see [`ProjectKind::lock`]) before it compares the version.
+    ///
+    /// The loop has checked only the deployer's rights of [`ProjectKind::rights`]. A kind that stores `change.run_as`
+    /// checks here that the deployer holds `USE` on it, and a kind whose object reads another one (a saved query, a
+    /// table) checks here that the deployer may still read it.
     ///
     /// # Errors
     /// `409` if the object moved since the plan; the kind's own refusal otherwise.
