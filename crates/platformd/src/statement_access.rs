@@ -58,7 +58,7 @@
 //!
 //! **The MCP statements** (`crate::mcp_statements`) ask the same decision through
 //! [`DecisionStatements::decide_unrecorded`]: their own record of the statement carries the refusal and its chain, so
-//! one refusal is one record.
+//! one refusal is one record. So does the gateway token (`crate::gateway_token`).
 
 use jiff::Timestamp;
 use std::sync::Arc;
@@ -309,10 +309,22 @@ impl DecisionStatements {
             .workspace(org_id, workspace_id)
             .await
             .map_err(|e| failure(&e))?;
-        let decided = decide_in(&mut tx, principal_id, workspace_id, compute_id)
+        let decision =
+            Self::decide_unrecorded_in(&mut tx, principal_id, workspace_id, compute_id).await?;
+        tx.commit().await.map_err(|e| failure(&e))?;
+        Ok(decision)
+    }
+
+    /// [`Self::decide_unrecorded`] in `tx`, a transaction of the workspace.
+    pub(crate) async fn decide_unrecorded_in(
+        tx: &mut TenantTx,
+        principal_id: Uuid,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> Result<RunDecision, ApiError> {
+        let decided = decide_in(tx, principal_id, workspace_id, compute_id)
             .await
             .map_err(|e| failure(&e))?;
-        tx.commit().await.map_err(|e| failure(&e))?;
         match decided {
             Some((decision, path)) => run_decision(&decision, &path),
             None => Ok(RunDecision::Hidden),

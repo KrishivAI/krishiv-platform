@@ -21,6 +21,8 @@
 //! takes a [`SandboxIdentity`]: a notebook kernel's as its person, a job attempt's as the job's `run_as` principal. A
 //! Git operation's sandbox has no workspace token: [`Signer::git_sandbox_token`] is a compute-internal one that names
 //! the sandbox and no one else.
+//! [`Signer::gateway_token`] is the mint for the AI gateway, over [`GatewayClaims`], for at most
+//! [`WORKSPACE_TOKEN_LIFE`].
 //! [`Signer::notebook_ticket`] signs what a browser or a client shows the notebook relay: audience
 //! [`NOTEBOOK_RELAY_AUDIENCE`] alone, so no other listener takes it, and no `kind`, so it is no internal token.
 //!
@@ -41,7 +43,9 @@ use jiff::Timestamp;
 use krishiv_platform_api::internal::{
     Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims, Profile,
 };
-use krishiv_platform_api::workspace_token::{KIND_SANDBOX, SandboxRun, Subject, WorkspaceClaims};
+use krishiv_platform_api::workspace_token::{
+    GatewayClaims, KIND_SANDBOX, SandboxRun, Subject, WorkspaceClaims,
+};
 use krishiv_platform_types::{
     AgentCredentialId, ComputeId, McpClientId, PlatformId as _, Secret, WorkspaceId,
 };
@@ -810,11 +814,24 @@ impl Signer {
         )
     }
 
+    /// The token of `claims` for the AI gateway, issued at `now` for `asked`, at most [`WORKSPACE_TOKEN_LIFE`].
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn gateway_token(
+        &self,
+        claims: &GatewayClaims,
+        asked: Duration,
+        now: SystemTime,
+    ) -> Result<Minted, AuthorityError> {
+        self.workspace_token(claims, asked.min(WORKSPACE_TOKEN_LIFE), now)
+    }
+
     /// `claims` with `iss`, `iat`, `exp` (`life` after `now`) and a fresh `jti`, signed. Private: a caller names the
     /// kind it mints, and the kind sets the life.
     fn workspace_token(
         &self,
-        claims: &WorkspaceClaims,
+        claims: &impl Serialize,
         life: Duration,
         now: SystemTime,
     ) -> Result<Minted, AuthorityError> {

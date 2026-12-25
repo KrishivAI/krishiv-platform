@@ -9,6 +9,8 @@
 //! log line, a record or an error. The row binds it to the member, the session id, the principal, the `actor`,
 //! `delegated_by` and `acting_app` ([`Bound`]), each compared whole.
 //!
+//! **What it is for:** the member exchanges it for a token of the AI gateway (`crate::gateway_token`).
+//!
 //! **Opening again** with the same binding replaces the grant at once. A session id bound to someone else is `409`,
 //! until [`SESSION_GRANT_KEPT`] has passed since its last renewal.
 //!
@@ -50,7 +52,7 @@ use crate::act_as::principal_uuid;
 use crate::statement_access::{commit, failure};
 
 /// How long a grant lives after its open or its last renewal.
-const LIFETIME_SECONDS: u32 = 600;
+pub(crate) const LIFETIME_SECONDS: u32 = 600;
 /// The longest `actor`, `delegated_by` and `acting_app`.
 const NAME_LIMIT: usize = 2048;
 /// The row of the session `$3`, `$4` of the workspace `$1`, `$2` with the binding `$5` to `$8`, still renewable:
