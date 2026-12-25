@@ -1467,7 +1467,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read. */
+        /** Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk, backup), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read. */
         get: operations["get_system_health"];
         put?: never;
         post?: never;
@@ -5488,6 +5488,92 @@ export interface components {
              */
             succeeded: number;
         };
+        /** @description One backup of the install. */
+        Backup: {
+            /** @description When it was complete or failed. */
+            finished_at?: string | null;
+            /** @description Its id. */
+            id: components["schemas"]["BackupId"];
+            /** @description The release that took it. */
+            platform_version?: string | null;
+            reason?: components["schemas"]["BackupReason"] | null;
+            /** @description When it was asked for (RFC 3339, UTC). */
+            requested_at: string;
+            /**
+             * Format: int64
+             * @description Its size in the target, encrypted.
+             */
+            size_bytes?: number | null;
+            /** @description When the worker started it. */
+            started_at?: string | null;
+            /** @description Where it is on its way. */
+            state: components["schemas"]["BackupState"];
+            /** @description The name of the target it went to. */
+            target: string;
+            /** @description What asked for it. */
+            trigger: components["schemas"]["BackupTrigger"];
+            /** @description When a restore was last tried with it on the host. */
+            verified_at?: string | null;
+        };
+        /**
+         * @description A backup id.
+         * @example bkp_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        BackupId: string;
+        /** @description Why a backup failed. */
+        BackupReason: ("target_unreachable" | "target_refused" | "dump_failed" | "disk_full" | "interrupted" | "timeout") | string;
+        /** @description When backups are taken, how many are kept and where they go. */
+        BackupSchedule: {
+            /** @description The five-field cron expression. */
+            cron: string;
+            /** @description Whether scheduled backups are taken. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description How many good backups are kept, 1 to 90. The one before an upgrade is not counted.
+             */
+            keep: number;
+            /** @description When the next one is due (RFC 3339, UTC); `null` while `enabled` is false. */
+            next_at?: string | null;
+            /** @description The name of the target backups go to. */
+            target: string;
+            /** @description Every target the host's settings name. */
+            targets: components["schemas"]["BackupTarget"][];
+            /** @description The IANA time zone `cron` is read in. */
+            timezone: string;
+            /**
+             * Format: int64
+             * @description The version, which is also the `ETag`.
+             */
+            version: number;
+        };
+        /** @description The new schedule, whole. */
+        BackupScheduleUpdate: {
+            /** @description A five-field cron expression that fires at most once an hour. */
+            cron: string;
+            /** @description Whether scheduled backups are taken. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description How many good backups to keep.
+             */
+            keep: number;
+            /** @description The name of one of `targets`. */
+            target: string;
+            /** @description An IANA time zone, such as `Asia/Kolkata`. */
+            timezone: string;
+        };
+        /** @description Where a backup is on its way. */
+        BackupState: ("queued" | "running" | "complete" | "failed") | string;
+        /** @description Where backups can go, by the name the host's settings give it. */
+        BackupTarget: {
+            /** @description Its name: `install` is the install's own object store. */
+            name: string;
+            /** @description Whether losing the install's machine loses these backups as well, as the host's settings say. */
+            same_machine: boolean;
+        };
+        /** @description What asked for a backup. */
+        BackupTrigger: ("schedule" | "manual" | "upgrade") | string;
         /** @description The console's events. */
         BeaconBatch: {
             /** @description At most 100. */
@@ -9089,7 +9175,7 @@ export interface components {
          */
         ParameterType: "string" | "long" | "double" | "boolean" | "date" | "timestamp";
         /** @description Why a part is in its state (a closed list; adding one is an API change). */
-        PartReason: ("timeout" | "error" | "diagnosis_behind" | "failures" | "compute_failed" | "pool_full" | "slow" | "migrations_behind" | "binary_too_old" | "not_configured" | "not_writable" | "not_a_folder" | "replaced" | "full" | "not_installed" | "renewal_due" | "expired" | "not_running" | "low" | "very_low") | string;
+        PartReason: ("timeout" | "error" | "diagnosis_behind" | "failures" | "compute_failed" | "pool_full" | "slow" | "migrations_behind" | "binary_too_old" | "not_configured" | "not_writable" | "not_a_folder" | "replaced" | "full" | "not_installed" | "renewal_due" | "expired" | "not_running" | "low" | "very_low" | "overdue" | "kit_outdated") | string;
         /** @description One part of the page. */
         PartReport: {
             /** @description Its counts, by name; absent when it is `unavailable`. */
