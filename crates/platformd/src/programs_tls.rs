@@ -4,8 +4,8 @@
 //! TCP, each caller proven by its client certificate ([`CertPrograms`](krishiv_platform_api::internal::CertPrograms)) instead of its socket peer.
 //!
 //! **TLS:** 1.3 only, ALPN `http/1.1`, the aws-lc-rs provider. The client certificate is optional at the TLS layer
-//! (a connection without one reaches only the routes that admit a bootstrap caller; every other route answers
-//! `401`) and, when given, must chain to the **program issuing certificate**, not to the root, so a member's
+//! (a connection without one reaches only the public version route and the routes that admit a bootstrap caller;
+//! every other route answers `401`) and, when given, must chain to the **program issuing certificate**, not to the root, so a member's
 //! server leaf is refused. No session resumption: no session storage and no TLS 1.3 tickets, so every connection
 //! makes a full handshake and the verifier sees its certificate's validity.
 //!
