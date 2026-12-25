@@ -448,3 +448,24 @@ fn a_loss_with_no_line_after_it_is_named_by_the_empty_batch()
     assert_eq!(said(&c), [(1, None, None), (0, Some(NOW), Some((3, 1)))]);
     Ok(())
 }
+
+#[test]
+fn a_batch_stays_under_the_byte_limit_and_an_oversized_line_is_counted()
+-> Result<(), Box<dyn std::error::Error>> {
+    let d = dir("bytes")?;
+    let prefix = d.0.join("events");
+    let long = |seq, len| v1(seq).replace("p@x", &"x".repeat(len));
+    append(
+        &prefix,
+        1,
+        &[long(1, 600_000), long(2, 600_000), long(3, 1_100_000)],
+    )?;
+    let mut c = collector(&d, Fake::default(), DEFAULT_CAPACITY, 500)?;
+    assert_eq!(c.step(NOW)?, Step::Posted(1));
+    assert_eq!(c.step(NOW)?, Step::Posted(1));
+    assert_eq!(c.step(NOW)?, Step::Posted(1));
+    let records: Vec<usize> = c.post_ref().sent.iter().map(|b| b.records.len()).collect();
+    assert_eq!(records, [1, 1, 0]);
+    assert_eq!(c.counts().invalid_lines, 1);
+    Ok(())
+}

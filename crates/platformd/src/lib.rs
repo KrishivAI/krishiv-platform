@@ -10,6 +10,7 @@ mod access_mount;
 mod act_as;
 mod admin_trust;
 pub mod agent_sessions;
+pub mod backup;
 mod capability_lists;
 pub mod catalog_objects;
 pub mod compute_internal;
@@ -18,6 +19,7 @@ pub mod compute_specs;
 mod computes_mount;
 pub mod config;
 pub mod connection_access;
+pub mod doctor;
 mod event_collectors;
 pub mod flag_routes;
 mod grant_gate;
@@ -45,6 +47,7 @@ mod notebooks_mount;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
+pub mod programs_tls;
 pub mod run_as;
 pub mod s3_transport;
 pub mod sandbox_caller;
@@ -129,6 +132,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
     entries.extend(krishiv_platform_api::system_health::system_health_entries());
+    entries.extend(backup::routes::entries());
     entries
 }
 

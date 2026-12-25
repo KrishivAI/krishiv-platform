@@ -84,10 +84,6 @@ export const addTeamsNone = (): string => msg("people", "addTeamsNone", "The org
 export const addWorkspace = (): string => msg("people", "addWorkspace", "Workspace");
 export const addWorkspaceNone = (): string => msg("people", "addWorkspaceNone", "No workspace");
 export const addRole = (): string => msg("people", "addRole", "Role there");
-export const roleMember = (): string => msg("people", "roleMember", "Member, no role");
-export const roleViewer = (): string => msg("people", "roleViewer", "Viewer");
-export const roleOperator = (): string => msg("people", "roleOperator", "Operator");
-export const roleAdmin = (): string => msg("people", "roleAdmin", "Admin");
 export const joinFailed = (values: { count: number }): string => plural("people", "joinFailed", {"one":"{count} person was added but did not join everything chosen:","other":"{count} people were added but did not join everything chosen:"} as { other: string }, values);
 export const joinFailedLine = (values: { name: string | number; email: string | number; what: string | number; reason: string | number }): string => msg("people", "joinFailedLine", "{name} <{email}>: {what}: {reason}", values);
 export const joinTeam = (values: { team: string | number }): string => msg("people", "joinTeam", "team {team}", values);
