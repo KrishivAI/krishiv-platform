@@ -474,6 +474,10 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // compute member (RT-T1).
     ("crates/krishiv-router/src/stream.rs", "::connect("),
     ("crates/krishiv-router/src/conn.rs", "::connect("),
+    // The router's TLS client to `platformd`'s program listener (`TcpStream::connect`), and that listener's test
+    // clients; no database (KB1-d3).
+    ("crates/krishiv-router/src/tls.rs", "::connect("),
+    ("crates/platformd/src/programs_tls/tests.rs", "::connect("),
     // The sandbox agent's `dial` sees which TCP ports answer, no database: the check that the machine's firewall
     // closes them to sandboxes (NB1-4).
     ("crates/krishiv-sandboxd/src/dial.rs", "::connect("),

@@ -263,6 +263,16 @@ pub static STARTS_REFUSED: MetricDef = MetricDef {
            install is the cause). A start that was in the queue and lost its place to another one is not in it.",
 };
 
+/// Connections the program TLS listener closed before their handshake because a limit was reached.
+pub static PROGRAMS_TLS_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_programs_tls_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Connections the program TLS listener closed at once because a limit was reached. `reason` is \
+           `peer_cap` (the connections without a verified program certificate from that address), `unproven_cap` (all \
+           connections without one) or `cap` (all connections).",
+};
+
 /// The changes Auto made.
 pub static AUTO_DECISIONS: MetricDef = MetricDef {
     name: "krishiv_platform_auto_decisions_total",
@@ -283,6 +293,18 @@ pub static AUTO_HELD: MetricDef = MetricDef {
            limit is not in force yet, so a change would have no effect; counted for every automatic compute, also one \
            with `concurrency` pinned or no limit set), `spill` or `oom` (the window agreed with a \
            raise, but a query spilled or was aborted out of memory). A held change writes no decision.",
+};
+
+/// Refused access checks.
+pub static ACCESS_CHECK_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_access_check_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Sessions a compute asked about (`access:check`) and was told not to open. `reason` is `no_run` (the \
+           principal holds no `RUN` on the compute, or cannot see it), `token_not_live` or \
+           `actor_mismatch`, each also an audit record, or `unknown_subject` or `program_not_allowed`, which leave none. \
+           The compute is \
+           not a label: its own log names the session. A check answered with an error is not counted here.",
 };
 
 /// Auto's steps that failed.
@@ -397,6 +419,8 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &STARTS_QUEUED,
     &START_WAIT,
     &STARTS_REFUSED,
+    &PROGRAMS_TLS_REFUSED,
+    &ACCESS_CHECK_REFUSED,
     &AUTO_DECISIONS,
     &AUTO_HELD,
     &AUTO_STEP_ERRORS,
@@ -516,6 +540,8 @@ pub struct Metrics {
     exchanges_limited: Mutex<BTreeMap<&'static str, u64>>,
     /// By step and reason.
     group_errors: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
+    /// By reason.
+    access_refused: Mutex<BTreeMap<&'static str, u64>>,
 }
 
 /// What Auto's loop counted.
@@ -533,6 +559,8 @@ struct AutoCounts {
 struct InstallAuthority {
     failures: BTreeMap<&'static str, u64>,
     not_after: Option<u64>,
+    /// [`PROGRAMS_TLS_REFUSED`], by reason.
+    programs_tls_refused: BTreeMap<&'static str, u64>,
 }
 
 impl Metrics {
@@ -560,6 +588,15 @@ impl Metrics {
     /// Sets when the install authority's certificates end, in seconds since the epoch.
     pub fn install_authority_not_after(&self, unix_seconds: u64) {
         self.authority().not_after = Some(unix_seconds);
+    }
+
+    /// Counts one connection the program TLS listener refused, by the limit it reached.
+    pub fn programs_tls_refused(&self, reason: &'static str) {
+        *self
+            .authority()
+            .programs_tls_refused
+            .entry(reason)
+            .or_default() += 1;
     }
 
     /// Counts engine sessions ended because their agent is suspended.
@@ -607,6 +644,17 @@ impl Metrics {
     /// Counts one start of a compute that the full queue did not take.
     pub fn start_refused(&self, class: &'static str, reason: &'static str) {
         *self.starts().refused.entry((class, reason)).or_default() += 1;
+    }
+
+    fn access_refusals(&self) -> MutexGuard<'_, BTreeMap<&'static str, u64>> {
+        self.access_refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts one session a compute was told not to open, by reason.
+    pub fn access_check_refused(&self, reason: &'static str) {
+        *self.access_refusals().entry(reason).or_default() += 1;
     }
 
     fn auto(&self) -> MutexGuard<'_, AutoCounts> {
@@ -757,6 +805,22 @@ impl Metrics {
             for ((class, reason), count) in &starts.refused {
                 let labels = label_text(STARTS_REFUSED.labels, &[class, reason]);
                 line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
+            }
+        }
+        if !authority.programs_tls_refused.is_empty() {
+            let def = &PROGRAMS_TLS_REFUSED;
+            header(&mut out, def);
+            for (reason, count) in &authority.programs_tls_refused {
+                let labels = label_text(def.labels, &[reason]);
+                number(&mut out, def.name, &labels, *count);
+            }
+        }
+        let refused = self.access_refusals().clone();
+        if !refused.is_empty() {
+            header(&mut out, &ACCESS_CHECK_REFUSED);
+            for (reason, count) in &refused {
+                let labels = label_text(ACCESS_CHECK_REFUSED.labels, &[reason]);
+                number(&mut out, ACCESS_CHECK_REFUSED.name, &labels, *count);
             }
         }
         let auto = self.auto().clone();
@@ -1093,6 +1157,23 @@ mod tests {
     }
 
     #[test]
+    fn program_tls_refusals_count_by_reason() {
+        let metrics = Metrics::new();
+        metrics.programs_tls_refused("peer_cap");
+        metrics.programs_tls_refused("peer_cap");
+        metrics.programs_tls_refused("cap");
+        let text = metrics.render();
+        let name = "krishiv_platform_programs_tls_refused_total";
+        for wanted in [
+            format!("# TYPE {name} counter"),
+            format!("{name}{{reason=\"cap\"}} 1"),
+            format!("{name}{{reason=\"peer_cap\"}} 2"),
+        ] {
+            assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
+        }
+    }
+
+    #[test]
     fn the_text_has_cumulative_buckets_count_and_sum() {
         let metrics = Metrics::new();
         let route = "/api/v1/version";
@@ -1207,6 +1288,22 @@ mod tests {
         for want in [
             "# TYPE krishiv_platform_agents_sessions_ended_after_suspend_total counter",
             "krishiv_platform_agents_sessions_ended_after_suspend_total 3",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_refused_access_checks_render_by_reason() {
+        let metrics = Metrics::new();
+        metrics.access_check_refused("token_not_live");
+        metrics.access_check_refused("no_run");
+        metrics.access_check_refused("token_not_live");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_access_check_refused_total counter",
+            "krishiv_platform_access_check_refused_total{reason=\"no_run\"} 1",
+            "krishiv_platform_access_check_refused_total{reason=\"token_not_live\"} 2",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

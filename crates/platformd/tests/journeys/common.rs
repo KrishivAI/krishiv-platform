@@ -176,6 +176,7 @@ fn local_computes(
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {
@@ -314,6 +315,7 @@ impl Install {
             console_url: origin.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            programs_tls: None,
             sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
             computes,
